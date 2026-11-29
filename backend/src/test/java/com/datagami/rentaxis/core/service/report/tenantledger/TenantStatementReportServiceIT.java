@@ -5,6 +5,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.report.ReportGridDTO;
+import com.datagami.rentaxis.api.exception.RowLockedException;
 import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.LeaseService;
@@ -139,9 +140,19 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
         cheques.clear(c1.id(), ChequeActionRequest.on(c1.chequeDate()));
         cheques.deposit(c2.id(), ChequeActionRequest.on(c2.chequeDate()));
         cheques.bounce(c2.id(), new ChequeActionRequest(c2.chequeDate(), null, ChequeFailureReason.BOUNCE, null));
-        cheques.replace(c2.id(), new ReplaceChequeRequest(List.of(new ChequeRowInput(null, null, D("2026-12-05"),
+        ReplaceChequeRequest replacement = new ReplaceChequeRequest(List.of(new ChequeRowInput(null, null, D("2026-12-05"),
                 "000399", D("2026-12-20"), "Emirates NBD", null, null, new BigDecimal("3120"), "Rent - 2nd (replacement)",
-                ChequeMode.PDC)), D("2026-12-05"), "replaced"));
+                ChequeMode.PDC)), D("2026-12-05"), "replaced");
+        // Posting starts the signed-contract job, which holds the contract's row for a moment; replace locks it NOWAIT.
+        for (int attempt = 1; ; attempt++) {
+            try {
+                cheques.replace(c2.id(), replacement);
+                break;
+            } catch (RowLockedException e) {
+                if (attempt == 20) throw e;
+                sleep(250);
+            }
+        }
         cheques.deposit(c3.id(), ChequeActionRequest.on(c3.chequeDate()));
         cheques.cancel(c5.id(), ChequeActionRequest.on(D("2026-11-01")));
 
@@ -318,6 +329,15 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
     private static ChequeRowInput pdc(int seq, String number, String chequeDate, String narration) {
         return new ChequeRowInput(null, seq, CONTRACT, number, D(chequeDate), "Emirates NBD", null, null,
                 new BigDecimal("3120"), narration, ChequeMode.PDC);
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     static LocalDate D(String s) {
