@@ -308,6 +308,95 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
         assertThat(pdf).isNotEmpty();
     }
 
+    @Test
+    void eachPeriodsPostedClosingIsTheNextPeriodsBroughtForward() {
+        // 000301 (registered 16 Sep) clears 2 Oct; 000302 bounces 2 Dec and is replaced 5 Dec; 000305 is cancelled 1 Nov.
+        for (String split : List.of("2026-10-01", "2026-10-03", "2026-11-02", "2026-12-01", "2026-12-03", "2026-12-06")) {
+            LocalDate day = D(split);
+            ReportGridDTO before = json(new TenantLedgerFilter(FROM, day.minusDays(1), null, List.of(), null, null, false, false, "en"));
+            ReportGridDTO after = json(new TenantLedgerFilter(day, TO, null, List.of(), null, null, false, false, "en"));
+            assertThat(new BigDecimal(opening(after)))
+                    .as("brought forward on %s", split)
+                    .isEqualByComparingTo(new BigDecimal(subtotal(before, "Sub Total").get("balance")));
+        }
+    }
+
+    @Test
+    void aChequeRegisteredBeforeTheWindowAndClearedInItIsPostedOnItsClearingDay() {
+        ReportGridDTO oct = json(new TenantLedgerFilter(D("2026-10-01"), D("2026-10-31"), null, List.of(), null, null, false, false, "en"));
+        Map<String, String> cleared = section(oct, "Posted").stream().filter(r -> "000301".equals(r.get("chqNo")))
+                .findFirst().orElseThrow(() -> new AssertionError("000301 not posted in October"));
+        assertThat(cleared.get("docDate")).isEqualTo("2026-10-02");
+        assertThat(cleared.get("chequeDate")).isEqualTo("2026-10-02");
+        assertThat(cleared.get("clearedDate")).isEqualTo("2026-10-02");
+        assertThat(cleared.get("credit")).isEqualTo("3120.00");
+        // Before it cleared, September listed it as a PDC and left it out of the posted balance.
+        ReportGridDTO sep = json(new TenantLedgerFilter(FROM, D("2026-09-30"), null, List.of(), null, null, false, false, "en"));
+        assertThat(section(sep, "List of PDCs - Receipts")).extracting(r -> r.get("chqNo")).contains("000301");
+        assertThat(section(sep, "Posted")).extracting(r -> r.get("chqNo")).doesNotContain("000301");
+
+        // A bounce inside the window: the registration and the return are both posted on the bounce day.
+        ReportGridDTO dec = json(new TenantLedgerFilter(D("2026-12-01"), D("2026-12-31"), null, List.of(), null, null, false, false, "en"));
+        List<Map<String, String>> bounced = section(dec, "Posted").stream().filter(r -> "000302".equals(r.get("chqNo"))).toList();
+        assertThat(bounced).hasSizeGreaterThanOrEqualTo(2)
+                .allSatisfy(r -> assertThat(r.get("docDate")).isEqualTo("2026-12-02"));
+        assertThat(bounced).anyMatch(r -> "3120.00".equals(r.get("credit")))
+                .anyMatch(r -> "3120.00".equals(r.get("debit")));
+
+        // Posted rows run in date order.
+        List<String> dates = section(json(filter(null, null)), "Posted").stream().map(r -> r.get("docDate")).toList();
+        assertThat(dates).isSorted();
+    }
+
+    @Test
+    void aLoweredChequeIsJudgedByTheRegistrationLiveOnTheReportDay() {
+        ChequeDTO c4 = rows1.get(3);
+        new TransactionTemplate(txManager).executeWithoutResult(s ->
+                cheques.reduceUnpaidBySystem(c4.id(), new BigDecimal("1000"), D("2027-01-10"), "credit back"));
+
+        // On 31 Dec the first registration (3,120) was live: a PDC, not a posted row.
+        ReportGridDTO dec = json(new TenantLedgerFilter(FROM, D("2026-12-31"), null, List.of(), null, null, false, false, "en"));
+        assertThat(section(dec, "List of PDCs - Receipts")).filteredOn(r -> "000304".equals(r.get("chqNo")))
+                .singleElement().satisfies(r -> assertThat(r.get("credit")).isEqualTo("3120.00"));
+        assertThat(section(dec, "Posted")).extracting(r -> r.get("chqNo")).doesNotContain("000304");
+
+        // Now the new registration (2,120) is the PDC; the old one and its reversal are posted and net to nothing.
+        ReportGridDTO now = json(filter(null, null));
+        assertThat(section(now, "List of PDCs - Receipts")).filteredOn(r -> "000304".equals(r.get("chqNo")))
+                .singleElement().satisfies(r -> assertThat(r.get("credit")).isEqualTo("2120.00"));
+        List<Map<String, String>> old = section(now, "Posted").stream().filter(r -> "000304".equals(r.get("chqNo"))).toList();
+        assertThat(old).hasSize(2);
+        assertThat(new BigDecimal(subtotal(now, "Total (balance + PDCs)").get("balance")))
+                .isEqualByComparingTo(glBalance(tenantA.getId()));
+    }
+
+    @Test
+    void aPageEndingOnTheLastPostedRowLeavesThePdcListToTheNextPage() {
+        TenantStatementResult whole = service.export(filter(null, null), ExportFormat.XLSX, "it");
+        int posted = whole.tenants().get(0).postedCount();
+        ReportGridDTO first = TenantStatementGrid.json(service.page(filter(null, null), 0, posted, "it"), labels);
+        assertThat(bands(first)).containsExactly("PARTY|Tenant Name : Tenant A", "GROUP|Posted");
+        assertThat(rows(first)).hasSize(posted);
+        ReportGridDTO second = TenantStatementGrid.json(service.page(filter(null, null), 1, posted, "it"), labels);
+        assertThat(bands(second)).containsExactly("PARTY|Tenant Name : Tenant A (continued)", "GROUP|List of PDCs - Receipts");
+        assertThat(subtotal(second, "Sub Total (PDCs)")).containsEntry("credit", "15360.00");
+    }
+
+    @Test
+    void anExcelFileLeavesHiddenColumnsOut() throws Exception {
+        byte[] xlsx = TenantStatementGrid.file(service.export(filter(null, null), ExportFormat.XLSX, "it"),
+                ExportFormat.XLSX, labels, 50_000, List.of("postedBy", "balance"));
+        List<String> texts = new ArrayList<>();
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                new java.io.ByteArrayInputStream(xlsx))) {
+            wb.getSheetAt(0).forEach(row -> row.forEach(cell -> {
+                if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING) texts.add(cell.getStringCellValue());
+            }));
+        }
+        assertThat(texts).contains("Doc Date", "Unit", "Cleared Date", "List of PDCs - Receipts")
+                .doesNotContain("Posted by", "Accountant One", "Balance", "Balance brought forward");
+    }
+
     // ------------------------------------------------------------------
 
     private BigDecimal glBalance(UUID renterId) {
@@ -375,6 +464,10 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
     static Map<String, String> subtotal(ReportGridDTO g, String label) {
         return g.items().stream().filter(i -> i.type().equals("subtotal") && label.equals(i.label()))
                 .findFirst().orElseThrow(() -> new AssertionError("no subtotal " + label)).cells();
+    }
+
+    static String opening(ReportGridDTO g) {
+        return g.items().stream().filter(i -> i.type().equals("opening")).findFirst().orElseThrow().cells().get("balance");
     }
 
     static Map<String, String> total(ReportGridDTO g) {

@@ -56,7 +56,7 @@ const statement: ReportGrid = {
         { key: "debit", label: "Debit", kind: "MONEY", hidden: false, link: null },
         { key: "credit", label: "Credit", kind: "MONEY", hidden: false, link: null },
         { key: "balance", label: "Balance", kind: "BALANCE", hidden: false, link: null },
-        { key: "unit", label: "Unit", kind: "TEXT", hidden: false, link: null },
+        { key: "unit", label: "Unit", kind: "ID_TEXT", hidden: false, link: null },
         { key: "chqNo", label: "Chq No", kind: "ID_TEXT", hidden: false, link: null },
         { key: "chequeDate", label: "Cheque Date", kind: "DATE", hidden: false, link: null },
         { key: "payeeBank", label: "Payee Bank", kind: "TEXT", hidden: false, link: null },
@@ -106,7 +106,8 @@ describe("Tenant Ledger — by tenant (PACT RevenU)", () => {
         expect(headers()).toEqual(["Doc Date", "Doc No", "Particular", "Debit", "Credit", "Balance", "Unit", "Chq No",
             "Cheque Date", "Payee Bank", "Cleared Date", "Posted by"]);
         expect(screen.getAllByText("Accountant One")).toHaveLength(3);
-        expect(screen.getByText("101 (TWR)")).toBeInTheDocument();
+        // "101 (TWR)" is isolated left-to-right, so an Arabic page does not print "(TWR) 101".
+        expect(screen.getByText("101 (TWR)").closest("bdi")).toHaveAttribute("dir", "ltr");
         expect(screen.getByText("201 (CRT)")).toBeInTheDocument();
     });
 

@@ -21,12 +21,16 @@ import java.util.UUID;
  * tenant across every receivable account, unit and building, split into two sections.
  *
  * <ul>
- *   <li><b>Posted</b>: the journal lines in the window with a running balance from the opening;</li>
+ *   <li><b>Posted</b>: the journal lines in the window with a running balance from the opening, plus the
+ *       registration of every cheque that was still uncleared before {@code from} and cleared, bounced or was taken
+ *       back inside the window (dated by its clearing or bounce day);</li>
  *   <li><b>List of PDCs / Receipts</b>: the registration (PDR) line of every cheque still uncleared on {@code to}
- *       (registered or deposited, or cleared, bounced or withdrawn only after {@code to}), whatever its date, by
- *       maturity. Such a line is left out of the opening and of the posted rows, so a cheque moves up to the posted
- *       section on the day it clears, and posted closing + PDCs = the receivable's General Ledger balance.</li>
+ *       (registered or deposited, or cleared, bounced or reversed only after {@code to}), whatever its date, by
+ *       maturity.</li>
  * </ul>
+ *
+ * <p>The opening holds only lines settled before {@code from}, so a report's posted closing is the next period's
+ * brought-forward balance, and posted closing + PDCs = the receivable's General Ledger balance.</p>
  *
  * <p>Same filter, tenant binding and ordering as {@link TenantLedgerQueries} (whose {@link Scope} it takes): a
  * renter-less line is a "No tenant" group. {@code rn} numbers a group's posted rows first, then its PDC rows, so the
@@ -74,30 +78,57 @@ public class TenantStatementQueries {
                           String replacesNumber) {}
 
     /**
-     * Every journal line the report reads, with its "uncleared on {@code :to}" flag. A line is a PDC when it belongs
-     * to its cheque's current registration (PDR) entry and that cheque had not cleared, bounced or been taken back by
-     * {@code :to}.
+     * Every journal line the report reads, with three derived columns.
+     *
+     * <ul>
+     *   <li>{@code is_reg}: the line is a cheque's registration, read from the entry itself (a PDR that is not a
+     *       reversal), never from {@code cheques.pdr_journal_id}, which a later re-registration (a lowered amount)
+     *       repoints to the new entry.</li>
+     *   <li>{@code pending} / {@code pending_from}: the registration was live on {@code :to} / on the day before
+     *       {@code :from}: not reversed, cleared or bounced by then. A cheque marked CLEARED, BOUNCED or REPLACED
+     *       without its date is never live.</li>
+     *   <li>{@code eff_date}: the day the row is dated and sorted by in Posted. A registration whose cheque cleared
+     *       (or bounced) by {@code :to} is dated by that day, as PACT posts a receipt when it clears; every other
+     *       line by its entry date.</li>
+     * </ul>
      */
     private static final String BASE = """
-            base as (
+            raw as (
                 select l.id as line_id, l.account_id, l.renter_id, l.lease_id, l.cheque_id, l.contra_account_id,
                        l.line_no, l.debit, l.credit, l.narration as line_narration,
                        coalesce(l.unit_id, e.unit_id, c.unit_id) as unit_id,
                        e.id as entry_id, e.entry_number, e.doc_type, e.entry_date, e.created_at,
                        e.narration as entry_narration, e.posted_by, e.reversal_of_id,
-                       c.cheque_date,
-                       coalesce(c.id is not null and c.pdr_journal_id = e.id and (
-                            c.status in ('REGISTERED', 'DEPOSITED', 'ONLINE_PENDING')
-                            or c.cleared_at > :to
-                            or c.bounced_at > :to
-                            or exists (select 1 from journal_entries m
-                                       where m.tenant_id = :t and m.id = e.reversed_by_id and m.entry_date > :to)
-                       ), false) as pending
+                       c.cheque_date, c.cleared_at as c_cleared, c.bounced_at as c_bounced,
+                       coalesce(c.id is not null and e.doc_type = 'PDR' and e.reversal_of_id is null, false) as is_reg,
+                       coalesce((c.status = 'CLEARED' and c.cleared_at is null)
+                                or (c.status in ('BOUNCED', 'REPLACED') and c.bounced_at is null), false) as closed_undated,
+                       (select min(m.entry_date) from journal_entries m
+                        where m.tenant_id = :t and m.reversal_of_id = e.id) as rev_date
                 from journal_lines l
                 join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
                 join accounts a on a.id = l.account_id and a.tenant_id = :t
                 left join cheques c on c.id = l.cheque_id and c.tenant_id = :t
                 where %s
+            ), flagged as (
+                select r.*,
+                       coalesce(r.is_reg and not r.closed_undated
+                                and (r.rev_date is null or r.rev_date > :to)
+                                and (r.c_cleared is null or r.c_cleared > :to)
+                                and (r.c_bounced is null or r.c_bounced > :to), false) as pending,
+                       coalesce(r.is_reg and not r.closed_undated and r.entry_date < :from
+                                and (r.rev_date is null or r.rev_date >= :from)
+                                and (r.c_cleared is null or r.c_cleared >= :from)
+                                and (r.c_bounced is null or r.c_bounced >= :from), false) as pending_from,
+                       case when r.is_reg and r.c_cleared <= :to then r.c_cleared
+                            when r.is_reg and r.c_bounced <= :to then r.c_bounced
+                            else r.entry_date end as eff_date
+                from raw r
+            ), base as (
+                select f.*,
+                       (not f.pending and (f.entry_date >= :from or f.pending_from)) as posted,
+                       (not f.pending and not f.pending_from and f.entry_date < :from) as in_opening
+                from flagged f
             )""";
 
     private static final String FILTER = """
@@ -120,10 +151,10 @@ public class TenantStatementQueries {
     private static final String GROUPS = ("""
             with %s, g as (
                 select renter_id,
-                       coalesce(sum(debit - credit) filter (where not pending and entry_date < :from), 0) as opening,
-                       coalesce(sum(debit)  filter (where not pending and entry_date >= :from), 0)        as debit,
-                       coalesce(sum(credit) filter (where not pending and entry_date >= :from), 0)        as credit,
-                       count(*) filter (where not pending and entry_date >= :from)                         as posted_count,
+                       coalesce(sum(debit - credit) filter (where in_opening), 0) as opening,
+                       coalesce(sum(debit)  filter (where posted), 0)             as debit,
+                       coalesce(sum(credit) filter (where posted), 0)             as credit,
+                       count(*) filter (where posted)                              as posted_count,
                        coalesce(sum(debit)  filter (where pending), 0)                                     as pdc_debit,
                        coalesce(sum(credit) filter (where pending), 0)                                     as pdc_credit,
                        count(*) filter (where pending)                                                     as pdc_count
@@ -147,16 +178,16 @@ public class TenantStatementQueries {
                 select b.*,
                        row_number() over (partition by b.renter_id
                                           order by b.pending, case when b.pending then b.cheque_date end,
-                                                   b.entry_date, b.created_at, b.entry_number, b.line_no) as rn,
+                                                   b.eff_date, b.created_at, b.entry_number, b.line_no) as rn,
                        sum(b.debit - b.credit) over (partition by b.renter_id, b.pending
                                           order by case when b.pending then b.cheque_date end,
-                                                   b.entry_date, b.created_at, b.entry_number, b.line_no
+                                                   b.eff_date, b.created_at, b.entry_number, b.line_no
                                           rows between unbounded preceding and current row) as movement
                 from base b
-                where b.pending or b.entry_date >= :from
+                where b.pending or b.posted
             )
             select s.renter_id, s.rn, s.pending, s.movement, s.account_id, s.entry_id, s.entry_number, s.doc_type,
-                   s.entry_date, s.reversal_of_id, s.debit, s.credit, s.lease_id, s.line_narration, s.entry_narration,
+                   s.eff_date as entry_date, s.reversal_of_id, s.debit, s.credit, s.lease_id, s.line_narration, s.entry_narration,
                    ca.name as contra_name, ca.name_ar as contra_name_ar,
                    u.unit_number, p.code as property_code, usr.name as posted_by_name,
                    c.id as cheque_id, c.cheque_number, c.seq_no, c.mode as cheque_mode, c.status as cheque_status,

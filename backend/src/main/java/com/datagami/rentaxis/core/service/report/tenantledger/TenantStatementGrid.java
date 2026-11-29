@@ -46,7 +46,8 @@ public final class TenantStatementGrid {
             ReportColumn.money("debit", "col.debit", 14),
             ReportColumn.money("credit", "col.credit", 14),
             ReportColumn.balance("balance", "col.balance", 16, "debit", "credit"),
-            ReportColumn.text("unit", "col.unit", 14),
+            // ID_TEXT: "101 (TWR)" stays left-to-right inside an Arabic page (screen and PDF), a text cell in Excel.
+            ReportColumn.idText("unit", "col.unit", 14),
             ReportColumn.idText("chqNo", "col.chqNo", 12),
             ReportColumn.date("chequeDate", "col.chequeDate", 12, "dd/MM/yyyy"),
             ReportColumn.text("payeeBank", "col.payeeBank", 18),
@@ -60,12 +61,15 @@ public final class TenantStatementGrid {
     private TenantStatementGrid() {
     }
 
-    /** The columns with the named ones hidden (in the files; unknown or non-hideable keys are ignored). */
+    /**
+     * The columns a file prints: the named ones left out entirely (not merely hidden, so an Excel user cannot unhide
+     * them); unknown or non-hideable keys are ignored.
+     */
     static List<ReportColumn> columns(Collection<String> hidden) {
         if (hidden == null || hidden.isEmpty()) {
             return COLUMNS;
         }
-        return COLUMNS.stream().map(c -> HIDEABLE.contains(c.key()) && hidden.contains(c.key()) ? c.hiddenColumn() : c).toList();
+        return COLUMNS.stream().filter(c -> !(HIDEABLE.contains(c.key()) && hidden.contains(c.key()))).toList();
     }
 
     public static void feed(TenantStatementResult r, ReportWriter w, ReportLabels.Bound labels, List<ReportColumn> columns) {
@@ -74,6 +78,9 @@ public final class TenantStatementGrid {
             w.markPartial();
         }
         w.begin(r.meta(), columns);
+        // Without the Balance column (hidden by the viewer) there is no brought-forward or carried-forward row.
+        boolean balance = columns.stream().anyMatch(c -> "balance".equals(c.key()));
+        Set<String> keys = columns.stream().map(ReportColumn::key).collect(java.util.stream.Collectors.toSet());
         Map<UUID, List<Line>> byTenant = new LinkedHashMap<>();
         for (Line l : r.lines()) {
             byTenant.computeIfAbsent(key(l.renterId()), k -> new ArrayList<>()).add(l);
@@ -101,14 +108,16 @@ public final class TenantStatementGrid {
             boolean postedOpen = false;
             if (!startsMid) {
                 w.openGroup(2, Band.GROUP, posted);
-                w.opening(t.opening());
+                if (balance) {
+                    w.opening(t.opening());
+                }
                 postedOpen = true;
             } else if (firstRow <= t.postedCount()) {
-                w.continueGroup(2, Band.GROUP, posted, carried(t.opening(), postedRows));
+                w.continueGroup(2, Band.GROUP, posted, balance ? carried(t.opening(), postedRows) : null);
                 postedOpen = true;
             }
             for (Line l : postedRows) {
-                w.row(cells(l), RowStyle.PLAIN, refs(l));
+                w.row(cells(l, keys), RowStyle.PLAIN, refs(l));
             }
             if (lastRow < t.postedCount()) {
                 w.end(r.reportTotals());                      // the page stops inside the posted rows
@@ -117,16 +126,20 @@ public final class TenantStatementGrid {
             if (postedOpen) {
                 w.closeGroup(labels.get("report.subTotal"), t.postedTotals());
             }
+            if (lastRow < t.rowCount() && lastRow <= t.postedCount()) {
+                w.end(r.reportTotals());                      // the page ends on the last posted row: PDCs start next page
+                return;
+            }
 
             // 2. List of PDCs / Receipts
             if (t.pdcCount() > 0) {
                 if (firstRow > t.postedCount() + 1) {
-                    w.continueGroup(2, Band.GROUP, pdcs, carried(BigDecimal.ZERO, pdcRows));
+                    w.continueGroup(2, Band.GROUP, pdcs, balance ? carried(BigDecimal.ZERO, pdcRows) : null);
                 } else {
                     w.openGroup(2, Band.GROUP, pdcs);
                 }
                 for (Line l : pdcRows) {
-                    w.row(cells(l), RowStyle.PLAIN, refs(l));
+                    w.row(cells(l, keys), RowStyle.PLAIN, refs(l));
                 }
                 if (lastRow < t.rowCount()) {
                     w.end(r.reportTotals());                  // the page stops inside the PDC list
@@ -174,6 +187,13 @@ public final class TenantStatementGrid {
         }
         Line l0 = ls.get(0);
         return start.add(l0.movement()).subtract(nz(l0.debit()).subtract(nz(l0.credit())));
+    }
+
+    /** The row's cells for the columns this file prints (a column the viewer hid is left out). */
+    private static Map<String, Object> cells(Line l, Set<String> keys) {
+        Map<String, Object> c = cells(l);
+        c.keySet().retainAll(keys);
+        return c;
     }
 
     private static Map<String, Object> cells(Line l) {
