@@ -32,6 +32,8 @@ public enum PostingDatePath {
     // ---- (a) events that have happened: not after today ------------------------------
     CHEQUE_DEPOSIT(DateClass.EVENT, "deposit",
             "A cheque cannot have been banked yet, and nothing was deposited."),
+    CHEQUE_WITHDRAW(DateClass.EVENT, "withdrawal",
+            "A cheque cannot have been withdrawn from the bank yet, and nothing was withdrawn."),
     CHEQUE_CLEAR(DateClass.EVENT, "clearing",
             "Funds cannot have cleared yet, and nothing was cleared.", "ChequeService#applyClearing"),
     CHEQUE_RECEIVE(DateClass.EVENT, "receipt",

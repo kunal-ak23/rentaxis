@@ -89,15 +89,32 @@ public class ChequeQueryService {
     // lists
     // ------------------------------------------------------------------
 
+    /**
+     * The register's filters, every one optional. {@code from}/{@code to} bound the
+     * cheque's own date, {@code depositedFrom}/{@code depositedTo} the day it was
+     * banked (plan A4), {@code leaseId} narrows to one contract.
+     */
+    public record RegisterFilter(UUID propertyId, ChequeStatus status, ChequeMode mode,
+                                 LocalDate from, LocalDate to,
+                                 LocalDate depositedFrom, LocalDate depositedTo,
+                                 UUID leaseId, String search) {
+    }
+
     /** The register table: every filter optional, paged, newest instalment last. */
     public Page<ChequeDTO> search(UUID propertyId, ChequeStatus status, ChequeMode mode,
                                   LocalDate from, LocalDate to, String search, Pageable pageable) {
-        Scope scope = scope(propertyId);
+        return search(new RegisterFilter(propertyId, status, mode, from, to, null, null, null, search), pageable);
+    }
+
+    /** {@link #search(UUID, ChequeStatus, ChequeMode, LocalDate, LocalDate, String, Pageable)} with every filter. */
+    public Page<ChequeDTO> search(RegisterFilter f, Pageable pageable) {
+        Scope scope = scope(f.propertyId());
         Pageable page = sorted(pageable);
         if (scope.blocked()) {
             return Page.empty(page);
         }
-        return toPage(chequeRepository.search(propertyId, status, mode, from, to, term(search),
+        return toPage(chequeRepository.search(f.propertyId(), f.status(), f.mode(), f.from(), f.to(),
+                f.depositedFrom(), f.depositedTo(), f.leaseId(), term(f.search()),
                 scope.unrestricted(), scope.propertyIds(), page));
     }
 

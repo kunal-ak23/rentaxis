@@ -395,3 +395,5 @@ databaseChangeLog:
       file: db/changelog/changesets/194-rental-index.yaml
   - include:
       file: db/changelog/changesets/195-promo-directory.yaml
+  - include:
+      file: db/changelog/changesets/196-cheque-withdraw.yaml

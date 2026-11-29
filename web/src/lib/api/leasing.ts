@@ -734,6 +734,10 @@ export type Cheque = {
   writeOffPending?: boolean;
   /** PR #399 R1 P3-3: a CANCELLED row an approved bad-debt write-off took. */
   writtenOff?: boolean;
+  /** Plan A4: the last withdrawal from the bank (DEPOSITED back to REGISTERED); null when never withdrawn. */
+  withdrawnAt?: string | null;
+  withdrawnByName?: string | null;
+  withdrawalReason?: string | null;
 };
 
 // ---- VAT per instalment (spec 2026-09-24 §1 — api/dto/vat) ----
@@ -1337,6 +1341,13 @@ export type ClearBatchInput = {
   notOnStatement?: boolean;
 };
 
+/** Plan A4: WithdrawBatchRequest — deposited cheques pulled back from the bank together. */
+export type WithdrawBatchInput = {
+  chequeIds: string[];
+  date?: string | null;
+  reason?: string | null;
+};
+
 /** ReplaceChequeRequest — what the renter handed over after a bounce. */
 export type ReplaceChequeInput = {
   replacements: ChequeRowInput[];
@@ -1591,6 +1602,11 @@ export type ChequeListQuery = {
   mode?: ChequeMode;
   from?: string;
   to?: string;
+  /** Plan A4: the day the cheque was banked, not the date on it. */
+  depositedFrom?: string;
+  depositedTo?: string;
+  /** Plan A4: one contract's rows only. */
+  leaseId?: string;
   search?: string;
   page?: number;
   size?: number;
@@ -1928,6 +1944,9 @@ export const chequeApi = {
   clear: (id: string, body?: ChequeActionInput) => announcingChange(send<Cheque>("PUT", `/cheques/${id}/clear`, body)),
   /** All or nothing: one row that is not DEPOSITED 400s the call, naming it. */
   clearBatch: (body: ClearBatchInput) => announcingChange(send<Cheque[]>("POST", "/cheques/clear-batch", body)),
+  /** Plan A4: a deposited, uncleared cheque back from the bank to REGISTERED; `notes` is the optional reason. No journal. */
+  withdraw: (id: string, body?: ChequeActionInput) => announcingChange(send<Cheque>("PUT", `/cheques/${id}/withdraw`, body)),
+  withdrawBatch: (body: WithdrawBatchInput) => announcingChange(send<Cheque[]>("POST", "/cheques/withdraw-batch", body)),
   receive: (id: string, body?: ChequeActionInput) => announcingChange(send<Cheque>("PUT", `/cheques/${id}/receive`, body)),
   /** Where receiving/clearing this row posts when no account is named, and what else it may post to. */
   settlementTarget: (id: string) => get<SettlementTarget>(`/cheques/${id}/settlement-target`),

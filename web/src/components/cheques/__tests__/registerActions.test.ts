@@ -50,9 +50,9 @@ describe("the server's two lease-status sets", () => {
 
 describe("registerActionsFor without a lease (the caller that cannot know)", () => {
     it("still answers the cheque's own state machine", () => {
-        expect(registerActionsFor("REGISTERED", "PDC", true)).toEqual(["deposit", "details", "cancel"]);
+        expect(registerActionsFor("REGISTERED", "PDC", true)).toEqual(["deposit", "replace", "details", "cancel"]);
         expect(registerActionsFor("REGISTERED", "CASH", false)).toEqual(["receive", "details"]);
-        expect(registerActionsFor("DEPOSITED", "PDC", true)).toEqual(["clear", "bounce"]);
+        expect(registerActionsFor("DEPOSITED", "PDC", true)).toEqual(["withdraw", "clear", "bounce"]);
         expect(registerActionsFor("CLEARED", "PDC", true)).toEqual(["receipt"]);
         expect(registerActionsFor("CLEARED", "CASH", true)).toEqual(["receipt"]);
         expect(registerActionsFor("BOUNCED", "PDC", true)).toEqual(["replace"]);
@@ -92,7 +92,7 @@ describe("registerActionsFor on a CLOSED contract", () => {
 
     it("leaves every COLLECTABLE status exactly as it was", () => {
         for (const leaseStatus of COLLECTABLE_LEASE_STATUSES) {
-            expect(registerActionsFor("DEPOSITED", "PDC", true, { status: leaseStatus })).toEqual(["clear", "bounce"]);
+            expect(registerActionsFor("DEPOSITED", "PDC", true, { status: leaseStatus })).toEqual(["withdraw", "clear", "bounce"]);
         }
         const refused = EVERY_STATUS.filter(s => !COLLECTABLE_LEASE_STATUSES.includes(s));
         expect(refused.sort()).toEqual(["CLOSED", "DRAFT", "PENDING_SIGNATURE"]);
@@ -108,7 +108,7 @@ describe("registerActionsFor once the lease's settlement is FINALIZED", () => {
      */
     it("withholds cancel — the one reversal verb this table offers", () => {
         expect(registerActionsFor("REGISTERED", "PDC", true, { status: "TERMINATED", settlementFinalized: true }))
-            .toEqual(["deposit", "details"]);
+            .toEqual(["deposit", "replace", "details"]);
         expect(registerActionsFor("REGISTERED", "CASH", true, { status: "TERMINATED", settlementFinalized: true }))
             .toEqual(["receive", "details"]);
     });
@@ -120,7 +120,38 @@ describe("registerActionsFor once the lease's settlement is FINALIZED", () => {
 
     it("leaves cancel alone while the settlement is still a draft", () => {
         expect(registerActionsFor("REGISTERED", "PDC", true, { status: "TERMINATED", settlementFinalized: false }))
-            .toEqual(["deposit", "details", "cancel"]);
+            .toEqual(["deposit", "replace", "details", "cancel"]);
+    });
+});
+
+/** Plan A4: Withdraw for a deposited cheque, Replace before deposit — never on cash or a transfer. */
+describe("registerActionsFor — withdraw and replace before deposit (plan A4)", () => {
+    it("offers Withdraw beside Clear and Bounce on a deposited cheque", () => {
+        expect(registerActionsFor("DEPOSITED", "PDC", false)).toEqual(["withdraw", "clear", "bounce"]);
+    });
+
+    it("offers Replace on a registered cheque that has not gone to the bank", () => {
+        expect(registerActionsFor("REGISTERED", "PDC", false)).toContain("replace");
+        expect(registerActionsFor("REGISTERED", "PDC", false, { status: "ACTIVE" })).toContain("replace");
+    });
+
+    it("never offers deposit or withdraw on cash or a bank transfer", () => {
+        for (const mode of ["CASH", "TRANSFER"] as const) {
+            for (const status of ["REGISTERED", "DEPOSITED", "CLEARED", "BOUNCED"] as const) {
+                const actions = registerActionsFor(status, mode, true);
+                expect(actions).not.toContain("deposit");
+                expect(actions).not.toContain("withdraw");
+            }
+            expect(registerActionsFor("REGISTERED", mode, true)).not.toContain("replace");
+        }
+    });
+
+    it("drops withdraw on a cheque the former owner banked before the acquisition", () => {
+        expect(registerActionsFor("DEPOSITED", "PDC", true, undefined, false, true)).toEqual(["clear"]);
+    });
+
+    it("offers nothing on a CLOSED contract, withdraw included", () => {
+        expect(registerActionsFor("DEPOSITED", "PDC", true, { status: "CLOSED" })).toEqual([]);
     });
 });
 

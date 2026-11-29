@@ -56,7 +56,7 @@ import java.util.UUID;
  *
  * <p><b>Cancelling is narrower than the rest.</b> It reverses the registering
  * journal, which is a finance correction rather than a collection step, so a
- * property manager may deposit, clear, bounce and replace but may not cancel.
+ * property manager may deposit, withdraw, clear, bounce and replace but may not cancel.
  * {@code returnToTenant} is not exposed at all: handing the paper back belongs to
  * the termination flow, which owns deciding what to do with every uncleared
  * instrument at once.</p>
@@ -98,8 +98,14 @@ public class ChequeController {
                                   @RequestParam(required = false) LocalDate from,
                                   @RequestParam(required = false) LocalDate to,
                                   @RequestParam(required = false) String search,
+                                  @RequestParam(required = false) LocalDate depositedFrom,
+                                  @RequestParam(required = false) LocalDate depositedTo,
+                                  @RequestParam(required = false) UUID leaseId,
                                   Pageable pageable) {
-        return queryService.search(propertyId, status, mode, from, to, search, pageable);
+        // from/to filter by the cheque's own date; depositedFrom/depositedTo by the day it
+        // was banked (plan A4: "everything I deposited yesterday"); leaseId to one contract.
+        return queryService.search(new ChequeQueryService.RegisterFilter(propertyId, status, mode, from, to,
+                depositedFrom, depositedTo, leaseId, search), pageable);
     }
 
     /**
@@ -226,6 +232,25 @@ public class ChequeController {
     public ChequeDTO deposit(@PathVariable UUID id,
                              @RequestBody(required = false) ChequeActionRequest request) {
         return chequeService.deposit(id, request);
+    }
+
+    /**
+     * Plan A4: the bank let a deposited, uncleared cheque be pulled back. The row
+     * returns to REGISTERED with no journal (depositing posted none); {@code notes}
+     * is the optional reason. The same roles as clear and bounce.
+     */
+    @PutMapping("/{id}/withdraw")
+    @PreAuthorize(STAFF)
+    public ChequeDTO withdraw(@PathVariable UUID id,
+                              @RequestBody(required = false) ChequeActionRequest request) {
+        return chequeService.withdraw(id, request);
+    }
+
+    /** Plan A4: several deposited cheques withdrawn in one act; all or nothing. */
+    @PostMapping("/withdraw-batch")
+    @PreAuthorize(STAFF)
+    public List<ChequeDTO> withdrawBatch(@RequestBody com.datagami.rentaxis.api.dto.cheque.WithdrawBatchRequest request) {
+        return chequeService.withdrawBatch(request);
     }
 
     @PostMapping("/deposit-batch")

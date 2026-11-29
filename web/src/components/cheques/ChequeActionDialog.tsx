@@ -50,7 +50,7 @@ import { StatementCoverNotice } from "@/components/finance/StatementCoverNotice"
  * already happened — a bank event, money received, a cheque cancelled — which
  * cannot be dated after today (the server's EVENT class, `PostingDatePath`).
  */
-const BANK_EVENTS = new Set<string>(["deposit", "clear", "bounce", "receive", "cancel"]);
+const BANK_EVENTS = new Set<string>(["deposit", "clear", "bounce", "receive", "cancel", "withdraw"]);
 
 const field =
     "w-full bg-input border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
@@ -199,6 +199,10 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                 case "deposit":
                     await chequeApi.deposit(cheque.id, { date, notes: notes || null, debitAccountId });
                     break;
+                case "withdraw":
+                    // Plan A4: back from the bank to REGISTERED; the note is the reason. No journal.
+                    await chequeApi.withdraw(cheque.id, { date, notes: notes || null });
+                    break;
                 case "clear":
                     await chequeApi.clear(cheque.id, { date, notes: notes || null, notOnStatement: cover.notOnStatement || undefined });
                     break;
@@ -299,6 +303,7 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                             {action === "bounce" ? t("bounceDate")
                                 : action === "clear" ? t("clearingDate")
                                 : action === "receive" ? t("receiptDate")
+                                : action === "withdraw" ? t("withdrawalDate")
                                 : t("depositDate")}
                         </label>
                         <input
@@ -481,7 +486,9 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
 
                 {action !== "details" && (
                     <div>
-                        <label className={label} htmlFor="cheque-action-notes">{tl("narration")}</label>
+                        <label className={label} htmlFor="cheque-action-notes">
+                            {action === "withdraw" ? t("withdrawalReason") : tl("narration")}
+                        </label>
                         <input
                             id="cheque-action-notes"
                             className={field}

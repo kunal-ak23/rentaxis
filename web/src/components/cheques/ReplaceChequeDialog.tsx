@@ -267,9 +267,14 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
                         overBounced ? "bg-error/10 text-error" : "bg-input/40 text-foreground"
                     }`}
                 >
-                    {t("replacementsTotal", { total: fmtAmount(total), bounced: fmtAmount(cheque.amount) })}
+                    {/* Plan A4: a REGISTERED cheque swapped before deposit is not "bounced". */}
+                    {cheque.status === "BOUNCED"
+                        ? t("replacementsTotal", { total: fmtAmount(total), bounced: fmtAmount(cheque.amount) })
+                        : t("replacementsTotalOriginal", { total: fmtAmount(total), original: fmtAmount(cheque.amount) })}
                     {" — "}
-                    {overBounced ? t("replacementsExceed") : t("residualStaysInReceivable", { residual: fmtAmount(residual) })}
+                    {overBounced
+                        ? (cheque.status === "BOUNCED" ? t("replacementsExceed") : t("replacementsExceedOriginal"))
+                        : t("residualStaysInReceivable", { residual: fmtAmount(residual) })}
                 </div>
 
                 <div>

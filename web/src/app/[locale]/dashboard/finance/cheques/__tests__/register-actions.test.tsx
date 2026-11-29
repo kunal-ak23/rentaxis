@@ -11,8 +11,8 @@ import { registerActionsFor } from "@/components/cheques/registerActions";
  */
 describe("registerActionsFor", () => {
     describe("REGISTERED", () => {
-        it("offers Deposit, Details and Cancel for a PDC row when the caller may cancel", () => {
-            expect(registerActionsFor("REGISTERED", "PDC", true)).toEqual(["deposit", "details", "cancel"]);
+        it("offers Deposit, Replace (plan A4), Details and Cancel for a PDC row when the caller may cancel", () => {
+            expect(registerActionsFor("REGISTERED", "PDC", true)).toEqual(["deposit", "replace", "details", "cancel"]);
         });
 
         it("offers Receive, Details and Cancel for a CASH row when the caller may cancel", () => {
@@ -24,7 +24,7 @@ describe("registerActionsFor", () => {
         });
 
         it("drops Cancel for a property manager, who may not cancel", () => {
-            expect(registerActionsFor("REGISTERED", "PDC", false)).toEqual(["deposit", "details"]);
+            expect(registerActionsFor("REGISTERED", "PDC", false)).toEqual(["deposit", "replace", "details"]);
             expect(registerActionsFor("REGISTERED", "CASH", false)).toEqual(["receive", "details"]);
         });
 
@@ -35,9 +35,9 @@ describe("registerActionsFor", () => {
     });
 
     describe("DEPOSITED", () => {
-        it("offers Clear and Bounce regardless of mode or role", () => {
-            expect(registerActionsFor("DEPOSITED", "PDC", true)).toEqual(["clear", "bounce"]);
-            expect(registerActionsFor("DEPOSITED", "PDC", false)).toEqual(["clear", "bounce"]);
+        it("offers Withdraw (plan A4), Clear and Bounce regardless of role", () => {
+            expect(registerActionsFor("DEPOSITED", "PDC", true)).toEqual(["withdraw", "clear", "bounce"]);
+            expect(registerActionsFor("DEPOSITED", "PDC", false)).toEqual(["withdraw", "clear", "bounce"]);
         });
     });
 

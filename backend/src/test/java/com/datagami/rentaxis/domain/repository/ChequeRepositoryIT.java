@@ -149,7 +149,7 @@ class ChequeRepositoryIT extends AbstractPostgresIT {
 
     private Page<Cheque> searchPage(UUID property, ChequeStatus status, ChequeMode mode,
                                     LocalDate from, LocalDate to, String term) {
-        return inTx(() -> cheques.search(property, status, mode, from, to, term, true, List.of(), PAGE));
+        return inTx(() -> cheques.search(property, status, mode, from, to, null, null, null, term, true, List.of(), PAGE));
     }
 
     private Cheque cheque(int seqNo, String number, LocalDate chequeDate, ChequeStatus status, ChequeMode mode) {

@@ -176,6 +176,10 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
      * page the database has already counted would report totals covering buildings
      * the caller may not see and hand back short pages.</p>
      *
+     * <p>{@code depositedFrom}/{@code depositedTo} bound {@code depositedAt} — a row
+     * never banked (or withdrawn since) has none and drops out once either is given.
+     * {@code leaseId} narrows to one contract (plan A4).</p>
+     *
      * <p>{@code DRAFT} rows are excluded — see {@link #REGISTER_ROW}. A caller that
      * passes {@code status = DRAFT} therefore gets nothing, which is correct: the
      * grid is read through {@code GET /api/v1/leases/&#123;id&#125;/cheques}.</p>
@@ -189,6 +193,9 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
           and (cast(:mode as string) is null or c.mode = :mode)
           and (cast(:from as LocalDate) is null or c.chequeDate >= :from)
           and (cast(:to as LocalDate) is null or c.chequeDate <= :to)
+          and (cast(:depositedFrom as LocalDate) is null or c.depositedAt >= :depositedFrom)
+          and (cast(:depositedTo as LocalDate) is null or c.depositedAt <= :depositedTo)
+          and (cast(:leaseId as java.util.UUID) is null or c.lease.id = :leaseId)
           and c.lease.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
                                      com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
           and (:unrestricted = true or c.property.id in :propertyIds)
@@ -202,6 +209,9 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                         @Param("mode") ChequeMode mode,
                         @Param("from") LocalDate from,
                         @Param("to") LocalDate to,
+                        @Param("depositedFrom") LocalDate depositedFrom,
+                        @Param("depositedTo") LocalDate depositedTo,
+                        @Param("leaseId") UUID leaseId,
                         @Param("search") String search,
                         @Param("unrestricted") boolean unrestricted,
                         @Param("propertyIds") Collection<UUID> propertyIds,

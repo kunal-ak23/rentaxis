@@ -262,6 +262,10 @@ public class ChequeService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.datagami.rentaxis.core.service.ledger.EntryNumberService entryNumbers;
 
+    /** Plan A4: the display name stamped on a withdrawal's audit trail. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.UserRepository users;
+
     /** PR #397 R1-P3-b: a returned cheque a PROPOSED write-off names is not replaced meanwhile. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.datagami.rentaxis.domain.repository.BadDebtWriteOffRepository writeOffs;
@@ -477,6 +481,128 @@ public class ChequeService {
             out.add(dto(c, lease));
         }
         return out;
+    }
+
+    // ------------------------------------------------------------------
+    // DEPOSITED -> REGISTERED  (no journal)
+    // ------------------------------------------------------------------
+
+    /**
+     * Plan A4: the bank let the organisation pull a deposited, not yet cleared,
+     * cheque back — the tenant asked to replace it, the account closed, the
+     * contract ended.
+     *
+     * <p>The exact undo of {@link #deposit}. Banking posts nothing (the claim on the
+     * tenant merely moved from a drawer to a counter), so taking it back posts
+     * nothing either: the row's {@code PDR} still stands and PDC receivable still
+     * carries it. The row goes back to {@code REGISTERED}, so the actions that state
+     * already has — deposit again, replace, cancel, hand back — apply unchanged
+     * rather than a new terminal state needing its own copy of each.</p>
+     *
+     * <p>{@code depositedAt} is cleared (it is not deposited any more, and a
+     * re-deposit stamps its own date); when, who and why are kept on the row, and the
+     * old deposit date goes into the dated notes line and the lease event. The bank
+     * the paper went to ({@code debitAccount}) is left as it is: a re-deposit names
+     * one again or keeps it.</p>
+     */
+    @Transactional
+    public ChequeDTO withdraw(UUID chequeId, ChequeActionRequest request) {
+        ChequeActionRequest r = request == null ? ChequeActionRequest.empty() : request;
+        Cheque cheque = lock(chequeId);
+        Lease lease = managedLeaseOf(cheque);
+        requireOurs(cheque, lease);
+        requireStatus(cheque, "withdraw", ChequeStatus.DEPOSITED);
+
+        LocalDate date = r.dateOrToday();
+        manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_WITHDRAW, date);
+        LocalDate depositedOn = cheque.getDepositedAt();
+        if (depositedOn != null && date.isBefore(depositedOn)) {
+            throw new BusinessRuleViolationException(label(cheque) + " was deposited on "
+                    + depositedOn.format(DMY) + "; it cannot be withdrawn on " + date.format(DMY) + ", before that.",
+                    "cheque.withdrawBeforeDeposit", Map.of("row", label(cheque),
+                            "deposited", depositedOn.format(DMY), "date", date.format(DMY)));
+        }
+
+        String reason = r.notes() == null || r.notes().isBlank() ? null : r.notes().trim();
+        if (reason != null && reason.length() > 500) reason = reason.substring(0, 500);
+        UUID by = callerIdOrNull();
+        cheque.setDepositedAt(null);
+        cheque.setWithdrawnAt(date);
+        cheque.setWithdrawnBy(by);
+        cheque.setWithdrawnByName(by == null || users == null ? null : users.findDisplayNameById(by).orElse(null));
+        cheque.setWithdrawalReason(reason);
+        String what = "withdrawn from the bank on " + date.format(DMY)
+                + (depositedOn != null ? " (deposited " + depositedOn.format(DMY) + ")" : "");
+        moveTo(cheque, ChequeStatus.REGISTERED, what + (reason != null ? ": " + reason : ""));
+        chequeRepository.save(cheque);
+        recordLeaseEvent(lease, cheque, what + " and back in hand" + (reason != null ? " — " + reason : ""));
+        return dto(cheque, lease);
+    }
+
+    /**
+     * Several deposited cheques withdrawn together (the register's Deposited
+     * selection, like {@link #clearBatch}). All or nothing: every row is locked and
+     * checked up front, and a row that is not DEPOSITED fails the call by name
+     * before anything changes. Each row then goes through {@link #withdraw} itself.
+     */
+    @Transactional
+    public List<ChequeDTO> withdrawBatch(com.datagami.rentaxis.api.dto.cheque.WithdrawBatchRequest request) {
+        List<UUID> ids = batchIds(request == null ? null : request.chequeIds(), "withdraw");
+        LocalDate date = request.date() != null ? request.date() : LocalDate.now(clock);
+        manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_WITHDRAW, date);
+
+        List<Cheque> cheques;
+        try {
+            cheques = chequeRepository.findAllByIdForUpdate(ids);
+        } catch (PessimisticLockingFailureException e) {
+            throw new RowLockedException(BEING_UPDATED);
+        }
+        Map<UUID, Cheque> byId = new LinkedHashMap<>();
+        for (Cheque c : cheques) {
+            requireSameTenant(c);
+            byId.put(c.getId(), c);
+        }
+        List<String> problems = new ArrayList<>();
+        for (UUID id : ids) {
+            Cheque c = byId.get(id);
+            if (c == null || outOfScope(c.getLease())) {
+                problems.add(id + " does not exist");
+                continue;
+            }
+            Lease lease = c.getLease();
+            if (lease == null) {
+                problems.add(label(c) + " belongs to no lease");
+            } else if (!COLLECTABLE.contains(lease.getStatus())) {
+                problems.add(label(c) + " belongs to a lease that is " + lease.getStatus());
+            } else if (c.getStatus() != ChequeStatus.DEPOSITED) {
+                problems.add(label(c) + " is " + c.getStatus());
+            } else if (c.getDepositedAt() != null && date.isBefore(c.getDepositedAt())) {
+                problems.add(label(c) + " was deposited on " + c.getDepositedAt().format(DMY)
+                        + ", after the withdrawal date " + date.format(DMY));
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BusinessRuleViolationException(
+                    "These cheques cannot be withdrawn: " + String.join("; ", problems)
+                            + ". Only DEPOSITED cheques can be withdrawn, on or after the day they were"
+                            + " deposited, and nothing was withdrawn.");
+        }
+        ChequeActionRequest each = new ChequeActionRequest(date,
+                request.reason() == null || request.reason().isBlank() ? null : request.reason().trim(), null, null);
+        List<ChequeDTO> out = new ArrayList<>(ids.size());
+        for (UUID id : ids) {
+            out.add(withdraw(id, each));
+        }
+        return out;
+    }
+
+    private static UUID callerIdOrNull() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        try {
+            return auth == null ? null : UUID.fromString(auth.getName());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -768,11 +894,12 @@ public class ChequeService {
     }
 
     // ------------------------------------------------------------------
-    // BOUNCED -> REPLACED
+    // BOUNCED / REGISTERED -> REPLACED
     // ------------------------------------------------------------------
 
     /**
-     * What the renter handed over instead (spec §7.2, BOUNCED → REPLACED).
+     * What the renter handed over instead (spec §7.2, BOUNCED → REPLACED; plan A4
+     * adds REGISTERED → REPLACED, a swap before the cheque is banked).
      *
      * <p>The bounced row is superseded, never edited: the history of what was
      * actually written and what actually failed is the reason the register exists.
@@ -795,8 +922,15 @@ public class ChequeService {
         // read the same maximum and both claim the same position.
         lockLease(lease.getId());
         requireOurs(bounced, lease);
-        requireStatus(bounced, "replace", ChequeStatus.BOUNCED);
-        requireNotAlreadySettled(lease, bounced);
+        requireStatus(bounced, "replace", ChequeStatus.BOUNCED, ChequeStatus.REGISTERED);
+        // Plan A4: a REGISTERED cheque — never banked, or withdrawn from the bank — may
+        // be swapped for new paper before its date. Its PDR still stands, so it is
+        // reversed (as a cancellation reverses it) and each replacement registers
+        // its own; a BOUNCED row's CBR already did that reversal.
+        boolean beforeDeposit = bounced.getStatus() == ChequeStatus.REGISTERED;
+        if (!beforeDeposit) {
+            requireNotAlreadySettled(lease, bounced);
+        }
         requireNoPendingWriteOff(lease, bounced);
 
         List<ChequeRowInput> rows = request.replacements();
@@ -818,6 +952,12 @@ public class ChequeService {
         // Break-it R3 money3 sweep: each replacement's PDR posts on its posting date.
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, date);
         for (ChequeRowInput row : rows) manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, row.postingDate());
+        if (beforeDeposit) {
+            // The original's PDR is reversed on this date: something done, like a cancellation.
+            manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_CANCEL, date);
+            requireReplacementKeepsSettlement(lease, bounced, total);
+            reversePdr(bounced, date, reasonOr(request.notes(), "Cheque replaced before deposit"));
+        }
         List<ChequeDTO> out = new ArrayList<>(rows.size());
         int seq = nextSeqNo(register);
         for (ChequeRowInput row : rows) {
@@ -842,9 +982,14 @@ public class ChequeService {
             out.add(dto(replacement, lease));
         }
 
+        if (beforeDeposit && bounced.getReplacedBy() != null) {
+            // Its undeclared VAT goes with the instalment, onto the first replacement
+            // (a cancellation asks where; here the answer is the new paper).
+            vatTaxPoints.beforeCancel(bounced, bounced.getReplacedBy().getId());
+        }
         moveTo(bounced, ChequeStatus.REPLACED, request.notes());
         chequeRepository.save(bounced);
-        recordLeaseEvent(lease, bounced, "replaced by " + rows.size()
+        recordLeaseEvent(lease, bounced, (beforeDeposit ? "replaced before deposit by " : "replaced by ") + rows.size()
                 + (rows.size() == 1 ? " instrument" : " instruments") + " totalling " + money(total) + " AED");
         // Asked, though a replacement is itself outstanding and the answer is
         // therefore always "no": the rule is "every transition that takes a row out
@@ -1802,6 +1947,26 @@ public class ChequeService {
                 "The settlement was finalised counting on this cheque — replace it instead:"
                         + " reversing " + label(cheque) + " would put " + money(amount)
                         + " AED back on a contract the ledger says is settled.");
+    }
+
+    /**
+     * Plan A4: {@link #requireSettlementUndisturbed} for a REGISTERED row being
+     * replaced. Its PDR reversal re-debits the receivable by the row's amount and
+     * the replacements' PDRs credit it back by their total, so on a settled contract
+     * only the shortfall would be put back.
+     */
+    private void requireReplacementKeepsSettlement(Lease lease, Cheque original, BigDecimal replacementsTotal) {
+        if (!closure.isSettlementFinalized(lease.getId())) {
+            return;
+        }
+        BigDecimal shortfall = original.getAmount().subtract(replacementsTotal);
+        if (closure.receivableBalance(lease).add(shortfall).signum() <= 0) {
+            return;
+        }
+        throw new BusinessRuleViolationException(
+                "The settlement was finalised counting on " + label(original) + "; its replacements must total "
+                        + money(original.getAmount()) + " AED, or the contract would owe " + money(shortfall)
+                        + " AED again.");
     }
 
     /**

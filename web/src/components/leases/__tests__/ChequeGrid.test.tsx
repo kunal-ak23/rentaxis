@@ -242,9 +242,9 @@ describe("ChequeGrid row actions", () => {
     it("shares registerActionsFor with the register — no lease-page table of its own", () => {
         // Mirrors ChequeController's transitions (spec §7.4), via the one table
         // the register (Task 15) and this grid both read.
-        expect(registerActionsFor("REGISTERED", "PDC", false)).toEqual(["deposit", "details"]);
+        expect(registerActionsFor("REGISTERED", "PDC", false)).toEqual(["deposit", "replace", "details"]);
         expect(registerActionsFor("REGISTERED", "CASH", false)).toEqual(["receive", "details"]);
-        expect(registerActionsFor("DEPOSITED", "PDC", false)).toEqual(["clear", "bounce"]);
+        expect(registerActionsFor("DEPOSITED", "PDC", false)).toEqual(["withdraw", "clear", "bounce"]);
         expect(registerActionsFor("BOUNCED", "PDC", false)).toEqual(["replace"]);
         // ONLINE_PENDING never moves through "receive" — the server 400s that —
         // but staff may release an abandoned gateway session back to the register.
@@ -261,10 +261,21 @@ describe("ChequeGrid row actions", () => {
 
         expect(screen.getByTestId("cheque-action-clear-0")).toBeInTheDocument();
         expect(screen.getByTestId("cheque-action-bounce-0")).toBeInTheDocument();
+        expect(screen.getByTestId("cheque-action-withdraw-0")).toBeInTheDocument();
         expect(screen.queryByTestId("cheque-action-deposit-0")).not.toBeInTheDocument();
 
         fireEvent.click(screen.getByTestId("cheque-action-bounce-0"));
         expect(onRowAction).toHaveBeenCalledWith(deposited, "bounce");
+    });
+
+    // Plan A4: the tenant swaps a cheque before its date, from the contract's own cheques.
+    it("offers Replace on a registered cheque of the contract and reports the click", () => {
+        const onRowAction = vi.fn();
+        const registered = cheque({ id: "c1", seqNo: 1, status: "REGISTERED", chequeDate: "2999-03-01" });
+        renderGrid({ cheques: [registered], editable: false, onRowAction, contractValueInclVat: 13700 });
+
+        fireEvent.click(screen.getByTestId("cheque-action-replace-0"));
+        expect(onRowAction).toHaveBeenCalledWith(registered, "replace");
     });
 
     // QA-24: the server refuses to present a cheque before its date; the button says so.

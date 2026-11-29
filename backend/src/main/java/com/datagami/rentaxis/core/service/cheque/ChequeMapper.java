@@ -118,7 +118,10 @@ public final class ChequeMapper {
                 c.getPayeeMismatchConfirmedAt(),
                 openAmount,
                 writeOffPending,
-                writtenOff && c.getStatus() == com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED);
+                writtenOff && c.getStatus() == com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+                c.getWithdrawnAt(),
+                c.getWithdrawnByName(),
+                c.getWithdrawalReason());
     }
 
     private static <T, R> R nullSafe(T source, Function<T, R> get) {
