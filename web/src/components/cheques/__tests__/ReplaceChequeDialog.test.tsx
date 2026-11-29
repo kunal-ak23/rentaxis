@@ -152,3 +152,27 @@ describe("ReplaceChequeDialog", () => {
         expect(screen.getByTestId("replace-row-0-remove")).toBeDisabled();
     });
 });
+
+// Plan A4 (owner default): replacing before deposit is for exactly the cheque's amount.
+describe("ReplaceChequeDialog — a registered cheque, before deposit", () => {
+    const registered = (): Cheque => ({ ...bouncedCheque(10000), status: "REGISTERED", failureReason: null, bouncedAt: null });
+
+    it("allows a split that adds up to the cheque, and does not call it bounced", () => {
+        renderDialog(registered());
+        fireEvent.click(screen.getByTestId("replace-add-row"));
+        fireEvent.change(screen.getByTestId("replace-row-0-amount"), { target: { value: "300" } });
+        fireEvent.change(screen.getByTestId("replace-row-1-amount"), { target: { value: "9700" } });
+        expect(screen.getByTestId("replace-residual")).toHaveTextContent("Replacements total 10,000.00 of 10,000.00");
+        expect(screen.getByTestId("replace-residual")).not.toHaveTextContent("bounced");
+        expect(screen.getByTestId("replace-residual")).toHaveAttribute("data-over", "false");
+    });
+
+    it("blocks a shortfall with the server's own rule", () => {
+        renderDialog(registered());
+        fireEvent.change(screen.getByTestId("replace-row-0-amount"), { target: { value: "6000" } });
+        expect(screen.getByTestId("replace-residual")).toHaveTextContent(
+            "A cheque replaced before it is deposited must be replaced for exactly its amount (10,000.00).");
+        expect(screen.getByTestId("replace-residual")).toHaveAttribute("data-over", "true");
+        expect(screen.getByTestId("replace-confirm")).toBeDisabled();
+    });
+});

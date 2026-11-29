@@ -403,6 +403,37 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         assertThat(balance(AccountRole.OUTPUT_VAT, leaseId)).isEqualByComparingTo("-1500.00");
     }
 
+    /**
+     * Plan A4: a registered instalment swapped before deposit for two cheques
+     * (300 + 31,200 for the 31,500 incl. 1,500 VAT) splits its undeclared VAT by
+     * amount — no row carries VAT it cannot collect — and the response shows it.
+     */
+    @Test
+    void aChequeReplacedBeforeDepositSplitsItsPlannedVatOverTheReplacements() {
+        UUID leaseId = workedExample().lease().getId();
+        ChequeDTO feb = register(leaseId).get(3);
+        assertThat(feb.status()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REGISTERED);
+        assertThat(feb.vatAmount()).isEqualByComparingTo("1500");
+
+        List<ChequeDTO> replacements = chequeService.replace(feb.id(), new ReplaceChequeRequest(List.of(
+                LeaseTestFixtures.chequeRow("300", FEB),
+                LeaseTestFixtures.chequeRow("31200", FEB)), LocalDate.of(2026, 11, 20), null));
+
+        assertThat(replacements).hasSize(2);
+        assertThat(replacements.get(0).vatAmount()).isEqualByComparingTo("14.29");
+        assertThat(replacements.get(1).vatAmount()).isEqualByComparingTo("1485.71");
+        assertThat(replacements).allSatisfy(c -> assertThat(c.vatAmount()).isLessThanOrEqualTo(c.amount()));
+
+        List<VatTaxPointDTO> points = schedule(leaseId);
+        assertThat(points).filteredOn(p -> feb.id().equals(p.chequeId()))
+                .allSatisfy(p -> assertThat(p.status()).isEqualTo(VatTaxPointStatus.CANCELLED));
+        BigDecimal moved = points.stream().filter(p -> p.status() == VatTaxPointStatus.PLANNED
+                        && (replacements.get(0).id().equals(p.chequeId()) || replacements.get(1).id().equals(p.chequeId())))
+                .map(VatTaxPointDTO::vatAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(moved).isEqualByComparingTo("1500");
+    }
+
     /** A new date on a registered row moves its PLANNED tax point; a declared one stays. */
     @Test
     void aChequeDateChangeMovesAPlannedTaxPointOnly() {

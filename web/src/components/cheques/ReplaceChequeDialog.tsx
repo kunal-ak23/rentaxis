@@ -12,6 +12,7 @@ import { round2 } from "@/components/leases/leaseMath";
 import { ApiError, chequeApi, type Cheque, type ChequeMode, type ChequeRowInput } from "@/lib/api/leasing";
 import { TYPEABLE_MODES, chequeRowsAreValid } from "./chequeRowRules";
 import { chequeTitle } from "./chequeLabel";
+import { serverText } from "@/components/finance/bankrec/serverText";
 
 /**
  * A bounced cheque is replaced by one or more new instruments (spec §7.4,
@@ -60,6 +61,7 @@ type Props = {
 
 export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDone }: Props) {
     const t = useTranslations("Cheques");
+    const tCommon = useTranslations("Common");
     const tl = useTranslations("Leasing");
 
     const [date, setDate] = useState(todayIso());
@@ -93,6 +95,9 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
     const total = rows.reduce((s, r) => round2(s + (r.amount || 0)), 0);
     const residual = round2(cheque.amount - total);
     const overBounced = total > cheque.amount + 0.005;
+    // Plan A4 (owner default): a cheque swapped before deposit is replaced for exactly its amount;
+    // a shortfall left on the receivable is only for a bounced cheque. The server says the same.
+    const mustMatch = cheque.status !== "BOUNCED" && !overBounced && Math.abs(total - cheque.amount) > 0.005;
 
     /**
      * The wire shape, built once so the submit gate below judges exactly what
@@ -121,7 +126,8 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
             await chequeApi.replace(cheque.id, { date, notes: notes || null, replacements });
             onDone();
         } catch (e) {
-            setError(e instanceof ApiError ? e.message : t("actionFailed"));
+            // A coded refusal (e.g. plan A4 cheque.replaceMustMatch) in the user's language.
+            setError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("actionFailed"));
         } finally {
             setBusy(false);
         }
@@ -138,7 +144,7 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
             confirmText={t("replace")}
             cancelText={tl("cancel")}
             busy={busy}
-            confirmDisabled={overBounced || total <= 0 || !chequeRowsAreValid(replacements)}
+            confirmDisabled={overBounced || mustMatch || total <= 0 || !chequeRowsAreValid(replacements)}
             confirmTestId="replace-confirm"
             width="xl"
         >
@@ -262,9 +268,9 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
 
                 <div
                     data-testid="replace-residual"
-                    data-over={overBounced ? "true" : "false"}
+                    data-over={overBounced || mustMatch ? "true" : "false"}
                     className={`rounded-lg px-3 py-2 text-[11.5px] font-semibold ${
-                        overBounced ? "bg-error/10 text-error" : "bg-input/40 text-foreground"
+                        overBounced || mustMatch ? "bg-error/10 text-error" : "bg-input/40 text-foreground"
                     }`}
                 >
                     {/* Plan A4: a REGISTERED cheque swapped before deposit is not "bounced". */}
@@ -274,7 +280,9 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
                     {" — "}
                     {overBounced
                         ? (cheque.status === "BOUNCED" ? t("replacementsExceed") : t("replacementsExceedOriginal"))
-                        : t("residualStaysInReceivable", { residual: fmtAmount(residual) })}
+                        : mustMatch
+                            ? t("replaceMustMatch", { amount: fmtAmount(cheque.amount) })
+                            : t("residualStaysInReceivable", { residual: fmtAmount(residual) })}
                 </div>
 
                 <div>

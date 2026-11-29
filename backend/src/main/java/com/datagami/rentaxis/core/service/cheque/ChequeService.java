@@ -513,9 +513,9 @@ public class ChequeService {
         requireOurs(cheque, lease);
         requireStatus(cheque, "withdraw", ChequeStatus.DEPOSITED);
 
-        LocalDate date = r.dateOrToday();
+        LocalDate date = r.date() != null ? r.date() : LocalDate.now(clock);
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_WITHDRAW, date);
-        LocalDate depositedOn = cheque.getDepositedAt();
+        LocalDate depositedOn = depositedOn(cheque);
         if (depositedOn != null && date.isBefore(depositedOn)) {
             throw new BusinessRuleViolationException(label(cheque) + " was deposited on "
                     + depositedOn.format(DMY) + "; it cannot be withdrawn on " + date.format(DMY) + ", before that.",
@@ -576,8 +576,11 @@ public class ChequeService {
                 problems.add(label(c) + " belongs to a lease that is " + lease.getStatus());
             } else if (c.getStatus() != ChequeStatus.DEPOSITED) {
                 problems.add(label(c) + " is " + c.getStatus());
-            } else if (c.getDepositedAt() != null && date.isBefore(c.getDepositedAt())) {
-                problems.add(label(c) + " was deposited on " + c.getDepositedAt().format(DMY)
+            } else if (c.isSettledBeforeAcquisition()) {
+                problems.add(label(c) + " was banked by the previous owner; settle it through the acquisition"
+                        + " clearing account");
+            } else if (depositedOn(c) != null && date.isBefore(depositedOn(c))) {
+                problems.add(label(c) + " was deposited on " + depositedOn(c).format(DMY)
                         + ", after the withdrawal date " + date.format(DMY));
             }
         }
@@ -594,6 +597,11 @@ public class ChequeService {
             out.add(withdraw(id, each));
         }
         return out;
+    }
+
+    /** When it went to the bank: the register's own date, else the cut-over sheet's. */
+    private static LocalDate depositedOn(Cheque c) {
+        return c.getDepositedAt() != null ? c.getDepositedAt() : c.getImportedDepositedOn();
     }
 
     private static UUID callerIdOrNull() {
@@ -947,6 +955,24 @@ public class ChequeService {
                             + " was " + money(bounced.getAmount())
                             + "; a replacement cannot collect more than the cheque it replaces.");
         }
+        if (beforeDeposit) {
+            // Plan A4, owner default: a swap before deposit is new paper for the same
+            // instalment — a cheque, and for exactly its amount. A shortfall is left on
+            // the receivable only after a bounce, where the bank already put it there.
+            if (bounced.getMode() != ChequeMode.PDC) {
+                throw new BusinessRuleViolationException(label(bounced) + " is a " + bounced.getMode()
+                        + " row, not a cheque; only a cheque is replaced before it is deposited.",
+                        "cheque.replaceNotACheque", Map.of("row", label(bounced), "mode", bounced.getMode().name()));
+            }
+            if (total.compareTo(bounced.getAmount()) != 0) {
+                throw new BusinessRuleViolationException(
+                        "The replacements total " + money(total) + " but " + label(bounced) + " is "
+                                + money(bounced.getAmount()) + "; a cheque replaced before it is deposited must be"
+                                + " replaced for exactly its amount.",
+                        "cheque.replaceMustMatch", Map.of("row", label(bounced),
+                                "total", money(total), "amount", money(bounced.getAmount())));
+            }
+        }
 
         LocalDate date = request.dateOrToday();
         // Break-it R3 money3 sweep: each replacement's PDR posts on its posting date.
@@ -958,7 +984,7 @@ public class ChequeService {
             requireReplacementKeepsSettlement(lease, bounced, total);
             reversePdr(bounced, date, reasonOr(request.notes(), "Cheque replaced before deposit"));
         }
-        List<ChequeDTO> out = new ArrayList<>(rows.size());
+        List<Cheque> made = new ArrayList<>(rows.size());
         int seq = nextSeqNo(register);
         for (ChequeRowInput row : rows) {
             // The registrar directly, not addRowToPostedLease: that is a public
@@ -967,6 +993,8 @@ public class ChequeService {
             // once per replacement. The row-building and PDR steps are shared; the
             // guards this method already ran are not repeated.
             Cheque replacement = newRow(lease, row, seq++, date);
+            // Plan A4 review: a replaced deposit (or fee) cheque is still a deposit (or fee).
+            if (replacement.getRowKind() == null) replacement.setRowKind(bounced.getRowKind());
             replacement.setReplaces(bounced);
             replacement.setPenaltyAssessmentId(bounced.getPenaltyAssessmentId());
             chequeRepository.save(replacement);
@@ -979,14 +1007,17 @@ public class ChequeService {
             }
             publish(EmailEventType.CHEQUE_RECEIVED, replacement,
                     ChequePayload.ofCheque(replacement, null, null));
-            out.add(dto(replacement, lease));
+            made.add(replacement);
         }
 
-        if (beforeDeposit && bounced.getReplacedBy() != null) {
-            // Its undeclared VAT goes with the instalment, onto the first replacement
-            // (a cancellation asks where; here the answer is the new paper).
-            vatTaxPoints.beforeCancel(bounced, bounced.getReplacedBy().getId());
+        if (beforeDeposit) {
+            // Its undeclared VAT goes with the instalment, split over the new paper by
+            // amount (a cancellation asks where; here the answer is the replacements).
+            vatTaxPoints.beforeReplace(bounced, made);
         }
+        // Mapped after the VAT moved, so the response shows each row's share.
+        List<ChequeDTO> out = new ArrayList<>(made.size());
+        for (Cheque replacement : made) out.add(dto(replacement, lease));
         moveTo(bounced, ChequeStatus.REPLACED, request.notes());
         chequeRepository.save(bounced);
         recordLeaseEvent(lease, bounced, (beforeDeposit ? "replaced before deposit by " : "replaced by ") + rows.size()
@@ -1849,6 +1880,7 @@ public class ChequeService {
         c.setAmount(row.amount());
         c.setNarration(row.narration());
         c.setMode(row.mode() == null ? ChequeMode.PDC : row.mode());
+        c.setRowKind(row.rowKind());
         c.setStatus(ChequeStatus.DRAFT);
         // Left null when the caller named none: a cash row with no account clears
         // against the CASH role, which is the tenant-level default, and forcing the

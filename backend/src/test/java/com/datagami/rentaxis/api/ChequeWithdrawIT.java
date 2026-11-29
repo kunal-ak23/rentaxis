@@ -434,6 +434,78 @@ class ChequeWithdrawIT extends AbstractPostgresIT {
     }
 
     @Test
+    void aReplacementKeepsTheOriginalsRowKind() {
+        Cheque original = register.get(2);
+        jdbc.update("update cheques set row_kind = 'DEPOSIT' where id = ?", original.getId());
+
+        @SuppressWarnings("rawtypes")
+        ResponseEntity<List> res = replace(accountant, original.getId(), Map.of("replacements",
+                List.of(replacementRow("700004", original.getChequeDate(), original.getAmount().toPlainString()))));
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> made = (Map<String, Object>) res.getBody().getFirst();
+        assertThat(made.get("rowKind")).isEqualTo("DEPOSIT");
+        assertThat(reread(UUID.fromString((String) made.get("id"))).getRowKind())
+                .isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+    }
+
+    @Test
+    void aChequeReplacedBeforeDepositMustBeReplacedForExactlyItsAmount() {
+        Cheque original = register.get(2);
+        ResponseEntity<Map> res = call(accountant, HttpMethod.POST, "/api/v1/cheques/" + original.getId() + "/replace",
+                Map.of("replacements", List.of(replacementRow("700005", original.getChequeDate(),
+                        original.getAmount().subtract(BigDecimal.ONE).toPlainString()))));
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(String.valueOf(res.getBody())).contains("exactly its amount");
+        assertThat(reread(original.getId()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+    }
+
+    @Test
+    void onlyAChequeIsReplacedBeforeDeposit() {
+        var row = new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, null, null,
+                LocalDate.of(2026, 9, 10), null, null, null, new BigDecimal("1500"), null,
+                com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        UUID cashId = chequeService.addRowToPostedLease(leaseId, row).id();
+        assertThat(reread(cashId).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+
+        Map<String, Object> repl = new HashMap<>();
+        repl.put("chequeDate", "2026-09-10");
+        repl.put("amount", "1500");
+        repl.put("mode", "CASH");
+        assertThat(call(accountant, HttpMethod.POST, "/api/v1/cheques/" + cashId + "/replace",
+                Map.of("replacements", List.of(repl))).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(reread(cashId).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+    }
+
+    @Test
+    void withdrawFallsBackToTheImportedDepositDate() {
+        UUID id = depositedFirst();
+        LocalDate dep = reread(id).getDepositedAt();
+        jdbc.update("update cheques set deposited_at = null, imported_status = 'DEPOSITED', imported_deposited_on = ? where id = ?",
+                java.sql.Date.valueOf(dep.plusDays(3)), id);
+
+        assertThat(call(accountant, HttpMethod.PUT, "/api/v1/cheques/" + id + "/withdraw",
+                Map.of("date", dep.plusDays(1).toString())).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(call(accountant, HttpMethod.POST, "/api/v1/cheques/withdraw-batch",
+                Map.of("chequeIds", List.of(id), "date", dep.plusDays(1).toString())).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(reread(id).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(call(accountant, HttpMethod.PUT, "/api/v1/cheques/" + id + "/withdraw",
+                Map.of("date", dep.plusDays(3).toString())).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void withdrawBatchNamesAChequeTheFormerOwnerBanked() {
+        UUID id = depositedFirst();
+        jdbc.update("update cheques set settled_before_acquisition = true where id = ?", id);
+        ResponseEntity<Map> res = call(accountant, HttpMethod.POST, "/api/v1/cheques/withdraw-batch",
+                Map.of("chequeIds", List.of(id)));
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(String.valueOf(res.getBody())).contains("previous owner");
+        assertThat(reread(id).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
+    }
+
+    @Test
     void aDepositedChequeIsNotReplacedUntilItIsWithdrawnOrBounced() {
         UUID id = depositedFirst();
         Cheque c = reread(id);

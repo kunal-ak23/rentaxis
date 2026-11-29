@@ -191,6 +191,10 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
         mode: cheque.mode,
     };
 
+    // Plan A4 (owner default): before deposit, a cheque is replaced for exactly its amount.
+    const replaceMustMatch = action === "replace" && cheque.status !== "BOUNCED"
+        && Math.abs((amount || 0) - cheque.amount) > 0.005;
+
     const submit = async () => {
         setBusy(true);
         setError(null);
@@ -280,6 +284,7 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
             destructive={action === "bounce" || action === "cancel"}
             confirmDisabled={
                 (action === "replace" && !chequeRowIsValid(replacementRow))
+                || replaceMustMatch
                 || (action === "cancel" && vatMove !== null && !moveVatTo)
                 // R2 N-3: nothing to confirm until the server has said where it posts.
                 || (action === "receive" && !settlement)
@@ -479,6 +484,11 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                                     value={amount}
                                     onChange={setAmount}
                                 />
+                                {replaceMustMatch && (
+                                    <p role="alert" className="mt-1 text-[11px] text-error" data-testid="cheque-replace-must-match">
+                                        {t("replaceMustMatch", { amount: fmtAmount(cheque.amount) })}
+                                    </p>
+                                )}
                             </div>
                         )}
                     </div>
