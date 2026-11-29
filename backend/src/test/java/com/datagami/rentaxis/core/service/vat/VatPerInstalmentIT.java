@@ -420,8 +420,9 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
                 LeaseTestFixtures.chequeRow("31200", FEB)), LocalDate.of(2026, 11, 20), null));
 
         assertThat(replacements).hasSize(2);
-        assertThat(replacements.get(0).vatAmount()).isEqualByComparingTo("14.29");
-        assertThat(replacements.get(1).vatAmount()).isEqualByComparingTo("1485.71");
+        // Every share but the last rounds DOWN; the last takes the rest.
+        assertThat(replacements.get(0).vatAmount()).isEqualByComparingTo("14.28");
+        assertThat(replacements.get(1).vatAmount()).isEqualByComparingTo("1485.72");
         assertThat(replacements).allSatisfy(c -> assertThat(c.vatAmount()).isLessThanOrEqualTo(c.amount()));
 
         List<VatTaxPointDTO> points = schedule(leaseId);
@@ -432,6 +433,35 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
                 .map(VatTaxPointDTO::vatAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         assertThat(moved).isEqualByComparingTo("1500");
+    }
+
+    /**
+     * Re-review of #491: a tiny undeclared VAT over three replacements. Rounding the
+     * first shares HALF_UP gave the first 0.01 and the last -0.01; rounded DOWN, no
+     * share is negative and they still add up to the whole.
+     */
+    @Test
+    void aTinyVatSplitNeverGivesAReplacementANegativeShare() {
+        UUID leaseId = workedExample().lease().getId();
+        ChequeDTO feb = register(leaseId).get(3);
+        jdbc.update("update vat_tax_points set vat_amount = 0.01, taxable_amount = 0.20 where cheque_id = ? and status = 'PLANNED'",
+                feb.id());
+        jdbc.update("update cheques set vat_amount = 0.01, vat_taxable_amount = 0.20 where id = ?", feb.id());
+
+        List<ChequeDTO> replacements = chequeService.replace(feb.id(), new ReplaceChequeRequest(List.of(
+                LeaseTestFixtures.chequeRow("15750.00", FEB),
+                LeaseTestFixtures.chequeRow("15749.99", FEB),
+                LeaseTestFixtures.chequeRow("0.01", FEB)), LocalDate.of(2026, 11, 20), null));
+
+        assertThat(replacements).hasSize(3).allSatisfy(c -> {
+            assertThat(c.vatAmount()).isNotNegative();
+            assertThat(c.vatTaxableAmount()).isNotNegative();
+            assertThat(c.vatAmount()).isLessThanOrEqualTo(c.amount());
+        });
+        assertThat(replacements.stream().map(ChequeDTO::vatAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo("0.01");
+        assertThat(replacements.stream().map(ChequeDTO::vatTaxableAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo("0.20");
     }
 
     /** A new date on a registered row moves its PLANNED tax point; a declared one stays. */

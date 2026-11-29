@@ -402,8 +402,13 @@ public class VatTaxPointService {
             Cheque target = replacements.get(i);
             boolean last = i == replacements.size() - 1;
             BigDecimal amount = nz(target.getAmount());
-            BigDecimal v = last ? vatLeft : vat.multiply(amount).divide(total, 2, RoundingMode.HALF_UP);
-            BigDecimal tx = last ? taxableLeft : taxable.multiply(amount).divide(total, 2, RoundingMode.HALF_UP);
+            // Rounded DOWN for every row but the last, which takes what is left: each
+            // share is then never negative, and the shares add up to the whole exactly.
+            BigDecimal v = last ? vatLeft : vat.multiply(amount).divide(total, 2, RoundingMode.DOWN);
+            BigDecimal tx = last ? taxableLeft : taxable.multiply(amount).divide(total, 2, RoundingMode.DOWN);
+            if (v.signum() < 0 || tx.signum() < 0) {
+                throw new IllegalStateException("VAT share of " + label(target) + " came out negative");
+            }
             if (v.compareTo(amount) > 0) {
                 throw new BusinessRuleViolationException("Replacement " + label(target) + " of "
                         + amount.setScale(2, RoundingMode.HALF_UP) + " cannot carry its "
@@ -422,6 +427,9 @@ public class VatTaxPointService {
             shares.add(new BigDecimal[] { v, tx });
             vatLeft = vatLeft.subtract(v);
             taxableLeft = taxableLeft.subtract(tx);
+            if (vatLeft.signum() < 0 || taxableLeft.signum() < 0) {
+                throw new IllegalStateException("VAT shares of " + label(original) + " exceed its VAT");
+            }
         }
         original.setVatAmount(BigDecimal.ZERO);
         original.setVatTaxableAmount(BigDecimal.ZERO);
