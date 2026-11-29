@@ -7,7 +7,8 @@ import AllAccountsView from "./_components/AllAccountsView";
 import ReceivableView from "./_components/ReceivableView";
 import { viewFrom, type TenantLedgerView } from "./_components/query";
 
-const VIEWS: { view: TenantLedgerView; key: "tlViewReceivable" | "tlViewAll" }[] = [
+const VIEWS: { view: TenantLedgerView; key: "tlViewTenant" | "tlViewReceivable" | "tlViewAll" }[] = [
+    { view: "tenant", key: "tlViewTenant" },
     { view: "receivable", key: "tlViewReceivable" },
     { view: "all", key: "tlViewAll" },
 ];
@@ -30,7 +31,8 @@ function writeView(view: TenantLedgerView) {
 /**
  * Accounting › Registers › Tenant Ledger (PACT report spec §2, "Screen").
  *
- * Opens on PACT's receivable view; "All accounts" keeps the one-tenant
+ * Opens on the by-tenant PACT layout (one ledger per tenant, Posted then the
+ * List of PDCs), with PACT's by-account receivable view beside it; "All accounts" keeps the one-tenant
  * statement across every account, which the lease "Ledger" link
  * (`?renterId=&leaseId=`) still lands on. The view is resolved once, on
  * arrival, and pinned in the URL straight away, so an "All accounts" apply
@@ -65,5 +67,7 @@ export default function TenantLedgerPage() {
         </div>
     );
 
-    return view === "all" ? <AllAccountsView viewSwitch={viewSwitch} /> : <ReceivableView viewSwitch={viewSwitch} />;
+    if (view === "all") return <AllAccountsView viewSwitch={viewSwitch} />;
+    // Keyed by layout so a switch between the two report layouts starts a fresh request.
+    return <ReceivableView key={view} layout={view === "tenant" ? "tenant" : "account"} viewSwitch={viewSwitch} />;
 }

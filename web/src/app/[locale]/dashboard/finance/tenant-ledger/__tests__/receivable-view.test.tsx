@@ -55,8 +55,12 @@ const RECEIVABLE = [
     { id: "a2", code: "1210", name: "Rent Receivable - Sample Court", nameAr: null, propertyId: "p2", propertyName: "Sample Court" },
 ];
 
-/** The mocked `useSearchParams` and the real address bar start from the same query string. */
-function at(search: string) {
+/**
+ * The mocked `useSearchParams` and the real address bar start from the same query string. These tests are about
+ * the by-account Receivable view, which a URL now has to name (the page opens on the by-tenant layout).
+ */
+function at(raw: string) {
+    const search = /(^|&)view=/.test(raw) ? raw : raw ? `view=receivable&${raw}` : "view=receivable";
     query.current = search;
     window.history.replaceState(null, "", `/en/dashboard/finance/tenant-ledger${search ? `?${search}` : ""}`);
 }

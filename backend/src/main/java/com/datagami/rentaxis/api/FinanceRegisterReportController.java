@@ -10,6 +10,9 @@ import com.datagami.rentaxis.core.service.report.tenantledger.TenantLedgerFilter
 import com.datagami.rentaxis.core.service.report.tenantledger.TenantLedgerGrid;
 import com.datagami.rentaxis.core.service.report.tenantledger.TenantLedgerReportService;
 import com.datagami.rentaxis.core.service.report.tenantledger.TenantLedgerResult;
+import com.datagami.rentaxis.core.service.report.tenantledger.TenantStatementGrid;
+import com.datagami.rentaxis.core.service.report.tenantledger.TenantStatementReportService;
+import com.datagami.rentaxis.core.service.report.tenantledger.TenantStatementResult;
 import com.datagami.rentaxis.domain.repository.UserRepository;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -42,13 +45,16 @@ import java.util.UUID;
 public class FinanceRegisterReportController {
 
     private final TenantLedgerReportService tenantLedger;
+    private final TenantStatementReportService tenantStatement;
     private final ReportLabels labels;
     private final ReportCaps caps;
     private final UserRepository users;
 
-    public FinanceRegisterReportController(TenantLedgerReportService tenantLedger, ReportLabels labels, ReportCaps caps,
-                                           UserRepository users) {
+    public FinanceRegisterReportController(TenantLedgerReportService tenantLedger,
+                                           TenantStatementReportService tenantStatement, ReportLabels labels,
+                                           ReportCaps caps, UserRepository users) {
         this.tenantLedger = tenantLedger;
+        this.tenantStatement = tenantStatement;
         this.labels = labels;
         this.caps = caps;
         this.users = users;
@@ -103,6 +109,54 @@ public class FinanceRegisterReportController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
     public List<ReceivableAccountDTO> tenantLedgerAccounts(@RequestParam(required = false) UUID propertyId) {
         return tenantLedger.receivableAccounts(propertyId);
+    }
+
+    // ------------------------------------------------------------------ Tenant Ledger, by tenant (PACT RevenU)
+
+    /**
+     * One screen page of the Tenant Ledger by tenant: every receivable account, unit and building of a tenant in one
+     * ledger, a Posted section and a List of PDCs / Receipts. Same filters as {@code /tenant-ledger}.
+     */
+    @GetMapping("/tenant-statement")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
+    public ReportGridDTO tenantStatement(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID propertyId,
+            @RequestParam(required = false) List<UUID> accountIds,
+            @RequestParam(required = false) UUID renterId,
+            @RequestParam(required = false) UUID leaseId,
+            @RequestParam(defaultValue = "false") boolean onlyWithBalance,
+            @RequestParam(defaultValue = "false") boolean hideReversed,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "en") String lang) {
+        TenantLedgerFilter filter = new TenantLedgerFilter(from, to, propertyId, accountIds, renterId, leaseId,
+                onlyWithBalance, hideReversed, lang);
+        TenantStatementResult r = tenantStatement.page(filter, page, caps.screenPageRows(), callerName());
+        return TenantStatementGrid.json(r, labels);
+    }
+
+    /** The whole Tenant Ledger by tenant as xlsx, pdf or csv; {@code hide} names the columns hidden on screen. */
+    @GetMapping("/tenant-statement.{format:xlsx|pdf|csv}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<byte[]> tenantStatementFile(
+            @PathVariable String format,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID propertyId,
+            @RequestParam(required = false) List<UUID> accountIds,
+            @RequestParam(required = false) UUID renterId,
+            @RequestParam(required = false) UUID leaseId,
+            @RequestParam(defaultValue = "false") boolean onlyWithBalance,
+            @RequestParam(defaultValue = "false") boolean hideReversed,
+            @RequestParam(required = false) List<String> hide,
+            @RequestParam(defaultValue = "en") String lang) {
+        ExportFormat f = ExportFormat.of(format);
+        TenantLedgerFilter filter = new TenantLedgerFilter(from, to, propertyId, accountIds, renterId, leaseId,
+                onlyWithBalance, hideReversed, lang);
+        TenantStatementResult r = tenantStatement.export(filter, f, callerName());
+        return ReportFiles.response(TenantStatementGrid.file(r, f, labels, caps.maxRows(f), hide == null ? List.of() : hide), f,
+                TenantStatementGrid.filename(r, f));
     }
 
     // ------------------------------------------------------------------

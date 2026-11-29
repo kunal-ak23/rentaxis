@@ -11,6 +11,7 @@ import { apiGet, qs } from "@/lib/api/ledger";
 
 const BASE = "/api/proxy/v1";
 const TENANT_LEDGER = "/finance/reports/tenant-ledger";
+const TENANT_STATEMENT = "/finance/reports/tenant-statement";
 
 // ---- grid (mirrors api/dto/report/ReportGridDTO.java) ----
 
@@ -114,5 +115,16 @@ export const reportsApi = {
         /** The whole report as a file — fetched by `ExportMenu`, never opened in a tab. */
         fileUrl: (format: FileFormat, q: TenantLedgerQuery, lang: string) =>
             `${BASE}${TENANT_LEDGER}.${format}${qs({ ...tenantLedgerParams(q), lang })}`,
+    },
+    /**
+     * The Tenant Ledger by tenant (PACT RevenU): every unit and building of a tenant on one ledger, a Posted
+     * section with a running balance, then the List of PDCs / Receipts. Same filter as `tenantLedger`.
+     */
+    tenantStatement: {
+        get: (q: TenantLedgerQuery, page: number, lang: string, signal?: AbortSignal) =>
+            apiGet<ReportGrid>(`${TENANT_STATEMENT}${qs({ ...tenantLedgerParams(q), page, lang })}`, signal),
+        /** The whole report as a file; `hide` names the columns hidden on screen, left out of the file too. */
+        fileUrl: (format: FileFormat, q: TenantLedgerQuery, lang: string, hide?: string[]) =>
+            `${BASE}${TENANT_STATEMENT}.${format}${qs({ ...tenantLedgerParams(q), hide: hide?.length ? hide : undefined, lang })}`,
     },
 };

@@ -6,11 +6,12 @@ import { hasScope, readQuery, toUrl, viewFrom } from "../_components/query";
 describe("Tenant Ledger query", () => {
     it("keeps the lease deep link on All accounts", () => {
         expect(viewFrom(new URLSearchParams("renterId=r1&leaseId=l1"))).toBe("all");
-        expect(viewFrom(new URLSearchParams("renterId=r1"))).toBe("receivable");
+        expect(viewFrom(new URLSearchParams("renterId=r1"))).toBe("tenant");
+        expect(viewFrom(new URLSearchParams("view=tenant&leaseId=l1"))).toBe("tenant");
         expect(viewFrom(new URLSearchParams("view=receivable&leaseId=l1"))).toBe("receivable");
         expect(viewFrom(new URLSearchParams("view=all"))).toBe("all");
-        expect(viewFrom(new URLSearchParams(""))).toBe("receivable");
-        expect(viewFrom(new URLSearchParams("view=bogus"))).toBe("receivable");
+        expect(viewFrom(new URLSearchParams(""))).toBe("tenant");
+        expect(viewFrom(new URLSearchParams("view=bogus"))).toBe("tenant");
         expect(readQuery(new URLSearchParams("accountIds=a,b&onlyWithBalance=1&page=2")).q.accountIds).toEqual(["a", "b"]);
     });
 

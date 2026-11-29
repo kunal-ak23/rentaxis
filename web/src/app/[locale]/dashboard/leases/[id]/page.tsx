@@ -657,7 +657,7 @@ export default function LeaseDetailPage() {
             // contract) — this used to download the documents LIST as a ".pdf".
             onSelect: () => downloadBlob(`/api/proxy/v1/leases/${leaseId}/contract`, `contract-${leaseId.slice(0, 8)}.pdf`, t("contractDownloadFailed")),
         },
-        ledger: { label: t("ledger"), testId: "lease-ledger", icon: BookOpen, href: `/dashboard/finance/tenant-ledger?renterId=${lease.renterId}&leaseId=${lease.id}` },
+        ledger: { label: t("ledger"), testId: "lease-ledger", icon: BookOpen, href: `/dashboard/finance/tenant-ledger?view=tenant&renterId=${lease.renterId}&leaseId=${lease.id}` },
         delete: { label: t("deleteDraft"), testId: "lease-delete", icon: Trash2, onSelect: () => setDeleteOpen(true), destructive: true },
         holdoverVacate: { label: t("holdover.vacateAction"), testId: "lease-holdover-vacate", icon: DoorOpen, onSelect: () => setVacateOpen(true) },
     };

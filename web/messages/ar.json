@@ -6192,7 +6192,12 @@
     "tlHideReversed": "إخفاء القيود المعكوسة",
     "tlPickScope": "اختر مستأجرًا أو عقارًا أو حسابًا لعرض الدفتر",
     "tlGroups": "مجموعات الحساب والمستأجر {from}–{to} من {total}",
-    "tlRemoveAccount": "إزالة {name}"
+    "tlRemoveAccount": "إزالة {name}",
+    "tlViewTenant": "حسب المستأجر (PACT)",
+    "tlDescTenant": "دفتر واحد لكل مستأجر لجميع الوحدات والمباني: القيود المرحّلة مع الرصيد الجاري، ثم الشيكات غير المحصّلة.",
+    "tlTenantGroups": "المستأجرون {from}–{to} من {total}",
+    "tlColumns": "الأعمدة",
+    "tlColumnsTitle": "إظهار الأعمدة أو إخفاؤها"
   },
   "SuperadminApiKeys": {
     "subtitle": "ابحث عن مفتاح API لأي مروّج عبر جميع المؤسسات وأبطِله إذا تسرّب.",
