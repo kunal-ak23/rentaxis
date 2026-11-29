@@ -65,7 +65,8 @@ public class TenantStatementQueries {
     public record PageBounds(UUID first, int firstRow, UUID last, int lastRow) {}
 
     /**
-     * One printed line. {@code pending} marks a PDC-section row. The cheque fields are {@code null} on a line without
+     * One printed line. {@code pending} marks a PDC-section row; {@code registration} a cheque's registration line
+     * and {@code reversedOn} the date of its reversal ({@code null} when it has none). The cheque fields are {@code null} on a line without
      * a cheque; {@code replacedByNumber}/{@code replacesNumber} name the cheque on the other side of a replacement.
      */
     public record LineRow(UUID renterId, int rn, boolean pending, BigDecimal movement, UUID accountId, UUID entryId,
@@ -75,7 +76,7 @@ public class TenantStatementQueries {
                           String postedByName, UUID chequeId, String chequeNumber, Integer chequeSeq, String chequeMode,
                           String chequeStatus, String payeeBank, LocalDate chequeDate, LocalDate clearedAt,
                           LocalDate bouncedAt, UUID cbrJournalId, UUID pdrJournalId, String replacedByNumber,
-                          String replacesNumber) {}
+                          String replacesNumber, boolean registration, LocalDate reversedOn) {}
 
     /**
      * Every journal line the report reads, with three derived columns.
@@ -87,9 +88,12 @@ public class TenantStatementQueries {
      *   <li>{@code pending} / {@code pending_from}: the registration was live on {@code :to} / on the day before
      *       {@code :from}: not reversed, cleared or bounced by then. A cheque marked CLEARED, BOUNCED or REPLACED
      *       without its date is never live.</li>
-     *   <li>{@code eff_date}: the day the row is dated and sorted by in Posted. A registration whose cheque cleared
-     *       (or bounced) by {@code :to} is dated by that day, as PACT posts a receipt when it clears; every other
-     *       line by its entry date.</li>
+     *   <li>{@code eff_date}: the day the row is dated and sorted by in Posted. A registration settled by
+     *       {@code :to} is dated by the first of its reversal, its cheque's clearing and its cheque's bounce (PACT
+     *       posts a receipt when it clears; a registration taken back, cancelled or lowered, leaves on the day of
+     *       its reversal, so the running balance never counts it after that); every other line by its entry date.
+     *       A reversal cannot itself be reversed ({@code PostingService} refuses it), so the first reversal is
+     *       final.</li>
      * </ul>
      */
     private static final String BASE = """
@@ -120,8 +124,10 @@ public class TenantStatementQueries {
                                 and (r.rev_date is null or r.rev_date >= :from)
                                 and (r.c_cleared is null or r.c_cleared >= :from)
                                 and (r.c_bounced is null or r.c_bounced >= :from), false) as pending_from,
-                       case when r.is_reg and r.c_cleared <= :to then r.c_cleared
-                            when r.is_reg and r.c_bounced <= :to then r.c_bounced
+                       case when r.is_reg then coalesce(least(
+                                case when r.rev_date  <= :to then r.rev_date end,
+                                case when r.c_cleared <= :to then r.c_cleared end,
+                                case when r.c_bounced <= :to then r.c_bounced end), r.entry_date)
                             else r.entry_date end as eff_date
                 from raw r
             ), base as (
@@ -187,7 +193,7 @@ public class TenantStatementQueries {
                 where b.pending or b.posted
             )
             select s.renter_id, s.rn, s.pending, s.movement, s.account_id, s.entry_id, s.entry_number, s.doc_type,
-                   s.eff_date as entry_date, s.reversal_of_id, s.debit, s.credit, s.lease_id, s.line_narration, s.entry_narration,
+                   s.eff_date as entry_date, s.is_reg, s.rev_date, s.reversal_of_id, s.debit, s.credit, s.lease_id, s.line_narration, s.entry_narration,
                    ca.name as contra_name, ca.name_ar as contra_name_ar,
                    u.unit_number, p.code as property_code, usr.name as posted_by_name,
                    c.id as cheque_id, c.cheque_number, c.seq_no, c.mode as cheque_mode, c.status as cheque_status,
@@ -256,7 +262,8 @@ public class TenantStatementQueries {
                     uuid(rs, "cheque_id"), rs.getString("cheque_number"), chequeSeq, rs.getString("cheque_mode"),
                     rs.getString("cheque_status"), rs.getString("payee_bank"), date(rs, "cheque_date"),
                     date(rs, "cleared_at"), date(rs, "bounced_at"), uuid(rs, "cbr_journal_id"),
-                    uuid(rs, "pdr_journal_id"), rs.getString("replaced_by_number"), rs.getString("replaces_number"));
+                    uuid(rs, "pdr_journal_id"), rs.getString("replaced_by_number"), rs.getString("replaces_number"),
+                    rs.getBoolean("is_reg"), date(rs, "rev_date"));
         });
     }
 

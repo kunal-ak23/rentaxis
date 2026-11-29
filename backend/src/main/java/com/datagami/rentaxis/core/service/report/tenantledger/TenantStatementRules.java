@@ -5,7 +5,6 @@ import com.datagami.rentaxis.core.service.report.tenantledger.TenantStatementQue
 
 import java.time.LocalDate;
 import java.util.Objects;
-import java.util.UUID;
 
 /** The per-row rules of the Tenant Ledger's "by tenant" layout; each answers one printed cell, or {@code null}. */
 public final class TenantStatementRules {
@@ -79,12 +78,17 @@ public final class TenantStatementRules {
         return blank(propertyCode) ? unitNumber.strip() : unitNumber.strip() + " (" + propertyCode.strip() + ")";
     }
 
-    /** Cleared Date: the day the cheque cleared, when that was on or before {@code to}. */
-    public static LocalDate clearedDate(UUID chequeId, LocalDate clearedAt, LocalDate to) {
-        if (chequeId == null || clearedAt == null || clearedAt.isAfter(to)) {
+    /**
+     * Cleared Date: the day the cheque cleared, when that was on or before {@code to}, printed only on the
+     * registration the clearing settled: not on a reversal, a bounce or another line of the cheque, and not on a
+     * registration reversed on or before that day (a lowered amount's first registration).
+     */
+    public static LocalDate clearedDate(LineRow r, LocalDate to) {
+        LocalDate cleared = r.clearedAt();
+        if (r.chequeId() == null || !r.registration() || cleared == null || cleared.isAfter(to)) {
             return null;
         }
-        return clearedAt;
+        return r.reversedOn() != null && !r.reversedOn().isAfter(cleared) ? null : cleared;
     }
 
     /** Posted by: the user who posted the entry, else "System" (a scheduled run or an import). */

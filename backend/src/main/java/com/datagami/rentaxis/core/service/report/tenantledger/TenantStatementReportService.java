@@ -170,7 +170,7 @@ public class TenantStatementReportService {
                     TenantLedgerRules.chqNo(r.chequeId(), r.chequeNumber(), r.chequeMode()),
                     r.chequeId() == null ? null : r.chequeDate(),
                     TenantLedgerRules.payeeBank(r.chequeId(), r.payeeBank(), r.chequeMode()),
-                    TenantStatementRules.clearedDate(r.chequeId(), r.clearedAt(), p.filter().to()),
+                    TenantStatementRules.clearedDate(r, p.filter().to()),
                     TenantStatementRules.postedBy(r.postedByName(), p.labels()), r.leaseId(), r.chequeId()));
         }
         return out;

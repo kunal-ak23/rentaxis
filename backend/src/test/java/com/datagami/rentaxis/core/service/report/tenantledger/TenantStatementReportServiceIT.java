@@ -397,6 +397,58 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
                 .doesNotContain("Posted by", "Accountant One", "Balance", "Balance brought forward");
     }
 
+    @Test
+    void aLoweredThenClearedChequeLeavesOnItsReversalDayAndReturnsWhenItClears() {
+        ChequeDTO c4 = rows1.get(3);
+        new TransactionTemplate(txManager).executeWithoutResult(s ->
+                cheques.reduceUnpaidBySystem(c4.id(), new BigDecimal("1000"), D("2027-01-10"), "credit back"));
+        cheques.deposit(c4.id(), ChequeActionRequest.on(D("2027-04-02")));
+        cheques.clear(c4.id(), ChequeActionRequest.on(D("2027-04-02")));
+
+        LocalDate from = D("2026-12-01");
+        ReportGridDTO g = json(new TenantLedgerFilter(from, TO, null, List.of(), null, null, false, false, "en"));
+        List<Map<String, String>> c4Rows = section(g, "Posted").stream().filter(r -> "000304".equals(r.get("chqNo"))).toList();
+        // The first registration (3,120) and its reversal on the lowering day; the new one (2,120) on its clearing day.
+        assertThat(c4Rows).extracting(r -> r.get("docDate") + "|" + r.get("debit") + "|" + r.get("credit") + "|" + r.get("clearedDate"))
+                .containsExactly("2027-01-10|null|3120.00|null", "2027-01-10|3120.00|null|null", "2027-04-02|null|2120.00|2027-04-02");
+        assertThat(section(g, "List of PDCs - Receipts")).extracting(r -> r.get("chqNo")).doesNotContain("000304");
+        assertBalanceOnEachDayIsThatDaysClosing(from, g);
+    }
+
+    @Test
+    void aCancelledChequeRegisteredBeforeTheWindowIsPostedOnItsReversalDay() {
+        // 000305: registered 16 Sep, cancelled 1 Nov.
+        LocalDate from = D("2026-10-01");
+        ReportGridDTO g = json(new TenantLedgerFilter(from, TO, null, List.of(), null, null, false, false, "en"));
+        List<Map<String, String>> c5Rows = section(g, "Posted").stream().filter(r -> "000305".equals(r.get("chqNo"))).toList();
+        assertThat(c5Rows).hasSize(2).allSatisfy(r -> {
+            assertThat(r.get("docDate")).isEqualTo("2026-11-01");
+            assertThat(r.get("clearedDate")).isNull();
+        });
+        assertThat(section(g, "Posted")).allSatisfy(r -> assertThat(r.get("docDate")).isGreaterThanOrEqualTo(from.toString()));
+        assertBalanceOnEachDayIsThatDaysClosing(from, g);
+    }
+
+    /**
+     * The running balance on the last Posted row of each day equals the posted closing of the same report run to that
+     * day: a row is never counted on a day its registration was not on the books.
+     */
+    private void assertBalanceOnEachDayIsThatDaysClosing(LocalDate from, ReportGridDTO g) {
+        List<Map<String, String>> posted = section(g, "Posted");
+        BigDecimal running = new BigDecimal(opening(g));
+        Map<String, BigDecimal> lastOfDay = new java.util.LinkedHashMap<>();
+        for (Map<String, String> r : posted) {
+            running = running.add(num(r.get("debit"))).subtract(num(r.get("credit")));
+            assertThat(new BigDecimal(r.get("balance"))).isEqualByComparingTo(running);
+            lastOfDay.put(r.get("docDate"), running);
+        }
+        lastOfDay.forEach((day, balance) -> {
+            ReportGridDTO upTo = json(new TenantLedgerFilter(from, D(day), null, List.of(), null, null, false, false, "en"));
+            assertThat(new BigDecimal(subtotal(upTo, "Sub Total").get("balance")))
+                    .as("posted balance on %s", day).isEqualByComparingTo(balance);
+        });
+    }
+
     // ------------------------------------------------------------------
 
     private BigDecimal glBalance(UUID renterId) {
