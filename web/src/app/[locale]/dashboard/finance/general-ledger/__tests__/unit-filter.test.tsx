@@ -28,10 +28,6 @@ const lookup = vi.hoisted(() => ({
     renterNames: vi.fn(async () => ({ rows: [], failedIds: [] })),
 }));
 vi.mock("@/lib/api/lookup", () => ({ lookupApi: lookup }));
-vi.mock("@/lib/csv", async orig => {
-    const m = await orig<typeof import("@/lib/csv")>();
-    return { ...m, downloadCsv: vi.fn(), toCsv: m.toCsv };
-});
 import Page from "../page";
 
 const UNIT_ID = "22222222-2222-4222-8222-222222222222";
@@ -67,7 +63,7 @@ describe("General Ledger — Unit filter", () => {
     it("loads straight away with a bookmarked propertyId + unitId (unit page's link)", async () => {
         query.current = `accountIds=a0&propertyId=${PROPERTY_ID}&unitId=${UNIT_ID}`;
         render(<Page />);
-        await waitFor(() => expect(general).toHaveBeenCalledWith(expect.objectContaining({ propertyId: PROPERTY_ID, unitId: UNIT_ID })));
+        await waitFor(() => expect(general).toHaveBeenCalledWith(expect.objectContaining({ propertyIds: [PROPERTY_ID], unitId: UNIT_ID })));
     });
 
     it("disables the unit picker until a property is picked", async () => {
@@ -81,10 +77,11 @@ describe("General Ledger — Unit filter", () => {
         query.current = `accountIds=a0&propertyId=${PROPERTY_ID}&unitId=${UNIT_ID}`;
         render(<Page />);
         await waitFor(() => expect(general).toHaveBeenCalled());
-        const propertySelect = screen.getByLabelText("Property");
-        fireEvent.change(propertySelect, { target: { value: "" } });
+        fireEvent.click(screen.getByLabelText("Property"));
+        fireEvent.click(screen.getByTestId("ledger-property-clear"));
         expect(screen.getByTestId("ledger-unit-filter")).toBeDisabled();
         fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-        await waitFor(() => expect(general).toHaveBeenLastCalledWith(expect.objectContaining({ unitId: undefined, propertyId: undefined })));
+        await waitFor(() => expect(general).toHaveBeenLastCalledWith(expect.objectContaining({ unitId: undefined, propertyIds: undefined })));
+        expect(new URL(window.location.href).searchParams.has("propertyId")).toBe(false);
     });
 });

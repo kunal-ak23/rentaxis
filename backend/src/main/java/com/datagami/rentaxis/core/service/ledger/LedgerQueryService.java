@@ -6,6 +6,7 @@ import com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
+import com.datagami.rentaxis.core.util.Search;
 import com.datagami.rentaxis.domain.entity.Account;
 import com.datagami.rentaxis.domain.entity.Vendor;
 import com.datagami.rentaxis.domain.repository.AccountRepository;
@@ -54,18 +55,46 @@ public class LedgerQueryService {
      * {@code effectiveProperty}: filter on coalesce(line property, account property)
      * instead of the line dimension alone — the P&L's rule (finance-ops spec §1), so
      * a drill-down from a P&L cell lists every line that cell sums.
+     *
+     * <p>{@code propertyIds}: several properties at once (the General Ledger's
+     * multi-select, client feedback of 27 Nov); {@code propertyId} is the one-property
+     * form older callers pass, and the two are merged ({@link #properties()}).
+     * {@code hideReversed}: leave out both legs of every reversal whose counterpart is
+     * also dated on or before {@code to} (see {@code JournalLineRepository}).</p>
      */
     public record LedgerFilter(LocalDate from, LocalDate to, UUID propertyId, UUID unitId, UUID leaseId, UUID renterId,
-                               boolean effectiveProperty) {
+                               boolean effectiveProperty, List<UUID> propertyIds, boolean hideReversed) {
+        public LedgerFilter {
+            propertyIds = propertyIds == null ? List.of()
+                    : propertyIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        }
+
+        public LedgerFilter(LocalDate from, LocalDate to, UUID propertyId, UUID unitId, UUID leaseId, UUID renterId,
+                            boolean effectiveProperty) {
+            this(from, to, propertyId, unitId, leaseId, renterId, effectiveProperty, List.of(), false);
+        }
+
         public LedgerFilter(LocalDate from, LocalDate to, UUID propertyId, UUID unitId, UUID leaseId, UUID renterId) {
             this(from, to, propertyId, unitId, leaseId, renterId, false);
+        }
+
+        /** Every property the filter names ({@code propertyId} first), de-duplicated; empty = all properties. */
+        public List<UUID> properties() {
+            LinkedHashSet<UUID> all = new LinkedHashSet<>();
+            if (propertyId != null) all.add(propertyId);
+            all.addAll(propertyIds);
+            return List.copyOf(all);
         }
 
         LedgerFilter normalised() {
             LocalDate f = from == null ? LocalDate.of(2000, 1, 1) : from;
             LocalDate t = to == null ? LocalDate.of(2099, 12, 31) : to;
             if (t.isBefore(f)) throw new BusinessRuleViolationException("'to' must not be before 'from'");
-            return new LedgerFilter(f, t, propertyId, unitId, leaseId, renterId, effectiveProperty);
+            return withRange(f, t);
+        }
+
+        LedgerFilter withRange(LocalDate f, LocalDate t) {
+            return new LedgerFilter(f, t, propertyId, unitId, leaseId, renterId, effectiveProperty, propertyIds, hideReversed);
         }
     }
 
@@ -92,15 +121,18 @@ public class LedgerQueryService {
      */
     public BigDecimal leaseBalanceThrough(UUID accountId, UUID leaseId, LocalDate at) {
         return orZero(lines.balanceBefore(TenantContextHolder.getTenantId(), accountId, at.plusDays(1),
-                null, null, leaseId, null, false));
+                true, Search.scopeIds(List.of()), null, leaseId, null, false, false, at));
     }
 
     public AccountLedgerDTO accountLedger(UUID accountId, LedgerFilter filter) {
         LedgerFilter f = filter.normalised();
         UUID tenantId = TenantContextHolder.getTenantId();
         Account account = accounts.findById(accountId).orElseThrow(() -> new NotFoundException("Account not found"));
-        BigDecimal opening = orZero(lines.balanceBefore(tenantId, accountId, f.from(), f.propertyId(), f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty()));
-        List<LineRow> raw = lines.ledgerRows(tenantId, accountId, f.from(), f.to(), f.propertyId(), f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty(), MAX_ROWS + 1);
+        List<UUID> props = f.properties();
+        BigDecimal opening = orZero(lines.balanceBefore(tenantId, accountId, f.from(), props.isEmpty(), Search.scopeIds(props),
+                f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty(), f.hideReversed(), f.to()));
+        List<LineRow> raw = lines.ledgerRows(tenantId, accountId, f.from(), f.to(), props.isEmpty(), Search.scopeIds(props),
+                f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty(), f.hideReversed(), MAX_ROWS + 1);
         boolean truncated = raw.size() > MAX_ROWS;
         if (truncated) raw = raw.subList(0, MAX_ROWS);
 
@@ -129,11 +161,12 @@ public class LedgerQueryService {
     public List<AccountLedgerDTO> generalLedger(List<UUID> accountIds, LedgerFilter filter) {
         LocalDate from = filter.from() == null ? LocalDate.now().withDayOfMonth(1) : filter.from();
         LocalDate to = filter.to() == null ? LocalDate.now() : filter.to();
-        LedgerFilter f = new LedgerFilter(from, to, filter.propertyId(), filter.unitId(), filter.leaseId(), filter.renterId(),
-                filter.effectiveProperty()).normalised();
+        LedgerFilter f = filter.withRange(from, to).normalised();
+        List<UUID> props = f.properties();
         List<UUID> ids = (accountIds == null || accountIds.isEmpty())
-                ? lines.activeAccountIds(TenantContextHolder.getTenantId(), f.from(), f.to(), f.propertyId(), f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty())
-                : accountIds;
+                ? lines.activeAccountIds(TenantContextHolder.getTenantId(), f.from(), f.to(), props.isEmpty(), Search.scopeIds(props),
+                        f.unitId(), f.leaseId(), f.renterId(), f.effectiveProperty(), f.hideReversed())
+                : accountIds.stream().distinct().toList();
         return ledgers(ids, f);
     }
 
@@ -145,7 +178,7 @@ public class LedgerQueryService {
         // report total is meaningless. Accounts settled to nil before the window and
         // quiet in it are left out.
         List<UUID> ids = lines.activeAccountIds(TenantContextHolder.getTenantId(), LocalDate.of(2000, 1, 1), f.to(),
-                null, null, null, renterId, false);
+                true, Search.scopeIds(List.of()), null, null, renterId, false, false);
         return ledgers(ids, f).stream()
                 .filter(l -> !l.rows().isEmpty() || l.openingBalance().signum() != 0)
                 .toList();

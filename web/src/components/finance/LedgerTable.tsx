@@ -38,7 +38,15 @@ type Props = {
      * party the report was run for. The tenant ledger passes the renter's name.
      */
     subBand?: string;
+    /**
+     * Column keys the viewer hid (General Ledger's column picker): docNo, particular,
+     * balance, unit, tower, tenant, narration. Doc Date, Debit and Credit always show.
+     */
+    hidden?: readonly string[];
 };
+
+/** The columns a viewer may hide, in table order (mirrors `GeneralLedgerGrid.HIDEABLE`). */
+export const LEDGER_HIDEABLE = ["docNo", "particular", "balance", "unit", "tower", "tenant", "narration"] as const;
 
 /**
  * The ledger in PACT's layout: an orange band per account, its balance brought
@@ -48,7 +56,7 @@ type Props = {
  * so the columns line up across accounts — a table per account would let each
  * one size its columns independently and the report would look ragged.
  */
-export default function LedgerTable({ ledgers, showTenantColumns = true, subBand, broughtForward = false }: Props) {
+export default function LedgerTable({ ledgers, showTenantColumns = true, subBand, broughtForward = false, hidden = [] }: Props) {
     const t = useTranslations("Ledger");
     const locale = useLocale();
     // Only the ids on screen are named (bounded /names calls), and none when the columns are off.
@@ -56,7 +64,11 @@ export default function LedgerTable({ ledgers, showTenantColumns = true, subBand
     const units = useIdNames("units", rows.map(r => r.unitId));
     const renters = useIdNames("renters", rows.map(r => r.renterId));
     const towers = useNameLookup("properties", showTenantColumns);
-    const cols = showTenantColumns ? 10 : 7;
+    const show = (key: string) => !hidden.includes(key) && (showTenantColumns || !["unit", "tower", "tenant"].includes(key));
+    // Doc Date, Doc No and Particular carry the label of the brought-forward, Sub Total and total rows.
+    const lead = 1 + (show("docNo") ? 1 : 0) + (show("particular") ? 1 : 0);
+    const tail = ["unit", "tower", "tenant", "narration"].filter(show).length;
+    const cols = lead + 2 + (show("balance") ? 1 : 0) + tail;
     // Sub-totals and the report total are summed here from the rows (PACT
     // layout, spec "Terminology — Ledger report layout").
     const report = buildLedgerReport(ledgers);
@@ -67,19 +79,15 @@ export default function LedgerTable({ ledgers, showTenantColumns = true, subBand
                 <thead>
                     <tr className="bg-input/50">
                         <th className={th}>{t("docDate")}</th>
-                        <th className={th}>{t("docNo")}</th>
-                        <th className={th}>{t("particular")}</th>
+                        {show("docNo") && <th className={th}>{t("docNo")}</th>}
+                        {show("particular") && <th className={th}>{t("particular")}</th>}
                         <th className={`${th} text-end`}>{t("debit")}</th>
                         <th className={`${th} text-end`}>{t("credit")}</th>
-                        <th className={`${th} text-end`}>{t("balance")}</th>
-                        {showTenantColumns && (
-                            <>
-                                <th className={th}>{t("unit")}</th>
-                                <th className={th} data-testid="ledger-col-tower">{t("tower")}</th>
-                                <th className={th}>{t("tenant")}</th>
-                            </>
-                        )}
-                        <th className={th}>{t("narration")}</th>
+                        {show("balance") && <th className={`${th} text-end`}>{t("balance")}</th>}
+                        {show("unit") && <th className={th}>{t("unit")}</th>}
+                        {show("tower") && <th className={th} data-testid="ledger-col-tower">{t("tower")}</th>}
+                        {show("tenant") && <th className={th}>{t("tenant")}</th>}
+                        {show("narration") && <th className={th}>{t("narration")}</th>}
                     </tr>
                 </thead>
                 <tbody>
@@ -87,11 +95,11 @@ export default function LedgerTable({ ledgers, showTenantColumns = true, subBand
                         <LedgerBlock key={g.accountId} group={g} />
                     ))}
                     <tr className="bg-warning/10 font-bold border-t-2 border-border" data-testid="ledger-report-total">
-                        <td className={`${td} uppercase`} colSpan={3}>{t("reportTotal")}</td>
+                        <td className={`${td} uppercase`} colSpan={lead}>{t("reportTotal")}</td>
                         <td className={num}>{fmtAmount(report.total.debit)}</td>
                         <td className={num}>{fmtAmount(report.total.credit)}</td>
-                        <td className={num}>{drCr(report.total.balance)}</td>
-                        <td className={td} colSpan={cols - 6} />
+                        {show("balance") && <td className={num}>{drCr(report.total.balance)}</td>}
+                        {tail > 0 && <td className={td} colSpan={tail} />}
                     </tr>
                 </tbody>
             </table>
@@ -116,33 +124,31 @@ export default function LedgerTable({ ledgers, showTenantColumns = true, subBand
                 )}
                 {(broughtForward || g.opening !== 0) && (
                     <tr className="bg-input/30" data-testid={`ledger-bf-${l.accountId}`}>
-                        <td className={td} colSpan={3}>{broughtForward ? t("broughtForward") : t("openingBalance")}</td>
+                        <td className={td} colSpan={lead}>{broughtForward ? t("broughtForward") : t("openingBalance")}</td>
                         <td className={num} />
                         <td className={num} />
-                        <td className={num}>{drCr(g.opening)}</td>
-                        <td colSpan={cols - 6} />
+                        {show("balance") && <td className={num}>{drCr(g.opening)}</td>}
+                        {tail > 0 && <td colSpan={tail} />}
                     </tr>
                 )}
                 {l.rows.map(r => (
                     <tr key={`${r.entryId}-${r.entryNumber}-${r.balance}`} className="border-t border-border hover:bg-input/30">
                         <td className={td}>{fmtDate(r.entryDate, locale)}</td>
-                        <td className={td}>
-                            <Link href={`/dashboard/finance/journals/${r.entryId}`} className="text-primary hover:underline">
-                                {r.entryNumber}
-                            </Link>
-                        </td>
-                        <td className={td}>{r.particular}</td>
+                        {show("docNo") && (
+                            <td className={td}>
+                                <Link href={`/dashboard/finance/journals/${r.entryId}`} className="text-primary hover:underline">
+                                    {r.entryNumber}
+                                </Link>
+                            </td>
+                        )}
+                        {show("particular") && <td className={td}>{r.particular}</td>}
                         <td className={num}>{r.debit ? fmtAmount(r.debit) : ""}</td>
                         <td className={num}>{r.credit ? fmtAmount(r.credit) : ""}</td>
-                        <td className={num}>{drCr(r.balance)}</td>
-                        {showTenantColumns && (
-                            <>
-                                <td className={td}>{units.name(r.unitId)}</td>
-                                <td className={td}>{towers.name(r.propertyId)}</td>
-                                <td className={td}>{renters.name(r.renterId)}</td>
-                            </>
-                        )}
-                        <td className={`${td} text-muted`}>{r.narration}</td>
+                        {show("balance") && <td className={num}>{drCr(r.balance)}</td>}
+                        {show("unit") && <td className={td}>{units.name(r.unitId)}</td>}
+                        {show("tower") && <td className={td}>{towers.name(r.propertyId)}</td>}
+                        {show("tenant") && <td className={td}>{renters.name(r.renterId)}</td>}
+                        {show("narration") && <td className={`${td} text-muted`}>{r.narration}</td>}
                     </tr>
                 ))}
                 {l.truncated && (
@@ -151,11 +157,11 @@ export default function LedgerTable({ ledgers, showTenantColumns = true, subBand
                     </tr>
                 )}
                 <tr className="bg-input/40 font-semibold border-t border-border" data-testid={`ledger-subtotal-${l.accountId}`}>
-                    <td className={td} colSpan={3}>{t("subTotal")}</td>
+                    <td className={td} colSpan={lead}>{t("subTotal")}</td>
                     <td className={num}>{fmtAmount(g.subTotal.debit)}</td>
                     <td className={num}>{fmtAmount(g.subTotal.credit)}</td>
-                    <td className={num}>{drCr(g.subTotal.balance)}</td>
-                    <td colSpan={cols - 6} />
+                    {show("balance") && <td className={num}>{drCr(g.subTotal.balance)}</td>}
+                    {tail > 0 && <td colSpan={tail} />}
                 </tr>
             </>
         );
