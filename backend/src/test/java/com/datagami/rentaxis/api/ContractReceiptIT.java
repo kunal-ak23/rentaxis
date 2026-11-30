@@ -17,6 +17,7 @@ import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.User;
 import com.datagami.rentaxis.domain.entity.UserPropertyAssignment;
 import com.datagami.rentaxis.domain.entity.enums.ChequeMode;
+import com.datagami.rentaxis.domain.entity.enums.ChequeStatus;
 import com.datagami.rentaxis.domain.entity.enums.UserRole;
 import com.datagami.rentaxis.domain.entity.enums.UserStatus;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
@@ -74,6 +75,7 @@ class ContractReceiptIT extends AbstractPostgresIT {
     @Autowired ChargeTypeService chargeTypeService;
     @Autowired UserPropertyAssignmentRepository assignmentRepo;
     @Autowired TransactionTemplate tx;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private static final LocalDate CONTRACT_DATE = LocalDate.of(2026, 1, 5);
     private static final LocalDate START = LocalDate.of(2026, 2, 1);
@@ -121,22 +123,44 @@ class ContractReceiptIT extends AbstractPostgresIT {
     }
 
     /**
-     * A cleared cheque was handed over at signing and stays listed; a transfer taken
-     * at the counter afterwards is a receipt of its own, not part of the set.
+     * Review #494 items 2 and 8: a cleared cheque was handed over at signing and stays
+     * listed; a transfer taken at the counter (CLEARED) on a later day than the signing
+     * is a receipt of its own, not part of the set.
      */
     @Test
-    void aLaterCounterReceiptIsNotPartOfTheSet() throws Exception {
+    void aCounterReceiptOnALaterDayIsNotPartOfTheSet() throws Exception {
+        // The contract and its grid were posted yesterday: today is a later day.
+        jdbc.update("update leases set posted_at = posted_at - interval '1 day' where id = ?", leaseId);
+        jdbc.update("update cheques set created_at = created_at - interval '1 day' where lease_id = ?", leaseId);
         Cheque first = register.get(0);
         chequeService.deposit(first.getId(), ChequeActionRequest.on(first.getChequeDate()));
         chequeService.clear(first.getId(), ChequeActionRequest.on(first.getChequeDate().plusDays(2)));
         LocalDate today = LocalDate.now();
-        chequeService.cashReceipt(leaseId, new ChequeRowInput(null, null, today, null, today, null, null, null,
+        var counter = chequeService.cashReceipt(leaseId, new ChequeRowInput(null, null, today, null, today, null, null, null,
                 new BigDecimal("777.00"), "part payment", ChequeMode.TRANSFER));
+        assertThat(counter.status()).isEqualTo(ChequeStatus.CLEARED);
 
         String text = pdfText(get(accountant, leaseId).getBody());
 
         assertThat(text).contains(first.getChequeNumber()).contains("Total (4)").contains("51,000.00")
                 .doesNotContain("777.00").doesNotContain("part payment");
+    }
+
+    /**
+     * Review #494 items 1 and 2: a deposit taken at the counter on the signing day,
+     * after Post, is part of the set; the words carry the fils of the total.
+     */
+    @Test
+    void aCounterDepositOnTheSigningDayIsPartOfTheSetAndTheWordsCarryTheFils() throws Exception {
+        LocalDate today = LocalDate.now();
+        chequeService.cashReceipt(leaseId, new ChequeRowInput(null, null, today, null, today, null, null, null,
+                new BigDecimal("500.25"), "Security deposit at counter", ChequeMode.CASH));
+
+        String text = pdfText(get(accountant, leaseId).getBody());
+
+        assertThat(text).contains("Security deposit at counter").contains("Cash").contains("Total (5)")
+                .contains("51,500.25")
+                .contains("AED Fifty One Thousand Five Hundred and Twenty Five Fils Only");
     }
 
     /** A renewal is its own contract: its receipt lists its own cheques, not the first term's. */

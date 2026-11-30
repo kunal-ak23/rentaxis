@@ -82,6 +82,20 @@ class AmountInWordsUtilTest {
     }
 
     @Test
+    void withFilsSpellsTheFilsAndReadsAWholeAmountAsBefore() {
+        assertThat(AmountInWordsUtil.toEnglishWordsWithFils(new BigDecimal("30500.50"), "AED"))
+                .isEqualTo("AED Thirty Thousand Five Hundred and Fifty Fils Only");
+        assertThat(AmountInWordsUtil.toEnglishWordsWithFils(new BigDecimal("0.05"), "AED"))
+                .isEqualTo("AED Five Fils Only");
+        assertThat(AmountInWordsUtil.toEnglishWordsWithFils(new BigDecimal("1751.999"), "AED"))
+                .isEqualTo("AED One Thousand Seven Hundred Fifty Two Only");
+        assertThat(AmountInWordsUtil.toEnglishWordsWithFils(new BigDecimal("51000.00"), "AED"))
+                .isEqualTo(AmountInWordsUtil.toEnglishWords(new BigDecimal("51000.00"), "AED"));
+        assertThatThrownBy(() -> AmountInWordsUtil.toEnglishWordsWithFils(new BigDecimal("-0.01"), "AED"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void roundsFractionalPartToWholeUnit() {
         assertThat(AmountInWordsUtil.toEnglishWords(new BigDecimal("100.49"), "AED"))
                 .isEqualTo("AED One Hundred Only");

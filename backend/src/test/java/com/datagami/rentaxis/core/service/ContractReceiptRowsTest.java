@@ -16,7 +16,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Plan A6: which rows a contract's receipt lists, in what order, and their total. */
 class ContractReceiptRowsTest {
 
+    private static final java.time.ZoneId DUBAI = java.time.ZoneId.of("Asia/Dubai");
+    /** 14:00 in Dubai on 5 January: the signing day is 5 January. */
     private static final Instant POSTED = Instant.parse("2026-01-05T10:00:00Z");
+    private static final LocalDate SIGNING_DAY = LocalDate.of(2026, 1, 5);
     private static final Instant BEFORE = POSTED.minusSeconds(3600);
 
     private static Cheque row(int seq, ChequeMode mode, ChequeStatus status, String amount, LocalDate date) {
@@ -29,6 +32,7 @@ class ContractReceiptRowsTest {
         c.setChequeDate(date);
         c.setCreatedAt(BEFORE);
         c.setNarration("Rent - " + seq);
+        if (status == ChequeStatus.CLEARED) c.setClearedAt(mode == ChequeMode.PDC ? date : SIGNING_DAY);
         if (mode == ChequeMode.PDC) {
             c.setChequeNumber("10000" + seq);
             c.setPayeeBank("Emirates NBD");
@@ -43,7 +47,7 @@ class ContractReceiptRowsTest {
         Cheque pdc2 = row(3, ChequeMode.PDC, ChequeStatus.REGISTERED, "12750.50", LocalDate.of(2026, 5, 1));
         Cheque pdc1 = row(2, ChequeMode.PDC, ChequeStatus.CLEARED, "12750.00", LocalDate.of(2026, 2, 1));
 
-        ContractReceiptRows.Table t = ContractReceiptRows.build(List.of(pdc2, cash, pdc1), POSTED);
+        ContractReceiptRows.Table t = ContractReceiptRows.build(List.of(pdc2, cash, pdc1), POSTED, DUBAI);
 
         assertThat(t.rows()).extracting(ContractReceiptRows.Row::description)
                 .containsExactly("Security deposit", "Rent - 2", "Rent - 3");
@@ -61,7 +65,7 @@ class ContractReceiptRowsTest {
         Cheque cancelled = row(3, ChequeMode.PDC, ChequeStatus.CANCELLED, "100", LocalDate.of(2026, 4, 1));
         Cheque draft = row(4, ChequeMode.PDC, ChequeStatus.DRAFT, "100", LocalDate.of(2026, 5, 1));
 
-        assertThat(ContractReceiptRows.build(List.of(bounced, returned, cancelled, draft), POSTED).rows())
+        assertThat(ContractReceiptRows.build(List.of(bounced, returned, cancelled, draft), POSTED, DUBAI).rows())
                 .extracting(ContractReceiptRows.Row::no).hasSize(2);
     }
 
@@ -71,7 +75,7 @@ class ContractReceiptRowsTest {
         Cheque pendingOnline = row(2, ChequeMode.ONLINE, ChequeStatus.ONLINE_PENDING, "100", LocalDate.of(2026, 2, 1));
         Cheque receivedTransfer = row(3, ChequeMode.TRANSFER, ChequeStatus.CLEARED, "100", LocalDate.of(2026, 2, 1));
 
-        assertThat(ContractReceiptRows.build(List.of(promisedTransfer, pendingOnline, receivedTransfer), POSTED).rows())
+        assertThat(ContractReceiptRows.build(List.of(promisedTransfer, pendingOnline, receivedTransfer), POSTED, DUBAI).rows())
                 .extracting(ContractReceiptRows.Row::mode).containsExactly(ChequeMode.TRANSFER);
     }
 
@@ -79,6 +83,8 @@ class ContractReceiptRowsTest {
     void rowsAddedAfterThePostAreNotPartOfTheSet() {
         Cheque later = row(1, ChequeMode.CASH, ChequeStatus.CLEARED, "100", LocalDate.of(2026, 6, 1));
         later.setCreatedAt(POSTED.plusSeconds(86_400));
+        Cheque extensionPdc = row(5, ChequeMode.PDC, ChequeStatus.REGISTERED, "100", LocalDate.of(2027, 2, 1));
+        extensionPdc.setCreatedAt(POSTED.plusSeconds(1));
         Cheque replacement = row(2, ChequeMode.PDC, ChequeStatus.REGISTERED, "100", LocalDate.of(2026, 6, 1));
         replacement.setReplaces(row(9, ChequeMode.PDC, ChequeStatus.REPLACED, "100", LocalDate.of(2026, 6, 1)));
         Cheque charge = row(3, ChequeMode.CASH, ChequeStatus.CLEARED, "100", LocalDate.of(2026, 6, 1));
@@ -86,18 +92,52 @@ class ContractReceiptRowsTest {
         Cheque formerOwners = row(4, ChequeMode.PDC, ChequeStatus.CLEARED, "100", LocalDate.of(2026, 6, 1));
         formerOwners.setSettledBeforeAcquisition(true);
 
-        ContractReceiptRows.Table t = ContractReceiptRows.build(List.of(later, replacement, charge, formerOwners), POSTED);
+        ContractReceiptRows.Table t = ContractReceiptRows.build(List.of(later, extensionPdc, replacement, charge, formerOwners), POSTED, DUBAI);
 
         assertThat(t.rows()).isEmpty();
         assertThat(t.total()).isEqualByComparingTo("0");
-        assertThat(ContractReceiptRows.build(List.of(later), null).rows()).isEmpty();
+        assertThat(ContractReceiptRows.build(List.of(later), null, DUBAI).rows()).isEmpty();
+    }
+
+    /** Review #494 item 2: the set is fixed by the signing day, so a later payment never joins it. */
+    @Test
+    void cashOnTheGridPaidMonthsLaterIsNotPartOfTheSigningSet() {
+        Cheque july = row(1, ChequeMode.CASH, ChequeStatus.CLEARED, "100", LocalDate.of(2026, 7, 1));
+        july.setClearedAt(LocalDate.of(2026, 7, 1));
+
+        assertThat(ContractReceiptRows.build(List.of(july), POSTED, DUBAI).rows()).isEmpty();
+    }
+
+    @Test
+    void aCounterDepositTakenOnTheSigningDayAfterPostIsPartOfTheSetButNotOneTakenNextDay() {
+        Cheque sameDay = row(1, ChequeMode.CASH, ChequeStatus.CLEARED, "5000", SIGNING_DAY);
+        // 23:30 Dubai on the signing day (19:30 UTC), after the post.
+        sameDay.setCreatedAt(Instant.parse("2026-01-05T19:30:00Z"));
+        Cheque nextDay = row(2, ChequeMode.TRANSFER, ChequeStatus.CLEARED, "700", SIGNING_DAY.plusDays(1));
+        // 00:30 Dubai the next day (20:30 UTC on the 5th): next day in Dubai.
+        nextDay.setCreatedAt(Instant.parse("2026-01-05T20:30:00Z"));
+        nextDay.setClearedAt(SIGNING_DAY.plusDays(1));
+
+        assertThat(ContractReceiptRows.build(List.of(sameDay, nextDay), POSTED, DUBAI).rows())
+                .extracting(ContractReceiptRows.Row::amount).containsExactly(new BigDecimal("5000"));
+    }
+
+    /** Review #494 item 3: a carried cheque was received, and receipted, on the predecessor. */
+    @Test
+    void aChequeCarriedInFromATransferIsNotPartOfTheSet() {
+        Cheque carried = row(1, ChequeMode.PDC, ChequeStatus.REGISTERED, "15000", LocalDate.of(2026, 7, 1));
+        carried.setTransferredFromId(UUID.randomUUID());
+        Cheque own = row(2, ChequeMode.PDC, ChequeStatus.REGISTERED, "3780.82", LocalDate.of(2026, 5, 16));
+
+        assertThat(ContractReceiptRows.build(List.of(carried, own), POSTED, DUBAI).rows())
+                .extracting(ContractReceiptRows.Row::amount).containsExactly(new BigDecimal("3780.82"));
     }
 
     @Test
     void aRowWithNoNarrationIsCalledByItsPosition() {
         Cheque c = row(5, ChequeMode.PDC, ChequeStatus.REGISTERED, "100", LocalDate.of(2026, 2, 1));
         c.setNarration(" ");
-        assertThat(ContractReceiptRows.build(List.of(c), POSTED).rows().get(0).description()).isEqualTo("Instalment 5");
+        assertThat(ContractReceiptRows.build(List.of(c), POSTED, DUBAI).rows().get(0).description()).isEqualTo("Instalment 5");
         assertThat(ContractReceiptRows.modeLabel(ChequeMode.PDC)).isEqualTo("Cheque");
         assertThat(ContractReceiptRows.modeLabel(ChequeMode.TRANSFER)).isEqualTo("Transfer");
     }

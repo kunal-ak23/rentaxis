@@ -215,6 +215,39 @@ class LeaseTransferIT extends AbstractPostgresIT {
         assertThat(balanceOf(AccountRole.ADVANCE_RENT, b, fixtures.property())).isZero();
     }
 
+    /**
+     * Plan A6 / review #494 item 3: the cheques carried onto B were handed over, and
+     * receipted, with A. B's contract receipt lists only what B was posted with of its own.
+     */
+    @Test
+    void aTransferSuccessorsContractReceiptLeavesOutTheCarriedCheques() throws Exception {
+        UUID a = leaseA(true);
+        Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-231"));
+        // Posting A starts the signed-contract job, which holds A's row for a moment; the draft locks it NOWAIT.
+        UUID b = null;
+        for (int attempt = 1; b == null; attempt++) {
+            try {
+                b = draftB(a, target, "41589.04");
+            } catch (com.datagami.rentaxis.api.exception.RowLockedException e) {
+                if (attempt == 20) throw e;
+                Thread.sleep(250);
+            }
+        }
+        posting.post(b);
+        assertThat(register(b)).filteredOn(c -> c.getTransferredFromId() != null).hasSize(2);
+
+        byte[] pdf = contractReceipts.receipt(b).pdf();
+
+        String text;
+        try (org.apache.pdfbox.pdmodel.PDDocument d = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            text = new org.apache.pdfbox.text.PDFTextStripper().getText(d);
+        }
+        assertThat(text).contains("620001").contains("Total (1)").contains("3,780.82")
+                .doesNotContain("610043").doesNotContain("610044");
+    }
+
+    @Autowired com.datagami.rentaxis.core.service.ContractReceiptService contractReceipts;
+
     /** F15-07: every remaining cheque carried, nothing of B's own — the review is clean and the post goes through. */
     /** PR #389 review m6: the carried copy is the same paper, so its payee check travels with it. */
     @Test

@@ -6,13 +6,16 @@ import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.core.util.AmountInWordsUtil;
 import com.datagami.rentaxis.domain.entity.LandlordOrg;
+import com.datagami.rentaxis.domain.entity.LeaseAssignment;
 import com.datagami.rentaxis.domain.entity.Lease;
 import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Renter;
 import com.datagami.rentaxis.domain.entity.Unit;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
 import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
+import com.datagami.rentaxis.domain.repository.LeaseAssignmentRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.RenterRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
@@ -28,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -56,6 +60,8 @@ public class ContractReceiptService {
     private final LandlordOrgRepository landlordOrgRepository;
     private final LeaseAccessPolicy leaseAccessPolicy;
     private final RentReceiptService receipts;
+    private final LeaseAssignmentRepository assignments;
+    private final RenterRepository renters;
 
     /** The PDF of {@link #html} and its download name. */
     @Transactional(readOnly = true)
@@ -67,7 +73,7 @@ public class ContractReceiptService {
             throw new BusinessRuleViolationException("The contract is not on the books yet; its receipt is issued once it is posted");
         }
         ContractReceiptRows.Table table = ContractReceiptRows.build(
-                chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId()), lease.getPostedAt());
+                chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId()), lease.getPostedAt(), ZoneId.systemDefault());
         if (table.rows().isEmpty()) {
             throw new BusinessRuleViolationException("Nothing was handed over with this contract to put on a receipt");
         }
@@ -80,16 +86,15 @@ public class ContractReceiptService {
             // A missing or unreadable logo is not a reason to refuse the receipt.
             log.warn("Contract receipt {}: logo left off ({})", leaseId, e.getMessage());
         }
-        byte[] pdf = receipts.renderPdf(html(lease, org, logo, table));
+        byte[] pdf = receipts.renderPdf(html(lease, renterAtPosting(lease), org, logo, table));
         return new RentReceiptService.Receipt(pdf,
                 "contract-receipt-" + contractRef(lease).replaceAll("[^A-Za-z0-9-]", "-") + ".pdf");
     }
 
     /** The filled template — package-visible so a test can read what goes into the PDF. */
-    String html(Lease lease, LandlordOrg org, String logo, ContractReceiptRows.Table table) {
+    String html(Lease lease, Renter renter, LandlordOrg org, String logo, ContractReceiptRows.Table table) {
         Unit unit = lease.getUnit();
         Property property = unit != null ? unit.getProperty() : null;
-        Renter renter = lease.getRenter();
         LocalDate issued = lease.getPostedAt().atZone(ZoneId.systemDefault()).toLocalDate();
         LocalDate end = lease.getOriginalEndDate() != null ? lease.getOriginalEndDate() : lease.getEndDate();
         String period = lease.getStartDate() == null || end == null ? "—"
@@ -128,8 +133,21 @@ public class ContractReceiptService {
                 .replace("{{ROWS}}", rows.toString())
                 .replace("{{COUNT}}", String.valueOf(table.rows().size()))
                 .replace("{{TOTAL}}", money(table.total()))
-                .replace("{{TOTAL_WORDS}}", esc(AmountInWordsUtil.toEnglishWords(table.total(), "AED")))
+                .replace("{{TOTAL_WORDS}}", esc(AmountInWordsUtil.toEnglishWordsWithFils(table.total(), "AED")))
                 .replace("{{GENERATED_AT}}", LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.ENGLISH)));
+    }
+
+    /**
+     * Who handed the set over: the renter the contract was posted with. An assignment
+     * puts its assignee on the lease, but the instruments of the signing day came from
+     * the original renter, the "from" of the earliest posted assignment.
+     */
+    Renter renterAtPosting(Lease lease) {
+        return assignments.findByLeaseIdAndStatusOrderByEffectiveDateAsc(lease.getId(), LeaseAssignment.POSTED).stream()
+                .min(Comparator.comparing(LeaseAssignment::getEffectiveDate)
+                        .thenComparing(LeaseAssignment::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .flatMap(a -> renters.findById(a.getFromRenterId()))
+                .orElse(lease.getRenter());
     }
 
     /** The contract's number as staff see it, else the imported reference, else the short id. */

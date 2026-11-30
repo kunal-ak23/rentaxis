@@ -8,6 +8,7 @@ import com.datagami.rentaxis.domain.entity.enums.ChequeStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -16,20 +17,25 @@ import java.util.List;
  * Plan A6: which instruments make up the set a tenant handed over when the contract
  * went on the books, and the table one receipt lists them in.
  *
- * <p><b>The set is the grid the contract was posted with.</b> Posting registers every
- * row then on the grid in one go and stamps {@code lease.postedAt} after it; anything
- * added later (a replacement for a bounced cheque, a charge's collection row, a cash
- * receipt taken at the counter months on, an extension's rows) is created after that
- * stamp and is not part of what was handed over at signing. A renewal is its own
- * contract with its own grid and its own post, so the renewal's set is the same rule
- * on the renewal.</p>
- *
- * <p><b>What a row needs to be listed.</b> A post-dated cheque counts once it was
- * registered — the paper was handed over, whatever has happened to it since, so a
- * reprint after a bounce still shows what was received. A cancelled registration
- * (a correction) and an unposted draft do not. Cash, transfer and online rows count
- * only when the money has landed (CLEARED): a promised transfer is not received.
- * A row the previous owner of an acquired building banked is not ours to receipt.</p>
+ * <p><b>The signing day.</b> The set is fixed by the day the contract was posted
+ * ({@code lease.postedAt} in the application's zone, Asia/Dubai by default), so the
+ * receipt reads the same whenever it is printed:</p>
+ * <ul>
+ *   <li>a <b>post-dated cheque</b> belongs when it was on the grid the contract was
+ *       posted with (created no later than {@code postedAt}): posting registers the
+ *       whole grid and stamps {@code postedAt} after it. It stays listed whatever has
+ *       happened to it since (a bounce, a return): the paper was handed over;</li>
+ *   <li>a <b>cash, transfer or online</b> row belongs only when the money landed on
+ *       the signing day itself: CLEARED, cleared on or before that day, and created on
+ *       or before its end. That takes in a deposit taken at the counter right after
+ *       Post, and leaves out an instalment on the grid that is paid months later
+ *       (which would otherwise join the signing receipt the day it cleared).</li>
+ * </ul>
+ * <p>Never in the set: a replacement for a bounced cheque, a charge's collection row,
+ * a cancelled or draft row, a copy of an instrument carried in from a transfer's
+ * predecessor (it was received, and receipted, on that contract), and a row the
+ * previous owner of an acquired building banked. A renewal is its own contract with
+ * its own post, so the renewal's set is the same rule on the renewal.</p>
  */
 public final class ContractReceiptRows {
 
@@ -45,19 +51,27 @@ public final class ContractReceiptRows {
     public record Table(List<Row> rows, BigDecimal total) {
     }
 
-    /** Whether {@code c} belongs to the set the contract posted at {@code postedAt} was handed over with. */
-    public static boolean inSet(Cheque c, Instant postedAt) {
-        if (postedAt == null || c.getCreatedAt() == null || c.getCreatedAt().isAfter(postedAt)) return false;
-        if (c.getReplaces() != null || c.getPenaltyAssessmentId() != null) return false;
+    /**
+     * Whether {@code c} belongs to the set handed over with a contract posted at
+     * {@code postedAt}; the signing day is that instant's date in {@code zone}.
+     */
+    public static boolean inSet(Cheque c, Instant postedAt, ZoneId zone) {
+        if (postedAt == null || c.getCreatedAt() == null) return false;
+        if (c.getReplaces() != null || c.getPenaltyAssessmentId() != null || c.getTransferredFromId() != null) return false;
         if (c.isSettledBeforeAcquisition()) return false;
         ChequeStatus s = c.getStatus();
         if (s == null || s == ChequeStatus.DRAFT || s == ChequeStatus.CANCELLED) return false;
-        return c.getMode() == ChequeMode.PDC || s == ChequeStatus.CLEARED;
+        if (c.getMode() == ChequeMode.PDC) return !c.getCreatedAt().isAfter(postedAt);
+        LocalDate signingDay = postedAt.atZone(zone).toLocalDate();
+        Instant endOfSigningDay = signingDay.plusDays(1).atStartOfDay(zone).toInstant();
+        return s == ChequeStatus.CLEARED
+                && c.getClearedAt() != null && !c.getClearedAt().isAfter(signingDay)
+                && c.getCreatedAt().isBefore(endOfSigningDay);
     }
 
     /** The table for the rows of one contract (any order; rows outside the set are left out). */
-    public static Table build(List<Cheque> cheques, Instant postedAt) {
-        List<Cheque> set = new ArrayList<>(cheques.stream().filter(c -> inSet(c, postedAt)).toList());
+    public static Table build(List<Cheque> cheques, Instant postedAt, ZoneId zone) {
+        List<Cheque> set = new ArrayList<>(cheques.stream().filter(c -> inSet(c, postedAt, zone)).toList());
         set.sort(Comparator.comparing(Cheque::getChequeDate, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparingInt(Cheque::getSeqNo));
         List<Row> rows = new ArrayList<>();
