@@ -448,7 +448,8 @@ public class ContractGenerationService {
             grandTotal = grandTotal.add(nz(l.getNetAmount()));
         }
 
-        String amountInWords = AmountInWordsUtil.toEnglishWords(grandTotal, "AED");
+        // The figure beside the words carries fils, so the words do too.
+        String amountInWords = AmountInWordsUtil.toEnglishWordsWithFils(grandTotal, "AED");
 
         // Agreement date display (defaults to today only at generation time; preview uses what is stored)
         LocalDate agreementDate = lease.getAgreementDate() != null ? lease.getAgreementDate()
@@ -533,19 +534,21 @@ public class ContractGenerationService {
         v.put("FORM_CONTRACT_VALUE", moneyWithWords(rent));
         v.put("FORM_DEPOSIT", deposit.signum() == 0 ? "&#160;" : formatAmount(deposit) + " AED");
         List<Cheque> standing = cheques == null ? List.of() : printableCheques(lease, cheques);
-        long chequeCount = standing.stream().filter(c -> c.getMode() == null
-                || c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).count();
-        String otherModes = standing.stream().map(Cheque::getMode)
+        long chequeCount = standing.stream().filter(ContractGenerationService::isCheque).count();
+        List<com.datagami.rentaxis.domain.entity.enums.ChequeMode> others = standing.stream().map(Cheque::getMode)
                 .filter(m -> m != null && m != com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
-                .distinct().map(m -> switch (m) {
-                    case CASH -> "Cash";
-                    case TRANSFER -> "Bank transfer";
-                    case ONLINE -> "Online";
-                    case PDC -> "";
-                }).collect(java.util.stream.Collectors.joining(", "));
+                .distinct().toList();
+        String otherModes = others.stream().map(ContractGenerationService::modeLabelEn)
+                .collect(java.util.stream.Collectors.joining(", "));
+        String otherModesAr = others.stream().map(ContractGenerationService::modeLabelAr)
+                .collect(java.util.stream.Collectors.joining("، "));
         String mode = chequeCount == 0 ? "" : chequeCount + (chequeCount == 1 ? " cheque" : " cheques");
         if (!otherModes.isEmpty()) mode = mode.isEmpty() ? otherModes : mode + " + " + otherModes;
-        v.put("FORM_PAYMENT_MODE", mode.isEmpty() ? "&#160;" : mode);
+        // The form is bilingual, so the mode is stated in Arabic too, on its own line.
+        String modeAr = chequeCount == 0 ? "" : chequeCountAr(chequeCount);
+        if (!otherModesAr.isEmpty()) modeAr = modeAr.isEmpty() ? otherModesAr : modeAr + " + " + otherModesAr;
+        v.put("FORM_PAYMENT_MODE", mode.isEmpty() ? "&#160;"
+                : mode + "<div style=\"direction:rtl; text-align:left;\">" + modeAr + "</div>");
         v.put("FORM_USAGE", usageMarks(property, unit));
         v.put("FORM_BUILDING", escapeUserText(unit.getBuilding() != null && unit.getBuilding().getNameEn() != null
                 ? unit.getBuilding().getNameEn() : property.getNameEn()));
@@ -559,9 +562,40 @@ public class ContractGenerationService {
         return v;
     }
 
+    /** How a non-cheque instalment is paid, as the contract names it. */
+    static String modeLabelEn(com.datagami.rentaxis.domain.entity.enums.ChequeMode mode) {
+        return switch (mode) {
+            case CASH -> "Cash";
+            case TRANSFER -> "Bank transfer";
+            case ONLINE -> "Online";
+            case PDC -> "Cheque";
+        };
+    }
+
+    static String modeLabelAr(com.datagami.rentaxis.domain.entity.enums.ChequeMode mode) {
+        return switch (mode) {
+            case CASH -> "نقداً";
+            case TRANSFER -> "تحويل بنكي";
+            case ONLINE -> "دفع إلكتروني";
+            case PDC -> "شيك";
+        };
+    }
+
+    /** "1 cheque" / "4 cheques" in Arabic, with the noun agreeing with the count. */
+    static String chequeCountAr(long n) {
+        if (n == 1) return "شيك واحد";
+        if (n == 2) return "شيكان";
+        if (n <= 10) return n + " شيكات";
+        return n + " شيكاً";
+    }
+
+    private static boolean isCheque(Cheque c) {
+        return c.getMode() == null || c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC;
+    }
+
     private String moneyWithWords(BigDecimal amount) {
         if (amount == null || amount.signum() == 0) return "&#160;";
-        String words = AmountInWordsUtil.toEnglishWords(amount, "AED");
+        String words = AmountInWordsUtil.toEnglishWordsWithFils(amount, "AED");
         return formatAmount(amount) + " AED (" + escapeUserText(words) + ")";
     }
 
@@ -1013,12 +1047,18 @@ public class ContractGenerationService {
      * a UAE post-dated cheque schedule; the narration stays on the cheque grid.
      */
     private void appendSection4Row(StringBuilder sb, int sNo, Cheque c, String payee) {
+        // A cash, transfer or online instalment names its mode where a cheque has its
+        // number, and carries no bank: it has no cheque details to print. The date is
+        // its due date either way.
+        boolean cheque = isCheque(c);
+        String noOrMode = cheque ? escapeUserText(c.getChequeNumber()) : modeLabelEn(c.getMode());
+        String bank = cheque ? escapeUserText(c.getPayeeBank()) : "";
         sb.append("<tr>")
                 .append("<td class=\"center\">").append(sNo).append("</td>")
-                .append("<td>").append(escapeUserText(c.getChequeNumber())).append("</td>")
+                .append("<td>").append(noOrMode).append("</td>")
                 .append("<td>").append(c.getChequeDate() != null ? formatDate(c.getChequeDate()) : "").append("</td>")
                 .append("<td>").append(escapeUserText(payee)).append("</td>")
-                .append("<td>").append(escapeUserText(c.getPayeeBank())).append("</td>")
+                .append("<td>").append(bank).append("</td>")
                 .append("<td class=\"num\">").append(formatAmount(nz(c.getAmount()))).append("</td>")
                 .append("</tr>");
     }

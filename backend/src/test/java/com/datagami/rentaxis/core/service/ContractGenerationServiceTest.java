@@ -794,6 +794,73 @@ class ContractGenerationServiceTest {
         if (out != null) Files.write(Path.of(out), pdf);
     }
 
+    /**
+     * A2 (30 Nov): a cash, transfer or online instalment prints its mode, its due date
+     * and its amount, never blank (or stale) cheque details; cheque rows keep their
+     * number and bank. And the words beside a figure carry its fils.
+     */
+    @Test
+    void mixedGridPrintsEachModeAndWordsCarryTheFils() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        LandlordOrg landlord = buildLandlordOrg(tenantId);
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        lease.setContractNumber(4100L);
+        List<LeaseLine> lines = List.of(
+                leaseLine(1, "Rent", ChargeBehaviour.RENT, new BigDecimal("47000.50"), false),
+                leaseLine(2, "Security Deposit", ChargeBehaviour.DEPOSIT, new BigDecimal("3000"), false));
+
+        Cheque cash = chq(1, LocalDate.of(2026, 4, 20), null, null, new BigDecimal("3000"), "DEPOSIT");
+        cash.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        // A transfer row typed with placeholder cheque details: none of them may print.
+        Cheque tt = chq(2, LocalDate.of(2026, 4, 24), "TT", "TRANSFER", new BigDecimal("15000.50"), "RENT 1");
+        tt.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.TRANSFER);
+        Cheque pdc1 = chq(3, LocalDate.of(2026, 8, 24), "100201", "Specimen Bank", new BigDecimal("16000"), "RENT 2");
+        Cheque pdc2 = chq(4, LocalDate.of(2026, 12, 24), "100202", "Specimen Bank", new BigDecimal("16000"), "RENT 3");
+        List<Cheque> register = List.of(cash, tt, pdc1, pdc2);
+
+        String section4 = service.buildSection4Rows(lease, register, landlord.getName());
+        String[] rows = section4.split("</tr>");
+        assertThat(rows).hasSize(4);
+        assertThat(rows[0]).contains("<td>Cash</td><td>20 Apr 2026</td>").contains("3,000.00")
+                .contains("<td></td><td class=\"num\">");
+        assertThat(rows[1]).contains("<td>Bank transfer</td><td>24 Apr 2026</td>").contains("15,000.50")
+                .contains("<td></td><td class=\"num\">")
+                .doesNotContain("TT<").doesNotContain("TRANSFER");
+        for (String nonCheque : new String[]{rows[0], rows[1]}) {
+            assertThat(nonCheque).doesNotContainIgnoringCase("cheque").doesNotContainIgnoringCase("chq")
+                    .doesNotContain("Specimen Bank");
+        }
+        assertThat(rows[2]).contains("<td>100201</td><td>24 Aug 2026</td>").contains("<td>Specimen Bank</td>");
+        assertThat(rows[3]).contains("<td>100202</td><td>24 Dec 2026</td>").contains("<td>Specimen Bank</td>");
+
+        ContractGenerationService svc = buildSpyForFullFlow(
+                lease, landlord, register, lines, 4099L, Files.createTempDirectory("contract-test-"));
+        ArgumentCaptor<String> htmlCaptor = ArgumentCaptor.forClass(String.class);
+        svc.previewContract(lease.getId());
+        verify(svc).renderPdf(htmlCaptor.capture());
+        String html = htmlCaptor.getValue();
+
+        // Grand total 50,000.50 and its words, fils included.
+        assertThat(html).contains("50,000.50").contains("AED Fifty Thousand and Fifty Fils Only");
+        // The tenancy form: contract value with fils in words, and the bilingual mode.
+        assertThat(html).contains("47,000.50 AED (AED Forty Seven Thousand and Fifty Fils Only)")
+                .contains("2 cheques + Cash, Bank transfer")
+                .contains("شيكان + نقداً، تحويل بنكي");
+
+        org.mockito.Mockito.doCallRealMethod().when(svc).renderPdf(any(String.class));
+        byte[] pdf = svc.renderPdf(html);
+        try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            String last = new org.apache.pdfbox.text.PDFTextStripper() {{
+                setStartPage(doc.getNumberOfPages()); setEndPage(doc.getNumberOfPages()); }}.getText(doc);
+            assertThat(last).contains("Cash").contains("Bank transfer").contains("100201")
+                    .contains("Fifty Fils");
+        }
+        String out = System.getenv("RENTAXIS_CONTRACT_MIXED_SAMPLE");
+        if (out != null) Files.write(Path.of(out), pdf);
+    }
+
     @Test
     void renderedHtml_isWellFormedForOpenHtmlToPdfXmlParser() throws Exception {
         // OpenHtmlToPdf 1.1.37 parses input HTML through a TRaX (Xalan) XSLT
