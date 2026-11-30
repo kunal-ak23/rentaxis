@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { FileText, Calendar, DollarSign, Home, CheckCircle, XCircle, Download, Clock, AlertCircle, CreditCard, CalendarDays, Plus, Eye, ChevronLeft, ChevronRight, ChevronDown, Dumbbell } from "lucide-react";
+import { FileText, Calendar, Banknote, Home, CheckCircle, XCircle, Download, Clock, AlertCircle, CreditCard, CalendarDays, Plus, Eye, ChevronLeft, ChevronRight, ChevronDown, Dumbbell } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
 import { formatCurrencyCompact } from "@/lib/format";
+import { paymentLabel } from "@/components/renter/paymentLabel";
 import { Link } from "@/i18n/routing";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import CreateMeetingModal from "@/app/[locale]/dashboard/meetings/CreateMeetingModal";
@@ -454,7 +455,7 @@ export default function RenterPortalPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <div className="bg-input/70 rounded-xl p-3 border border-border">
                     <div className="flex items-center gap-2 mb-1">
-                        <DollarSign size={12} className="text-muted" />
+                        <Banknote size={12} className="text-muted" />
                         <span className="text-[9px] font-semibold text-muted uppercase tracking-[0.15em]">{tHome("rent")}</span>
                     </div>
                     <p className="text-sm font-bold text-foreground tabular-nums">{formatCurrencyCompact(lease.rentAmount)}</p>
@@ -526,6 +527,7 @@ export default function RenterPortalPage() {
                                     <thead className="bg-input/70">
                                         <tr className="text-[10px] font-semibold text-muted uppercase tracking-wider">
                                             <th className="px-3 py-2 text-start">#</th>
+                                            <th className="px-3 py-2 text-start">{t("paymentPlanDescription")}</th>
                                             <th className="px-3 py-2 text-start">{t("paymentPlanDueDate")}</th>
                                             <th className="px-3 py-2 text-end">{t("paymentPlanAmount")}</th>
                                             <th className="px-3 py-2 text-start">{t("paymentPlanMethod")}</th>
@@ -537,6 +539,9 @@ export default function RenterPortalPage() {
                                             return (
                                                 <tr key={p.id} className={cn("border-t border-border", isLast && hasResidualLast && "bg-primary/5 font-semibold")}>
                                                     <td className="px-3 py-2 tabular-nums">{p.installmentNumber}</td>
+                                                    <td className="px-3 py-2" data-testid={`plan-label-${p.id}`}>
+                                                        {paymentLabel(p, n => tPayments("cheque", { n }))}
+                                                    </td>
                                                     <td className="px-3 py-2 tabular-nums">{fmtIsoDate(p.dueDate, locale)}</td>
                                                     <td className="px-3 py-2 text-end tabular-nums">{formatCurrencyCompact(p.amount)}</td>
                                                     {/*

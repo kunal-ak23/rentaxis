@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
     CreditCard,
     Calendar,
-    DollarSign,
+    Banknote,
     CheckCircle,
     AlertTriangle,
     Clock,
@@ -15,11 +15,11 @@ import { cn } from "@/lib/utils";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
-import { fmtAmount } from "@/lib/api/ledger";
 import { ApiError, chequeApi, onlinePayApi, type RenterCheque } from "@/lib/api/leasing";
 import PayOnlineButton from "@/components/renter/PayOnlineButton";
 import RenterTaxInvoices from "@/components/renter/RenterTaxInvoices";
 import ChequeScanLink from "@/components/cheques/ChequeScanLink";
+import { paymentLabel, upcomingPayments } from "@/components/renter/paymentLabel";
 import RenterReceiptPicker, { isReceiptable, useReceiptPicker } from "@/components/renter/RenterReceiptPicker";
 
 /**
@@ -136,6 +136,8 @@ export default function RenterPaymentsPage() {
     // with the history so it does not vanish from the screen while it clears.
     const historyRows = rows.filter(r => r.status === "CLEARED" || r.status === "BOUNCED" || r.status === "DEPOSITED");
     const nextDue = pickNextDue(rows);
+    const upcoming = upcomingPayments(rows, owedNow);
+    const label = (r: RenterCheque) => paymentLabel(r, n => t("cheque", { n }));
 
     // PACT-style running total — a cumulative "amount due so far" per row, in
     // the same visual language as the post-dated cheques and collection-batch
@@ -180,7 +182,7 @@ export default function RenterPaymentsPage() {
                                 </h2>
                                 <div className="text-end" data-testid="amount-due-total">
                                     <p className="text-[10px] font-bold text-muted uppercase tracking-widest">{t("amountDue")}</p>
-                                    <p className="text-lg font-bold text-foreground tabular-nums">{fmtAmount(amountDue)}</p>
+                                    <p className="text-lg font-bold text-foreground tabular-nums">{formatCurrency(amountDue)}</p>
                                 </div>
                             </div>
 
@@ -194,11 +196,11 @@ export default function RenterPaymentsPage() {
                                     <p className={cn("text-[10px] font-bold tracking-widest uppercase mb-2", nextDue.overdue ? "text-error" : "text-muted")}>
                                         {nextDue.overdue ? t("nextChequeOverdue") : t("nextChequeDue")}
                                     </p>
-                                    <p className="text-2xl font-bold text-foreground mb-1">{fmtAmount(nextDue.payable)}</p>
+                                    <p className="text-2xl font-bold text-foreground mb-1">{formatCurrency(nextDue.payable)}</p>
                                     <p className="text-xs text-muted">
                                         {[
                                             `${t("dueDate")}: ${fmtIsoDate(nextDue.dueDate, locale)}`,
-                                            t("cheque", { n: nextDue.installmentNumber }),
+                                            label(nextDue),
                                             nextDue.chequeNumber,
                                             nextDue.propertyName,
                                             nextDue.unitIdentifier,
@@ -223,7 +225,7 @@ export default function RenterPaymentsPage() {
                                                     </div>
                                                     <div>
                                                         <h3 className="text-sm font-bold text-foreground tracking-tight flex items-center gap-2">
-                                                            {t("cheque", { n: row.installmentNumber })}
+                                                            {label(row)}
                                                             {isPenalty && (
                                                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest bg-error/10 text-error border border-error/20">
                                                                     {t("penaltyRow")}
@@ -255,7 +257,7 @@ export default function RenterPaymentsPage() {
                                                 </div>
                                                 <div className="bg-primary/5 rounded-xl p-3 border border-primary/10">
                                                     <div className="flex items-center gap-2 mb-1">
-                                                        <DollarSign size={12} className="text-primary" />
+                                                        <Banknote size={12} className="text-primary" />
                                                         <span className="text-[9px] font-semibold text-primary uppercase tracking-[0.15em]">{t("totalPayable")}</span>
                                                     </div>
                                                     <p className="text-sm font-bold text-primary tabular-nums">{formatCurrencyCompact(row.payable)}</p>
@@ -293,6 +295,59 @@ export default function RenterPaymentsPage() {
                         </div>
                     )}
 
+                    {upcoming.length > 0 && (
+                        <div className="mb-10" data-testid="upcoming-payments">
+                            <h2 className="text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-4">{t("upcomingTitle")}</h2>
+                            <div className="bg-surface rounded-xl border border-border overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-input/70">
+                                        <tr className="text-[10px] font-semibold text-muted uppercase tracking-wider">
+                                            <th className="px-3 py-2 text-start">{t("dueDate")}</th>
+                                            <th className="px-3 py-2 text-start">{t("upcomingDescription")}</th>
+                                            <th className="px-3 py-2 text-end">{t("amount")}</th>
+                                            <th className="px-3 py-2 text-start">{t("upcomingMode")}</th>
+                                            <th className="px-3 py-2 text-start">{t("upcomingChequeNo")}</th>
+                                            <th className="px-3 py-2 text-start">{t("upcomingContract")}</th>
+                                            <th className="px-3 py-2 text-start">{t("upcomingStatus")}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {upcoming.map((row, idx) => {
+                                            const isNext = idx === 0;
+                                            return (
+                                                <tr
+                                                    key={row.id}
+                                                    data-testid={`upcoming-row-${row.id}`}
+                                                    data-next={isNext ? "true" : undefined}
+                                                    className={cn("border-t border-border", isNext && "bg-accent/5 font-semibold")}
+                                                >
+                                                    <td className="px-3 py-2 tabular-nums">
+                                                        <bdi dir="ltr">{fmtIsoDate(row.dueDate, locale)}</bdi>
+                                                        {isNext && (
+                                                            <span className="ms-2 inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest bg-accent/10 text-accent border border-accent/20">
+                                                                {t("upcomingNext")}
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-3 py-2 text-foreground">{label(row)}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{formatCurrency(row.amount)}</td>
+                                                    <td className="px-3 py-2 text-muted">{tCheques(`mode.${row.mode}`)}</td>
+                                                    <td className="px-3 py-2 tabular-nums">{row.chequeNumber || "—"}</td>
+                                                    <td className="px-3 py-2 text-muted">
+                                                        {[row.propertyName, row.unitIdentifier].filter(Boolean).join(" - ") || "—"}
+                                                    </td>
+                                                    <td className="px-3 py-2 text-muted">
+                                                        {row.status === "ONLINE_PENDING" ? t("onlinePending") : t("upcomingScheduled")}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
                     {historyRows.length > 0 && (
                         <div>
                             <h2 className="text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-4">{t("paymentHistory")}</h2>
@@ -326,7 +381,7 @@ export default function RenterPaymentsPage() {
                                                     {row.status === "BOUNCED" ? <AlertTriangle size={18} /> : row.status === "DEPOSITED" ? <Clock size={18} /> : <CheckCircle size={18} />}
                                                 </div>
                                                 <div>
-                                                    <h4 className="text-xs font-bold text-foreground">{t("cheque", { n: row.installmentNumber })}</h4>
+                                                    <h4 className="text-xs font-bold text-foreground">{label(row)}</h4>
                                                     <p className="text-[10px] font-bold text-muted">
                                                         {row.propertyName} - {row.unitIdentifier}
                                                     </p>
