@@ -79,6 +79,8 @@ public class ChequeController {
     private final ChequeService chequeService;
     private final ChequeDetailsService detailsService;
     private final RentReceiptService rentReceiptService;
+    /** Plan A6: the contract's set of instruments on one receipt. */
+    private final com.datagami.rentaxis.core.service.ContractReceiptService contractReceiptService;
     /** Only for {@link #releaseOnline}: the gateway session is that service's to end. */
     private final OnlinePaymentService onlinePaymentService;
     /** The register's Bank column (finance-ops spec §3). */
@@ -385,6 +387,22 @@ public class ChequeController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER', 'RENTER')")
     public ResponseEntity<byte[]> downloadCombinedReceipt(@jakarta.validation.Valid @RequestBody CombinedReceiptRequest request) {
         RentReceiptService.Receipt receipt = rentReceiptService.combined(request.chequeIds());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + receipt.fileName())
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(receipt.pdf());
+    }
+
+    /**
+     * Plan A6: one receipt, as a table, for the set of instruments handed over when
+     * the contract was posted (its PDCs, and any cash or transfer received with
+     * them). A renewal is its own contract, so a renewal's id gives the renewal's
+     * set. Staff only: the renter keeps the per-row receipts in the portal.
+     */
+    @GetMapping("/lease/{leaseId}/contract-receipt")
+    @PreAuthorize(STAFF)
+    public ResponseEntity<byte[]> downloadContractReceipt(@PathVariable UUID leaseId) {
+        RentReceiptService.Receipt receipt = contractReceiptService.receipt(leaseId);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + receipt.fileName())
                 .contentType(MediaType.APPLICATION_PDF)

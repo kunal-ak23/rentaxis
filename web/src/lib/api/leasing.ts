@@ -1980,6 +1980,12 @@ export const chequeApi = {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chequeIds }),
   }),
+  /**
+   * Plan A6: one receipt, as a table, for every instrument handed over when the contract
+   * was posted (a renewal's id gives the renewal's set). Staff only. Not a fetch helper:
+   * the caller saves the streamed PDF.
+   */
+  contractReceipt: (leaseId: string) => fetch(`${BASE}/cheques/lease/${leaseId}/contract-receipt`),
   /** The attached scan, streamed by the app (cheque images sit in a private container; the stored blob URL answers 403). */
   scanUrl: (id: string) => `${BASE}/cheques/${id}/image`,
 };
