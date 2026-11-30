@@ -137,7 +137,10 @@ export default function RenterPaymentsPage() {
     const historyRows = rows.filter(r => r.status === "CLEARED" || r.status === "BOUNCED" || r.status === "DEPOSITED");
     const nextDue = pickNextDue(rows);
     const upcoming = upcomingPayments(rows, owedNow);
-    const label = (r: RenterCheque) => paymentLabel(r, n => t("cheque", { n }));
+    const label = (r: RenterCheque) => paymentLabel(r, {
+        cheque: n => t("cheque", { n }),
+        payment: n => t("paymentN", { n }),
+    });
 
     // PACT-style running total — a cumulative "amount due so far" per row, in
     // the same visual language as the post-dated cheques and collection-batch
@@ -313,7 +316,9 @@ export default function RenterPaymentsPage() {
                                     </thead>
                                     <tbody>
                                         {upcoming.map((row, idx) => {
-                                            const isNext = idx === 0;
+                                            // "Next" only when nothing is due now: otherwise the next payment is the
+                                            // first Due now row, already highlighted above.
+                                            const isNext = idx === 0 && dueRows.length === 0;
                                             return (
                                                 <tr
                                                     key={row.id}

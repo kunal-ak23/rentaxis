@@ -6,7 +6,6 @@ import { FileText, Calendar, Banknote, Home, CheckCircle, XCircle, Download, Clo
 import { useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
 import { formatCurrencyCompact } from "@/lib/format";
-import { paymentLabel } from "@/components/renter/paymentLabel";
 import { Link } from "@/i18n/routing";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import CreateMeetingModal from "@/app/[locale]/dashboard/meetings/CreateMeetingModal";
@@ -527,7 +526,6 @@ export default function RenterPortalPage() {
                                     <thead className="bg-input/70">
                                         <tr className="text-[10px] font-semibold text-muted uppercase tracking-wider">
                                             <th className="px-3 py-2 text-start">#</th>
-                                            <th className="px-3 py-2 text-start">{t("paymentPlanDescription")}</th>
                                             <th className="px-3 py-2 text-start">{t("paymentPlanDueDate")}</th>
                                             <th className="px-3 py-2 text-end">{t("paymentPlanAmount")}</th>
                                             <th className="px-3 py-2 text-start">{t("paymentPlanMethod")}</th>
@@ -539,9 +537,6 @@ export default function RenterPortalPage() {
                                             return (
                                                 <tr key={p.id} className={cn("border-t border-border", isLast && hasResidualLast && "bg-primary/5 font-semibold")}>
                                                     <td className="px-3 py-2 tabular-nums">{p.installmentNumber}</td>
-                                                    <td className="px-3 py-2" data-testid={`plan-label-${p.id}`}>
-                                                        {paymentLabel(p, n => tPayments("cheque", { n }))}
-                                                    </td>
                                                     <td className="px-3 py-2 tabular-nums">{fmtIsoDate(p.dueDate, locale)}</td>
                                                     <td className="px-3 py-2 text-end tabular-nums">{formatCurrencyCompact(p.amount)}</td>
                                                     {/*

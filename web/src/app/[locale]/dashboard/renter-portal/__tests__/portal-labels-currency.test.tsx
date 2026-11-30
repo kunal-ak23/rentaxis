@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../../messages/en.json";
 
 /**
- * Client demo feedback (27 Nov): the tenant portal home must name payments by
- * their narration ("Rent 2 of 4", "Parking fee") rather than a bare number,
- * and must never show "$" (the rent card used a dollar-sign icon).
+ * Client demo feedback (27 Nov): the tenant portal must never show "$". The
+ * home page's rent tile used a dollar-sign icon; every amount must read AED.
+ * Fixture: an ACTIVE contract with posted (REGISTERED) instalments, the shape
+ * `/online-payments/my-payments` really returns for a live contract.
  */
 
 vi.mock("next-auth/react", () => ({
@@ -26,7 +27,7 @@ import RenterPortalPage from "../page";
 const LEASE = {
     id: "lease-1", unitId: "u1", renterId: "r1", unitIdentifier: "A-101",
     renterName: "Sample Renter One", startDate: "2026-01-01", endDate: "2026-12-31",
-    status: "PENDING_SIGNATURE", rentAmount: 60000, depositAmount: 5000, ejariNumber: "E-1",
+    status: "ACTIVE", rentAmount: 60000, depositAmount: 5000, ejariNumber: "E-1",
     paymentTerms: 3, propertyName: "Sample Heights", hasContract: true,
 };
 
@@ -45,7 +46,7 @@ function payment(over: Record<string, unknown>) {
 
 beforeEach(() => {
     const payments = [
-        payment({ id: "c1", installmentNumber: 1, narration: "Rent 1 of 2" }),
+        payment({ id: "c1", installmentNumber: 1, narration: "Rent - 1st Installment" }),
         payment({ id: "c2", installmentNumber: 2, dueDate: "2026-06-01", narration: "Parking fee", amount: 1500 }),
         payment({ id: "c3", installmentNumber: 3, dueDate: "2026-09-01", narration: null }),
     ];
@@ -67,31 +68,18 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-describe("Tenant portal home — payment names and currency", () => {
-    it("names each plan row by its narration, falling back to the numbered label", async () => {
-        render(
-            <NextIntlClientProvider locale="en" messages={en}>
-                <RenterPortalPage />
-            </NextIntlClientProvider>,
-        );
-        fireEvent.click(await screen.findByText(/Payment Plan/i));
-
-        await waitFor(() => expect(screen.getByTestId("plan-label-c1")).toHaveTextContent("Rent 1 of 2"));
-        expect(screen.getByTestId("plan-label-c2")).toHaveTextContent("Parking fee");
-        expect(screen.getByTestId("plan-label-c3")).toHaveTextContent("Cheque 3");
-    });
-
-    it("never renders a dollar sign or dollar icon", async () => {
+describe("Tenant portal home — currency", () => {
+    it("never renders a dollar sign or dollar icon; amounts read AED", async () => {
         const { container } = render(
             <NextIntlClientProvider locale="en" messages={en}>
                 <RenterPortalPage />
             </NextIntlClientProvider>,
         );
-        fireEvent.click(await screen.findByText(/Payment Plan/i));
-        await waitFor(() => expect(screen.getByTestId("plan-label-c1")).toBeInTheDocument());
+        await waitFor(() => expect(container.textContent).toMatch(/AED\s*60,000/));
 
-        expect(container.textContent).toMatch(/AED\s*60,000/);
         expect(container.textContent).not.toContain("$");
+        expect(container.textContent).not.toMatch(/USD/);
         expect(container.querySelector(".lucide-dollar-sign, .lucide-circle-dollar-sign")).toBeNull();
+        expect(container.querySelector(".lucide-banknote")).not.toBeNull();
     });
 });

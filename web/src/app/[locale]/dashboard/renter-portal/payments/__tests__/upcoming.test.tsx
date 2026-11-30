@@ -62,9 +62,11 @@ const MIXED = [
     row({ id: "bounced", installmentNumber: 9, dueDate: "2026-09-01", status: "BOUNCED", payable: 0 }),
 ];
 
+const NOTHING_DUE = MIXED.filter(r => r.id !== "due");
+
 describe("RenterPaymentsPage — upcoming payments", () => {
     it("lists only coming unpaid instalments, soonest first, with the next one highlighted", async () => {
-        api.myPayments.mockResolvedValue(MIXED);
+        api.myPayments.mockResolvedValue(NOTHING_DUE);
         renderPage();
 
         const section = await screen.findByTestId("upcoming-payments");
@@ -76,6 +78,25 @@ describe("RenterPaymentsPage — upcoming payments", () => {
         expect(next).toHaveAttribute("data-next", "true");
         expect(within(next).getByText("Next")).toBeInTheDocument();
         expect(screen.getByTestId("upcoming-row-rent3")).not.toHaveAttribute("data-next");
+    });
+
+    it("does not badge an upcoming row as Next while something is due now", async () => {
+        api.myPayments.mockResolvedValue(MIXED);
+        renderPage();
+        const section = await screen.findByTestId("upcoming-payments");
+        expect(screen.getByTestId("due-row-due")).toBeInTheDocument();
+        expect(screen.getByTestId("upcoming-row-rent2")).not.toHaveAttribute("data-next");
+        expect(within(section).queryByText("Next")).not.toBeInTheDocument();
+    });
+
+    it("never lists a past-dated row the server flags due, even with nothing payable", async () => {
+        api.myPayments.mockResolvedValue([
+            row({ id: "zero", dueDate: "2026-10-01", due: true, payable: 0 }),
+            row({ id: "future", dueDate: "2027-10-01" }),
+        ]);
+        renderPage();
+        await screen.findByTestId("upcoming-row-future");
+        expect(screen.queryByTestId("upcoming-row-zero")).not.toBeInTheDocument();
     });
 
     it("shows due date, narration, AED amount, mode, cheque number, contract/unit and status on each row", async () => {
@@ -96,9 +117,11 @@ describe("RenterPaymentsPage — upcoming payments", () => {
         expect(within(parking).getByText("Bank Transfer")).toBeInTheDocument();
         expect(within(parking).getByText("—")).toBeInTheDocument();
 
-        // No narration: falls back to the numbered label; an online checkout says so.
+        // No narration: an online row falls back to "Payment N" (it is not a cheque),
+        // and an online checkout in progress says so.
         const online = screen.getByTestId("upcoming-row-online");
-        expect(within(online).getByText("Cheque 6")).toBeInTheDocument();
+        expect(within(online).getByText("Payment 6")).toBeInTheDocument();
+        expect(within(online).queryByText("Cheque 6")).not.toBeInTheDocument();
         expect(within(online).getByText("Payment In Progress")).toBeInTheDocument();
     });
 
@@ -118,6 +141,7 @@ describe("RenterPaymentsPage — payment names", () => {
         api.myPayments.mockResolvedValue([
             row({ id: "due", installmentNumber: 1, dueDate: "2026-11-01", due: true, narration: "Rent 1 of 4" }),
             row({ id: "due-blank", installmentNumber: 4, dueDate: "2026-11-05", due: true, narration: "   " }),
+            row({ id: "due-cash", installmentNumber: 5, dueDate: "2026-11-06", due: true, mode: "CASH", narration: null }),
             row({ id: "cleared", installmentNumber: 2, dueDate: "2026-01-01", status: "CLEARED",
                 narration: "Security deposit", payable: 0 }),
         ]);
@@ -126,6 +150,7 @@ describe("RenterPaymentsPage — payment names", () => {
         const due = await screen.findByTestId("due-row-due");
         expect(within(due).getByText("Rent 1 of 4")).toBeInTheDocument();
         expect(within(screen.getByTestId("due-row-due-blank")).getByText("Cheque 4")).toBeInTheDocument();
+        expect(within(screen.getByTestId("due-row-due-cash")).getByText("Payment 5")).toBeInTheDocument();
         expect(within(screen.getByTestId("history-row-cleared")).getByText("Security deposit")).toBeInTheDocument();
         // The next-due card names it too.
         expect(screen.getByText(/Rent 1 of 4 · CHQ-1/)).toBeInTheDocument();
