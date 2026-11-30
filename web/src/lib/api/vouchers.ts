@@ -192,6 +192,8 @@ export type PostVoucherInput = {
     notOnStatement?: boolean;
     /** F14-42: `voucher.cashNegative` refused this once — confirmed, resend true. */
     allowNegativeCash?: boolean;
+    /** Review 2 LOW 6: a settlement refund paid while the renter still owes, ticked on the settlement page. */
+    acknowledgeOwed?: boolean;
 };
 
 /** `VoidVoucherDTO` — `POST /finance/vouchers/{id}/void` (F14-42). `reason` is required. */
@@ -257,11 +259,12 @@ export const voucherApi = {
     /** `DELETE /finance/vouchers/{id}` → 204. DRAFT only. */
     remove: (id: string) => apiSend<void>("DELETE", `/finance/vouchers/${id}`),
     /** For a BPV, `allocations` names the invoices it settles; the rest is an advance. */
-    post: (id: string, allocations?: VoucherAllocationInput[], opts?: Pick<PostVoucherInput, "notOnStatement" | "allowNegativeCash">) => {
+    post: (id: string, allocations?: VoucherAllocationInput[], opts?: Pick<PostVoucherInput, "notOnStatement" | "allowNegativeCash" | "acknowledgeOwed">) => {
         const body: PostVoucherInput = {
             ...(allocations && allocations.length ? { allocations } : {}),
             ...(opts?.notOnStatement ? { notOnStatement: true } : {}),
             ...(opts?.allowNegativeCash ? { allowNegativeCash: true } : {}),
+            ...(opts?.acknowledgeOwed ? { acknowledgeOwed: true } : {}),
         };
         return apiSend<VoucherDetail>("POST", `/finance/vouchers/${id}/post`, Object.keys(body).length ? body : undefined);
     },

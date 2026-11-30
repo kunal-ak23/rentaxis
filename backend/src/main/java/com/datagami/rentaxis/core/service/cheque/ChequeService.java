@@ -879,6 +879,7 @@ public class ChequeService {
         recordLeaseEvent(lease, cheque, "returned by the bank"
                 + (r.failureReason() != null ? " (" + r.failureReason() + ")" : "")
                 + " — " + money(amount) + " AED back on the receivable");
+        foldBackIntoSettlementBalance(lease, cheque, date);
         if (replay != null) {
             return dto(cheque, lease);
         }
@@ -1410,7 +1411,15 @@ public class ChequeService {
             throw new BusinessRuleViolationException("At most " + money(row.getAmount()) + " is open on " + label(row)
                     + ".", "settlement.paymentTooMuch", Map.of("max", money(row.getAmount())));
         }
-        LocalDate on = date == null ? LocalDate.now() : date;
+        LocalDate on = date == null ? LocalDate.now(clock) : date;
+        // Review 2 M4: never before the balance row entered the ledger (its PDR); the
+        // callers also hold it to the settlement date.
+        LocalDate booked = bookedOn(row);
+        if (booked != null && on.isBefore(booked)) {
+            throw new BusinessRuleViolationException(label(row) + " was booked on " + booked.format(DMY)
+                    + "; a payment against it cannot be dated " + on.format(DMY) + ", before that.",
+                    "settlement.dateBeforeSettlement", Map.of("date", on.format(DMY), "settled", booked.format(DMY)));
+        }
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_CANCEL, on);
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, on);
         String why = reasonOr(reason, payment == null ? "Deposit applied against the balance" : "Settlement payment");
@@ -1446,6 +1455,62 @@ public class ChequeService {
             closeIfThisWasTheLastOne(lease, "the deposit was applied against the balance");
         }
         return made != null ? dto(made, lease) : dto(row, lease);
+    }
+
+    /**
+     * Review 2 M3: a settlement payment cheque that bounces goes back onto its
+     * settlement's balance, so the screen, the next payment and apply-deposit see what
+     * is really owed. The CBR has just put the amount back on the receivable; here it
+     * moves onto the balance row again:
+     * <ul>
+     *   <li>while the balance row is still open (a part payment bounced), its PDR is
+     *       reversed and it is registered again for its amount plus the bounced one;</li>
+     *   <li>when it is not (the bounced cheque had paid it in full), a new balance row
+     *       is raised for the bounced amount and the settlement points at it.</li>
+     * </ul>
+     * The bounced row is then REPLACED by that balance row, so it is collected once,
+     * through the balance, and never replaced a second time.
+     */
+    private void foldBackIntoSettlementBalance(Lease lease, Cheque bounced, LocalDate date) {
+        if (bounced.getSettlementId() == null || settlementRows == null) return;
+        com.datagami.rentaxis.domain.entity.LeaseSettlement settlement =
+                settlementRows.findByIdForUpdate(bounced.getSettlementId()).orElse(null);
+        if (settlement == null) return;
+        Cheque balance = settlement.getCollectionChequeId() == null ? null
+                : chequeRepository.findByIdForUpdate(settlement.getCollectionChequeId()).orElse(null);
+        String why = "Bounced settlement payment " + label(bounced) + " back on the balance";
+        if (balance != null && balance.getStatus() == ChequeStatus.REGISTERED
+                && settlement.getId().equals(balance.getSettlementId())) {
+            BigDecimal was = balance.getAmount();
+            reversePdr(balance, date, why);
+            balance.setAmount(was.add(bounced.getAmount()));
+            chequeRepository.save(balance);
+            registrar.register(lease, balance, null, date);
+            recordLeaseEvent(lease, balance, "raised from " + money(was) + " to " + money(balance.getAmount())
+                    + " AED: " + label(bounced) + " bounced");
+        } else {
+            List<Cheque> register = chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            balance = newRow(lease, new ChequeRowInput(null, null, date, null, date, null, null, null,
+                    bounced.getAmount(), "Settlement balance due", ChequeMode.CASH), nextSeqNo(register), date);
+            balance.setSettlementId(settlement.getId());
+            chequeRepository.save(balance);
+            registrar.register(lease, balance);
+            settlement.setCollectionChequeId(balance.getId());
+            settlementRows.save(settlement);
+            recordLeaseEvent(lease, balance, "raised for " + money(bounced.getAmount()) + " AED: "
+                    + label(bounced) + " bounced");
+        }
+        bounced.setReplacedBy(balance);
+        moveTo(bounced, ChequeStatus.REPLACED, why);
+        chequeRepository.save(bounced);
+    }
+
+    private com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlementRows;
+
+    /** Review 2 M3: the settlement rows a bounced settlement cheque goes back to. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSettlementRows(com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlementRows) {
+        this.settlementRows = settlementRows;
     }
 
     /**

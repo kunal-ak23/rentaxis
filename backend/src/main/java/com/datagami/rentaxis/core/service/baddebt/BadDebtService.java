@@ -128,6 +128,22 @@ public class BadDebtService {
         this.closure = closure;
     }
 
+    private com.datagami.rentaxis.core.service.voucher.VoucherService vouchers;
+    private com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements;
+
+    /** Review 2 M2: what a settlement still owes the renter, read before its balance is written off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVouchers(@org.springframework.context.annotation.Lazy
+                            com.datagami.rentaxis.core.service.voucher.VoucherService vouchers) {
+        this.vouchers = vouchers;
+    }
+
+    /** Review 2 LOW 5: a reversed write-off of a settlement row re-points the settlement. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSettlements(com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements) {
+        this.settlements = settlements;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public void setCharges(com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService charges) {
         this.charges = charges;
@@ -271,7 +287,13 @@ public class BadDebtService {
         // terminated contract whose settlement is finalised and whose last open item
         // (a settlement balance row, say) was just written off closes here.
         if (closure != null) {
-            Lease locked = leases.findByIdForUpdate(lease.getId()).orElse(lease);
+            Lease locked;
+            try {
+                locked = leases.findByIdForUpdate(lease.getId()).orElse(lease);
+            } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+                throw new com.datagami.rentaxis.api.exception.RowLockedException(
+                        "This lease is being updated by another request. Please try again.");
+            }
             closure.closeIfFullyCollected(locked, "the last open item was written off");
         }
         return out;
@@ -325,6 +347,7 @@ public class BadDebtService {
                     null, null, restored, "Bad debt write-off reversed"
                     + (old.getNarration() == null ? "" : " – " + old.getNarration()), ChequeMode.CASH));
             charges.restoreAfterWriteOff(itemId, row.id());
+            relinkToSettlement(old, row.id());
         }
         w.setReversalJournalId(rev.getId());
         w.setStatus(Status.REVERSED);
@@ -440,7 +463,52 @@ public class BadDebtService {
             throw new BusinessRuleViolationException("This lease has nothing open to write off.", "badDebt.nothingOpen",
                     Map.of());
         }
+        requireNoRefundOwed(out);
         return out;
+    }
+
+    /**
+     * Review 2 M2: a settlement's balance is not bad debt while the same settlement
+     * still owes the renter a deposit refund — that refund is applied against it first
+     * (Apply deposit on the settlement page), and only what is left can be written off.
+     */
+    private void requireNoRefundOwed(List<Picked> items) {
+        if (vouchers == null) return;
+        Set<UUID> asked = new LinkedHashSet<>();
+        for (Picked i : items) {
+            UUID settlementId = i.cheque().getSettlementId();
+            if (settlementId == null || !asked.add(settlementId)) continue;
+            BigDecimal owed = vouchers.refundOutstanding(settlementId, null);
+            if (owed.signum() > 0) {
+                throw new BusinessRuleViolationException("The settlement still owes the renter a refund of "
+                        + owed.setScale(2, RoundingMode.HALF_UP).toPlainString()
+                        + " AED. Apply the deposit against the balance first.",
+                        "badDebt.depositRefundOwed",
+                        Map.of("amount", owed.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                                "row", String.valueOf(i.cheque().getSeqNo())));
+            }
+        }
+    }
+
+    /**
+     * Review 2 LOW 5: the row a reversal restores for a written-off settlement row is
+     * that settlement's again, and becomes the balance row it collects through when
+     * the settlement has no open one.
+     */
+    private void relinkToSettlement(Cheque old, UUID restoredId) {
+        if (old.getSettlementId() == null) return;
+        Cheque restored = cheques.findById(restoredId).orElseThrow();
+        restored.setSettlementId(old.getSettlementId());
+        cheques.save(restored);
+        if (settlements == null) return;
+        settlements.findByIdForUpdate(old.getSettlementId()).ifPresent(s -> {
+            Cheque current = s.getCollectionChequeId() == null ? null
+                    : cheques.findById(s.getCollectionChequeId()).orElse(null);
+            if (current == null || current.getStatus() != ChequeStatus.REGISTERED) {
+                s.setCollectionChequeId(restoredId);
+                settlements.save(s);
+            }
+        });
     }
 
     private Set<UUID> pendingItems(UUID leaseId) {

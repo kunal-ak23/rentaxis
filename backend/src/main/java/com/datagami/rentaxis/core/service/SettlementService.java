@@ -952,6 +952,7 @@ public class SettlementService {
         }
         manualDates.requireWithinAYear(request.date(), "A settlement payment");
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CASH_RECEIPT, request.date());
+        requireNotBeforeSettlement(settlement, request.date());
         Cheque balanceRow = openBalanceRow(settlement);
         if (balanceRow == null) {
             throw new BusinessRuleViolationException("Nothing is outstanding on this settlement's balance.",
@@ -1002,8 +1003,13 @@ public class SettlementService {
             throw new BusinessRuleViolationException("Finalise the settlement before applying the deposit.",
                     "settlement.paymentBeforeFinalise", Map.of());
         }
+        // Review 2 H1: the settlement row's lock, the one a Pay refund voucher's post
+        // takes, before the refund still owed is read — so a refund posted meanwhile is
+        // either seen here or waits, and the deposit is never both paid and applied.
+        settlement = leaseSettlementRepository.findByIdForUpdate(settlement.getId()).orElseThrow();
         LocalDate on = date == null ? LocalDate.now(clock) : date;
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.SETTLEMENT, on);
+        requireNotBeforeSettlement(settlement, on);
         Cheque balanceRow = openBalanceRow(settlement);
         BigDecimal refundable = refundOutstanding(settlement);
         if (balanceRow == null || refundable.signum() <= 0) {
@@ -1014,7 +1020,7 @@ public class SettlementService {
         }
         BigDecimal applied = money(refundable.min(balanceRow.getAmount()));
         chequeService.carveSettlementBalance(balanceRow.getId(), settlement.getId(), applied, null, on,
-                "Deposit applied against the balance");
+                "Deposit of " + formatMoney(applied) + " AED applied against the settlement balance");
         PostingRequest.Dimensions dims = LeaseChequeRegistrar.dimensions(lease, null);
         postingService.post(new PostingRequest(JournalDocType.JV, on, "Deposit applied against the settlement balance",
                 dims, JournalSourceType.SETTLEMENT, lease.getId(), null, List.of(
@@ -1024,10 +1030,27 @@ public class SettlementService {
                                 .withNarration("Deposit applied against the balance"))));
         settlement.setDepositAppliedAfter(money(settlement.getDepositAppliedAfter().add(applied)));
         leaseSettlementRepository.save(settlement);
-        recordEvent(lease, "Deposit of " + formatMoney(applied) + " AED applied against the settlement balance");
         closure.closeIfFullyCollected(lease, "the deposit was applied against the balance");
         return buildSettlementResponse(leaseId);
     }
+
+    /**
+     * Review 2 M4: a settlement payment or a deposit applied afterwards is dated on or
+     * after the settlement (the balance row's own PDR date is checked by
+     * {@code ChequeService.carveSettlementBalance}).
+     */
+    private static void requireNotBeforeSettlement(LeaseSettlement settlement, LocalDate on) {
+        if (on != null && settlement.getSettlementDate() != null && on.isBefore(settlement.getSettlementDate())) {
+            throw new BusinessRuleViolationException("This is dated " + DMY_FORMAT.format(on)
+                    + ", before the settlement (" + DMY_FORMAT.format(settlement.getSettlementDate())
+                    + "). Date it on or after the settlement.",
+                    "settlement.dateBeforeSettlement", Map.of("date", DMY_FORMAT.format(on),
+                            "settled", DMY_FORMAT.format(settlement.getSettlementDate())));
+        }
+    }
+
+    private static final java.time.format.DateTimeFormatter DMY_FORMAT =
+            java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     /** The settlement's balance-due row while it is still open, else null. */
     private Cheque openBalanceRow(LeaseSettlement settlement) {
@@ -1316,18 +1339,6 @@ public class SettlementService {
      * paper, by this user, on this date" goes where the rest of a lease's history
      * already lives. {@code LeaseClosureService} writes its closure the same way.</p>
      */
-    /** A plain line on the lease's history (plan A7 review M3). */
-    private void recordEvent(Lease lease, String notes) {
-        LeaseEvent event = new LeaseEvent();
-        event.setLease(lease);
-        event.setTenantId(lease.getTenantId());
-        event.setPreviousState(lease.getStatus());
-        event.setNewState(lease.getStatus());
-        event.setNotes(notes);
-        event.setCreatedAt(Instant.now());
-        leaseEventRepository.save(event);
-    }
-
     private void recordAcknowledgement(Lease lease, SettlementStatementDTO statement) {
         LeaseEvent event = new LeaseEvent();
         event.setLease(lease);

@@ -1180,6 +1180,8 @@ export default function SettlementPage() {
                                 renter: lease?.renterName ?? "",
                                 unit: lease?.unitIdentifier ?? "",
                                 amount: String(storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0),
+                                // Review 2 LOW 6: the tick above, carried to the voucher's post.
+                                ...((storedRow.stillDue ?? 0) > 0 && refundAck ? { ackOwed: "1" } : {}),
                             }).toString()}`}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground cursor-pointer"
                         >

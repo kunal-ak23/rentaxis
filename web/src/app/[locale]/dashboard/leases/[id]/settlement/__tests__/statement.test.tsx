@@ -810,6 +810,8 @@ describe("Plan A7: termination settlement", () => {
         expect(screen.queryByTestId("settlement-pay-refund")).toBeNull();
         fireEvent.click(screen.getByTestId("settlement-refund-ack"));
         expect(screen.getByTestId("settlement-pay-refund")).toBeInTheDocument();
+        // Review 2 LOW 6: the tick travels to the voucher, whose post the server refuses without it.
+        expect(screen.getByTestId("settlement-pay-refund")).toHaveAttribute("href", expect.stringContaining("ackOwed=1"));
     });
 
     it("pays the refund without a tick once nothing is owed", async () => {

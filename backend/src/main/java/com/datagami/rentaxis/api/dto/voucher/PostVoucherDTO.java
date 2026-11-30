@@ -10,9 +10,13 @@ import java.util.List;
  * draft holds none, because only a POSTED payment can settle anything.
  */
 public record PostVoucherDTO(@Valid List<AllocationInputDTO> allocations, Boolean notOnStatement,
-                             Boolean allowNegativeCash) {
+                             Boolean allowNegativeCash, Boolean acknowledgeOwed) {
 
     public PostVoucherDTO(List<AllocationInputDTO> allocations) {
-        this(allocations, null, null);
+        this(allocations, null, null, null);
+    }
+
+    public PostVoucherDTO(List<AllocationInputDTO> allocations, Boolean notOnStatement, Boolean allowNegativeCash) {
+        this(allocations, notOnStatement, allowNegativeCash, null);
     }
 }

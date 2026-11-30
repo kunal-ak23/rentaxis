@@ -283,17 +283,33 @@ public class VoucherService {
      * @param allowNegativeCash the user saw the warning that the payment takes the
      *        cash leaf below zero and posted anyway.
      */
-    public record PostOptions(boolean notOnStatement, boolean allowNegativeCash, boolean statementExempt) {
-        public static final PostOptions NONE = new PostOptions(false, false, false);
+    public record PostOptions(boolean notOnStatement, boolean allowNegativeCash, boolean statementExempt,
+                              boolean acknowledgeOwed) {
+        public static final PostOptions NONE = new PostOptions(false, false, false, false);
 
         public static PostOptions of(Boolean notOnStatement, Boolean allowNegativeCash) {
-            return new PostOptions(Boolean.TRUE.equals(notOnStatement), Boolean.TRUE.equals(allowNegativeCash), false);
+            return of(notOnStatement, allowNegativeCash, null);
+        }
+
+        /** Review 2 LOW 6: {@code acknowledgeOwed} — the user saw the renter still owes and pays the refund anyway. */
+        public static PostOptions of(Boolean notOnStatement, Boolean allowNegativeCash, Boolean acknowledgeOwed) {
+            return new PostOptions(Boolean.TRUE.equals(notOnStatement), Boolean.TRUE.equals(allowNegativeCash), false,
+                    Boolean.TRUE.equals(acknowledgeOwed));
         }
 
         /** An amend's replacement of a bank payment on the same leaf and date: the movement already existed. */
         PostOptions exemptFromStatement() {
-            return new PostOptions(notOnStatement, allowNegativeCash, true);
+            return new PostOptions(notOnStatement, allowNegativeCash, true, acknowledgeOwed);
         }
+    }
+
+    private com.datagami.rentaxis.core.service.lease.LeaseClosureService leaseBalances;
+
+    /** Review 2 LOW 6: what the renter still owes, read before a settlement refund is paid. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLeaseBalances(@org.springframework.context.annotation.Lazy
+                                 com.datagami.rentaxis.core.service.lease.LeaseClosureService leaseBalances) {
+        this.leaseBalances = leaseBalances;
     }
 
     /** As above; {@code runId}: the payment run posting it, which its allocations are tagged with. */
@@ -369,6 +385,18 @@ public class VoucherService {
             }
             com.datagami.rentaxis.domain.entity.Lease lease =
                     entityManager.find(com.datagami.rentaxis.domain.entity.Lease.class, s.getLeaseId());
+            // Review 2 LOW 6: paying the deposit out while the renter still owes on the
+            // lease is allowed, but only knowingly (the settlement page's tick); the
+            // usual way is Apply deposit, which nets the two.
+            if (!opts.acknowledgeOwed() && leaseBalances != null && lease != null) {
+                BigDecimal owed = leaseBalances.owedOnLease(lease);
+                if (owed.signum() > 0) {
+                    String o = owed.setScale(2, RoundingMode.HALF_UP).toPlainString();
+                    throw new BusinessRuleViolationException("The renter still owes " + o
+                            + " AED on this contract. Apply the deposit against the balance, or confirm"
+                            + " that the refund is paid anyway.", "voucher.refundWhileOwed", Map.of("owed", o));
+                }
+            }
             headerDims = new PostingRequest.Dimensions(v.getPropertyId(), v.getUnitId(), s.getLeaseId(),
                     lease == null || lease.getRenter() == null ? null : lease.getRenter().getId(), null);
         }

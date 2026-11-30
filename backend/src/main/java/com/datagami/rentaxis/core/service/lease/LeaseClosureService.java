@@ -323,6 +323,15 @@ public class LeaseClosureService {
         return balanceOn(receivableAccountOf(lease), lease.getId());
     }
 
+    /**
+     * Review 2 LOW 6: what the renter still owes on the lease — the receivable plus the
+     * paper (PDC) still held. A deposit refund paid while this is above zero needs the
+     * user's acknowledgement.
+     */
+    public BigDecimal owedOnLease(Lease lease) {
+        return receivableBalance(lease).add(instrumentBalance(lease));
+    }
+
     /** What the landlord is still holding on paper, on this lease's dimension. */
     private BigDecimal instrumentBalance(Lease lease) {
         return balanceOn(accountResolver.resolve(AccountRole.PDC_RECEIVABLE, propertyIdOf(lease)).getId(),

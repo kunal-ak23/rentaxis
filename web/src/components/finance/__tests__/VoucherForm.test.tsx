@@ -194,7 +194,7 @@ const UNITS = [
 
 function renderForm(type: "PISR" | "BPV" | "PCN" = "PISR", props: {
     voucherId?: string;
-    refundPrefill?: { settlementId: string; renterName: string; unitLabel: string; amount: number } | null;
+    refundPrefill?: { settlementId: string; renterName: string; unitLabel: string; amount: number; acknowledgeOwed?: boolean } | null;
 } = {}) {
     return render(
         <NextIntlClientProvider locale="en" messages={en}>
@@ -1581,6 +1581,36 @@ describe("VoucherForm — deposit refund (F14-36)", () => {
         fireEvent.click(await screen.findByTestId("confirm-post"));
         await waitFor(() => expect(api.create).toHaveBeenCalled());
         expect(api.create.mock.calls.at(-1)![0]).toMatchObject({ settlementId: "stl-1", vendorId: null });
+    });
+
+    it("posts acknowledgeOwed only when the settlement page's tick came with the link", async () => {
+        renderForm("BPV", { refundPrefill: { ...REFUND, acknowledgeOwed: true } });
+        await waitFor(() => expect(screen.getByTestId("line-amount-0")).toHaveValue("6164.38"));
+        await waitFor(() => expect(screen.getByTestId("refund-payment-account").querySelector('option[value="acc-cash"]')).toBeInTheDocument());
+        fireEvent.change(screen.getByTestId("refund-payment-account"), { target: { value: "acc-cash" } });
+        fireEvent.change(screen.getByTestId("payment-method"), { target: { value: "CASH" } });
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-voucher"));
+        fireEvent.click(await screen.findByTestId("confirm-post"));
+        await waitFor(() => expect(api.post).toHaveBeenCalled());
+        expect(api.post.mock.calls.at(-1)![2]).toMatchObject({ acknowledgeOwed: true });
+    });
+
+    it("shows the translated refusal when the tenant still owes and nothing was ticked", async () => {
+        const { ApiError } = await import("@/lib/api/facilities");
+        api.post.mockRejectedValueOnce(new ApiError(400, "owed", JSON.stringify({
+            code: "voucher.refundWhileOwed", args: { owed: "500.00" }, message: "owed",
+        })));
+        renderForm("BPV", { refundPrefill: REFUND });
+        await waitFor(() => expect(screen.getByTestId("line-amount-0")).toHaveValue("6164.38"));
+        await waitFor(() => expect(screen.getByTestId("refund-payment-account").querySelector('option[value="acc-cash"]')).toBeInTheDocument());
+        fireEvent.change(screen.getByTestId("refund-payment-account"), { target: { value: "acc-cash" } });
+        fireEvent.change(screen.getByTestId("payment-method"), { target: { value: "CASH" } });
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-voucher"));
+        fireEvent.click(await screen.findByTestId("confirm-post"));
+        expect(await screen.findByTestId("voucher-error")).toHaveTextContent("The tenant still owes 500.00 on this contract.");
+        expect(api.post.mock.calls.at(-1)![2]).not.toHaveProperty("acknowledgeOwed", true);
     });
 
     it("shows the translated refusal when the amount exceeds what the settlement owes", async () => {

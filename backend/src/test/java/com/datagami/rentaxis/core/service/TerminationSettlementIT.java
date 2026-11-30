@@ -483,13 +483,21 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         UUID leaseId = terminatedAndRecognised();
         draftWithCharges(leaseId);
         UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
-        // Part paid first: the open remainder is what aging and the write-off see.
+        // Review 2 M2: not bad debt while the same settlement still owes the 3,000 refund.
+        assertThatThrownBy(() -> badDebts.propose(new BadDebtService.ProposeRequest(leaseId, List.of(balanceRowId),
+                SETTLED_ON.plusDays(60), "Tenant left the country")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Apply the deposit against the balance first")
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("badDebt.depositRefundOwed"));
+        settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1));
+        // Part paid next: the open remainder is what aging and the write-off see.
         settlement.recordPayment(leaseId, cash("1260.27", leaf(AccountRole.BANK)));
 
         AgingReportDTO aging = chequeQuery.aging(fixtures.property().getId(), SETTLED_ON.plusDays(60));
         assertThat(aging.buckets().stream().flatMap(b -> b.rows().stream()))
                 .filteredOn(r -> balanceRowId.equals(r.chequeId())).singleElement()
-                .satisfies(r -> assertThat(r.amount()).isEqualByComparingTo("4000.00"));
+                .satisfies(r -> assertThat(r.amount()).isEqualByComparingTo("1000.00"));
 
         List<BadDebtService.Item> offered = badDebts.candidates(leaseId, SETTLED_ON.plusDays(60));
         assertThat(offered).extracting(BadDebtService.Item::chequeId).contains(balanceRowId);
@@ -560,6 +568,141 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThat(scored).as("the instalments are scored").isNotEmpty();
         assertThat(scored).as("no settlement row is").doesNotContain(cheque.id())
                 .noneMatch(id -> chequeById(id).getSettlementId() != null);
+    }
+
+    /** Review 2 H1 + LOW 6: a refund paid out (knowingly, while owed) is not also applied. */
+    @Test
+    void aRefundPaidWhileTheBalanceIsOwedNeedsTheAcknowledgementAndIsThenNotAppliedAgain() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        SettlementResponseDTO done = finalizeAt(leaseId, "-5260.27");
+        UUID draft = vouchers.createDraft(new com.datagami.rentaxis.core.service.voucher.VoucherService.VoucherInput(
+                com.datagami.rentaxis.domain.entity.enums.VoucherType.BPV, SETTLED_ON, null, null, "Refund", null, null,
+                leaf(AccountRole.BANK), null, null,
+                List.of(new com.datagami.rentaxis.core.service.voucher.VoucherService.VoucherLineInput(
+                        leaf(AccountRole.RENTER_REFUND_PAYABLE), "Refund", new BigDecimal("3000.00"), BigDecimal.ZERO,
+                        null, null)),
+                null, null, com.datagami.rentaxis.domain.entity.enums.VoucherPaymentMethod.TRANSFER, "TRF-A7",
+                done.getId())).getId();
+
+        assertThatThrownBy(() -> vouchers.post(draft, List.of(), null,
+                com.datagami.rentaxis.core.service.voucher.VoucherService.PostOptions.NONE))
+                .as("the tenant still owes 5,260.27")
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("voucher.refundWhileOwed"));
+        assertThat(vouchers.post(draft, List.of(), null,
+                com.datagami.rentaxis.core.service.voucher.VoucherService.PostOptions.of(null, null, true)).getStatus())
+                .isEqualTo(com.datagami.rentaxis.domain.entity.enums.VoucherStatus.POSTED);
+
+        assertThatThrownBy(() -> settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1)))
+                .as("the deposit was paid out; there is none left to apply")
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("settlement.nothingToApply"));
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("5260.27");
+        assertTrialBalanceBalances();
+    }
+
+    /** Review 2 M4: nothing is collected against the settlement before its date. */
+    @Test
+    void aPaymentOrADepositAppliedIsNeverDatedBeforeTheSettlement() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        finalizeAt(leaseId, "-5260.27");
+        assertThatThrownBy(() -> settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.CASH,
+                new BigDecimal("100"), SETTLED_ON.minusDays(1), leaf(AccountRole.BANK), null, null, null, null)))
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("settlement.dateBeforeSettlement"));
+        assertThatThrownBy(() -> settlement.applyDepositToBalance(leaseId, SETTLED_ON.minusDays(1)))
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("settlement.dateBeforeSettlement"));
+        assertThat(tx.execute(s -> settlement.buildSettlementResponse(leaseId)).getReceivableOutstanding())
+                .isEqualByComparingTo("5260.27");
+    }
+
+    /** Review 2 M3 (A): a part-payment cheque that bounces goes back onto the open balance row. */
+    @Test
+    void aBouncedPartPaymentChequeGoesBackOntoTheOpenBalance() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
+        ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
+                new BigDecimal("2000"), SETTLED_ON.plusDays(1), null, "200903", SETTLED_ON.plusDays(10),
+                "Mashreq", null));
+        chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(10)));
+        chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(11)));
+
+        Cheque balance = chequeById(balanceRowId);
+        assertThat(balance.getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(balance.getAmount()).as("3,260.27 + the bounced 2,000").isEqualByComparingTo("5260.27");
+        Cheque bounced = chequeById(cheque.id());
+        assertThat(bounced.getStatus()).isEqualTo(ChequeStatus.REPLACED);
+        assertThat(bounced.getReplacedBy().getId()).isEqualTo(balanceRowId);
+        SettlementResponseDTO now = tx.execute(s -> settlement.buildSettlementResponse(leaseId));
+        assertThat(now.getCollectionChequeId()).isEqualTo(balanceRowId);
+        assertThat(now.getReceivableOutstanding()).isEqualByComparingTo("5260.27");
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("5260.27");
+        // and the deposit still nets against all of it
+        assertThat(settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(12)).getReceivableOutstanding())
+                .isEqualByComparingTo("2260.27");
+        assertTrialBalanceBalances();
+    }
+
+    /** Review 2 M3 (B): a cheque that paid the balance in full bounces: a new balance row is raised. */
+    @Test
+    void aBouncedFullPaymentChequeRaisesTheBalanceAgain() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
+        ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
+                new BigDecimal("5260.27"), SETTLED_ON.plusDays(1), null, "200904", SETTLED_ON.plusDays(5),
+                "Mashreq", null));
+        assertThat(chequeById(balanceRowId).getStatus()).isEqualTo(ChequeStatus.REPLACED);
+        chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(5)));
+        chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(6)));
+
+        SettlementResponseDTO now = tx.execute(s -> settlement.buildSettlementResponse(leaseId));
+        UUID raised = now.getCollectionChequeId();
+        assertThat(raised).isNotEqualTo(balanceRowId);
+        assertThat(chequeById(raised).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(chequeById(raised).getSettlementId()).isEqualTo(now.getId());
+        assertThat(chequeById(raised).getAmount()).isEqualByComparingTo("5260.27");
+        assertThat(now.getReceivableOutstanding()).isEqualByComparingTo("5260.27");
+        assertThat(chequeById(cheque.id()).getStatus()).isEqualTo(ChequeStatus.REPLACED);
+        assertThat(chequeById(cheque.id()).getReplacedBy().getId()).isEqualTo(raised);
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("5260.27");
+
+        settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.TRANSFER,
+                new BigDecimal("5260.27"), SETTLED_ON.plusDays(7), leaf(AccountRole.BANK), null, null, null, null));
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(lease(leaseId).getStatus()).isEqualTo(LeaseStatus.CLOSED);
+        assertTrialBalanceBalances();
+    }
+
+    /** Review 2 LOW 5: a reversed write-off of the balance row gives the settlement its balance back. */
+    @Test
+    void aReversedWriteOffOfTheBalanceRowIsTheSettlementsBalanceAgain() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
+        settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1));
+        // A cheque still to bank keeps the contract open through the write-off.
+        settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC, new BigDecimal("1000"),
+                SETTLED_ON.plusDays(2), null, "200905", SETTLED_ON.plusDays(90), "Mashreq", null));
+        var proposal = badDebts.propose(new BadDebtService.ProposeRequest(leaseId, List.of(balanceRowId),
+                SETTLED_ON.plusDays(60), "Tenant left the country"));
+        var written = badDebts.approve(proposal.id(), null);
+        assertThat(lease(leaseId).getStatus()).isEqualTo(LeaseStatus.TERMINATED);
+
+        badDebts.reverse(written.id(), SETTLED_ON.plusDays(60), "Tenant came back");
+
+        SettlementResponseDTO now = tx.execute(s -> settlement.buildSettlementResponse(leaseId));
+        UUID restored = now.getCollectionChequeId();
+        assertThat(restored).isNotEqualTo(balanceRowId);
+        assertThat(chequeById(restored).getSettlementId()).isEqualTo(now.getId());
+        assertThat(chequeById(restored).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(now.getReceivableOutstanding()).isEqualByComparingTo("1260.27");
+        assertTrialBalanceBalances();
     }
 
     // ------------------------------------------------------------------
