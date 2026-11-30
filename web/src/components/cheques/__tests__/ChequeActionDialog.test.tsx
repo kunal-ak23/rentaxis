@@ -144,6 +144,24 @@ describe("ChequeActionDialog — replace", () => {
             replacements: [expect.objectContaining({ chequeNumber: "100099", chequeDate: "2026-06-01", mode: "PDC" })],
         }));
     });
+
+    it("names the replacement with the narration typed, else the old cheque's", async () => {
+        api.replace.mockResolvedValueOnce([]);
+        const first = renderDialog("replace", { narration: "Rent - month 6" });
+        fireEvent.change(screen.getByTestId("cheque-detail-number"), { target: { value: "100099" } });
+        fireEvent.click(screen.getByTestId("cheque-replace-confirm"));
+        await waitFor(() => expect(api.replace).toHaveBeenCalledTimes(1));
+        expect(api.replace.mock.calls[0][1].replacements[0].narration).toBe("Rent - month 6");
+        first.unmount();
+
+        api.replace.mockResolvedValueOnce([]);
+        renderDialog("replace", { narration: "Rent - month 6" });
+        fireEvent.change(screen.getByTestId("cheque-detail-number"), { target: { value: "100098" } });
+        fireEvent.change(document.getElementById("cheque-action-notes")!, { target: { value: "Rent - month 6 (replacement)" } });
+        fireEvent.click(screen.getByTestId("cheque-replace-confirm"));
+        await waitFor(() => expect(api.replace).toHaveBeenCalledTimes(2));
+        expect(api.replace.mock.calls[1][1].replacements[0].narration).toBe("Rent - month 6 (replacement)");
+    });
 });
 
 describe("ChequeActionDialog — title (#43)", () => {

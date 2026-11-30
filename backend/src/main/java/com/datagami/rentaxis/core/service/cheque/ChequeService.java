@@ -996,6 +996,12 @@ public class ChequeService {
             Cheque replacement = newRow(lease, row, seq++, date);
             // Plan A4 review: a replaced deposit (or fee) cheque is still a deposit (or fee).
             if (replacement.getRowKind() == null) replacement.setRowKind(bounced.getRowKind());
+            // A replacement collects the same instalment: with no narration of its own it
+            // keeps the old one, so the tenant portal, ledger and receipts still name it
+            // ("Rent - 2nd Installment", not "Cheque 14").
+            if (replacement.getNarration() == null || replacement.getNarration().isBlank()) {
+                replacement.setNarration(bounced.getNarration());
+            }
             replacement.setReplaces(bounced);
             replacement.setPenaltyAssessmentId(bounced.getPenaltyAssessmentId());
             // Plan A7 review (M2): a settlement's cheque stays a settlement row when replaced.
