@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Filter, X } from "lucide-react";
 import AccountPicker, { loadAccounts } from "./AccountPicker";
+import AccountMatchPicker from "./AccountMatchPicker";
+import PropertyMultiSelect from "./PropertyMultiSelect";
 import { useNameLookup } from "./useNameLookup";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { UnitPicker } from "@/components/pickers/UnitPicker";
@@ -22,8 +24,12 @@ export function defaultLedgerRange(now: Date = new Date()): { from: string; to: 
     return { from: iso(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate() + 1)), to: iso(now) };
 }
 
-/** How many accounts the General Ledger's picker takes at once. */
-export const MAX_LEDGER_ACCOUNTS = 20;
+/**
+ * How many accounts the General Ledger's picker takes at once. Raised from 20 for
+ * "Select all matches" (client feedback of 27 Nov: one "advance rent" account per
+ * building); the server still stops a response at 20,000 rows.
+ */
+export const MAX_LEDGER_ACCOUNTS = 100;
 
 const field = "bg-input border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
@@ -40,6 +46,13 @@ type Props = {
     busy?: boolean;
     /** Most accounts the picker takes; a further pick is refused with a message. */
     maxAccounts?: number;
+    /**
+     * The General Ledger's bar: several properties at once (`propertyIds`), and an
+     * account search with "Select all matches" instead of the one-at-a-time picker.
+     */
+    multiProperty?: boolean;
+    /** A "Hide reversed pairs" tick box (`hideReversed`). */
+    showHideReversed?: boolean;
 };
 
 /**
@@ -56,6 +69,8 @@ export default function LedgerFilters({
     showRenter = false,
     busy = false,
     maxAccounts,
+    multiProperty = false,
+    showHideReversed = false,
 }: Props) {
     const t = useTranslations("Ledger");
     const properties = useNameLookup("properties", showProperty);
@@ -80,6 +95,18 @@ export default function LedgerFilters({
         }
         onChange({ ...value, accountIds: [...selected, id] });
     };
+    /** Several at once ("Select all matches"): as many as there is room for, and a message for the rest. */
+    const addAccounts = (ids: string[]) => {
+        const fresh = ids.filter(id => !selected.includes(id));
+        const room = maxAccounts === undefined ? fresh.length : Math.max(0, maxAccounts - selected.length);
+        setRefused(fresh.length > room);
+        if (room === 0 || fresh.length === 0) return;
+        onChange({ ...value, accountIds: [...selected, ...fresh.slice(0, room)] });
+    };
+    const clearAccounts = () => {
+        setRefused(false);
+        onChange({ ...value, accountIds: undefined });
+    };
     const removeAccount = (id: string) => {
         setRefused(false);
         const next = selected.filter(a => a !== id);
@@ -102,6 +129,29 @@ export default function LedgerFilters({
         });
         return { ...value, propertyId, accountIds: keep.length ? keep : undefined, unitId: undefined };
     };
+
+    /**
+     * The multi-property form of {@link withProperty}: picks on accounts of a
+     * property no longer ticked are dropped (organisation-wide ones stay), and the
+     * unit, which belongs to one property, is cleared.
+     */
+    const pickedProperties = value.propertyIds ?? [];
+    const withProperties = (ids: string[]): LedgerQuery => {
+        const keep = ids.length === 0 ? selected : selected.filter(id => {
+            const a = accounts.find(x => x.id === id);
+            return !a || a.propertyId == null || ids.includes(a.propertyId);
+        });
+        return {
+            ...value,
+            propertyId: undefined,
+            propertyIds: ids.length ? ids : undefined,
+            accountIds: keep.length ? keep : undefined,
+            unitId: undefined,
+        };
+    };
+    // The unit search is narrowed to the property when exactly one is ticked.
+    const unitProperty = multiProperty ? (pickedProperties.length === 1 ? pickedProperties[0] : undefined) : value.propertyId;
+    const hasProperty = multiProperty ? pickedProperties.length > 0 : !!value.propertyId;
 
     const chipLabel = (id: string) => {
         const a = accounts.find(x => x.id === id);
@@ -132,7 +182,20 @@ export default function LedgerFilters({
                     />
                 </div>
 
-                {showProperty && (
+                {showProperty && multiProperty && (
+                    <div>
+                        <label className={label} htmlFor="ledger-property">{t("propertyFilter")}</label>
+                        <PropertyMultiSelect
+                            id="ledger-property"
+                            className={`${field} min-w-[12rem] max-w-[16rem]`}
+                            options={properties.options}
+                            value={pickedProperties}
+                            onChange={ids => onChange(withProperties(ids))}
+                        />
+                    </div>
+                )}
+
+                {showProperty && !multiProperty && (
                     <div>
                         <label className={label} htmlFor="ledger-property">{t("propertyFilter")}</label>
                         <select
@@ -158,9 +221,10 @@ export default function LedgerFilters({
                             className={`${field} min-w-[12rem]`}
                             value={value.unitId ?? ""}
                             onChange={id => onChange({ ...value, unitId: id || undefined })}
-                            propertyId={value.propertyId}
-                            disabled={!value.propertyId}
-                            placeholder={value.propertyId ? undefined : t("unitFilterNeedsProperty")}
+                            propertyId={unitProperty}
+                            propertyIds={multiProperty && pickedProperties.length > 1 ? pickedProperties : undefined}
+                            disabled={!hasProperty}
+                            placeholder={hasProperty ? undefined : t("unitFilterNeedsProperty")}
                         />
                     </div>
                 )}
@@ -189,9 +253,26 @@ export default function LedgerFilters({
                                 </span>
                             )}
                         </label>
-                        <AccountPicker value={null} onChange={addAccount} propertyId={value.propertyId ?? null}
-                            placeholder={maxAccounts !== undefined ? t("pickAccountsPlaceholder") : t("allAccountsWithActivity")} />
+                        {multiProperty ? (
+                            <AccountMatchPicker accounts={accounts} selected={selected} propertyIds={pickedProperties}
+                                onAdd={addAccounts} placeholder={t("pickAccountsPlaceholder")} />
+                        ) : (
+                            <AccountPicker value={null} onChange={addAccount} propertyId={value.propertyId ?? null}
+                                placeholder={maxAccounts !== undefined ? t("pickAccountsPlaceholder") : t("allAccountsWithActivity")} />
+                        )}
                     </div>
+                )}
+
+                {showHideReversed && (
+                    <label className="flex items-center gap-2 py-2 text-xs text-foreground cursor-pointer" title={t("hideReversedHint")}>
+                        <input
+                            type="checkbox"
+                            data-testid="ledger-hide-reversed"
+                            checked={!!value.hideReversed}
+                            onChange={ev => onChange({ ...value, hideReversed: ev.target.checked || undefined })}
+                        />
+                        {t("hideReversed")}
+                    </label>
                 )}
 
                 <button
@@ -212,7 +293,7 @@ export default function LedgerFilters({
             )}
 
             {showAccounts && selected.length > 0 && (
-                <div className="flex flex-wrap gap-2 mt-3">
+                <div className="flex flex-wrap items-center gap-2 mt-3">
                     {selected.map(id => (
                         <span
                             key={id}
@@ -229,6 +310,16 @@ export default function LedgerFilters({
                             </button>
                         </span>
                     ))}
+                    {multiProperty && (
+                        <button
+                            type="button"
+                            data-testid="ledger-clear-accounts"
+                            onClick={clearAccounts}
+                            className="text-[11px] font-semibold text-muted hover:text-error cursor-pointer"
+                        >
+                            {t("clearAccounts")}
+                        </button>
+                    )}
                 </div>
             )}
         </div>

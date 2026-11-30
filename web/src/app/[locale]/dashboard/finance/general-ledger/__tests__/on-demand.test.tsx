@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(q
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: "ACCOUNTANT" } } }) }));
 vi.mock("@/i18n/routing", () => ({ Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/finance/useNameLookup", () => ({ useNameLookup: () => ({ options: [{ id: "11111111-1111-4111-8111-111111111111", label: "Sample Vista" }], name: () => "", loading: false }) }));
-const accounts = Array.from({ length: 21 }, (_, i) => ({ id: `a${i}`, code: `${1100 + i}`, name: `Acct ${i}`, alias: null, group: false, active: true, accountType: "ASSET", accountSubType: null, propertyId: null }));
+const accounts = Array.from({ length: 101 }, (_, i) => ({ id: `a${i}`, code: `${1100 + i}`, name: `Acct ${i}`, alias: null, group: false, active: true, accountType: "ASSET", accountSubType: null, propertyId: null }));
 vi.mock("@/components/finance/AccountPicker", async orig => {
     const m = await orig<typeof import("@/components/finance/AccountPicker")>();
     return { ...m, loadAccounts: () => Promise.resolve(accounts) };
@@ -25,11 +25,7 @@ const lookup = vi.hoisted(() => ({
     renterNames: vi.fn(async (ids: string[]) => ({ rows: ids.map(id => ({ id, nameEn: `Renter-${id}`, nameAr: `مستأجر-${id}`, phone: null, email: null })), failedIds: [] })),
 }));
 vi.mock("@/lib/api/lookup", () => ({ lookupApi: lookup }));
-const csv = vi.hoisted(() => ({ rows: [] as (string | number)[][] }));
-vi.mock("@/lib/csv", async orig => {
-    const m = await orig<typeof import("@/lib/csv")>();
-    return { ...m, downloadCsv: vi.fn(), toCsv: (_h: string[], rows: (string | number)[][]) => { csv.rows = rows; return ""; } };
-});
+vi.mock("@/lib/download", () => ({ saveResponse: vi.fn() }));
 import Page from "../page";
 import { defaultLedgerRange } from "@/components/finance/LedgerFilters";
 
@@ -43,7 +39,7 @@ async function pick(code: string) {
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${code}`) }));
 }
 
-beforeEach(() => { query.current = ""; general.mockResolvedValue([ledger]); window.history.replaceState(null, "", "/en/dashboard/finance/general-ledger"); });
+beforeEach(() => { query.current = ""; window.localStorage.clear(); general.mockResolvedValue([ledger]); window.history.replaceState(null, "", "/en/dashboard/finance/general-ledger"); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("General Ledger — on demand", () => {
@@ -77,22 +73,23 @@ describe("General Ledger — on demand", () => {
         expect(screen.getByTestId("ledger-subtotal-a0")).toHaveTextContent("600.00 Cr");
     });
 
-    it("refuses a 21st account", async () => {
+    it("refuses a 101st account: Select all matches takes the first 100 and says so", async () => {
         render(<Page />);
-        for (let i = 0; i < 20; i++) await pick(`${1100 + i}`);
-        expect(screen.getByTestId("ledger-accounts-picked")).toHaveTextContent("20 of 20 accounts");
-        await pick("1120");
+        fireEvent.change(screen.getByPlaceholderText("Search account code or name"), { target: { value: "acct" } });
+        fireEvent.click(await screen.findByTestId("ledger-select-all-matches"));
+        expect(screen.getByTestId("ledger-accounts-picked")).toHaveTextContent("100 of 100 accounts");
         expect(screen.getByTestId("ledger-too-many-accounts")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Apply" }));
         await waitFor(() => expect(general).toHaveBeenCalled());
-        expect(general.mock.calls[0][0].accountIds).toHaveLength(20);
-        expect(general.mock.calls[0][0].accountIds).not.toContain("a20");
+        expect(general.mock.calls[0][0].accountIds).toHaveLength(100);
+        expect(general.mock.calls[0][0].accountIds).not.toContain("a100");
     });
 
     it("loads straight away from a bookmarked or drill-down URL", async () => {
         query.current = "accountIds=a3,a4&from=2026-01-01&to=2026-03-31&propertyId=11111111-1111-4111-8111-111111111111";
         render(<Page />);
-        await waitFor(() => expect(general).toHaveBeenCalledWith(expect.objectContaining({ accountIds: ["a3", "a4"], from: "2026-01-01", to: "2026-03-31", propertyId: "11111111-1111-4111-8111-111111111111" })));
+        // The older one-property link is read as a one-item property list.
+        await waitFor(() => expect(general).toHaveBeenCalledWith(expect.objectContaining({ accountIds: ["a3", "a4"], from: "2026-01-01", to: "2026-03-31", propertyIds: ["11111111-1111-4111-8111-111111111111"] })));
         expect(screen.queryByTestId("ledger-pick-prompt")).toBeNull();
     });
 
@@ -103,41 +100,51 @@ describe("General Ledger — on demand", () => {
         render(<Page />);
         await waitFor(() => expect(general).toHaveBeenCalled());
         expect(general.mock.calls[0][0].propertyId).toBeUndefined();
+        expect(general.mock.calls[0][0].propertyIds).toBeUndefined();
         await waitFor(() => expect(new URLSearchParams(window.location.search).has("propertyId")).toBe(false));
         expect(new URLSearchParams(window.location.search).get("accountIds")).toBe("a3");
     });
 
-    it("caps a URL with more than 20 accounts to the first 20 and says so", async () => {
-        query.current = `accountIds=${Array.from({ length: 21 }, (_, i) => `a${i}`).join(",")}`;
+    it("caps a URL with more than 100 accounts to the first 100 and says so", async () => {
+        query.current = `accountIds=${Array.from({ length: 101 }, (_, i) => `a${i}`).join(",")}`;
         render(<Page />);
         await waitFor(() => expect(general).toHaveBeenCalled());
-        expect(general.mock.calls[0][0].accountIds).toHaveLength(20);
-        expect(screen.getByTestId("ledger-url-capped")).toHaveTextContent("This link named 21 accounts; the first 20 are shown.");
+        expect(general.mock.calls[0][0].accountIds).toHaveLength(100);
+        expect(screen.getByTestId("ledger-url-capped")).toHaveTextContent("This link named 101 accounts; the first 100 are shown.");
     });
 
     it("lets a P&L drill-down name every leaf of its cell", async () => {
-        query.current = `effectiveProperty=true&propertyId=11111111-1111-4111-8111-111111111111&accountIds=${Array.from({ length: 25 }, (_, i) => `a${i % 21}x${i}`).join(",")}`;
+        query.current = `effectiveProperty=true&propertyId=11111111-1111-4111-8111-111111111111&accountIds=${Array.from({ length: 105 }, (_, i) => `a${i % 21}x${i}`).join(",")}`;
         render(<Page />);
         await waitFor(() => expect(general).toHaveBeenCalled());
-        expect(general.mock.calls[0][0].accountIds).toHaveLength(25);
+        expect(general.mock.calls[0][0].accountIds).toHaveLength(105);
         expect(screen.queryByTestId("ledger-url-capped")).toBeNull();
     });
 
-    it("exports the CSV in the table's order (account code), with the table's Sub Totals (#104)", async () => {
-        query.current = "accountIds=a0,a1";
-        const second = { ...ledger, accountId: "a1", accountCode: "1050", accountName: "Acct 1", openingBalance: 0,
-            rows: [{ ...ledger.rows[0], entryId: "e2", debit: 50, balance: 50 }], totalDebit: 999, closingBalance: 999 };
-        general.mockResolvedValue([ledger, second]);
+    it("exports from the server for the applied filter, leaving out hidden columns", async () => {
+        query.current = "accountIds=a0,a1&propertyIds=11111111-1111-4111-8111-111111111111&hideReversed=1&from=2026-01-01&to=2026-03-31";
         render(<Page />);
-        await screen.findByTestId("ledger-bf-a1");
-        fireEvent.click(screen.getByTestId("ledger-export-csv"));
-        const codes = csv.rows.map(r => r[0]);
-        expect(codes.indexOf("1050")).toBeLessThan(codes.indexOf("1100"));
-        const sub1050 = csv.rows.find(r => r[0] === "1050" && r[4] === "Sub Total")!;
-        expect(sub1050[5]).toBe("50.00");
+        await screen.findByTestId("ledger-bf-a0");
+        fireEvent.click(screen.getByTestId("column-picker"));
+        fireEvent.click(screen.getByTestId("column-toggle-narration"));
+        const fetchSpy = vi.fn(async () => new Response(new Blob(["x"]), { status: 200 }));
+        vi.stubGlobal("fetch", fetchSpy);
+        fireEvent.click(screen.getByRole("button", { name: "Export" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: /Excel/ }));
+        await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+        const url = new URL(String((fetchSpy.mock.calls as unknown as [string][])[0][0]), "http://x");
+        vi.unstubAllGlobals();
+        expect(url.pathname).toBe("/api/proxy/v1/finance/ledger.xlsx");
+        expect(url.searchParams.get("accountIds")).toBe("a0,a1");
+        expect(url.searchParams.get("propertyIds")).toBe("11111111-1111-4111-8111-111111111111");
+        expect(url.searchParams.get("hideReversed")).toBe("true");
+        expect(url.searchParams.get("from")).toBe("2026-01-01");
+        expect(url.searchParams.get("to")).toBe("2026-03-31");
+        expect(url.searchParams.get("hide")).toBe("narration");
+        expect(url.searchParams.get("lang")).toBe("en");
     });
 
-    it("names the rows' unit and tenant in the table and the CSV from the ids on screen only", async () => {
+    it("names the rows' unit and tenant in the table from the ids on screen only", async () => {
         query.current = "accountIds=a0";
         const named = { ...ledger, rows: [{ ...ledger.rows[0], unitId: "u7", renterId: "r7" }] };
         general.mockResolvedValue([named]);
@@ -150,9 +157,5 @@ describe("General Ledger — on demand", () => {
         expect(lookup.unitNames).toHaveBeenCalledTimes(1);
         expect(lookup.unitNames).toHaveBeenCalledWith(["u7"]);
         expect(lookup.renterNames).toHaveBeenCalledWith(["r7"]);
-        fireEvent.click(screen.getByTestId("ledger-export-csv"));
-        const row = csv.rows.find(r => r[3] === "JV-1")!;
-        expect(row[8]).toBe("Unit-u7");
-        expect(row[10]).toBe("Renter-r7");
     });
 });

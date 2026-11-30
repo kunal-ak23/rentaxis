@@ -29,6 +29,15 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, UUID> 
     // it out would read every landlord's ledger. The `cast(:x as uuid) is null` form is
     // what Postgres needs for a nullable uuid parameter: a bare `:x is null` gives it
     // nothing to infer a type from and the statement is rejected outright.
+    //
+    // The three ledger queries below take a property list: `allProperties` = no
+    // property filter, else the line (or, with `effective`, the line-or-account)
+    // property must be one of `propertyIds`, which is never empty (Search.scopeIds
+    // binds a sentinel). `hideReversed` leaves out both legs of a reversal only when
+    // both fall on the same side of the period start: both before it (the opening) or
+    // both inside [from, to] (the rows). Such a pair nets to zero where it sits, so the
+    // opening and the closing are those of the unfiltered report and only rows go; a
+    // pair straddling `from` or `to` stays shown.
 
     interface LineRow {
         UUID getEntryId(); String getEntryNumber(); LocalDate getEntryDate(); String getDocType(); String getEntryNarration();
@@ -40,6 +49,8 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, UUID> 
 
     interface BalanceRow { UUID getAccountId(); BigDecimal getDebit(); BigDecimal getCredit(); }
 
+    interface OpeningRow { UUID getAccountId(); BigDecimal getBalance(); }
+
     @Query(value = """
         select e.id as entryId, e.entry_number as entryNumber, e.entry_date as entryDate, e.doc_type as docType,
                e.narration as entryNarration, l.narration as lineNarration, l.debit as debit, l.credit as credit,
@@ -50,35 +61,58 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, UUID> 
              left join accounts ca on ca.id = l.contra_account_id
         where l.tenant_id = :tenantId and l.account_id = :accountId
           and e.entry_date between :from and :to
-          and (cast(:propertyId as uuid) is null
-               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) = :propertyId)
+          and (:allProperties
+               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) in (:propertyIds))
           and (cast(:unitId as uuid) is null or l.unit_id = :unitId)
           and (cast(:leaseId as uuid) is null or l.lease_id = :leaseId)
           and (cast(:renterId as uuid) is null or l.renter_id = :renterId)
+          and (:hideReversed = false
+               or (e.reversed_by_id is null and e.reversal_of_id is null)
+               or not exists (select 1 from journal_entries m
+                              where m.tenant_id = :tenantId
+                                and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
+                                and m.entry_date between :from and :to))
         order by e.entry_date, e.created_at, e.entry_number, l.line_no
         limit :limit
         """, nativeQuery = true)
     List<LineRow> ledgerRows(@Param("tenantId") UUID tenantId, @Param("accountId") UUID accountId,
                              @Param("from") LocalDate from, @Param("to") LocalDate to,
-                             @Param("propertyId") UUID propertyId, @Param("unitId") UUID unitId,
+                             @Param("allProperties") boolean allProperties, @Param("propertyIds") Collection<UUID> propertyIds,
+                             @Param("unitId") UUID unitId,
                              @Param("leaseId") UUID leaseId, @Param("renterId") UUID renterId,
-                             @Param("effective") boolean effective, @Param("limit") int limit);
+                             @Param("effective") boolean effective, @Param("hideReversed") boolean hideReversed,
+                             @Param("limit") int limit);
 
+    /**
+     * Each account's balance before {@code before}, debit-positive — one grouped query for
+     * every account of a ledger (an account with no line before the date is absent).
+     * With {@code hideReversed} a pair is left out only when BOTH legs are dated before
+     * {@code before}: a pair straddling the date stays in, so the opening is the same
+     * with the option on or off and the previous period's closing still chains to it.
+     */
     @Query(value = """
-        select coalesce(sum(l.debit),0) - coalesce(sum(l.credit),0)
+        select l.account_id as accountId, coalesce(sum(l.debit),0) - coalesce(sum(l.credit),0) as balance
         from journal_lines l join journal_entries e on e.id = l.journal_entry_id
              join accounts la on la.id = l.account_id
-        where l.tenant_id = :tenantId and l.account_id = :accountId and e.entry_date < :before
-          and (cast(:propertyId as uuid) is null
-               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) = :propertyId)
+        where l.tenant_id = :tenantId and l.account_id in (:accountIds) and e.entry_date < :before
+          and (:allProperties
+               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) in (:propertyIds))
           and (cast(:unitId as uuid) is null or l.unit_id = :unitId)
           and (cast(:leaseId as uuid) is null or l.lease_id = :leaseId)
           and (cast(:renterId as uuid) is null or l.renter_id = :renterId)
+          and (:hideReversed = false
+               or (e.reversed_by_id is null and e.reversal_of_id is null)
+               or not exists (select 1 from journal_entries m
+                              where m.tenant_id = :tenantId
+                                and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
+                                and m.entry_date < :before))
+        group by l.account_id
         """, nativeQuery = true)
-    BigDecimal balanceBefore(@Param("tenantId") UUID tenantId, @Param("accountId") UUID accountId,
-                             @Param("before") LocalDate before, @Param("propertyId") UUID propertyId,
-                             @Param("unitId") UUID unitId, @Param("leaseId") UUID leaseId, @Param("renterId") UUID renterId,
-                             @Param("effective") boolean effective);
+    List<OpeningRow> balancesBefore(@Param("tenantId") UUID tenantId, @Param("accountIds") Collection<UUID> accountIds,
+                                    @Param("before") LocalDate before,
+                                    @Param("allProperties") boolean allProperties, @Param("propertyIds") Collection<UUID> propertyIds,
+                                    @Param("unitId") UUID unitId, @Param("leaseId") UUID leaseId, @Param("renterId") UUID renterId,
+                                    @Param("effective") boolean effective, @Param("hideReversed") boolean hideReversed);
 
     /**
      * Names of the OTHER accounts on each entry — the "Particular" column for lines the
@@ -99,21 +133,28 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, UUID> 
         from journal_lines l join journal_entries e on e.id = l.journal_entry_id
              join accounts la on la.id = l.account_id
         where l.tenant_id = :tenantId and e.entry_date between :from and :to
-          and (cast(:propertyId as uuid) is null
-               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) = :propertyId)
+          and (:allProperties
+               or (case when :effective then coalesce(l.property_id, la.property_id) else l.property_id end) in (:propertyIds))
           and (cast(:unitId as uuid) is null or l.unit_id = :unitId)
           and (cast(:leaseId as uuid) is null or l.lease_id = :leaseId)
           and (cast(:renterId as uuid) is null or l.renter_id = :renterId)
+          and (:hideReversed = false
+               or (e.reversed_by_id is null and e.reversal_of_id is null)
+               or not exists (select 1 from journal_entries m
+                              where m.tenant_id = :tenantId
+                                and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
+                                and m.entry_date between :from and :to))
         """, nativeQuery = true)
     List<UUID> activeAccountIds(@Param("tenantId") UUID tenantId, @Param("from") LocalDate from, @Param("to") LocalDate to,
-                                @Param("propertyId") UUID propertyId, @Param("unitId") UUID unitId,
+                                @Param("allProperties") boolean allProperties, @Param("propertyIds") Collection<UUID> propertyIds,
+                                @Param("unitId") UUID unitId,
                                 @Param("leaseId") UUID leaseId, @Param("renterId") UUID renterId,
-                                @Param("effective") boolean effective);
+                                @Param("effective") boolean effective, @Param("hideReversed") boolean hideReversed);
 
     /**
      * What one account still owes on one lease: Σcredit − Σdebit, credit-positive.
      *
-     * <p>Signed the other way round from {@link #balanceBefore} on purpose. It
+     * <p>Signed the other way round from {@link #balancesBefore} on purpose. It
      * exists for the deposit carry-forward (spec §6.6), and a deposit is a
      * liability: the question being asked is "how much of this deposit is still
      * held", which is a credit balance. Reporting it debit-positive would have

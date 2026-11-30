@@ -142,9 +142,11 @@ public class TenantLedgerQueries {
     /**
      * The shared WHERE. "Hide reversed pairs" hides an entry only when its counterpart (the mirror of an
      * original, or the original of a mirror; a reversal cannot itself be reversed) is also on or before
-     * {@code :to}: a pair inside the report nets to zero on every line, so hiding it leaves the closing at
-     * {@code to} unchanged, whereas an original whose mirror falls after {@code to} is still open on that day
-     * and stays, as the General Ledger at {@code to} has it.
+     * {@code :to} AND on the same side of {@code :from}: both legs in the opening, or both in the window. Such a
+     * pair nets to zero where it sits, so the opening and the closing are those of the unfiltered report and only
+     * rows go. A pair straddling {@code from} stays shown (hiding it would change the opening, so one period's
+     * closing would no longer be the next one's brought forward), and an original whose mirror falls after
+     * {@code to} is still open on that day and stays, as the General Ledger at {@code to} has it.
      */
     private static final String FILTER = """
             l.tenant_id = :t
@@ -158,7 +160,8 @@ public class TenantLedgerQueries {
                    or not exists (select 1 from journal_entries m
                                   where m.tenant_id = :t
                                     and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
-                                    and m.entry_date <= :to))
+                                    and m.entry_date <= :to
+                                    and (m.entry_date < :from) = (e.entry_date < :from)))
             """;
 
     /**

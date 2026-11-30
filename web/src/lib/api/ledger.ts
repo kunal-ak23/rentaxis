@@ -219,6 +219,8 @@ export type AccountLedger = {
   totalCredit: number;
   closingBalance: number;
   truncated: boolean;
+  /** The response hit its row ceiling before this account: it has no rows here and is named in a banner. */
+  notLoaded?: boolean;
 };
 
 export type TrialBalanceRow = {
@@ -291,6 +293,10 @@ export type LedgerQuery = {
   from?: string;
   to?: string;
   propertyId?: string;
+  /** Several properties at once (General Ledger); merged with `propertyId` by the server. */
+  propertyIds?: string[];
+  /** Leave out both legs of every reversal inside the period (the closing is the same either way). */
+  hideReversed?: boolean;
   /** Filter on coalesce(line property, account property) — the P&L drill-down's rule. */
   effectiveProperty?: boolean;
   unitId?: string;
@@ -390,6 +396,12 @@ export const ledgerApi = {
   roles: () => apiGet<{ role: AccountRole; propertyScoped: boolean }[]>("/finance/account-roles"),
   ledger: {
     general: (q: LedgerQuery) => apiGet<AccountLedger[]>(`/finance/ledger${qs(q)}`),
+    /**
+     * The General Ledger as a file for the same query — fetched by `ExportMenu`, never opened in a tab.
+     * `hide` names the columns hidden on screen; the file leaves them out.
+     */
+    fileUrl: (format: "xlsx" | "pdf" | "csv", q: LedgerQuery, lang: string, hide?: string[]) =>
+      `${BASE}/finance/ledger.${format}${qs({ ...q, hideReversed: q.hideReversed ? true : undefined, hide: hide?.length ? hide : undefined, lang })}`,
     account: (id: string, q: LedgerQuery) => apiGet<AccountLedger>(`/finance/ledger/account/${id}${qs(q)}`),
     renter: (renterId: string, q: { from?: string; to?: string }) => apiGet<AccountLedger[]>(`/finance/ledger/renter/${renterId}${qs(q)}`),
     vendor: (vendorId: string, q: { from?: string; to?: string }) => apiGet<AccountLedger>(`/finance/ledger/vendor/${vendorId}${qs(q)}`),

@@ -4,19 +4,19 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
-import { BookOpen, Download, Loader2, ShieldCheck } from "lucide-react";
+import { BookOpen, Loader2, ShieldCheck } from "lucide-react";
 import LedgerFilters, { defaultLedgerRange, MAX_LEDGER_ACCOUNTS } from "@/components/finance/LedgerFilters";
-import LedgerTable from "@/components/finance/LedgerTable";
-import { useNameLookup } from "@/components/finance/useNameLookup";
-import { useIdNames } from "@/hooks/useIdNames";
+import LedgerTable, { LEDGER_HIDEABLE } from "@/components/finance/LedgerTable";
+import { ColumnPicker, useHiddenColumns } from "@/components/reports/ColumnPicker";
+import { ExportMenu, type ExportOption } from "@/components/reports/ExportMenu";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError } from "@/lib/api/facilities";
-import { downloadCsv, toCsv } from "@/lib/csv";
-import { buildLedgerReport } from "@/lib/finance/ledgerReport";
-import { accountName, fmtAmount, fmtBalance, ledgerApi, type AccountLedger, type LedgerQuery } from "@/lib/api/ledger";
+import { ledgerApi, type AccountLedger, type LedgerQuery } from "@/lib/api/ledger";
+import type { GridColumn } from "@/lib/api/reports";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { Link } from "@/i18n/routing";
 import { idParam, stripInvalidIdParams } from "@/lib/urlIds";
+import { GL_COLUMNS_KEY, propertiesFromUrl } from "@/lib/finance/generalLedgerUrl";
 
 /**
  * `useSearchParams` opts the tree into client rendering, which `next build`
@@ -64,11 +64,13 @@ function GeneralLedger() {
     const urlIds = accountIdsParam ? [...new Set(accountIdsParam.split(",").filter(Boolean))] : [];
     const capped = !effectiveProperty && urlIds.length > MAX_LEDGER_ACCOUNTS;
     const range = defaultLedgerRange();
+    const urlProperties = propertiesFromUrl(params);
     const initial: LedgerQuery = {
         ...range,
         from: params.get("from") || range.from,
         to: params.get("to") || range.to,
-        propertyId: idParam(params.get("propertyId")) || undefined,
+        propertyIds: urlProperties.length ? urlProperties : undefined,
+        hideReversed: params.get("hideReversed") === "1" || undefined,
         unitId: idParam(params.get("unitId")) || undefined,
         // Demo feedback 2026-09-29: the contract grid's Ledger link narrows to that contract.
         leaseId: idParam(params.get("leaseId")) || undefined,
@@ -85,11 +87,7 @@ function GeneralLedger() {
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    const towers = useNameLookup("properties");
-    // The CSV export relies on these: they keep the rows' names fetched even if the table stops asking (no extra fetch while it does).
-    const ledgerRows = ledgers.flatMap(l => l.rows);
-    const units = useIdNames("units", ledgerRows.map(r => r.unitId));
-    const renters = useIdNames("renters", ledgerRows.map(r => r.renterId));
+    const [hidden, setHidden] = useHiddenColumns(GL_COLUMNS_KEY, LEDGER_HIDEABLE);
 
     // Loads on demand (client feedback 2026-09-25): at 1000s of buildings an
     // "every account" ledger is years of rows, so nothing is fetched until an
@@ -134,45 +132,32 @@ function GeneralLedger() {
         set("accountIds", draft.accountIds?.length ? draft.accountIds.join(",") : undefined);
         set("from", draft.from);
         set("to", draft.to);
-        set("propertyId", draft.propertyId);
+        q.delete("propertyId");
+        set("propertyIds", draft.propertyIds?.length ? draft.propertyIds.join(",") : undefined);
         set("unitId", draft.unitId);
         set("leaseId", draft.leaseId);
+        set("hideReversed", draft.hideReversed ? "1" : undefined);
         const qs = q.toString();
         window.history.replaceState(window.history.state, "", window.location.pathname + (qs ? `?${qs}` : ""));
     };
 
-    const exportCsv = () => {
-        const rows: (string | number)[][] = [];
-        // Same order and Sub Totals as the table on screen (#104: the CSV used to follow the server's order).
-        for (const { ledger: l, subTotal } of buildLedgerReport(ledgers).groups) {
-            rows.push([l.accountCode, accountName(l, locale), applied.from ?? "", "", t("broughtForward"), "", "", fmtBalance(l.openingBalance), "", "", "", ""]);
-            for (const r of l.rows) {
-                rows.push([
-                    l.accountCode,
-                    accountName(l, locale),
-                    r.entryDate,
-                    r.entryNumber,
-                    r.particular,
-                    r.debit ? fmtAmount(r.debit) : "",
-                    r.credit ? fmtAmount(r.credit) : "",
-                    fmtBalance(r.balance),
-                    units.name(r.unitId),
-                    towers.name(r.propertyId),
-                    renters.name(r.renterId),
-                    r.narration,
-                ]);
-            }
-            rows.push([
-                l.accountCode, accountName(l, locale), "", "", t("subTotal"),
-                fmtAmount(subTotal.debit), fmtAmount(subTotal.credit), fmtBalance(subTotal.balance), "", "", "", "",
-            ]);
-        }
-        const headers = [
-            t("code"), t("name"), t("docDate"), t("docNo"), t("particular"),
-            t("debit"), t("credit"), t("balance"), t("unit"), t("tower"), t("tenant"), t("narration"),
-        ];
-        downloadCsv(`general-ledger-${applied.from ?? ""}-${applied.to ?? ""}.csv`, toCsv(headers, rows));
-    };
+    // The files come from the server for the applied query, so they follow the filters on screen and leave out the
+    // columns hidden here. A vendor ledger is its payable account's ledger, so its file names that account.
+    const fileQuery: LedgerQuery = vendorId
+        ? { from: applied.from, to: applied.to, accountIds: ledgers.map(l => l.accountId) }
+        : applied;
+    const fileUrl = (format: "xlsx" | "pdf" | "csv", lang: string) => ledgerApi.ledger.fileUrl(format, fileQuery, lang, hidden);
+    const base = `general-ledger-${applied.from ?? ""}-${applied.to ?? ""}`;
+    const exportOptions: ExportOption[] = [
+        { id: "xlsx", url: fileUrl("xlsx", locale), fallbackName: `${base}.xlsx` },
+        { id: "pdfEn", url: fileUrl("pdf", "en"), fallbackName: `${base}.pdf` },
+        { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${base}.pdf` },
+        { id: "csv", url: fileUrl("csv", locale), fallbackName: `${base}.csv` },
+    ];
+    // Accounts the server reached after its row ceiling: named in a banner, never shown as empty ledgers.
+    const notLoaded = ledgers.filter(l => l.notLoaded);
+    const loaded = notLoaded.length ? ledgers.filter(l => !l.notLoaded) : ledgers;
+    const pickerColumns: GridColumn[] = LEDGER_HIDEABLE.map(key => ({ key, label: t(key), kind: "TEXT", hidden: false, link: null }));
 
     if (userRole && !allowed) {
         return (
@@ -222,19 +207,18 @@ function GeneralLedger() {
                         </p>
                     )}
                 </div>
-                <button
-                    type="button"
-                    onClick={exportCsv}
-                    data-testid="ledger-export-csv"
-                    disabled={ledgers.length === 0}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface text-foreground border border-border text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-input transition-all focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                >
-                    <Download size={13} />
-                    {t("export")}
-                </button>
+                <div className="flex items-center gap-2">
+                    <ColumnPicker columns={pickerColumns} hideable={LEDGER_HIDEABLE} hidden={hidden} onChange={setHidden} />
+                    <ExportMenu options={exportOptions} disabled={ledgers.length === 0 || loading} />
+                </div>
             </div>
 
             {loadError && <LoadErrorBanner message={loadError} onRetry={() => load(applied)} />}
+            {notLoaded.length > 0 && (
+                <p role="status" data-testid="ledger-accounts-not-loaded" className="mb-4 text-xs text-warning">
+                    {t("accountsNotLoaded", { count: notLoaded.length, names: notLoaded.map(l => `${l.accountCode} ${l.accountName}`).join(", ") })}
+                </p>
+            )}
             {capped && (
                 <p role="status" data-testid="ledger-url-capped" className="mb-4 text-xs text-warning">
                     {t("urlAccountsCapped", { count: urlIds.length, max: MAX_LEDGER_ACCOUNTS })}
@@ -249,6 +233,8 @@ function GeneralLedger() {
                 showAccounts={!vendorId}
                 showProperty={!vendorId}
                 showUnit={!vendorId}
+                showHideReversed={!vendorId}
+                multiProperty
                 maxAccounts={MAX_LEDGER_ACCOUNTS}
             />
 
@@ -275,7 +261,7 @@ function GeneralLedger() {
                     <h3 className="text-sm font-bold text-foreground mb-1">{t("noRows")}</h3>
                 </div>
             ) : (
-                <LedgerTable ledgers={ledgers} broughtForward />
+                <LedgerTable ledgers={loaded} broughtForward hidden={hidden} />
             )}
         </div>
     );

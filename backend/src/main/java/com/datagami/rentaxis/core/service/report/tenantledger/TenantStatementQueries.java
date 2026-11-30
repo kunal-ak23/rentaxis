@@ -149,7 +149,8 @@ public class TenantStatementQueries {
                    or not exists (select 1 from journal_entries m
                                   where m.tenant_id = :t
                                     and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
-                                    and m.entry_date <= :to))""";
+                                    and m.entry_date <= :to
+                                    and (m.entry_date < :from) = (e.entry_date < :from)))""";
 
     private static final String PAGE = """
               and (:allGroups or l.renter_id in (:pageRenters) or (:pageNoTenant and l.renter_id is null))""";

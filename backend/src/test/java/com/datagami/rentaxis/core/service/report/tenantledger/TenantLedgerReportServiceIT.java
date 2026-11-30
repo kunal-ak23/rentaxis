@@ -286,19 +286,39 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
     }
 
     @Test
-    void hideReversedDropsBothLegsAcrossTheWindowEdge() {
-        UUID jv = posting.post(new PostingRequest(JournalDocType.JV, D("2027-04-20"), "Manual",
-                new Dimensions(propertyId, fx.unit().getId(), leaseA, tenantA.getId(), null), JournalSourceType.MANUAL, null, null,
+    void hideReversedKeepsAPairStraddlingTheWindowStartAndDropsOneInsideIt() {
+        Dimensions dims = new Dimensions(propertyId, fx.unit().getId(), leaseA, tenantA.getId(), null);
+        // Straddles the window start: the original in April (opening), its reversal in May (a row).
+        UUID straddle = posting.post(new PostingRequest(JournalDocType.JV, D("2027-04-20"), "Manual", dims,
+                JournalSourceType.MANUAL, null, null,
                 List.of(dr(AccountRole.RENT_RECEIVABLE, new BigDecimal("1000")), cr(AccountRole.CASH, new BigDecimal("1000"))))).getId();
-        posting.reverse(jv, D("2027-05-05"), "test");
+        posting.reverse(straddle, D("2027-05-05"), "test");
 
         ReportGridDTO shown = json(filter(D("2027-05-01"), TO));
         ReportGridDTO hidden = json(filterHideReversed(D("2027-05-01"), TO));
+        // Hiding it would change the opening, so April's closing would no longer be May's brought forward: it stays.
         assertThat(openings(shown).get(0)).isEqualTo("11200.00");
-        assertThat(openings(hidden).get(0)).isEqualTo("10200.00");
-        assertThat(rows(hidden)).hasSize(rows(shown).size() - 1);
+        assertThat(openings(hidden)).isEqualTo(openings(shown));
+        assertThat(rows(hidden)).hasSize(rows(shown).size());
         assertThat(subtotal(hidden, 2).get("balance")).isEqualTo(subtotal(shown, 2).get("balance"));
         assertThat(hidden.meta().lines()).anyMatch(l -> l.contains("Reversed pairs hidden: Yes"));
+
+        // A pair wholly inside the window goes, both legs, and the balances stay.
+        UUID inside = posting.post(new PostingRequest(JournalDocType.JV, D("2027-05-10"), "Manual", dims,
+                JournalSourceType.MANUAL, null, null,
+                List.of(dr(AccountRole.RENT_RECEIVABLE, new BigDecimal("700")), cr(AccountRole.CASH, new BigDecimal("700"))))).getId();
+        posting.reverse(inside, D("2027-05-12"), "test");
+        ReportGridDTO shown2 = json(filter(D("2027-05-01"), TO));
+        ReportGridDTO hidden2 = json(filterHideReversed(D("2027-05-01"), TO));
+        assertThat(rows(hidden2)).hasSize(rows(shown2).size() - 2);
+        assertThat(openings(hidden2)).isEqualTo(openings(shown2));
+        assertThat(subtotal(hidden2, 2).get("balance")).isEqualTo(subtotal(shown2, 2).get("balance"));
+
+        // The reverse straddle: the window ends between the original and its reversal. Both stay.
+        ReportGridDTO shownTo = json(filter(D("2027-05-01"), D("2027-05-11")));
+        ReportGridDTO hiddenTo = json(filterHideReversed(D("2027-05-01"), D("2027-05-11")));
+        assertThat(rows(hiddenTo)).hasSize(rows(shownTo).size());
+        assertThat(subtotal(hiddenTo, 2).get("balance")).isEqualTo(subtotal(shownTo, 2).get("balance"));
     }
 
     @Test
