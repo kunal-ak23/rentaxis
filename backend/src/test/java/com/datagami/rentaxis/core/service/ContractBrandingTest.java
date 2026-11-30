@@ -135,9 +135,9 @@ class ContractBrandingTest {
         u.setUnitNumber("GH2-603");
         Renter r = new Renter();
         r.setTenantId(tenantId);
-        r.setNameEn("FATHIMA RISWANA AHAMED KABEER فاطمة");
+        r.setNameEn("SAMPLE TENANT ALPHA فاطمة");
         r.setEmail("x@example.com");
-        r.setPhone("050 8831786");
+        r.setPhone("050 000 0001");
         lease = new Lease();
         lease.setId(UUID.randomUUID());
         lease.setTenantId(tenantId);
@@ -400,7 +400,7 @@ class ContractBrandingTest {
         keep("executed-copy.pdf", executed);
         assertExecutedCopyOf(signedBytes, executed, "12 cheques");
         assertThat(text(executed)).doesNotContain("REPLACEMENT-99").doesNotContain("SOMEONE ELSE")
-                .contains("FATHIMA RISWANA AHAMED KABEER");
+                .contains("SAMPLE TENANT ALPHA");
     }
 
     /** 1, 8 and 9 pages; English and Arabic names: the stamp lands in the stamp area of every page. */
@@ -427,7 +427,7 @@ class ContractBrandingTest {
                 x.setStatus(ChequeStatus.DRAFT);
                 cheques.add(x);
             }
-            lease.getRenter().setNameEn(c.arabic() ? "\u0641\u0627\u0637\u0645\u0629 \u0627\u0644\u0632\u0647\u0631\u0627\u0621" : "FATHIMA RISWANA AHAMED KABEER");
+            lease.getRenter().setNameEn(c.arabic() ? "\u0641\u0627\u0637\u0645\u0629 \u0627\u0644\u0632\u0647\u0631\u0627\u0621" : "SAMPLE TENANT ALPHA");
             String html = svc.renderContractHtml(lease, "1234");
             if (c.onePage()) {
                 html = html.substring(0, html.indexOf("<div class=\"tc-front-break\">")) + "</body></html>";
