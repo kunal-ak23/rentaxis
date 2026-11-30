@@ -12,7 +12,7 @@ or a flow that silently does less than it says; **Low** = cosmetic, wording, min
 
 ## Bugs
 
-### 1. Replacement cheques lose the instalment's narration (Medium) - fixed in PR #500 (not merged)
+### 1. Replacement cheques lose the instalment's narration (Medium) - fixed in PR #500 (merged, bf3ba252)
 
 - **Steps (register):** Collection > Cheque register > contract TEST-Mariam Saeed > Oct cheque 630205: Deposit, Bounce,
   then Replace with two cheques (4,000 + 2,000), Narration left blank. Log in to the tenant portal as the tenant > My Payments.
@@ -22,7 +22,7 @@ or a flow that silently does less than it says; **Low** = cosmetic, wording, min
 - **Actual:** the portal lists "Cheque 14" / "Cheque 15"; the contract grid shows "—" in Narration. The contract-tab
   dialog's Narration text only reaches the history note, never the new cheque.
 - **Fix:** PR #500: a blank narration on a replacement keeps the replaced cheque's; the Narration field names the new cheque.
-- **Visible in demo video 05** (row 14 Narration "—"), so that video is held back until #500 is on main.
+- Demo video 05 was re-recorded on a stack built after #500: the replacement row now shows the instalment's narration.
 
 ### 2. General Ledger: ticking properties one at a time drops picked accounts for good (Medium, owner decision)
 
@@ -93,7 +93,7 @@ or a flow that silently does less than it says; **Low** = cosmetic, wording, min
 - **Deposit before the cheque date:** Deposit is disabled on the register row and on the contract tab for a Jan 2027
   cheque; a deposit batch dated in the future shows an error and disables Confirm.
 - **Withdraw, then replace, then deposit the replacement** (contract tab): works; the replacement appears on To deposit
-  and banks normally (recorded in video 05; held back for bug 1).
+  and banks normally (video 05).
 - **Replace before deposit for a different amount:** Confirm disabled; "must be replaced for exactly its amount (7,000.00)".
 - **Bounce, then replace with two cheques totalling more** (4,000 + 4,000 for 7,000): Confirm disabled, "exceeds the
   bounced amount". **Less** (4,000 + 2,000): allowed, "residual 1,000.00 stays in rent receivable"; statuses Replaced /
