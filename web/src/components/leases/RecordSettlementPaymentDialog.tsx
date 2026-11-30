@@ -8,6 +8,8 @@ import { NumberInput } from "@/components/ui/NumberInput";
 import { businessTodayIso, isAfterBusinessToday } from "@/lib/businessDate";
 import { fmtAmount } from "@/lib/api/ledger";
 import { serverText } from "@/components/finance/bankrec/serverText";
+import { useStatementCoverGuard } from "@/lib/statementCoverGuard";
+import { StatementCoverNotice } from "@/components/finance/StatementCoverNotice";
 import { ApiError, settlementApi, type Cheque, type SettlementPaymentInput } from "@/lib/api/leasing";
 
 /**
@@ -16,8 +18,13 @@ import { ApiError, settlementApi, type Cheque, type SettlementPaymentInput } fro
  * it arrives — cash or a bank transfer (received at once into the account chosen) or a
  * cheque (registered, then deposited and cleared from the cheque register).
  *
- * The amount defaults to, and may not exceed, what the receivable still carries
- * (`SettlementResponse.receivableOutstanding`); the server checks it again.
+ * The amount defaults to, and may not exceed, what is still open on the settlement's
+ * balance-due row (`SettlementResponse.receivableOutstanding`); the server checks it
+ * again. A part payment leaves the rest open on that row.
+ *
+ * A cash or transfer receipt dated inside an imported bank statement is refused
+ * with `bank.statementCovers` (F14-20); the dialog then shows the same "not on the
+ * statement" confirmation the register's receive dialog does.
  */
 
 type Mode = SettlementPaymentInput["mode"];
@@ -50,6 +57,7 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
     const [bankName, setBankName] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const cover = useStatementCoverGuard(tCommon);
 
     useEffect(() => {
         if (!open) return;
@@ -61,6 +69,8 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
         setChequeDate(businessTodayIso());
         setBankName("");
         setError(null);
+        cover.reset();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when the dialog opens
     }, [open, outstanding]);
 
     const cheque = mode === "PDC";
@@ -80,10 +90,15 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
                 chequeNumber: cheque ? chequeNumber.trim() : null,
                 chequeDate: cheque ? chequeDate : null,
                 bankName: bankName.trim() || null,
+                notOnStatement: !cheque && cover.notOnStatement ? true : undefined,
             });
             onDone(row);
         } catch (e) {
-            setError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("paymentFailed"));
+            if (!cheque && cover.catchStatementCover(e)) {
+                // The notice and its checkbox are showing; the user resubmits.
+            } else {
+                setError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("paymentFailed"));
+            }
         } finally {
             setBusy(false);
         }
@@ -196,6 +211,14 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
                     </div>
                 </div>
                 {cheque && <p className="text-[11px] text-muted">{t("paymentChequeHint")}</p>}
+                {!cheque && cover.notice && (
+                    <StatementCoverNotice
+                        notice={cover.notice}
+                        checked={cover.notOnStatement}
+                        onChange={cover.setNotOnStatement}
+                        testIdPrefix="settlement-payment-cover"
+                    />
+                )}
                 {error && <p role="alert" className="text-[11px] text-error" data-testid="settlement-payment-error">{error}</p>}
             </div>
         </LeaseDialog>

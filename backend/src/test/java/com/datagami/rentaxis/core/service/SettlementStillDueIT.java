@@ -135,9 +135,7 @@ class SettlementStillDueIT extends AbstractPostgresIT {
         SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
                 new FinalizeSettlementRequest(SETTLED_ON, null, false), null);
         assertThat(done.getBalanceDue()).isPositive();
-        // Plan A7: finalise leaves the balance on the receivable; the tenant later pays
-        // by a cheque recorded against the settlement, received after the move-out.
-        assertThat(done.getCollectionChequeId()).isNull();
+        assertThat(done.getCollectionChequeId()).isNotNull();
         BigDecimal oldMath = done.getBalanceDue().subtract(writtenOff).max(BigDecimal.ZERO);
         assertThat(oldMath).as("the scenario keeps the old arithmetic above zero").isPositive();
         assertThat(tx.execute(s -> settlement.buildSettlementResponse(leaseId)).getStillDue())

@@ -837,8 +837,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
         assertThat(response.getRefundAmount()).isEqualByComparingTo("0.00");
         assertThat(response.getBalanceDue()).isEqualByComparingTo("1760.27");
         assertThat(response.getRefundBankAccountId()).isNull();
-        // Plan A7: finalise posts the charges only; nothing is assumed paid.
-        assertThat(response.getCollectionChequeId()).isNull();
+        assertThat(response.getCollectionChequeId()).isNotNull();
 
         JournalEntry stl = stlOf(leaseId);
         assertThat(linesOf(stl.getId())).hasSize(3);
@@ -848,11 +847,20 @@ class SettlementServiceIT extends AbstractPostgresIT {
         assertThat(creditOn(stl, maintenance)).as("Cr Maintenance Charges").isEqualByComparingTo("10000.00");
         assertThat(creditOn(stl, bank)).as("no refund is paid").isEqualByComparingTo("0.00");
 
-        // The deposit is gone, and what the renter owes stays on the rent receivable —
-        // the tenant's ledger shows it until it is paid (plan A7).
+        // Open, REGISTERED, not received: nothing is assumed paid (plan A7 review H1).
+        Cheque collection = chequeById(response.getCollectionChequeId());
+        assertThat(collection.getAmount()).isEqualByComparingTo("1760.27");
+        assertThat(collection.getMode()).isEqualTo(ChequeMode.CASH);
+        assertThat(collection.getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(collection.getChequeDate()).isEqualTo(SETTLED_ON);
+        assertThat(collection.getNarration()).isEqualTo("Settlement balance due");
+        assertThat(collection.getSettlementId()).isEqualTo(response.getId());
+
+        // The deposit is gone, and what the renter owes now sits against the
+        // instrument raised to collect it.
         assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, leaseId)).isEqualByComparingTo("0.00");
-        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("1760.27");
-        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("1760.27");
         assertThat(lease(leaseId).getStatus()).as("still chasing money").isEqualTo(LeaseStatus.TERMINATED);
         assertTrialBalanceBalances();
     }
@@ -1651,8 +1659,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
 
         assertThat(done.getStatus()).isEqualTo(SettlementStatus.FINALIZED.name());
         assertThat(done.getBalanceDue()).isPositive();
-        // Plan A7: the balance waits on the receivable for a settlement payment.
-        assertThat(done.getCollectionChequeId()).isNull();
+        assertThat(done.getCollectionChequeId()).isNotNull();
         assertThat(done.getReceivableOutstanding()).isPositive();
         assertTrialBalanceBalances();
     }

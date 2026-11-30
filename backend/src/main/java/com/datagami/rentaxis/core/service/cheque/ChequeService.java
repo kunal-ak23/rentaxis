@@ -997,6 +997,8 @@ public class ChequeService {
             if (replacement.getRowKind() == null) replacement.setRowKind(bounced.getRowKind());
             replacement.setReplaces(bounced);
             replacement.setPenaltyAssessmentId(bounced.getPenaltyAssessmentId());
+            // Plan A7 review (M2): a settlement's cheque stays a settlement row when replaced.
+            replacement.setSettlementId(bounced.getSettlementId());
             chequeRepository.save(replacement);
             registrar.register(lease, replacement);
             if (bounced.getReplacedBy() == null) {
@@ -1095,6 +1097,7 @@ public class ChequeService {
         Cheque replacement = newRow(lease, gatewayRow, nextSeqNo(register), on);
         replacement.setReplaces(bounced);
         replacement.setPenaltyAssessmentId(bounced.getPenaltyAssessmentId());
+        replacement.setSettlementId(bounced.getSettlementId());
         chequeRepository.save(replacement);
         registrar.register(lease, replacement);
 
@@ -1356,6 +1359,93 @@ public class ChequeService {
                     "This lease is " + lease.getStatus() + "; a collection row needs a lease that is on the books.");
         }
         return addRow(lease, row);
+    }
+
+    /**
+     * Plan A7 review (H1): the balance-due row a finalised settlement raises, marked
+     * with its settlement (M2). An ordinary collection row in every other way: its
+     * PDR moves the balance off the rent receivable onto PDC receivable, so aging,
+     * bad-debt write-off and closure see it as they see any open row.
+     */
+    @Transactional
+    public ChequeDTO addSettlementRow(UUID leaseId, UUID settlementId, ChequeRowInput row) {
+        ChequeDTO made = addCollectionRow(leaseId, row);
+        Cheque cheque = chequeRepository.findById(made.id()).orElseThrow();
+        cheque.setSettlementId(settlementId);
+        chequeRepository.save(cheque);
+        return made;
+    }
+
+    /**
+     * Plan A7 review (H1): take {@code amount} off a settlement's open balance-due row.
+     *
+     * <p>With a {@code payment}, that part becomes its own register row, marked with
+     * the settlement: a cash or transfer row the caller then receives, or a cheque
+     * that is deposited and cleared from the register. Without one, the part is
+     * withdrawn from the row (the deposit was applied against it, and the caller posts
+     * that). Either way the balance row's PDR is reversed and, when something is left,
+     * registered again for what is left. The receivable does not move, the PDC
+     * receivable is carried by the rows that now hold the claim, and a partial payment
+     * leaves the rest open on the balance row for aging and write-off.</p>
+     *
+     * <p>Paid in full, the balance row is REPLACED by the payment (or CANCELLED when
+     * the deposit covered it): terminal states the closure rule already knows.</p>
+     */
+    @Transactional
+    public ChequeDTO carveSettlementBalance(UUID balanceRowId, UUID settlementId, BigDecimal amount,
+                                            ChequeRowInput payment, LocalDate date, String reason) {
+        Cheque row = lock(balanceRowId);
+        Lease lease = managedLeaseOf(row);
+        lockLease(lease.getId());
+        requireOurs(row, lease);
+        if (settlementId == null || !settlementId.equals(row.getSettlementId())) {
+            throw new BusinessRuleViolationException(label(row) + " is not this settlement's balance row");
+        }
+        requireStatus(row, "settle", ChequeStatus.REGISTERED);
+        requireNoPendingWriteOff(lease, row);
+        if (row.getVatAmount() != null && row.getVatAmount().signum() > 0) {
+            throw new BusinessRuleViolationException(label(row) + " carries VAT of its own and cannot be split");
+        }
+        if (amount == null || amount.signum() <= 0 || amount.compareTo(row.getAmount()) > 0) {
+            throw new BusinessRuleViolationException("At most " + money(row.getAmount()) + " is open on " + label(row)
+                    + ".", "settlement.paymentTooMuch", Map.of("max", money(row.getAmount())));
+        }
+        LocalDate on = date == null ? LocalDate.now() : date;
+        manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_CANCEL, on);
+        manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, on);
+        String why = reasonOr(reason, payment == null ? "Deposit applied against the balance" : "Settlement payment");
+        boolean full = amount.compareTo(row.getAmount()) == 0;
+
+        reversePdr(row, on, why);
+        BigDecimal was = row.getAmount();
+        if (!full) {
+            row.setAmount(was.subtract(amount));
+            chequeRepository.save(row);
+            registrar.register(lease, row, null, on);
+        }
+        Cheque made = null;
+        if (payment != null) {
+            List<Cheque> register = chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            ChequeRowRules.validateNewRows(List.of(payment), takenNumbers(register), "payment");
+            made = newRow(lease, payment, nextSeqNo(register), on);
+            made.setSettlementId(settlementId);
+            if (full) made.setReplaces(row);
+            chequeRepository.save(made);
+            registrar.register(lease, made);
+            publish(EmailEventType.CHEQUE_RECEIVED, made, ChequePayload.ofCheque(made, null, null));
+        }
+        if (full) {
+            if (made != null) row.setReplacedBy(made);
+            moveTo(row, made != null ? ChequeStatus.REPLACED : ChequeStatus.CANCELLED, why);
+            chequeRepository.save(row);
+        }
+        recordLeaseEvent(lease, row, (made != null ? "settled in part by " + label(made) : "reduced by the deposit")
+                + ": " + money(amount) + " of " + money(was) + " AED"
+                + (full ? "" : ", " + money(row.getAmount()) + " AED still open"));
+        if (made == null) {
+            closeIfThisWasTheLastOne(lease, "the deposit was applied against the balance");
+        }
+        return made != null ? dto(made, lease) : dto(row, lease);
     }
 
     /**

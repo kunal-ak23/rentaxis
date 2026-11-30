@@ -379,6 +379,7 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
         String pdf = "/api/v1/leases/" + leaseId + "/settlement/statement.pdf";
         String payment = "/api/v1/leases/" + leaseId + "/settlement/payment";
         String recognise = "/api/v1/leases/" + leaseId + "/recognition/run";
+        String applyDeposit = "/api/v1/leases/" + leaseId + "/settlement/apply-deposit";
         Map<String, Object> cash = Map.of("mode", "CASH", "amount", 100, "date", SETTLED_ON.toString());
 
         var printed = request(accountant, HttpMethod.GET, pdf, null).toEntity(byte[].class);
@@ -396,6 +397,8 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
         assertThat(status(renter, HttpMethod.POST, payment, cash)).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(status(propertyManager, HttpMethod.POST, recognise, null)).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(status(renter, HttpMethod.POST, recognise, null)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(propertyManager, HttpMethod.POST, applyDeposit, null)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(renter, HttpMethod.POST, applyDeposit, null)).isEqualTo(HttpStatus.FORBIDDEN);
 
         // The finance roles get through the gate to the business rules.
         ResponseEntity<Map> early = body(accountant, HttpMethod.POST, payment, cash);
@@ -404,6 +407,9 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
         ResponseEntity<Map> running = body(accountant, HttpMethod.POST, recognise, null);
         assertThat(running.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(running.getBody().get("code")).isEqualTo("recognition.leaseNotEnded");
+        ResponseEntity<Map> applied = body(accountant, HttpMethod.POST, applyDeposit, null);
+        assertThat(applied.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(applied.getBody().get("code")).isEqualTo("settlement.paymentBeforeFinalise");
     }
 
     /**

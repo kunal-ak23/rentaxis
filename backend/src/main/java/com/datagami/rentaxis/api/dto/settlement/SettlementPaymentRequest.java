@@ -12,14 +12,16 @@ import java.util.UUID;
  * receivable.
  *
  * @param mode         CASH, TRANSFER or PDC (a cheque); ONLINE is refused
- * @param amount       at most what the receivable still carries on the contract
+ * @param amount       at most what is still open on the settlement's balance-due row
  * @param date         the day the money (or the cheque) was received; not after today
  * @param accountId    cash or transfer: the bank or cash leaf it went into; null for the
  *                     register's default. Ignored for a cheque, which is banked later.
  * @param chequeNumber a cheque's number (required for PDC)
  * @param chequeDate   the date on the cheque; defaults to {@code date}
  * @param bankName     the drawer's bank, for a cheque or a transfer
- * @param notes        free text, kept on the receipt
+ * @param notes        free text, kept on the receipt (and on the lease event for a cheque)
+ * @param notOnStatement cash or transfer only: the user confirms the receipt is not on a
+ *                     bank statement already imported (F14-20), when the bank lock asks
  */
 public record SettlementPaymentRequest(ChequeMode mode,
                                        @Money(positive = true) BigDecimal amount,
@@ -28,5 +30,12 @@ public record SettlementPaymentRequest(ChequeMode mode,
                                        String chequeNumber,
                                        LocalDate chequeDate,
                                        String bankName,
-                                       String notes) {
+                                       String notes,
+                                       Boolean notOnStatement) {
+
+    /** Without the "not on the statement" confirmation. */
+    public SettlementPaymentRequest(ChequeMode mode, BigDecimal amount, LocalDate date, UUID accountId,
+                                    String chequeNumber, LocalDate chequeDate, String bankName, String notes) {
+        this(mode, amount, date, accountId, chequeNumber, chequeDate, bankName, notes, null);
+    }
 }

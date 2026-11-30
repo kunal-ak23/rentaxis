@@ -80,6 +80,8 @@ public class SettlementStatementPdfService {
     private final LeaseAccessPolicy leaseAccessPolicy;
     private final SettlementService settlementService;
     private final RentReceiptService receipts;
+    /** The app's clock (its zone is {@code app.time-zone}), for the "generated" stamp. */
+    private final java.time.Clock clock;
 
     /** One line of the statement's table. */
     record Line(String label, String labelAr, String description, BigDecimal amount, BigDecimal vat) { }
@@ -170,8 +172,13 @@ public class SettlementStatementPdfService {
         String endedLabel = lease.getTerminatedOn() != null ? "Termination date / تاريخ الإنهاء" : "Contract end / نهاية العقد";
 
         StringBuilder rows = new StringBuilder();
-        rows.append(row("Rent receivable to " + (endedOn == null ? "the end date" : DAY.format(endedOn)),
-                "الإيجار المستحق حتى تاريخ الإنهاء", null, f.receivable(), "plus"));
+        // Review LOW 9: a receivable below zero is money the tenant paid ahead, not a charge.
+        boolean credit = f.receivable() != null && f.receivable().signum() < 0;
+        String to = endedOn == null ? "the end date" : DAY.format(endedOn);
+        rows.append(credit
+                ? row("Credit / paid in advance to " + to, "رصيد دائن / مدفوع مقدماً حتى تاريخ الإنهاء", null,
+                        f.receivable(), "minus")
+                : row("Rent receivable to " + to, "الإيجار المستحق حتى تاريخ الإنهاء", null, f.receivable(), "plus"));
         for (Line d : f.deductions()) {
             BigDecimal gross = money(d.amount()).add(money(d.vat()));
             String desc = d.description();
@@ -245,7 +252,7 @@ public class SettlementStatementPdfService {
                 .replace("{{DEPOSIT_ROWS}}", deposit.toString())
                 .replace("{{DEPOSIT_NOTE}}", depositNote)
                 .replace("{{OUTSTANDING}}", outstanding.toString())
-                .replace("{{GENERATED_AT}}", LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.ENGLISH)));
+                .replace("{{GENERATED_AT}}", LocalDateTime.now(clock).format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.ENGLISH)));
     }
 
     private static String row(String label, String labelAr, String description, BigDecimal amount, String cls) {

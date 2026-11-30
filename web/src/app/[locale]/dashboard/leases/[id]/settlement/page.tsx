@@ -242,6 +242,10 @@ export default function SettlementPage() {
     /** Plan A7: Record settlement payment. */
     const [paymentOpen, setPaymentOpen] = useState(false);
     const [paymentNote, setPaymentNote] = useState<string | null>(null);
+    /** Plan A7 review: Pay refund while the tenant still owes needs a tick first. */
+    const [refundAck, setRefundAck] = useState(false);
+    const [applyingDeposit, setApplyingDeposit] = useState(false);
+    const [applyDepositError, setApplyDepositError] = useState<string | null>(null);
     const [settlementDate, setSettlementDate] = useState<string | null>(null);
     const [acknowledged, setAcknowledged] = useState(false);
     /**
@@ -594,6 +598,21 @@ export default function SettlementPage() {
             setRecognitionNote(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("recognitionRunFailed"));
         } finally {
             setRecognising(false);
+        }
+    };
+
+    /** Plan A7 review: after finalise, apply the deposit still refundable against the balance. */
+    const applyDepositNow = async () => {
+        setApplyingDeposit(true);
+        setApplyDepositError(null);
+        try {
+            const row = await settlementApi.applyDeposit(leaseId);
+            setPaymentNote(t("depositAppliedNote", { amount: fmtAmount(row.depositAppliedAfter ?? 0) }));
+            await load();
+        } catch (e) {
+            setApplyDepositError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("applyDepositFailed"));
+        } finally {
+            setApplyingDeposit(false);
         }
     };
 
@@ -1085,14 +1104,33 @@ export default function SettlementPage() {
                     <Row label={t("receivableOutstanding")} value={fmtAmount(storedRow.receivableOutstanding ?? 0)} tone="error" testId="settlement-receivable-outstanding" />
                     <p className="text-[11px] text-muted">{t("receivableOutstandingHint")}</p>
                     {canSettle && (
-                        <button
-                            type="button"
-                            data-testid="settlement-record-payment"
-                            onClick={() => { setPaymentNote(null); setPaymentOpen(true); }}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground cursor-pointer"
-                        >
-                            <Banknote size={13} /> {t("recordPayment")}
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                data-testid="settlement-record-payment"
+                                onClick={() => { setPaymentNote(null); setPaymentOpen(true); }}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground cursor-pointer"
+                            >
+                                <Banknote size={13} /> {t("recordPayment")}
+                            </button>
+                            {(storedRow.refundOutstanding ?? 0) > 0 && (
+                                <button
+                                    type="button"
+                                    data-testid="settlement-apply-deposit-after"
+                                    onClick={applyDepositNow}
+                                    disabled={applyingDeposit}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold border border-border text-foreground hover:bg-input cursor-pointer disabled:opacity-50"
+                                >
+                                    {applyingDeposit && <Loader2 size={13} className="animate-spin" />}
+                                    {t("applyDepositAfter", {
+                                        amount: fmtAmount(Math.min(storedRow.refundOutstanding ?? 0, storedRow.receivableOutstanding ?? 0)),
+                                    })}
+                                </button>
+                            )}
+                        </div>
+                    )}
+                    {applyDepositError && (
+                        <p role="alert" className="text-[11px] text-error" data-testid="settlement-apply-deposit-error">{applyDepositError}</p>
                     )}
                 </div>
             )}
@@ -1118,7 +1156,23 @@ export default function SettlementPage() {
                             {fmtAmount(storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0)}
                         </span>
                     </div>
-                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0 && (
+                    {/* Plan A7 review: the deposit is refundable on its own, but the tenant
+                        may still owe. Paying it out then is a decision taken on purpose. */}
+                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0
+                        && (storedRow.stillDue ?? 0) > 0 && (
+                        <label className="flex items-start gap-2 text-xs text-warning" data-testid="settlement-refund-owed-warning">
+                            <input
+                                type="checkbox"
+                                data-testid="settlement-refund-ack"
+                                checked={refundAck}
+                                onChange={e => setRefundAck(e.target.checked)}
+                                className="mt-0.5"
+                            />
+                            <span>{t("refundWhileOwed", { amount: fmtAmount(storedRow.stillDue ?? 0) })}</span>
+                        </label>
+                    )}
+                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0
+                        && ((storedRow.stillDue ?? 0) <= 0 || refundAck) && (
                         <Link
                             data-testid="settlement-pay-refund"
                             href={`/dashboard/finance/vouchers/payment?${new URLSearchParams({

@@ -656,8 +656,8 @@ public class LeaseController {
 
     /**
      * Plan A7: <b>Record settlement payment</b> — cash, a bank transfer or a cheque
-     * against the balance a FINALIZED settlement left on the rent receivable. Finance
-     * roles only, like finalise. Returns the register row.
+     * against the balance-due row a FINALIZED settlement raised. Finance roles only,
+     * like finalise. Returns the payment's register row.
      */
     @PostMapping("/{id}/settlement/payment")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
@@ -665,6 +665,21 @@ public class LeaseController {
             @PathVariable UUID id,
             @Valid @RequestBody com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest body) {
         return ResponseEntity.ok(settlementService.recordPayment(id, body));
+    }
+
+    /**
+     * Plan A7 review (M3): after finalise, apply the deposit left refundable against
+     * the balance still open: {@code min(refund outstanding, balance)}, Dr refunds
+     * payable / Cr rent receivable, and the balance row reduced by it. Finance roles
+     * only. {@code date} defaults to today.
+     */
+    @PostMapping("/{id}/settlement/apply-deposit")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<SettlementResponseDTO> applySettlementDeposit(
+            @PathVariable UUID id,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date) {
+        return ResponseEntity.ok(settlementService.applyDepositToBalance(id, date));
     }
 
     /**

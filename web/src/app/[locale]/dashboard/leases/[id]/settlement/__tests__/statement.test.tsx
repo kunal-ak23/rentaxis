@@ -50,6 +50,7 @@ const api = vi.hoisted(() => ({
     finalize: vi.fn(),
     fiscal: vi.fn(),
     recordPayment: vi.fn(),
+    applyDeposit: vi.fn(),
     runRecognition: vi.fn(),
 }));
 
@@ -65,6 +66,7 @@ vi.mock("@/lib/api/leasing", async orig => {
             saveDraft: api.saveDraft,
             finalize: api.finalize,
             recordPayment: api.recordPayment,
+            applyDeposit: api.applyDeposit,
         },
         recognitionApi: { ...m.recognitionApi, runForEndedLease: api.runRecognition },
     };
@@ -789,5 +791,67 @@ describe("Plan A7: termination settlement", () => {
 
         await screen.findByTestId("settlement-receivable-outstanding");
         expect(screen.queryByTestId("settlement-record-payment")).toBeNull();
+    });
+
+    const finalisedOwing = (over: Partial<SettlementResponse> = {}) => stored({
+        status: "FINALIZED", settledAt: "2026-07-05T09:00:00Z", settlementDate: "2026-07-05",
+        journalId: "j9", journalNumber: "STL/2026/0004", applyDeposit: false,
+        refundAmount: 10000, refundPaid: 0, refundOutstanding: 10000,
+        balanceDue: 500, receivableOutstanding: 500, stillDue: 500,
+        ...over,
+    });
+
+    it("asks for a tick before paying the deposit refund while the tenant still owes", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockResolvedValue(finalisedOwing());
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-refund-owed-warning")).toHaveTextContent("still owes 500.00");
+        expect(screen.queryByTestId("settlement-pay-refund")).toBeNull();
+        fireEvent.click(screen.getByTestId("settlement-refund-ack"));
+        expect(screen.getByTestId("settlement-pay-refund")).toBeInTheDocument();
+    });
+
+    it("pays the refund without a tick once nothing is owed", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockResolvedValue(finalisedOwing({ balanceDue: 0, receivableOutstanding: 0, stillDue: 0 }));
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-pay-refund")).toBeInTheDocument();
+        expect(screen.queryByTestId("settlement-refund-owed-warning")).toBeNull();
+    });
+
+    it("applies the deposit against the balance after finalise", async () => {
+        api.get.mockResolvedValue(finalisedOwing());
+        api.applyDeposit.mockResolvedValue(finalisedOwing({ depositAppliedAfter: 500, refundOutstanding: 9500,
+            receivableOutstanding: 0, stillDue: 0 }));
+        renderPage();
+
+        const button = await screen.findByTestId("settlement-apply-deposit-after");
+        expect(button).toHaveTextContent("Apply deposit against balance (500.00)");
+        fireEvent.click(button);
+        await waitFor(() => expect(api.applyDeposit).toHaveBeenCalledWith("lease-1"));
+        expect(await screen.findByTestId("settlement-payment-note")).toHaveTextContent("Deposit of 500.00 applied");
+    });
+
+    it("asks for the not-on-statement confirmation when an imported statement covers the payment date", async () => {
+        api.get.mockResolvedValue(finalisedOwing());
+        api.recordPayment
+            .mockRejectedValueOnce(new ApiError(400, "covered", JSON.stringify({
+                code: "bank.statementCovers", message: "A statement already covers this date",
+                args: { when: "inside" },
+            })))
+            .mockResolvedValue({ id: "c1", amount: 500, status: "CLEARED" });
+        renderPage();
+
+        fireEvent.click(await screen.findByTestId("settlement-record-payment"));
+        fireEvent.click(await screen.findByTestId("settlement-payment-confirm"));
+        const box = await screen.findByTestId("settlement-payment-cover-not-on-statement");
+        fireEvent.click(box);
+        fireEvent.click(screen.getByTestId("settlement-payment-confirm"));
+
+        await waitFor(() => expect(api.recordPayment).toHaveBeenCalledTimes(2));
+        expect(api.recordPayment.mock.calls[0][1].notOnStatement).toBeUndefined();
+        expect(api.recordPayment.mock.calls[1][1]).toMatchObject({ notOnStatement: true });
     });
 });

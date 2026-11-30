@@ -207,6 +207,13 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "transferred_from_id")
     private UUID transferredFromId;
 
+    /**
+     * Plan A7 review (M2): the settlement that raised this row: its balance-due row
+     * and every payment carved from it. Null on every ordinary instalment.
+     */
+    @Column(name = "settlement_id")
+    private UUID settlementId;
+
     /** Spec §2: the row this instrument was carried to; set on the old row, which is TRANSFERRED. */
     @Column(name = "transferred_to_id")
     private UUID transferredToId;

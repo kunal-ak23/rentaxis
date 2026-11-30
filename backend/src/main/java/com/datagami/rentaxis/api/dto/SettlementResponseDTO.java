@@ -74,10 +74,13 @@ public class SettlementResponseDTO {
     /** Plan A7: whether the deposit is applied against the balance (false: refunded on its own). */
     private boolean applyDeposit;
     /**
-     * Plan A7: what the tenant still owes on the rent receivable of a FINALIZED
-     * settlement — the most a settlement payment may record. Null on a draft.
+     * Plan A7: what is still open on a FINALIZED settlement's balance-due row: the
+     * most a settlement payment may record. Null on a draft.
      */
     private BigDecimal receivableOutstanding;
+
+    /** Plan A7 review (M3): deposit applied against the balance after finalise. */
+    private BigDecimal depositAppliedAfter;
 
     private List<DeductionDTO> deductions;
 

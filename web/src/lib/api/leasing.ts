@@ -1187,12 +1187,14 @@ export type SettlementResponse = {
   /** The STL, or null on a draft. */
   journalId: string | null;
   journalNumber: string | null;
-  /** The last settlement-payment row on the register (plan A7). */
+  /** The settlement's balance-due row on the register, when the tenant owed (plan A7). */
   collectionChequeId: string | null;
   /** Plan A7: whether the deposit is applied against the balance. */
   applyDeposit?: boolean;
-  /** Plan A7: on a FINALIZED row, what the rent receivable still carries — the most a payment may record. */
+  /** Plan A7: on a FINALIZED row, what is still open on the balance-due row — the most a payment may record. */
   receivableOutstanding?: number | null;
+  /** Plan A7 review: deposit applied against the balance after finalise. */
+  depositAppliedAfter?: number | null;
   deductions: SettlementLine[];
 };
 
@@ -1227,6 +1229,8 @@ export type SettlementPaymentInput = {
   chequeDate?: string | null;
   bankName?: string | null;
   notes?: string | null;
+  /** F14-20: cash or transfer, confirmed as not on an imported bank statement. */
+  notOnStatement?: boolean;
 };
 
 /** Plan A7: RecognitionService.EndedLeaseRun. */
@@ -1967,6 +1971,9 @@ export const settlementApi = {
   /** Plan A7: record cash, a transfer or a cheque against a finalised settlement's balance. */
   recordPayment: (id: string, body: SettlementPaymentInput) =>
     send<Cheque>("POST", `/leases/${id}/settlement/payment`, body),
+  /** Plan A7 review: apply the deposit still refundable against the balance still open. */
+  applyDeposit: (id: string, date?: string) =>
+    send<SettlementResponse>("POST", `/leases/${id}/settlement/apply-deposit${date ? qs({ date }) : ""}`),
   /** Plan A7: the statement PDF (draft or finalised). Not a fetch — the endpoint streams a PDF. */
   statementPdfUrl: (id: string) => `${BASE}/leases/${id}/settlement/statement.pdf`,
 };

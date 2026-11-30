@@ -120,6 +120,14 @@ public class BadDebtService {
 
     private com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService charges;
 
+    private com.datagami.rentaxis.core.service.lease.LeaseClosureService closure;
+
+    /** Plan A7 review (H1): a write-off of the last open item lets an ended contract close. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClosure(com.datagami.rentaxis.core.service.lease.LeaseClosureService closure) {
+        this.closure = closure;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public void setCharges(com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService charges) {
         this.charges = charges;
@@ -257,7 +265,16 @@ public class BadDebtService {
         w.setDecidedBy(currentUserId());
         w.setDecidedAt(Instant.now());
         w.setDecisionNote(note == null || note.isBlank() ? null : note.trim());
-        return dto(writeOffs.save(w));
+        WriteOffDTO out = dto(writeOffs.save(w));
+        // Plan A7 review (H1): the write-off is a transition that takes rows out of the
+        // outstanding set, so it asks the closure rule like a clear or a cancel does. A
+        // terminated contract whose settlement is finalised and whose last open item
+        // (a settlement balance row, say) was just written off closes here.
+        if (closure != null) {
+            Lease locked = leases.findByIdForUpdate(lease.getId()).orElse(lease);
+            closure.closeIfFullyCollected(locked, "the last open item was written off");
+        }
+        return out;
     }
 
     @Transactional

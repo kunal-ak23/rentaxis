@@ -3,6 +3,7 @@ package com.datagami.rentaxis.core.service;
 import com.datagami.rentaxis.api.dto.SaveSettlementDTO;
 import com.datagami.rentaxis.api.dto.SettlementResponseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
+import com.datagami.rentaxis.api.dto.cheque.AgingReportDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest;
@@ -14,6 +15,7 @@ import com.datagami.rentaxis.api.dto.settlement.SettlementStatementDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
+import com.datagami.rentaxis.core.service.baddebt.BadDebtService;
 import com.datagami.rentaxis.core.service.cheque.ChequeService;
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
 import com.datagami.rentaxis.core.service.lease.LeasePostingService;
@@ -111,7 +113,10 @@ class TerminationSettlementIT extends AbstractPostgresIT {
     @Autowired RenterRepository renterRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
-    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.core.service.cheque.ChequeQueryService chequeQuery;
+    @Autowired BadDebtService badDebts;
+    @Autowired com.datagami.rentaxis.core.service.voucher.VoucherService vouchers;
+    @Autowired com.datagami.rentaxis.core.service.rating.RenterHistoryLoader ratingLoader;
 
     private LeaseTestFixtures fixtures;
 
@@ -155,7 +160,6 @@ class TerminationSettlementIT extends AbstractPostgresIT {
                 row("100043", CONTRACT_DATE, LocalDate.of(2027, 4, 2), "12750"),
                 row("100044", CONTRACT_DATE, LocalDate.of(2027, 7, 2), "12750")));
         posting.post(leaseId);
-        awaitAfterCommitWork(leaseId);
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, RENT_1));
@@ -167,7 +171,6 @@ class TerminationSettlementIT extends AbstractPostgresIT {
     private UUID terminatedNotYetRecognised() {
         UUID leaseId = sampleResidences();
         recognition.runTo(RECOGNISED_TO, false);
-        awaitAfterCommitWork(leaseId);
         termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Tenant relocating"), null);
         return leaseId;
     }
@@ -177,17 +180,6 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         UUID leaseId = terminatedNotYetRecognised();
         recognition.runForEndedLease(leaseId, SETTLED_ON);
         return leaseId;
-    }
-
-    /**
-     * Posting hands the executed-copy issue to an async after-commit listener
-     * ({@code ExecutedContractCopyService.onPosted}), which holds the lease row
-     * {@code FOR UPDATE} while it runs. The services under test lock the lease NOWAIT,
-     * so on a busy machine they could meet that lock. A blocking {@code FOR UPDATE}
-     * here waits it out.
-     */
-    private void awaitAfterCommitWork(UUID leaseId) {
-        tx.executeWithoutResult(s -> jdbc.queryForList("SELECT id FROM leases WHERE id = ? FOR UPDATE", leaseId));
     }
 
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate, String amount) {
@@ -350,7 +342,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
     // ------------------------------------------------------------------
 
     @Test
-    void theDepositIsHeldSeparatelyAndFinaliseLeavesTheBalanceOnTheReceivable() {
+    void theDepositIsHeldSeparatelyAndTheBalanceGetsAnOpenRegisterRow() {
         UUID leaseId = terminatedAndRecognised();
         draftWithCharges(leaseId);
 
@@ -369,8 +361,13 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThat(done.isApplyDeposit()).isFalse();
         assertThat(done.getRefundAmount()).as("the deposit, refundable on its own").isEqualByComparingTo("3000.00");
         assertThat(done.getBalanceDue()).isEqualByComparingTo("5260.27");
-        assertThat(done.getCollectionChequeId()).as("nothing is assumed paid").isNull();
         assertThat(done.getReceivableOutstanding()).isEqualByComparingTo("5260.27");
+        Cheque balanceRow = chequeById(done.getCollectionChequeId());
+        assertThat(balanceRow.getStatus()).as("open, nothing assumed paid").isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(balanceRow.getMode()).isEqualTo(ChequeMode.CASH);
+        assertThat(balanceRow.getAmount()).isEqualByComparingTo("5260.27");
+        assertThat(balanceRow.getNarration()).isEqualTo("Settlement balance due");
+        assertThat(balanceRow.getSettlementId()).isEqualTo(done.getId());
 
         UUID stl = done.getJournalId();
         assertThat(debitOn(stl, leaf(AccountRole.SECURITY_DEPOSIT))).isEqualByComparingTo("3000.00");
@@ -388,10 +385,9 @@ class TerminationSettlementIT extends AbstractPostgresIT {
 
         assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, leaseId)).isEqualByComparingTo("0.00");
         assertThat(balanceOf(AccountRole.RENTER_REFUND_PAYABLE, leaseId)).isEqualByComparingTo("-3000.00");
-        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).as("the tenant's ledger shows the balance")
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).as("the balance row's PDR")
                 .isEqualByComparingTo("5260.27");
-        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
-        assertThat(register(leaseId)).noneMatch(c -> c.getNarration() != null && c.getNarration().startsWith("Settlement"));
         assertThat(lease(leaseId).getStatus()).isEqualTo(LeaseStatus.TERMINATED);
         assertTrialBalanceBalances();
     }
@@ -421,12 +417,13 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThat(done.getRefundAmount()).isEqualByComparingTo("0.00");
         assertThat(done.getBalanceDue()).isEqualByComparingTo("2260.27");
         assertThat(creditOn(done.getJournalId(), leaf(AccountRole.RENTER_REFUND_PAYABLE))).isEqualByComparingTo("0.00");
-        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("2260.27");
+        assertThat(chequeById(done.getCollectionChequeId()).getAmount()).isEqualByComparingTo("2260.27");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("2260.27");
         assertTrialBalanceBalances();
     }
 
     @Test
-    void theBalanceIsCollectedBySettlementPaymentsInCashAndByChequeAndTheContractThenCloses() {
+    void theBalanceIsSettledByPaymentsInPartByChequeThenInCashAndTheContractThenCloses() {
         UUID leaseId = terminatedAndRecognised();
         draftWithCharges(leaseId);
         UUID bank = leaf(AccountRole.BANK);
@@ -437,7 +434,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
                 .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
                         .isEqualTo("settlement.paymentBeforeFinalise"));
 
-        finalizeAt(leaseId, "-5260.27");
+        UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
 
         assertThatThrownBy(() -> settlement.recordPayment(leaseId, cash("5260.28", bank)))
                 .isInstanceOf(BusinessRuleViolationException.class)
@@ -447,21 +444,30 @@ class TerminationSettlementIT extends AbstractPostgresIT {
                 new BigDecimal("100"), SETTLED_ON, null, null, null, null, null)))
                 .as("a cheque needs its number").isInstanceOf(BusinessRuleViolationException.class);
 
-        // Part by cheque: it waits on the register to be banked.
+        // Part by cheque: carved off the balance row, it waits on the register to be banked.
         ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("2000"), SETTLED_ON.plusDays(1), null, "200901", SETTLED_ON.plusDays(10),
-                "Mashreq", null));
+                "Mashreq", "Handed in at the office"));
         assertThat(cheque.status()).isEqualTo(ChequeStatus.REGISTERED);
-        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("3260.27");
-        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("2000.00");
-
-        // The rest in cash, received at once into the bank.
-        ChequeDTO cashRow = settlement.recordPayment(leaseId, cash("3260.27", bank));
-        assertThat(cashRow.status()).isEqualTo(ChequeStatus.CLEARED);
-        assertThat(chequeById(cashRow.id()).getNarration()).isEqualTo("Settlement payment");
+        assertThat(chequeById(cheque.id()).getSettlementId()).isNotNull();
+        assertThat(chequeById(cheque.id()).getNarration()).isEqualTo("Settlement payment: Handed in at the office");
+        assertThat(chequeById(balanceRowId).getAmount()).as("the rest stays open").isEqualByComparingTo("3260.27");
+        assertThat(chequeById(balanceRowId).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+        assertThat(tx.execute(s -> settlement.buildSettlementResponse(leaseId)).getReceivableOutstanding())
+                .isEqualByComparingTo("3260.27");
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("5260.27");
+
+        // The rest by transfer, received at once into the bank: the balance row is replaced.
+        ChequeDTO transfer = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.TRANSFER,
+                new BigDecimal("3260.27"), SETTLED_ON.plusDays(2), bank, null, null, null, null));
+        assertThat(transfer.status()).isEqualTo(ChequeStatus.CLEARED);
+        assertThat(chequeById(transfer.id()).getMode()).isEqualTo(ChequeMode.TRANSFER);
+        assertThat(chequeById(balanceRowId).getStatus()).isEqualTo(ChequeStatus.REPLACED);
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).as("the cheque").isEqualByComparingTo("2000.00");
         assertThat(lease(leaseId).getStatus()).as("the cheque is still to clear").isEqualTo(LeaseStatus.TERMINATED);
         assertThatThrownBy(() -> settlement.recordPayment(leaseId, cash("1", bank)))
+                .as("a second press finds nothing open")
                 .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
                         .isEqualTo("settlement.nothingOutstanding"));
 
@@ -470,6 +476,90 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThat(lease(leaseId).getStatus()).as("collected in full, deposit released").isEqualTo(LeaseStatus.CLOSED);
         assertThat(tx.execute(s -> settlement.buildSettlementResponse(leaseId)).getStillDue()).isEqualByComparingTo("0.00");
         assertTrialBalanceBalances();
+    }
+
+    @Test
+    void anUnpaidBalanceShowsInAgingIsOfferedForWriteOffAndTheWriteOffClosesTheContract() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
+        // Part paid first: the open remainder is what aging and the write-off see.
+        settlement.recordPayment(leaseId, cash("1260.27", leaf(AccountRole.BANK)));
+
+        AgingReportDTO aging = chequeQuery.aging(fixtures.property().getId(), SETTLED_ON.plusDays(60));
+        assertThat(aging.buckets().stream().flatMap(b -> b.rows().stream()))
+                .filteredOn(r -> balanceRowId.equals(r.chequeId())).singleElement()
+                .satisfies(r -> assertThat(r.amount()).isEqualByComparingTo("4000.00"));
+
+        List<BadDebtService.Item> offered = badDebts.candidates(leaseId, SETTLED_ON.plusDays(60));
+        assertThat(offered).extracting(BadDebtService.Item::chequeId).contains(balanceRowId);
+        var proposal = badDebts.propose(new BadDebtService.ProposeRequest(leaseId, List.of(balanceRowId),
+                SETTLED_ON.plusDays(60), "Tenant left the country"));
+        badDebts.approve(proposal.id(), null);
+
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(lease(leaseId).getStatus()).isEqualTo(LeaseStatus.CLOSED);
+        assertTrialBalanceBalances();
+    }
+
+    @Test
+    void theDepositMayBeAppliedAgainstTheBalanceAfterFinaliseAndIsThenNotRefunded() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        SettlementResponseDTO done = finalizeAt(leaseId, "-5260.27");
+
+        SettlementResponseDTO after = settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1));
+
+        assertThat(after.getDepositAppliedAfter()).isEqualByComparingTo("3000.00");
+        assertThat(after.getRefundOutstanding()).as("nothing left to pay out").isEqualByComparingTo("0.00");
+        assertThat(after.getReceivableOutstanding()).isEqualByComparingTo("2260.27");
+        assertThat(vouchers.refundOutstanding(done.getId(), null)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.RENTER_REFUND_PAYABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("2260.27");
+        assertThatThrownBy(() -> settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1)))
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
+                        .isEqualTo("settlement.nothingToApply"));
+        assertTrialBalanceBalances();
+    }
+
+    @Test
+    void aDepositThatCoversTheBalanceCancelsTheRowAndClosesTheContract() {
+        UUID leaseId = terminatedAndRecognised();
+        SaveSettlementDTO dto = new SaveSettlementDTO();
+        dto.setDeductions(List.of(deduction(DeductionCategory.PROPERTY_DAMAGE, "7000")));
+        settlement.saveDraft(leaseId, dto, null);
+        UUID balanceRowId = finalizeAt(leaseId, "-1760.27").getCollectionChequeId();
+
+        SettlementResponseDTO after = settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1));
+
+        assertThat(after.getDepositAppliedAfter()).isEqualByComparingTo("1760.27");
+        assertThat(after.getRefundOutstanding()).isEqualByComparingTo("1239.73");
+        assertThat(chequeById(balanceRowId).getStatus()).isEqualTo(ChequeStatus.CANCELLED);
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.RENTER_REFUND_PAYABLE, leaseId)).isEqualByComparingTo("-1239.73");
+        assertThat(lease(leaseId).getStatus()).isEqualTo(LeaseStatus.CLOSED);
+        assertTrialBalanceBalances();
+    }
+
+    @Test
+    void aBouncedSettlementChequeIsNotScoredByTheRenterRating() {
+        UUID leaseId = terminatedAndRecognised();
+        draftWithCharges(leaseId);
+        finalizeAt(leaseId, "-5260.27");
+        ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
+                new BigDecimal("5260.27"), SETTLED_ON.plusDays(1), null, "200902", SETTLED_ON.plusDays(5),
+                "Mashreq", null));
+        chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(5)));
+        chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(6)));
+
+        UUID renter = fixtures.renter().getId();
+        var history = ratingLoader.load(fixtures.tenantId(), List.of(renter), LocalDate.of(2026, 1, 1)).get(renter);
+        List<UUID> scored = history == null ? List.of()
+                : history.cheques().stream().map(com.datagami.rentaxis.core.service.rating.RenterHistory.ChequeRow::id).toList();
+        assertThat(scored).as("the instalments are scored").isNotEmpty();
+        assertThat(scored).as("no settlement row is").doesNotContain(cheque.id())
+                .noneMatch(id -> chequeById(id).getSettlementId() != null);
     }
 
     // ------------------------------------------------------------------
@@ -484,7 +574,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         String draft = statementHtml(leaseId);
         assertThat(draft).contains("SETTLEMENT STATEMENT")
                 .contains("DRAFT")
-                .contains("Rent receivable to 15/02/2027").contains("-5,239.73")
+                .contains("Credit / paid in advance to 15/02/2027").contains("-5,239.73")
                 .contains("Property damage").contains("10,000.00")
                 .contains("Cheque pull-back charge").contains("500.00")
                 .contains("Amount payable by the tenant (before deposit)").contains("5,260.27")

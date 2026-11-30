@@ -85,6 +85,14 @@ public class LeaseSettlement extends BaseTenantEntity {
      * own, finalise makes the whole of it refundable, and the tenant's balance stays
      * on the rent receivable for a settlement payment. True nets them, as before.
      */
+    /**
+     * Plan A7 review (M3): deposit applied against the balance after finalise
+     * ({@code SettlementService.applyDepositToBalance}). It is taken off what the
+     * Pay refund voucher may still pay.
+     */
+    @Column(name = "deposit_applied_after", nullable = false, precision = 14, scale = 2)
+    private BigDecimal depositAppliedAfter = BigDecimal.ZERO;
+
     @Column(name = "apply_deposit", nullable = false)
     private boolean applyDeposit;
 

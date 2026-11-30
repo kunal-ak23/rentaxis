@@ -327,17 +327,8 @@ class ChequeOnEndedLeaseIT extends AbstractPostgresIT {
         // acknowledgeOutstanding: every lease in this class is finalised with paper
         // still on its register — that is the whole subject — and a refund in that
         // state now needs the accountant to say so on purpose (review I1).
-        SettlementResponseDTO settled = settlement.finalizeSettlement(leaseId,
+        return settlement.finalizeSettlement(leaseId,
                 new FinalizeSettlementRequest(SETTLED_ON, bankAccountId, true), null);
-        // Plan A7: finalise no longer raises the collection row; the balance waits on
-        // the receivable. The register cases below collect it as a CASH row still to
-        // be received, which is the row a settlement payment raises.
-        if (settled.getBalanceDue() != null && settled.getBalanceDue().signum() > 0) {
-            settled.setCollectionChequeId(cheques.addCollectionRow(leaseId, new ChequeRowInput(
-                    null, null, SETTLED_ON, null, SETTLED_ON, null, null, null,
-                    settled.getBalanceDue(), "Settlement balance due", ChequeMode.CASH)).id());
-        }
-        return settled;
     }
 
     private static SaveSettlementDTO.DeductionItemDTO deduction(DeductionCategory category, String amount) {

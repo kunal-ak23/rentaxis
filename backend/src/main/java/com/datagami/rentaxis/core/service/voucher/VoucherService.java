@@ -1346,7 +1346,9 @@ public class VoucherService {
                 .setParameter("s", settlementId).setParameter("posted", VoucherStatus.POSTED)
                 .setParameter("self", excludeVoucherId == null ? UUID.randomUUID() : excludeVoucherId)
                 .getSingleResult();
-        return refundBooked(s).subtract(paid);
+        // Plan A7 review (M3): a deposit applied against the balance is no longer owed.
+        BigDecimal applied = s.getDepositAppliedAfter() == null ? BigDecimal.ZERO : s.getDepositAppliedAfter();
+        return refundBooked(s).subtract(paid).subtract(applied);
     }
 
     /**
