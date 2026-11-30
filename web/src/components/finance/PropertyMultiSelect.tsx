@@ -18,7 +18,8 @@ type Props = {
  * Several properties at once (client feedback of 27 Nov: "select only two or three
  * buildings"). A button naming the pick ("All properties", one name, or "3 properties")
  * opens a checkbox list with a filter box, Select all and Clear. Nothing ticked means
- * every property. Closes on Escape or a click outside.
+ * every property, and ticking every property is the same as ticking none ("All
+ * properties", no filter sent). Closes on Escape or a click outside.
  */
 export default function PropertyMultiSelect({ id, options, value, onChange, className }: Props) {
     const t = useTranslations("Ledger");
@@ -53,9 +54,12 @@ export default function PropertyMultiSelect({ id, options, value, onChange, clas
             ? (options.find(o => o.id === value[0])?.label ?? t("propertiesPicked", { count: 1 }))
             : t("propertiesPicked", { count: value.length });
 
-    const toggle = (pid: string) => onChange(value.includes(pid) ? value.filter(v => v !== pid) : [...value, pid]);
+    // Every property ticked is "All properties": no filter is sent, so organisation-wide lines (cash, VAT),
+    // which carry no property, are not dropped by a list that happens to name every building.
+    const emit = (ids: string[]) => onChange(options.length > 0 && options.every(o => ids.includes(o.id)) ? [] : ids);
+    const toggle = (pid: string) => emit(value.includes(pid) ? value.filter(v => v !== pid) : [...value, pid]);
     // "Select all" ticks what the filter box shows, keeping anything already ticked.
-    const selectShown = () => onChange([...new Set([...value, ...shown.map(o => o.id)])]);
+    const selectShown = () => emit([...new Set([...value, ...shown.map(o => o.id)])]);
 
     return (
         <div ref={box} className="relative inline-block">

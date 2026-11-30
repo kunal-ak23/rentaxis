@@ -154,6 +154,9 @@ function GeneralLedger() {
         { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${base}.pdf` },
         { id: "csv", url: fileUrl("csv", locale), fallbackName: `${base}.csv` },
     ];
+    // Accounts the server reached after its row ceiling: named in a banner, never shown as empty ledgers.
+    const notLoaded = ledgers.filter(l => l.notLoaded);
+    const loaded = notLoaded.length ? ledgers.filter(l => !l.notLoaded) : ledgers;
     const pickerColumns: GridColumn[] = LEDGER_HIDEABLE.map(key => ({ key, label: t(key), kind: "TEXT", hidden: false, link: null }));
 
     if (userRole && !allowed) {
@@ -211,6 +214,11 @@ function GeneralLedger() {
             </div>
 
             {loadError && <LoadErrorBanner message={loadError} onRetry={() => load(applied)} />}
+            {notLoaded.length > 0 && (
+                <p role="status" data-testid="ledger-accounts-not-loaded" className="mb-4 text-xs text-warning">
+                    {t("accountsNotLoaded", { count: notLoaded.length, names: notLoaded.map(l => `${l.accountCode} ${l.accountName}`).join(", ") })}
+                </p>
+            )}
             {capped && (
                 <p role="status" data-testid="ledger-url-capped" className="mb-4 text-xs text-warning">
                     {t("urlAccountsCapped", { count: urlIds.length, max: MAX_LEDGER_ACCOUNTS })}
@@ -253,7 +261,7 @@ function GeneralLedger() {
                     <h3 className="text-sm font-bold text-foreground mb-1">{t("noRows")}</h3>
                 </div>
             ) : (
-                <LedgerTable ledgers={ledgers} broughtForward hidden={hidden} />
+                <LedgerTable ledgers={loaded} broughtForward hidden={hidden} />
             )}
         </div>
     );

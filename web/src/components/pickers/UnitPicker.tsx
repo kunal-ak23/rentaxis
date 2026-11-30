@@ -14,6 +14,11 @@ type Props = {
     value: string;
     onChange: (id: string, unit: UnitOption | null) => void;
     propertyId?: string;
+    /**
+     * Several properties: only their units are offered (filtered here, as the search takes one property).
+     * Ignored when `propertyId` is given.
+     */
+    propertyIds?: string[];
     /** Narrows the search to one building (the contract wizard's Building filter). */
     buildingId?: string;
     status?: "VACANT" | "OCCUPIED" | "RESERVED" | "MAINTENANCE";
@@ -29,10 +34,11 @@ type Props = {
 };
 
 /** Server-searched unit select: label is the unit number, sublabel its property (· building) and a commercial tag. */
-export function UnitPicker({ value, onChange, propertyId, buildingId, status, placeholder, className, testId, disabled, excludeIds, id, excludeStatus }: Props) {
+export function UnitPicker({ value, onChange, propertyId, propertyIds, buildingId, status, placeholder, className, testId, disabled, excludeIds, id, excludeStatus }: Props) {
     const t = useTranslations("Pickers");
     const commercial = t("commercial");
     const excludeKey = (excludeIds ?? []).join("\u0000");
+    const scopeKey = propertyId ? "" : (propertyIds ?? []).join("\u0000");
 
     const toOption = useCallback(
         (u: UnitOption): AsyncOption => {
@@ -47,12 +53,17 @@ export function UnitPicker({ value, onChange, propertyId, buildingId, status, pl
     const search = useCallback(
         async (q: string) => {
             const excluded = new Set(excludeKey ? excludeKey.split("\u0000") : []);
+            const scope = new Set(scopeKey ? scopeKey.split("\u0000") : []);
             const rows = units.remember(
-                await lookupApi.searchUnits({ q, propertyId, buildingId, status, excludeStatus, limit: Math.min(PAGE + excluded.size, MAX) }),
+                await lookupApi.searchUnits({ q, propertyId, buildingId, status, excludeStatus,
+                    limit: scope.size ? MAX : Math.min(PAGE + excluded.size, MAX) }),
             );
-            return rows.filter((u) => !excluded.has(u.id)).map(toOption);
+            return rows
+                .filter((u) => !excluded.has(u.id))
+                .filter((u) => scope.size === 0 || (u.propertyId !== null && scope.has(u.propertyId)))
+                .map(toOption);
         },
-        [propertyId, buildingId, status, excludeStatus, excludeKey, toOption],
+        [propertyId, buildingId, status, excludeStatus, excludeKey, scopeKey, toOption],
     );
 
     const resolved = units.useResolved(value);

@@ -135,6 +135,52 @@ describe("General Ledger — properties, unit and reversed pairs", () => {
         await waitFor(() => expect(lookup.searchUnits).toHaveBeenLastCalledWith(expect.objectContaining({ propertyId: undefined })));
     });
 
+    it("ticking every property is All properties: no property filter is sent", async () => {
+        query.current = "accountIds=adv1";
+        render(<Page />);
+        await waitFor(() => expect(general).toHaveBeenCalledTimes(1));
+        fireEvent.click(screen.getByTestId("ledger-property-filter"));
+        fireEvent.click(screen.getByTestId(`ledger-property-option-${P1}`));
+        fireEvent.click(screen.getByTestId(`ledger-property-option-${P2}`));
+        expect(screen.getByTestId("ledger-property-filter")).toHaveTextContent("2 properties");
+        fireEvent.click(screen.getByTestId(`ledger-property-option-${P3}`));
+        expect(screen.getByTestId("ledger-property-filter")).toHaveTextContent("All properties");
+        fireEvent.click(screen.getByTestId(`ledger-property-option-${P1}`));
+        fireEvent.click(screen.getByTestId("ledger-property-clear"));
+        fireEvent.click(screen.getByTestId("ledger-property-select-all"));
+        expect(screen.getByTestId("ledger-property-filter")).toHaveTextContent("All properties");
+        apply();
+        await waitFor(() => expect(general).toHaveBeenCalledTimes(2));
+        expect(lastQuery().propertyIds).toBeUndefined();
+        expect(new URL(window.location.href).searchParams.has("propertyIds")).toBe(false);
+    });
+
+    it("offers only the ticked properties' units when several are ticked", async () => {
+        lookup.searchUnits.mockResolvedValue([
+            { id: "u1", unitNumber: "V-1", propertyId: P1, propertyName: "Sample Vista", propertyType: "RESIDENTIAL", buildingId: null, buildingName: null, status: "VACANT" },
+            { id: "u2", unitNumber: "H-1", propertyId: P2, propertyName: "Sample Heights", propertyType: "RESIDENTIAL", buildingId: null, buildingName: null, status: "VACANT" },
+            { id: "u3", unitNumber: "C-1", propertyId: P3, propertyName: "Sample Court", propertyType: "RESIDENTIAL", buildingId: null, buildingName: null, status: "VACANT" },
+        ] as never);
+        query.current = `accountIds=adv1&propertyIds=${P1},${P2}`;
+        render(<Page />);
+        await waitFor(() => expect(general).toHaveBeenCalled());
+        fireEvent.click(screen.getByTestId("ledger-unit-filter"));
+        expect(await screen.findByText("V-1")).toBeInTheDocument();
+        expect(screen.getByText("H-1")).toBeInTheDocument();
+        expect(screen.queryByText("C-1")).toBeNull();
+    });
+
+    it("names the accounts the server did not load at its row limit, instead of showing them empty", async () => {
+        query.current = "accountIds=adv1,adv2";
+        general.mockResolvedValue([ledger, { ...ledger, accountId: "adv2", accountCode: "2102", accountName: "Advance Rent - Sample Heights",
+            rows: [], totalCredit: 0, closingBalance: 0, truncated: true, notLoaded: true }]);
+        render(<Page />);
+        expect(await screen.findByTestId("ledger-accounts-not-loaded")).toHaveTextContent(
+            "1 account was not loaded because the report reached its row limit: 2102 Advance Rent - Sample Heights.");
+        expect(screen.getByTestId("ledger-bf-adv1")).toBeInTheDocument();
+        expect(screen.queryByTestId("ledger-bf-adv2")).toBeNull();
+    });
+
     it("sends Hide reversed pairs and keeps it in the URL", async () => {
         query.current = "accountIds=adv1";
         render(<Page />);

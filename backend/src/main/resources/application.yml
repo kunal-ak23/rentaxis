@@ -54,6 +54,9 @@ spring:
 
 server:
   port: 8080
+  # The General Ledger and its exports carry up to 100 account ids plus the picked property ids in the
+  # query string (GET, so a file link is just a URL); Tomcat's 8KB default would refuse such a request.
+  max-http-request-header-size: 32KB
 
 rentaxis:
   media:

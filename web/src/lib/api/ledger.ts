@@ -219,6 +219,8 @@ export type AccountLedger = {
   totalCredit: number;
   closingBalance: number;
   truncated: boolean;
+  /** The response hit its row ceiling before this account: it has no rows here and is named in a banner. */
+  notLoaded?: boolean;
 };
 
 export type TrialBalanceRow = {

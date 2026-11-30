@@ -84,6 +84,10 @@ public class GeneralLedgerReportService {
         ReportLabels.Bound l = labels.bind(lang);
         List<UUID> accounts = accountIds == null ? List.of()
                 : accountIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (accounts.size() > LedgerQueryService.MAX_ACCOUNTS) {
+            throw new BusinessRuleViolationException("Pick up to " + LedgerQueryService.MAX_ACCOUNTS + " accounts at a time",
+                    "ledger.tooManyAccounts", Map.of("max", LedgerQueryService.MAX_ACCOUNTS));
+        }
 
         List<ReportFilter> filters = new ArrayList<>();
         if (!filter.properties().isEmpty()) {
@@ -110,11 +114,11 @@ public class GeneralLedgerReportService {
         }
         if (filter.renterId() != null) {
             filters.add(new ReportFilter("filter.tenant",
-                    name(ar, names.renter(t, filter.renterId()).orElseThrow(() -> new NotFoundException("Renter not found")))));
+                    name(ar, names.renter(t, filter.renterId()).orElseThrow(() -> new NotFoundException("Tenant not found")))));
         }
         if (filter.leaseId() != null) {
             filters.add(new ReportFilter("filter.contract",
-                    name(ar, names.lease(t, filter.leaseId()).orElseThrow(() -> new NotFoundException("Lease not found")))));
+                    name(ar, names.lease(t, filter.leaseId()).orElseThrow(() -> new NotFoundException("Contract not found")))));
         }
         if (filter.hideReversed()) {
             filters.add(new ReportFilter("filter.hideReversed", l.get("report.yes")));

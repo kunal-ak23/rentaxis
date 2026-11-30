@@ -22,6 +22,7 @@ import org.springframework.data.domain.PageRequest;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.*;
@@ -252,5 +253,55 @@ class LedgerQueryServiceIT extends AbstractPostgresIT {
         assertThat(entries.search(null, null, null, null, null, UUID.randomUUID(), PageRequest.of(0, 10)).getTotalElements()).isZero();
         // All-null filters match everything the caller can see, which is at least this test's three entries.
         assertThat(entries.search(null, null, null, null, null, null, PageRequest.of(0, 1)).getTotalElements()).isGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void theRowCeilingNamesTheAccountsItLeftOutAndExactlyFullIsNotTruncation() {
+        UUID rr = resolver.resolve(AccountRole.RENT_RECEIVABLE, propertyId).getId();      // 4 rows in September
+        UUID pdc = resolver.resolve(AccountRole.PDC_RECEIVABLE, propertyId).getId();     // 2 rows
+        UUID bank = resolver.resolve(AccountRole.BANK, propertyId).getId();              // 1 row
+        LedgerQueryService.LedgerFilter sep = new LedgerQueryService.LedgerFilter(
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), null, null, null, null);
+        // The field lives on the bean behind its transactional proxy.
+        LedgerQueryService target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(ledger);
+        int saved = target.totalRowCeiling;
+        try {
+            // Exactly full: every row read, nothing flagged.
+            target.totalRowCeiling = 7;
+            assertThat(ledger.generalLedger(List.of(rr, pdc, bank), sep))
+                    .allSatisfy(l -> { assertThat(l.truncated()).isFalse(); assertThat(l.notLoaded()).isFalse(); });
+
+            // The ceiling lands exactly after the receivable: it is complete, the other two are named, not dropped.
+            target.totalRowCeiling = 4;
+            Map<UUID, AccountLedgerDTO> at4 = byId(ledger.generalLedger(List.of(rr, pdc, bank), sep));
+            assertThat(at4).hasSize(3);
+            assertThat(at4.get(rr).truncated()).isFalse();
+            assertThat(at4.get(rr).rows()).hasSize(4);
+            assertThat(at4.get(pdc).notLoaded()).isTrue();
+            assertThat(at4.get(pdc).rows()).isEmpty();
+            assertThat(at4.get(bank).notLoaded()).isTrue();
+
+            // Inside an account: that one is cut short (it really has more), the next is not loaded.
+            target.totalRowCeiling = 5;
+            Map<UUID, AccountLedgerDTO> at5 = byId(ledger.generalLedger(List.of(rr, pdc, bank), sep));
+            assertThat(at5.get(pdc).truncated()).isTrue();
+            assertThat(at5.get(pdc).notLoaded()).isFalse();
+            assertThat(at5.get(pdc).rows()).hasSize(1);
+            assertThat(at5.get(bank).notLoaded()).isTrue();
+        } finally {
+            target.totalRowCeiling = saved;
+        }
+    }
+
+    @Test
+    void generalLedgerRefusesMoreThanAHundredAccounts() {
+        List<UUID> ids = java.util.stream.IntStream.range(0, 101).mapToObj(i -> UUID.randomUUID()).toList();
+        assertThatThrownBy(() -> ledger.generalLedger(ids, new LedgerQueryService.LedgerFilter(null, null, null, null, null, null)))
+                .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                .hasMessageContaining("100");
+    }
+
+    private static Map<UUID, AccountLedgerDTO> byId(List<AccountLedgerDTO> ls) {
+        return ls.stream().collect(java.util.stream.Collectors.toMap(AccountLedgerDTO::accountId, l -> l));
     }
 }

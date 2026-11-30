@@ -222,6 +222,7 @@ export default function LedgerFilters({
                             value={value.unitId ?? ""}
                             onChange={id => onChange({ ...value, unitId: id || undefined })}
                             propertyId={unitProperty}
+                            propertyIds={multiProperty && pickedProperties.length > 1 ? pickedProperties : undefined}
                             disabled={!hasProperty}
                             placeholder={hasProperty ? undefined : t("unitFilterNeedsProperty")}
                         />
