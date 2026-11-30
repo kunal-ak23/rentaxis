@@ -49,6 +49,9 @@ const api = vi.hoisted(() => ({
     saveDraft: vi.fn(),
     finalize: vi.fn(),
     fiscal: vi.fn(),
+    recordPayment: vi.fn(),
+    applyDeposit: vi.fn(),
+    runRecognition: vi.fn(),
 }));
 
 vi.mock("@/lib/api/leasing", async orig => {
@@ -62,7 +65,10 @@ vi.mock("@/lib/api/leasing", async orig => {
             get: api.get,
             saveDraft: api.saveDraft,
             finalize: api.finalize,
+            recordPayment: api.recordPayment,
+            applyDeposit: api.applyDeposit,
         },
+        recognitionApi: { ...m.recognitionApi, runForEndedLease: api.runRecognition },
     };
 });
 vi.mock("@/lib/api/ledger", async orig => {
@@ -98,6 +104,8 @@ function statement(over: Partial<SettlementStatement> = {}): SettlementStatement
         deductions: [], additions: [],
         totalDeductions: 0, totalAdditions: 0,
         netRefund: 10164.38, unrecognisedEntries: 0,
+        // These cases predate plan A7 and net the deposit; the A7 cases turn it off.
+        depositApplied: true,
         ...over,
     };
 }
@@ -111,7 +119,7 @@ function stored(over: Partial<SettlementResponse> = {}): SettlementResponse {
         earnedRent: 59835.62, receivedTotal: 60000, receivableBalance: -164.38,
         depositsHeld: 10000, penaltiesOutstanding: 0, balanceDue: 0, refundBankAccountId: null,
         journalId: null, journalNumber: null, collectionChequeId: null,
-        deductions: [],
+        deductions: [], applyDeposit: true,
         ...over,
     };
 }
@@ -682,5 +690,170 @@ describe("Paying a deposit refund out (F14-36)", () => {
 
         await screen.findByTestId("settlement-journal");
         expect(screen.queryByTestId("settlement-refund-status")).not.toBeInTheDocument();
+    });
+});
+
+describe("Plan A7: termination settlement", () => {
+    const notNetted = () => statement({ depositApplied: false, netRefund: 164.38, depositRefundable: 10000, refundPayable: 10164.38 });
+
+    it("holds the deposit separately by default and nets it only when the user ticks it", async () => {
+        api.statement.mockResolvedValue(notNetted());
+        api.get.mockResolvedValue(stored({ applyDeposit: false }));
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-deposit-separate")).toHaveTextContent("10,000.00");
+        expect(screen.getByTestId("settlement-net-refund")).toHaveTextContent("164.38");
+        expect(screen.getByTestId("settlement-deposit-refundable")).toHaveTextContent("10,000.00");
+        expect(screen.getByTestId("settlement-before-deposit")).toHaveTextContent("164.38");
+
+        const box = screen.getByTestId("settlement-apply-deposit");
+        expect(box).not.toBeChecked();
+        fireEvent.click(box);
+        expect(screen.getByTestId("settlement-net-refund")).toHaveTextContent("10,164.38");
+        expect(screen.getByTestId("settlement-deposit-applied")).toBeInTheDocument();
+        expect(screen.queryByTestId("settlement-deposit-refundable")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("settlement-save-draft"));
+        await waitFor(() => expect(api.saveDraft).toHaveBeenCalled());
+        expect(api.saveDraft.mock.calls[0][1]).toMatchObject({ applyDeposit: true });
+    });
+
+    it("prints the saved statement, and asks for a save first when there are edits", async () => {
+        renderPage();
+
+        const link = await screen.findByTestId("settlement-print");
+        expect(link).toHaveAttribute("href", "/api/proxy/v1/leases/lease-1/settlement/statement.pdf");
+        fireEvent.click(screen.getByTestId("settlement-apply-deposit"));
+        expect(screen.queryByTestId("settlement-print")).toBeNull();
+        expect(screen.getByTestId("settlement-print-save-first")).toBeInTheDocument();
+    });
+
+    it("runs recognition for the ended contract from the banner and reloads the statement", async () => {
+        api.statement
+            .mockResolvedValueOnce(statement({ unrecognisedEntries: 1 }))
+            .mockResolvedValue(statement());
+        api.runRecognition.mockResolvedValue({
+            through: "2026-06-30", posted: 1, amount: 4931.51, alreadyPosted: 0,
+            skippedLocked: 0, notYetEnded: 0, errors: [],
+        });
+        renderPage();
+
+        fireEvent.click(await screen.findByTestId("settlement-run-recognition"));
+        await waitFor(() => expect(api.runRecognition).toHaveBeenCalledWith("lease-1"));
+        expect(await screen.findByTestId("settlement-recognition-note")).toHaveTextContent("Recognised 1 period (4,931.51)");
+    });
+
+    it("does not offer the recognition run to a property manager", async () => {
+        role = "PROPERTY_MANAGER";
+        api.statement.mockResolvedValue(statement({ unrecognisedEntries: 1 }));
+        renderPage();
+
+        await screen.findByTestId("settlement-earned-rent");
+        expect(screen.queryByTestId("settlement-run-recognition")).toBeNull();
+    });
+
+    it("says finalise posts the charges only and shows the deposit becoming refundable", async () => {
+        api.statement.mockResolvedValue(notNetted());
+        api.get.mockResolvedValue(stored({ applyDeposit: false }));
+        renderPage();
+
+        await waitFor(() => expect(screen.getByTestId("settlement-finalize")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("settlement-finalize"));
+        expect(await screen.findByTestId("settlement-finalize-deposit")).toHaveTextContent("10,000.00");
+        expect(screen.getByText("Finalising posts the charges only. Record the tenant's payment afterwards.")).toBeInTheDocument();
+    });
+
+    it("records a settlement payment after finalise for what the tenant still owes", async () => {
+        api.get.mockResolvedValue(stored({
+            status: "FINALIZED", settledAt: "2026-07-05T09:00:00Z", settlementDate: "2026-07-05",
+            journalId: "j9", journalNumber: "STL/2026/0004", applyDeposit: false,
+            refundAmount: 10000, balanceDue: 500, receivableOutstanding: 500,
+        }));
+        api.recordPayment.mockResolvedValue({ id: "c1", amount: 500, status: "CLEARED" });
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-receivable-outstanding")).toHaveTextContent("500.00");
+        fireEvent.click(screen.getByTestId("settlement-record-payment"));
+        fireEvent.click(await screen.findByTestId("settlement-payment-confirm"));
+
+        await waitFor(() => expect(api.recordPayment).toHaveBeenCalled());
+        expect(api.recordPayment.mock.calls[0][0]).toBe("lease-1");
+        expect(api.recordPayment.mock.calls[0][1]).toMatchObject({ mode: "TRANSFER", amount: 500, chequeNumber: null });
+        expect(await screen.findByTestId("settlement-payment-note")).toHaveTextContent("Payment of 500.00 recorded (Cleared).");
+    });
+
+    it("hides Record settlement payment from a property manager", async () => {
+        role = "PROPERTY_MANAGER";
+        api.get.mockResolvedValue(stored({
+            status: "FINALIZED", settlementDate: "2026-07-05", journalId: "j9", receivableOutstanding: 500,
+        }));
+        renderPage();
+
+        await screen.findByTestId("settlement-receivable-outstanding");
+        expect(screen.queryByTestId("settlement-record-payment")).toBeNull();
+    });
+
+    const finalisedOwing = (over: Partial<SettlementResponse> = {}) => stored({
+        status: "FINALIZED", settledAt: "2026-07-05T09:00:00Z", settlementDate: "2026-07-05",
+        journalId: "j9", journalNumber: "STL/2026/0004", applyDeposit: false,
+        refundAmount: 10000, refundPaid: 0, refundOutstanding: 10000,
+        balanceDue: 500, receivableOutstanding: 500, stillDue: 500,
+        ...over,
+    });
+
+    it("asks for a tick before paying the deposit refund while the tenant still owes", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockResolvedValue(finalisedOwing());
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-refund-owed-warning")).toHaveTextContent("still owes 500.00");
+        expect(screen.queryByTestId("settlement-pay-refund")).toBeNull();
+        fireEvent.click(screen.getByTestId("settlement-refund-ack"));
+        expect(screen.getByTestId("settlement-pay-refund")).toBeInTheDocument();
+        // Review 2 LOW 6: the tick travels to the voucher, whose post the server refuses without it.
+        expect(screen.getByTestId("settlement-pay-refund")).toHaveAttribute("href", expect.stringContaining("ackOwed=1"));
+    });
+
+    it("pays the refund without a tick once nothing is owed", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockResolvedValue(finalisedOwing({ balanceDue: 0, receivableOutstanding: 0, stillDue: 0 }));
+        renderPage();
+
+        expect(await screen.findByTestId("settlement-pay-refund")).toBeInTheDocument();
+        expect(screen.queryByTestId("settlement-refund-owed-warning")).toBeNull();
+    });
+
+    it("applies the deposit against the balance after finalise", async () => {
+        api.get.mockResolvedValue(finalisedOwing());
+        api.applyDeposit.mockResolvedValue(finalisedOwing({ depositAppliedAfter: 500, refundOutstanding: 9500,
+            receivableOutstanding: 0, stillDue: 0 }));
+        renderPage();
+
+        const button = await screen.findByTestId("settlement-apply-deposit-after");
+        expect(button).toHaveTextContent("Apply deposit against balance (500.00)");
+        fireEvent.click(button);
+        await waitFor(() => expect(api.applyDeposit).toHaveBeenCalledWith("lease-1"));
+        expect(await screen.findByTestId("settlement-payment-note")).toHaveTextContent("Deposit of 500.00 applied");
+    });
+
+    it("asks for the not-on-statement confirmation when an imported statement covers the payment date", async () => {
+        api.get.mockResolvedValue(finalisedOwing());
+        api.recordPayment
+            .mockRejectedValueOnce(new ApiError(400, "covered", JSON.stringify({
+                code: "bank.statementCovers", message: "A statement already covers this date",
+                args: { when: "inside" },
+            })))
+            .mockResolvedValue({ id: "c1", amount: 500, status: "CLEARED" });
+        renderPage();
+
+        fireEvent.click(await screen.findByTestId("settlement-record-payment"));
+        fireEvent.click(await screen.findByTestId("settlement-payment-confirm"));
+        const box = await screen.findByTestId("settlement-payment-cover-not-on-statement");
+        fireEvent.click(box);
+        fireEvent.click(screen.getByTestId("settlement-payment-confirm"));
+
+        await waitFor(() => expect(api.recordPayment).toHaveBeenCalledTimes(2));
+        expect(api.recordPayment.mock.calls[0][1].notOnStatement).toBeUndefined();
+        expect(api.recordPayment.mock.calls[1][1]).toMatchObject({ notOnStatement: true });
     });
 });

@@ -54,7 +54,7 @@ public enum PostingDatePath {
             "An assignment takes effect once it has happened; nothing was assigned.", "LeaseAssignmentService#post"),
     SETTLEMENT(DateClass.EVENT, "settlement",
             "A settlement records a move-out that has happened; date it today or earlier. Nothing was posted.",
-            "SettlementService#postSettlement"),
+            "SettlementService#postSettlement", "SettlementService#applyDepositToBalance"),
     ISSUED_CHEQUE_PRESENT(DateClass.EVENT, "presentation",
             "The bank cannot have paid the cheque yet, and nothing was recorded.", "IssuedChequeService#present"),
     ISSUED_CHEQUE_RETURN(DateClass.EVENT, "return",

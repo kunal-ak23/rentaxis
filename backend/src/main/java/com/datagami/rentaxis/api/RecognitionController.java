@@ -166,6 +166,20 @@ public class RecognitionController {
         return ResponseEntity.ok(recognition.previewRentSchedule(id));
     }
 
+    /**
+     * Plan A7: <b>Run recognition</b> for one terminated (or expired) contract now, up
+     * to the day it ended — not past it, and not past today — instead of waiting for
+     * the month-end close. Idempotent with that close: a row either run posts first is
+     * not posted again. Finance roles only, like the close itself.
+     */
+    @PostMapping("/leases/{id}/recognition/run")
+    @PreAuthorize(FINANCE_ROLES)
+    public ResponseEntity<RecognitionService.EndedLeaseRun> runForEndedLease(@PathVariable UUID id) {
+        requireTenantSelected();
+        leaseService.requireReadableLease(id);
+        return ResponseEntity.ok(recognition.runForEndedLease(id, LocalDate.now(clock)));
+    }
+
     @GetMapping("/leases/{id}/recognition")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
     public ResponseEntity<List<RecognitionEntryDTO>> schedule(@PathVariable UUID id) {

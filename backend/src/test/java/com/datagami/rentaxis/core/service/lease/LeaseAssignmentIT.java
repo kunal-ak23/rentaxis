@@ -340,7 +340,26 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
         Renter b = fixtures.createRenter("Estate");
         LeaseAssignmentDTO draft = assignments.draft(leaseId, new AssignLeaseRequest(b.getId(), ON_CLEARED, "Death of the tenant", null));
         assignments.post(leaseId, draft.id(), null);
+        // The contract stored at posting (the signed snapshot, and the executed copy when
+        // the organisation has a stamp) was issued to A before the hand-over. Dated
+        // explicitly, so the check does not depend on the wall clock: A still gets their
+        // own signed contract, and B, whose side starts at the hand-over, never does.
+        LeaseTestFixtures.authenticateAsTenantAdmin();
+        List<UUID> issuedAtPosting = jdbc.queryForList(
+                "select id from lease_documents where lease_id = ? and type in ('CONTRACT','EXECUTED_COPY')",
+                UUID.class, leaseId);
+        assertThat(issuedAtPosting).as("posting stored the signed contract").isNotEmpty();
+        jdbc.update("update lease_documents set created_at = ? where lease_id = ? and type in ('CONTRACT','EXECUTED_COPY')",
+                java.sql.Timestamp.from(java.time.Instant.parse("2026-09-16T08:00:00Z")), leaseId);
+        asRenter(a);
+        byte[] ownContract = tx.execute(s -> contracts.currentContractPdf(leaseId));
+        assertThat(new String(ownContract, 0, 5, java.nio.charset.StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+        asRenter(b);
+        assertThatThrownBy(() -> tx.execute(s -> contracts.currentContractPdf(leaseId)))
+                .as("A's contract is not B's").isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("No contract has been issued");
         // No stored contract: a rendered one would name B over A's term — neither portal gets it.
+        jdbc.update("delete from lease_documents where lease_id = ? and type in ('CONTRACT','EXECUTED_COPY')", leaseId);
         asRenter(a);
         assertThatThrownBy(() -> tx.execute(s -> contracts.currentContractPdf(leaseId)))
                 .isInstanceOf(NotFoundException.class).hasMessageContaining("No contract has been issued");

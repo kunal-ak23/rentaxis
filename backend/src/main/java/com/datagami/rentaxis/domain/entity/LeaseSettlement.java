@@ -63,8 +63,10 @@ public class LeaseSettlement extends BaseTenantEntity {
 
     /**
      * What the renter still owes after the deposit was applied, as a positive
-     * number; zero when the settlement refunds. {@link #refundAmount} is the other
-     * half of the same figure and exactly one of the two is ever non-zero.
+     * number; zero when the settlement refunds. When the deposit was applied
+     * {@link #refundAmount} is the other half of the same figure and exactly one of
+     * the two is non-zero; when it was not (plan A7, {@link #applyDeposit} false) the
+     * deposit is refunded on its own, so both can be non-zero.
      */
     @Column(name = "balance_due", nullable = false)
     private BigDecimal balanceDue = BigDecimal.ZERO;
@@ -77,7 +79,24 @@ public class LeaseSettlement extends BaseTenantEntity {
     @Column(name = "journal_id")
     private UUID journalId;
 
-    /** The CASH row raised to collect a balance the deposit could not cover. */
+    /**
+     * Plan A7: whether the deposit is applied against what the tenant owes. False
+     * (the default) keeps the two apart: the statement shows the deposit held on its
+     * own, finalise makes the whole of it refundable, and the tenant's balance stays
+     * on the rent receivable for a settlement payment. True nets them, as before.
+     */
+    /**
+     * Plan A7 review (M3): deposit applied against the balance after finalise
+     * ({@code SettlementService.applyDepositToBalance}). It is taken off what the
+     * Pay refund voucher may still pay.
+     */
+    @Column(name = "deposit_applied_after", nullable = false, precision = 14, scale = 2)
+    private BigDecimal depositAppliedAfter = BigDecimal.ZERO;
+
+    @Column(name = "apply_deposit", nullable = false)
+    private boolean applyDeposit;
+
+    /** The last settlement-payment row on the register (plan A7); before A7, the CASH row finalise raised. */
     @Column(name = "collection_cheque_id")
     private UUID collectionChequeId;
 

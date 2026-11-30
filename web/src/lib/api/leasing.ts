@@ -100,6 +100,8 @@ export type DeductionCategory =
   | "CLEANING"
   | "UTILITY_ARREARS"
   | "KEY_REPLACEMENT"
+  /** Plan A7: the charge for pulling a cheque back from the bank; posts to rent-penalty income. */
+  | "CHEQUE_PULLBACK"
   | "OTHER";
 
 /** AdditionCategory — domain.entity.enums.AdditionCategory, in full. */
@@ -133,6 +135,7 @@ export const SETTLEMENT_DEDUCTION_CATEGORIES: readonly DeductionCategory[] = [
   "CLEANING",
   "UTILITY_ARREARS",
   "KEY_REPLACEMENT",
+  "CHEQUE_PULLBACK",
   "OTHER",
 ];
 
@@ -1100,6 +1103,14 @@ export type SettlementStatement = {
    * unearned part (net, per day). Offered, off by default: added as an UNEARNED_FEE_REFUND addition.
    */
   unearnedFeeRefunds?: UnearnedFeeRefund[];
+  /** Plan A7: whether the draft applies the deposit against the balance (default false: held separately). */
+  depositApplied?: boolean;
+  /** Plan A7: receivable + deductions (gross) − additions — what the tenant owes before any deposit. */
+  balanceBeforeDeposit?: number;
+  /** Plan A7: the deposit refunded on its own (depositsHeld when not applied, else 0). */
+  depositRefundable?: number;
+  /** Plan A7: what finalise books to refunds payable: max(netRefund, 0) + depositRefundable. */
+  refundPayable?: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */
@@ -1176,8 +1187,14 @@ export type SettlementResponse = {
   /** The STL, or null on a draft. */
   journalId: string | null;
   journalNumber: string | null;
-  /** The CASH row raised to collect a balance the deposit could not cover. */
+  /** The settlement's balance-due row on the register, when the tenant owed (plan A7). */
   collectionChequeId: string | null;
+  /** Plan A7: whether the deposit is applied against the balance. */
+  applyDeposit?: boolean;
+  /** Plan A7: on a FINALIZED row, what is still open on the balance-due row — the most a payment may record. */
+  receivableOutstanding?: number | null;
+  /** Plan A7 review: deposit applied against the balance after finalise. */
+  depositAppliedAfter?: number | null;
   deductions: SettlementLine[];
 };
 
@@ -1198,6 +1215,33 @@ export type SaveSettlementLine = {
 export type SaveSettlementInput = {
   notes?: string | null;
   deductions: SaveSettlementLine[];
+  /** Plan A7: apply the deposit against the balance; absent keeps the draft's choice. */
+  applyDeposit?: boolean;
+};
+
+/** Plan A7: SettlementPaymentRequest — the tenant paid the balance a finalised settlement left. */
+export type SettlementPaymentInput = {
+  mode: "CASH" | "TRANSFER" | "PDC";
+  amount: number;
+  date: string;
+  accountId?: string | null;
+  chequeNumber?: string | null;
+  chequeDate?: string | null;
+  bankName?: string | null;
+  notes?: string | null;
+  /** F14-20: cash or transfer, confirmed as not on an imported bank statement. */
+  notOnStatement?: boolean;
+};
+
+/** Plan A7: RecognitionService.EndedLeaseRun. */
+export type EndedLeaseRecognitionRun = {
+  through: string;
+  posted: number;
+  amount: number;
+  alreadyPosted: number;
+  skippedLocked: number;
+  notYetEnded: number;
+  errors: string[];
 };
 
 /**
@@ -1766,6 +1810,9 @@ export const recognitionApi = {
     send<RecognitionRunResult>("POST", `/finance/recognition/run${qs({ to, preview })}`),
   /** One lease's whole schedule, every status, oldest period first. Open to PROPERTY_MANAGER. */
   leaseSchedule: (leaseId: string) => get<RecognitionEntry[]>(`/leases/${leaseId}/recognition`),
+  /** Plan A7: recognise a terminated/expired contract now, up to the day it ended (finance roles). */
+  runForEndedLease: (leaseId: string) =>
+    send<EndedLeaseRecognitionRun>("POST", `/leases/${leaseId}/recognition/run`),
   /** F14-27: whether the close is behind, and how the last run went. */
   status: () => get<RecognitionStatusSummary>("/finance/recognition/status"),
   /** PR #400 review P2-1: recognise months the lock closed while still planned, dated the day after the lock. */
@@ -1921,6 +1968,14 @@ export const settlementApi = {
     send<SettlementResponse>("POST", `/leases/${id}/settlement/draft`, body),
   finalize: (id: string, body: FinalizeSettlementInput) =>
     send<SettlementResponse>("POST", `/leases/${id}/settlement/finalize`, body),
+  /** Plan A7: record cash, a transfer or a cheque against a finalised settlement's balance. */
+  recordPayment: (id: string, body: SettlementPaymentInput) =>
+    send<Cheque>("POST", `/leases/${id}/settlement/payment`, body),
+  /** Plan A7 review: apply the deposit still refundable against the balance still open. */
+  applyDeposit: (id: string, date?: string) =>
+    send<SettlementResponse>("POST", `/leases/${id}/settlement/apply-deposit${date ? qs({ date }) : ""}`),
+  /** Plan A7: the statement PDF (draft or finalised). Not a fetch — the endpoint streams a PDF. */
+  statementPdfUrl: (id: string) => `${BASE}/leases/${id}/settlement/statement.pdf`,
 };
 
 export const chequeApi = {

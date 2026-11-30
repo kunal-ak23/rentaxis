@@ -196,7 +196,14 @@ export default function VoucherForm({
      * `refundSettlementId` (on `posted`) is what drives refund mode once it
      * exists on the server.
      */
-    refundPrefill?: { settlementId: string; renterName: string; unitLabel: string; amount: number } | null;
+    refundPrefill?: {
+        settlementId: string;
+        renterName: string;
+        unitLabel: string;
+        amount: number;
+        /** Review 2 LOW 6: the settlement page's "pay it anyway" tick while the renter still owes. */
+        acknowledgeOwed?: boolean;
+    } | null;
     onPosted?: (v: VoucherDetail) => void;
     /**
      * Its own callback rather than `onPosted(null as VoucherDetail)`: a deleted
@@ -825,6 +832,7 @@ export default function VoucherForm({
                 const posted = await voucherApi.post(saved.id, hasAllocationPanel ? allocationInputs : undefined, {
                     notOnStatement: statementCover.notOnStatement || undefined,
                     allowNegativeCash: allowNegativeCash || undefined,
+                    acknowledgeOwed: refundPrefill?.acknowledgeOwed || undefined,
                 });
                 applyDetail(posted);
                 setPostedNumber(posted.voucherNumber);
@@ -837,8 +845,9 @@ export default function VoucherForm({
                     setCashNegativeNotice(serverText(tCommon, e));
                     return;
                 }
-                // F14-36: a refund BPV posting more than the settlement still owes.
-                if (c.code === "voucher.refundExceedsOwed") {
+                // F14-36: a refund BPV posting more than the settlement still owes;
+                // review 2 LOW 6: or one paid while the tenant still owes, unticked.
+                if (c.code === "voucher.refundExceedsOwed" || c.code === "voucher.refundWhileOwed") {
                     setFormError(serverText(tCommon, e));
                     setConfirm(null);
                     return;

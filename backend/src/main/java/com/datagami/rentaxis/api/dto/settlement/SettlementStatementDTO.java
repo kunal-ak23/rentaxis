@@ -58,9 +58,13 @@ import java.util.List;
  *                             this is positive needs
  *                             {@code acknowledgeOutstanding}.
  * @param outstandingInstruments the rows behind that figure, oldest first.
- * @param netRefund            {@code depositsHeld − receivableBalance −
- *                             totalDeductions + totalAdditions}. <b>&gt;0 the
- *                             landlord pays out, &lt;0 the renter still owes.</b>
+ * @param netRefund            {@code depositApplied − receivableBalance −
+ *                             totalDeductions + totalAdditions}, where
+ *                             {@code depositApplied} is {@code depositsHeld} only when
+ *                             the draft applies the deposit (plan A7) and 0 otherwise.
+ *                             <b>&gt;0 the landlord pays out, &lt;0 the renter still
+ *                             owes.</b> A deposit that is not applied is refunded on its
+ *                             own ({@code depositRefundable}).
  * @param unrecognisedEntries  the lease's PLANNED recognition rows. Non-zero means
  *                             earned rent is missing from {@link #earnedRent} and
  *                             from the receivable; run recognition before settling.
@@ -95,5 +99,14 @@ public record SettlementStatementDTO(
            here; null unless a posted transfer carried a deposit off this lease. */
         DepositCarriedDTO depositCarriedTo,
         /* Follow-up ruling R1: unearned at-posting periodic fees the user may refund (off by default). */
-        List<UnearnedFeeRefundDTO> unearnedFeeRefunds) {
+        List<UnearnedFeeRefundDTO> unearnedFeeRefunds,
+        /* Plan A7: whether the draft applies the deposit against the balance (default false). */
+        boolean depositApplied,
+        /* Plan A7: receivableBalance + totalDeductionsGross − totalAdditions — what the tenant owes
+           before any deposit; +ve the tenant owes, −ve the landlord does. */
+        BigDecimal balanceBeforeDeposit,
+        /* Plan A7: the deposit refunded on its own (depositsHeld when it is not applied, else 0). */
+        BigDecimal depositRefundable,
+        /* Plan A7: what finalise books to refunds payable: max(netRefund, 0) + depositRefundable. */
+        BigDecimal refundPayable) {
 }

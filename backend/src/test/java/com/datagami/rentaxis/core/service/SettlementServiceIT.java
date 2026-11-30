@@ -449,6 +449,10 @@ class SettlementServiceIT extends AbstractPostgresIT {
     private void saveDraft(UUID leaseId, SaveSettlementDTO.DeductionItemDTO... items) {
         SaveSettlementDTO dto = new SaveSettlementDTO();
         dto.setDeductions(List.of(items));
+        // This class covers the netted statement — the deposit applied against the
+        // balance, which plan A7 made the user's choice. The default (held separately)
+        // is TerminationSettlementIT's.
+        dto.setApplyDeposit(true);
         settlement.saveDraft(leaseId, dto, null);
     }
 
@@ -601,7 +605,13 @@ class SettlementServiceIT extends AbstractPostgresIT {
         assertThat(statement.additions()).isEmpty();
         assertThat(statement.totalDeductions()).isEqualByComparingTo("0.00");
         assertThat(statement.totalAdditions()).isEqualByComparingTo("0.00");
-        assertThat(statement.netRefund()).as("3,000 − (−5,239.73)").isEqualByComparingTo("8239.73");
+        // Plan A7: by default the deposit is shown on its own and not netted. The
+        // landlord owes the 5,239.73 credit, and refunds the 3,000 deposit beside it.
+        assertThat(statement.depositApplied()).as("not applied unless the user chooses").isFalse();
+        assertThat(statement.balanceBeforeDeposit()).isEqualByComparingTo("-5239.73");
+        assertThat(statement.netRefund()).as("0 − (−5,239.73)").isEqualByComparingTo("5239.73");
+        assertThat(statement.depositRefundable()).isEqualByComparingTo("3000.00");
+        assertThat(statement.refundPayable()).as("5,239.73 + 3,000").isEqualByComparingTo("8239.73");
         assertThat(statement.unrecognisedEntries()).as("nothing left to recognise").isZero();
 
         // A statement writes nothing.
@@ -837,12 +847,14 @@ class SettlementServiceIT extends AbstractPostgresIT {
         assertThat(creditOn(stl, maintenance)).as("Cr Maintenance Charges").isEqualByComparingTo("10000.00");
         assertThat(creditOn(stl, bank)).as("no refund is paid").isEqualByComparingTo("0.00");
 
+        // Open, REGISTERED, not received: nothing is assumed paid (plan A7 review H1).
         Cheque collection = chequeById(response.getCollectionChequeId());
         assertThat(collection.getAmount()).isEqualByComparingTo("1760.27");
         assertThat(collection.getMode()).isEqualTo(ChequeMode.CASH);
         assertThat(collection.getStatus()).isEqualTo(ChequeStatus.REGISTERED);
         assertThat(collection.getChequeDate()).isEqualTo(SETTLED_ON);
         assertThat(collection.getNarration()).isEqualTo("Settlement balance due");
+        assertThat(collection.getSettlementId()).isEqualTo(response.getId());
 
         // The deposit is gone, and what the renter owes now sits against the
         // instrument raised to collect it.
@@ -883,6 +895,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
     @Test
     void aFinaliseOnTheNetRefundTheUserSawIsRefusedWhenAnotherTabChangedIt() {
         UUID leaseId = terminatedSampleResidences();
+        saveDraft(leaseId);
         BigDecimal seenByA = settlement.statement(leaseId).netRefund();
         assertThat(seenByA).isEqualByComparingTo("8239.73");
         saveDraft(leaseId, deduction(DeductionCategory.CLEANING, "2000"));
@@ -1445,7 +1458,9 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 .isEqualByComparingTo("3000.00");
         assertThat(statement.receivableBalance()).as("a full term, fully collected")
                 .isEqualByComparingTo("0.00");
-        assertThat(statement.netRefund()).isEqualByComparingTo("3000.00");
+        // Plan A7: not netted by default — the deposit is refundable on its own.
+        assertThat(statement.netRefund()).isEqualByComparingTo("0.00");
+        assertThat(statement.refundPayable()).isEqualByComparingTo("3000.00");
 
         saveDraft(predecessor);
         UUID bank = leaf(AccountRole.BANK).getId();
@@ -1586,8 +1601,12 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 .as("the register's own numbering travels with the row").isPositive();
         // And none of it moved netRefund: an uncleared instrument is collected
         // through the register, never netted silently against a deposit.
-        assertThat(statement.netRefund()).isEqualByComparingTo(
-                statement.depositsHeld().subtract(statement.receivableBalance()));
+        // Plan A7: nor is the deposit netted unless the user chooses to; it is
+        // refundable on its own.
+        assertThat(statement.depositApplied()).isFalse();
+        assertThat(statement.netRefund()).isEqualByComparingTo(statement.receivableBalance().negate());
+        assertThat(statement.refundPayable()).isEqualByComparingTo(
+                statement.netRefund().max(BigDecimal.ZERO).add(statement.depositsHeld()));
     }
 
     /**
@@ -1641,6 +1660,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
         assertThat(done.getStatus()).isEqualTo(SettlementStatus.FINALIZED.name());
         assertThat(done.getBalanceDue()).isPositive();
         assertThat(done.getCollectionChequeId()).isNotNull();
+        assertThat(done.getReceivableOutstanding()).isPositive();
         assertTrialBalanceBalances();
     }
 

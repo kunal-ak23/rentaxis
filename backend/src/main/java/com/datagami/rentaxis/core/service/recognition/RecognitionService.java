@@ -1376,6 +1376,96 @@ public class RecognitionService {
     private record Candidates(List<RecognitionEntryDTO> rows, LocalDate lockedThrough) {
     }
 
+    /**
+     * Plan A7: what {@link #runForEndedLease} did for one contract.
+     *
+     * @param through        the last period end it would post: the day the contract
+     *                       ended (its termination date, else its end date), or today
+     *                       when that is still ahead
+     * @param posted         rows it recognised now
+     * @param amount         their total
+     * @param alreadyPosted  rows another run posted first (nothing done twice)
+     * @param skippedLocked  rows in closed books, left for the locked-month catch-up
+     * @param notYetEnded    rows ending after today (a termination dated ahead)
+     * @param errors         refusals, one line per row
+     */
+    public record EndedLeaseRun(LocalDate through, int posted, BigDecimal amount, int alreadyPosted,
+                                int skippedLocked, int notYetEnded, List<String> errors) {
+    }
+
+    /** The contracts {@link #runForEndedLease} serves: ones that have ended. */
+    private static final Set<com.datagami.rentaxis.domain.entity.enums.LeaseStatus> ENDED =
+            EnumSet.of(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.TERMINATED,
+                    com.datagami.rentaxis.domain.entity.enums.LeaseStatus.EXPIRED);
+
+    /**
+     * Plan A7: <b>Run recognition</b> for one terminated (or expired) contract now,
+     * up to the day it ended, instead of waiting for the month-end close — so the
+     * advance rent of a contract that is being closed off can be cleared the day the
+     * settlement is agreed.
+     *
+     * <p><b>It is the month-end run, narrowed to one lease.</b> Each PLANNED row
+     * whose period ended on or before {@code through} posts through
+     * {@link RecognitionPoster#post}, in a transaction of its own, exactly as
+     * {@link #runTo} does; the poster's row lock and its PLANNED check are what make
+     * it idempotent with the nightly and month-end runs — whichever comes second finds
+     * the row POSTED and does nothing. A termination truncated the schedule at its
+     * date, so no row runs past it; {@code through} is also capped at {@code today},
+     * because income is recognised for periods that have ended (spec §8.4). Rows in
+     * closed books are left PLANNED for the locked-month catch-up, as the close does.</p>
+     *
+     * <p>Deliberately not {@code @Transactional}, for {@link #runTo}'s reason: the
+     * candidates are read in one short read-only transaction and each row commits on
+     * its own.</p>
+     */
+    public EndedLeaseRun runForEndedLease(UUID leaseId, LocalDate today) {
+        record Plan(LocalDate through, List<RecognitionEntryDTO> rows, int notYetEnded, LocalDate locked) { }
+        Plan plan = readTx.execute(status -> {
+            Lease lease = lease(leaseId);
+            if (!ENDED.contains(lease.getStatus())) {
+                throw new BusinessRuleViolationException("Recognition can be run here only for a contract that has"
+                        + " ended (terminated or expired); this one is " + lease.getStatus() + ".",
+                        "recognition.leaseNotEnded", java.util.Map.of());
+            }
+            LocalDate endedOn = lease.getTerminatedOn() != null ? lease.getTerminatedOn() : lease.getEndDate();
+            LocalDate through = endedOn == null || endedOn.isAfter(today) ? today : endedOn;
+            List<RecognitionEntry> planned = entries.findByLease_IdAndStatusInOrderByPeriodStartAsc(
+                    leaseId, EnumSet.of(RecognitionStatus.PLANNED));
+            List<RecognitionEntry> due = planned.stream().filter(e -> !e.getPeriodEnd().isAfter(through)).toList();
+            return new Plan(through, toDtos(due), planned.size() - due.size(), booksLockedThrough());
+        });
+
+        int posted = 0;
+        int alreadyPosted = 0;
+        int locked = 0;
+        BigDecimal total = BigDecimal.ZERO;
+        List<String> errors = new ArrayList<>();
+        for (RecognitionEntryDTO row : plan.rows()) {
+            if (plan.locked() != null && !row.periodEnd().isAfter(plan.locked())) {
+                locked++;
+                continue;
+            }
+            try {
+                poster.post(row.id());
+                posted++;
+                total = total.add(row.amount());
+            } catch (RecognitionEntryNotPlannedException e) {
+                // Another run got there first, or a contract change withdrew the row:
+                // either way nothing is recognised twice.
+                alreadyPosted++;
+            } catch (RuntimeException e) {
+                log.warn("Recognition entry {} ({}–{}) of ended lease {} could not be posted: {}",
+                        row.id(), row.periodStart(), row.periodEnd(), leaseId, e.getMessage());
+                errors.add("Entry " + row.periodStart() + "–" + row.periodEnd() + ": "
+                        + com.datagami.rentaxis.core.service.ImportFailures.safe(e,
+                                com.datagami.rentaxis.core.service.ImportFailures.Kind.POST, log,
+                                "Recognition entry " + row.id()).message());
+            }
+        }
+        return new EndedLeaseRun(plan.through(), posted, total.setScale(2, RoundingMode.HALF_UP), alreadyPosted,
+                locked, plan.notYetEnded(), List.copyOf(errors));
+    }
+
     /** What a cut-over catch-up recognised for one lease. */
     public record LeaseCatchUp(int posted, BigDecimal amount) {
     }

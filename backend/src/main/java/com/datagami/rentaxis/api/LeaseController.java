@@ -68,6 +68,7 @@ public class LeaseController {
     private final ContractGenerationService contractGenerationService;
     private final com.datagami.rentaxis.core.service.lease.ExecutedContractCopyService executedCopies;
     private final SettlementService settlementService;
+    private final com.datagami.rentaxis.core.service.SettlementStatementPdfService settlementStatementPdf;
     private final RenewalOpportunityService renewalOpportunityService;
     private final LeaseInteractionService leaseInteractionService;
     private final ChequeGenerationService chequeGenerationService;
@@ -651,6 +652,50 @@ public class LeaseController {
             @RequestBody(required = false) FinalizeSettlementRequest body) {
         UUID settledBy = callerId();
         return ResponseEntity.ok(settlementService.finalizeSettlement(id, body, settledBy));
+    }
+
+    /**
+     * Plan A7: <b>Record settlement payment</b> — cash, a bank transfer or a cheque
+     * against the balance-due row a FINALIZED settlement raised. Finance roles only,
+     * like finalise. Returns the payment's register row.
+     */
+    @PostMapping("/{id}/settlement/payment")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<com.datagami.rentaxis.api.dto.cheque.ChequeDTO> recordSettlementPayment(
+            @PathVariable UUID id,
+            @Valid @RequestBody com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest body) {
+        return ResponseEntity.ok(settlementService.recordPayment(id, body));
+    }
+
+    /**
+     * Plan A7 review (M3): after finalise, apply the deposit left refundable against
+     * the balance still open: {@code min(refund outstanding, balance)}, Dr refunds
+     * payable / Cr rent receivable, and the balance row reduced by it. Finance roles
+     * only. {@code date} defaults to today.
+     */
+    @PostMapping("/{id}/settlement/apply-deposit")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<SettlementResponseDTO> applySettlementDeposit(
+            @PathVariable UUID id,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date) {
+        return ResponseEntity.ok(settlementService.applyDepositToBalance(id, date));
+    }
+
+    /**
+     * Plan A7: the settlement statement as a PDF, at any stage — a draft prints the
+     * live figures for the tenant to agree before anything is posted; a FINALIZED
+     * settlement prints what was posted. Readable by the roles that may read the
+     * statement, a property manager for their own buildings only.
+     */
+    @GetMapping("/{id}/settlement/statement.pdf")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
+    public ResponseEntity<byte[]> settlementStatementPdf(@PathVariable UUID id) {
+        com.datagami.rentaxis.core.service.RentReceiptService.Receipt pdf = settlementStatementPdf.pdf(id);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + pdf.fileName())
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf.pdf());
     }
 
     // --- Renewal chain and extension (spec §6.6, §6.7) ---------------------

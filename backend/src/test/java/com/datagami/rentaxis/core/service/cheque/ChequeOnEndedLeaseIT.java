@@ -320,6 +320,9 @@ class ChequeOnEndedLeaseIT extends AbstractPostgresIT {
                                                      SaveSettlementDTO.DeductionItemDTO... lines) {
         SaveSettlementDTO draft = new SaveSettlementDTO();
         draft.setDeductions(List.of(lines));
+        // These cases are about the register after a netted settlement: the deposit is
+        // applied against the balance, as the user may choose (plan A7).
+        draft.setApplyDeposit(true);
         settlement.saveDraft(leaseId, draft, null);
         // acknowledgeOutstanding: every lease in this class is finalised with paper
         // still on its register — that is the whole subject — and a refund in that

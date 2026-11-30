@@ -113,6 +113,7 @@ function VoucherDocument({
                               renterName: params.get("renter") ?? "",
                               unitLabel: params.get("unit") ?? "",
                               amount: Number(params.get("amount") ?? 0),
+                              acknowledgeOwed: params.get("ackOwed") === "1",
                           }
                         : null
                 }

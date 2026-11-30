@@ -8,5 +8,7 @@ public enum DeductionCategory {
     CLEANING,
     UTILITY_ARREARS,
     KEY_REPLACEMENT,
+    /** Plan A7: the charge for pulling a cheque back from the bank (e.g. AED 500). */
+    CHEQUE_PULLBACK,
     OTHER
 }

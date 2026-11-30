@@ -55,7 +55,8 @@ class RenterRatingQueries {
      * <p>Only the renter's own instalments are scored. Collection rows the system adds for a charge through
      * {@code ChequeService.addCollectionRow} are left out: an approved fine's row
      * ({@code penalty_assessment_id} set, also on a write-off-restored fine), a settlement's balance-due row
-     * ({@code lease_settlements.collection_cheque_id}) and a write-off reversal's restored row, which has no
+     * ({@code lease_settlements.collection_cheque_id}), every row a settlement raised ({@code cheques.settlement_id}:
+     * the balance row and each payment carved from it, plan A7 review M2) and a write-off reversal's restored row, which has no
      * link column and is recognised by BadDebtService's narration "Bad debt write-off reversed".</p>
      *
      * <p>A transferred copy of such a row is left out too (round 3 M-c): LeaseTransferService copies each open
@@ -69,11 +70,13 @@ class RenterRatingQueries {
                         + "c.failure_reason from cheques c "
                         + "where c.tenant_id = :tenantId and c.renter_id in (:renterIds) "
                         + "and c.penalty_assessment_id is null "
+                        + "and c.settlement_id is null "
                         + "and not exists (select 1 from lease_settlements s where s.tenant_id = :tenantId "
                         + "and s.collection_cheque_id = c.id) "
                         + "and coalesce(c.narration, '') not like 'Bad debt write-off reversed%' "
                         + "and not exists (select 1 from cheques o where o.tenant_id = :tenantId "
                         + "and o.id = c.transferred_from_id and (o.penalty_assessment_id is not null "
+                        + "or o.settlement_id is not null "
                         + "or coalesce(o.narration, '') like 'Bad debt write-off reversed%' "
                         + "or exists (select 1 from lease_settlements os where os.tenant_id = :tenantId "
                         + "and os.collection_cheque_id = o.id))) and ("

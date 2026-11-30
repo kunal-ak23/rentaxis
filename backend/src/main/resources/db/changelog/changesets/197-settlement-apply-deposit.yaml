@@ -1,0 +1,75 @@
+# Plan A7 (termination and settlement): the deposit held is shown on the
+# statement on its own and is no longer netted against what the tenant owes by
+# default. apply_deposit records the user's choice on the draft; when it is false,
+# finalise makes the whole deposit refundable (refunds payable) and leaves the
+# tenant's balance on the rent receivable, to be collected by a settlement
+# payment. Settlements already finalised were netted, so they are marked true.
+databaseChangeLog:
+  - changeSet:
+      id: 197-settlement-apply-deposit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: lease_settlements
+            columns:
+              - column:
+                  name: apply_deposit
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - sql:
+            comment: Finalised settlements netted the deposit against the balance
+            sql: UPDATE lease_settlements SET apply_deposit = TRUE WHERE status = 'FINALIZED'
+      rollback:
+        - dropColumn: { tableName: lease_settlements, columnName: apply_deposit }
+  # Review of #495 (M2): every register row a settlement raises is marked with
+  # its settlement: the balance-due row and each payment carved from it (a cash
+  # receipt, a transfer, a cheque and that cheque's replacements). The renter
+  # rating leaves all of them out, not only the one row collection_cheque_id names.
+  - changeSet:
+      id: 197-cheque-settlement-link
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column:
+                  name: settlement_id
+                  type: uuid
+                  constraints:
+                    nullable: true
+                    foreignKeyName: fk_cheques_settlement
+                    referencedTableName: lease_settlements
+                    referencedColumnNames: id
+        - createIndex:
+            indexName: idx_cheques_settlement
+            tableName: cheques
+            columns:
+              - column: { name: settlement_id }
+        - sql:
+            comment: The balance-due rows earlier settlements raised
+            sql: >-
+              UPDATE cheques c SET settlement_id = s.id FROM lease_settlements s
+              WHERE s.collection_cheque_id = c.id AND c.settlement_id IS NULL
+      rollback:
+        - dropIndex: { tableName: cheques, indexName: idx_cheques_settlement }
+        - dropColumn: { tableName: cheques, columnName: settlement_id }
+  # Review of #495 (M3): a deposit left refundable at finalise may be applied
+  # against the balance afterwards; what was applied no longer counts as owed to
+  # the tenant by the Pay refund voucher.
+  - changeSet:
+      id: 197-settlement-deposit-applied-after
+      author: claude
+      changes:
+        - addColumn:
+            tableName: lease_settlements
+            columns:
+              - column:
+                  name: deposit_applied_after
+                  type: "decimal(14,2)"
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropColumn: { tableName: lease_settlements, columnName: deposit_applied_after }

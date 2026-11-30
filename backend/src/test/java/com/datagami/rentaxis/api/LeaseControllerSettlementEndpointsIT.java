@@ -274,7 +274,7 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
 
         // A draft is saved by the accountant and comes back as the settlement row.
         ResponseEntity<Map> draft = body(accountant, HttpMethod.POST, draftPath(leaseId), draftBody());
-        assertThat(draft.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(draft.getStatusCode()).as(String.valueOf(draft.getBody())).isEqualTo(HttpStatus.OK);
         assertThat(draft.getBody().get("status")).isEqualTo("DRAFT");
         assertThat(number(draft.getBody().get("totalDeductions"))).isEqualByComparingTo("500");
         assertThat(draft.getBody()).containsKeys("settlementDate", "earnedRent", "receivedTotal",
@@ -367,6 +367,49 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
         assertThat(status(renter, HttpMethod.POST, draftPath(leaseId), draftBody())).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(status(renter, HttpMethod.POST, finalizePath(leaseId), finalizeBody()))
                 .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    /**
+     * Plan A7's three endpoints: the statement PDF is read like the statement (finance
+     * roles, and a property manager for their own buildings); the settlement payment
+     * and the per-contract recognition run are the finance roles' alone.
+     */
+    @Test
+    void theTerminationEndpointsKeepTheSettlementGates() {
+        String pdf = "/api/v1/leases/" + leaseId + "/settlement/statement.pdf";
+        String payment = "/api/v1/leases/" + leaseId + "/settlement/payment";
+        String recognise = "/api/v1/leases/" + leaseId + "/recognition/run";
+        String applyDeposit = "/api/v1/leases/" + leaseId + "/settlement/apply-deposit";
+        Map<String, Object> cash = Map.of("mode", "CASH", "amount", 100, "date", SETTLED_ON.toString());
+
+        var printed = request(accountant, HttpMethod.GET, pdf, null).toEntity(byte[].class);
+        assertThat(printed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(printed.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
+        assertThat(new String(printed.getBody(), 0, 5, java.nio.charset.StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+        assertThat(status(propertyManager, HttpMethod.GET, pdf, null))
+                .as("their own building").isEqualTo(HttpStatus.OK);
+        assertThat(status(propertyManager, HttpMethod.GET,
+                "/api/v1/leases/" + foreignLeaseId + "/settlement/statement.pdf", null))
+                .as("a building they were not assigned").isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(status(renter, HttpMethod.GET, pdf, null)).isEqualTo(HttpStatus.FORBIDDEN);
+
+        assertThat(status(propertyManager, HttpMethod.POST, payment, cash)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(renter, HttpMethod.POST, payment, cash)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(propertyManager, HttpMethod.POST, recognise, null)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(renter, HttpMethod.POST, recognise, null)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(propertyManager, HttpMethod.POST, applyDeposit, null)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(status(renter, HttpMethod.POST, applyDeposit, null)).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // The finance roles get through the gate to the business rules.
+        ResponseEntity<Map> early = body(accountant, HttpMethod.POST, payment, cash);
+        assertThat(early.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(early.getBody().get("code")).isEqualTo("settlement.paymentBeforeFinalise");
+        ResponseEntity<Map> running = body(accountant, HttpMethod.POST, recognise, null);
+        assertThat(running.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(running.getBody().get("code")).isEqualTo("recognition.leaseNotEnded");
+        ResponseEntity<Map> applied = body(accountant, HttpMethod.POST, applyDeposit, null);
+        assertThat(applied.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(applied.getBody().get("code")).isEqualTo("settlement.paymentBeforeFinalise");
     }
 
     /**

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Settlement statement {{CONTRACT_NUMBER}}</title>
+<meta charset="UTF-8"/>
+<style>
+    @page { size: A4; margin: 30px 40px; }
+    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 10px; color: #1a1a2e; line-height: 1.5; margin: 0; padding: 0; }
+    .ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 12px; margin-bottom: 16px; }
+    .org-name { font-size: 18px; font-weight: 700; color: #0F1B2D; margin-bottom: 3px; }
+    .org-details { font-size: 9px; color: #666; line-height: 1.6; }
+    .receipt-title { font-size: 14px; font-weight: 700; color: #0F766E; text-align: right; }
+    .receipt-title-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 13px; font-weight: 700; color: #0F766E; text-align: right; }
+    .meta { font-size: 10px; color: #444; text-align: right; }
+    .section-title { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; margin: 14px 0 6px 0; border-bottom: 1px solid #E2E0DC; padding-bottom: 3px; }
+    .info-table { width: 100%; border-collapse: collapse; }
+    .info-table td { padding: 3px 0; vertical-align: top; }
+    .label { font-size: 9px; font-weight: 600; color: #777; width: 170px; }
+    .value { font-size: 10px; color: #1a1a2e; }
+    .lines { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    .lines th { background: #F5F4F0; font-size: 8.5px; text-align: left; padding: 5px; border: 1px solid #E2E0DC; vertical-align: bottom; }
+    .lines td { font-size: 9.5px; padding: 5px; border: 1px solid #E2E0DC; vertical-align: top; }
+    .lines tr.total td { font-weight: 700; font-size: 10.5px; background: #F5F4F0; }
+    .num { text-align: right; white-space: nowrap; }
+    .th-ar { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-weight: 600; color: #777; }
+    .words { margin-top: 8px; font-size: 10px; }
+    .note { margin-top: 6px; font-size: 8.5px; color: #666; }
+    .signatures { width: 100%; margin-top: 40px; border-collapse: collapse; }
+    .signatures td { width: 50%; vertical-align: bottom; padding: 0 20px 0 0; }
+    .signatures td:last-child { padding: 0 0 0 20px; }
+    .sign-line { border-top: 1px solid #1a1a2e; padding-top: 4px; font-size: 9px; color: #444; }
+    .footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #E2E0DC; font-size: 8px; color: #999; text-align: center; line-height: 1.8; }
+    .status { font-size: 9.5px; font-weight: 700; text-align: right; margin-top: 4px; }
+    .status.draft { color: #B45309; }
+    .status.final { color: #0F766E; }
+    .ar-sub { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 8.5px; color: #777; }
+    .lines tr.minus td.num { color: #0F766E; }
+    .deposit { width: 60%; border-collapse: collapse; margin-top: 6px; }
+    .deposit td { font-size: 10px; padding: 5px; border: 1px solid #E2E0DC; }
+    .deposit tr.total td { font-weight: 700; background: #F5F4F0; }
+</style>
+</head>
+<body>
+<table class="header-table" cellpadding="0" cellspacing="0">
+    <tr>
+        <td style="vertical-align: top; width: 55%;">
+            {{ORG_LOGO}}
+            <div class="org-name">{{ORG_NAME}}</div>
+            <div class="org-details">
+                {{ORG_ADDRESS}}<br/>
+                {{ORG_TRN}}
+            </div>
+        </td>
+        <td style="vertical-align: top;">
+            <div class="receipt-title">SETTLEMENT STATEMENT</div>
+            <div class="receipt-title-ar">كشف تسوية إنهاء العقد</div>
+            <div class="meta">As of: {{AS_OF}}</div>
+            <div class="status {{STATUS_CLASS}}">{{STATUS}}</div>
+        </td>
+    </tr>
+</table>
+
+<div class="section-title">Contract / العقد</div>
+<table class="info-table">
+    <tr><td class="label">Tenant / المستأجر</td><td class="value">{{RENTER_NAME}}</td></tr>
+    <tr><td class="label">Contract No. / رقم العقد</td><td class="value">{{CONTRACT_NUMBER}}</td></tr>
+    <tr><td class="label">Property / Unit / العقار / الوحدة</td><td class="value">{{PROPERTY_UNIT}}</td></tr>
+    <tr><td class="label">Contract period / مدة العقد</td><td class="value">{{PERIOD}}</td></tr>
+    <tr><td class="label">{{ENDED_LABEL}}</td><td class="value">{{ENDED_ON}}</td></tr>
+</table>
+
+<div class="section-title">Statement / الكشف</div>
+<table class="lines">
+    <tr>
+        <th>Item<span class="th-ar">البند</span></th>
+        <th>Description<span class="th-ar">البيان</span></th>
+        <th class="num">Amount (AED)<span class="th-ar">المبلغ</span></th>
+    </tr>
+    {{ROWS}}
+</table>
+
+<div class="section-title">Security deposit / التأمين</div>
+<table class="deposit">
+    {{DEPOSIT_ROWS}}
+</table>
+<div class="note">{{DEPOSIT_NOTE}}</div>
+
+{{OUTSTANDING}}
+
+<table class="signatures" cellpadding="0" cellspacing="0">
+    <tr>
+        <td><div class="sign-line">Prepared by / أعده</div></td>
+        <td><div class="sign-line">Approved by / اعتمده</div></td>
+    </tr>
+</table>
+<table class="signatures" cellpadding="0" cellspacing="0">
+    <tr>
+        <td><div class="sign-line">Tenant's signature / توقيع المستأجر</div></td>
+        <td></td>
+    </tr>
+</table>
+
+<div class="footer">
+    This statement is system-generated.<br/>
+    Generated on {{GENERATED_AT}}
+</div>
+</body>
+</html>

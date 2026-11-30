@@ -130,6 +130,7 @@ class SettlementStillDueIT extends AbstractPostgresIT {
         damage.setDescription("damage");
         damage.setAmount(new BigDecimal("20000"));
         draft.setDeductions(List.of(damage));
+        draft.setApplyDeposit(true);
         settlement.saveDraft(leaseId, draft, null);
         SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
                 new FinalizeSettlementRequest(SETTLED_ON, null, false), null);
@@ -142,8 +143,10 @@ class SettlementStillDueIT extends AbstractPostgresIT {
                 .isEqualByComparingTo(ledgerOwed(leaseId))
                 .isEqualByComparingTo(done.getBalanceDue());
 
-        // After the move-out the renter pays the collection row.
-        chequeService.receive(done.getCollectionChequeId(), ChequeActionRequest.on(PAID_ON));
+        // After the move-out the renter pays the balance.
+        settlement.recordPayment(leaseId, new com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest(
+                com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH, done.getBalanceDue(), PAID_ON,
+                null, null, null, null, null));
 
         SettlementResponseDTO after = tx.execute(s -> settlement.buildSettlementResponse(leaseId));
         BigDecimal owed = ledgerOwed(leaseId);

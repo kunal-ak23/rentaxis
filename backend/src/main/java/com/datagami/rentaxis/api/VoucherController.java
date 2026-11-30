@@ -120,7 +120,8 @@ public class VoucherController {
         requireTenantSelected();
         return ResponseEntity.ok(detail(vouchers.post(id, allocations(body == null ? null : body.allocations()), null,
                 body == null ? VoucherService.PostOptions.NONE
-                        : VoucherService.PostOptions.of(body.notOnStatement(), body.allowNegativeCash()))));
+                        : VoucherService.PostOptions.of(body.notOnStatement(), body.allowNegativeCash(),
+                                body.acknowledgeOwed()))));
     }
 
     @PostMapping("/{id}/amend")

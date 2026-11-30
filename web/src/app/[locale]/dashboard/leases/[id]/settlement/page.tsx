@@ -6,8 +6,8 @@ import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/routing";
 import {
-    ArrowLeft, CheckCircle2, Download, Eye, FileText, Loader2, Paperclip,
-    Plus, ShieldCheck, Trash2, Upload, Video, X,
+    ArrowLeft, Banknote, CheckCircle2, Download, Eye, FileText, Loader2, Paperclip,
+    Plus, Printer, ShieldCheck, Trash2, Upload, Video, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hasPermission, type UserRole } from "@/lib/rbac";
@@ -23,10 +23,12 @@ import { codedOf, serverText } from "@/components/finance/bankrec/serverText";
 import { clampIso, fmtIsoDate, isoDayAfter, maxIso, todayIso } from "@/components/leases/leaseMath";
 import { businessTodayIso, isAfterBusinessToday } from "@/lib/businessDate";
 import {
-    groupFeeRefunds, netRefundOf, round2, toSaveLines, totalOf, totalVatOf, withLineVat, type SettlementRow,
+    balanceBeforeDepositOf, groupFeeRefunds, netRefundOf, refundPayableOf, round2, toSaveLines, totalOf, totalVatOf,
+    withLineVat, type SettlementRow,
 } from "@/components/leases/settlementMath";
+import RecordSettlementPaymentDialog from "@/components/leases/RecordSettlementPaymentDialog";
 import {
-    ApiError, leaseApi, settlementApi,
+    ApiError, leaseApi, recognitionApi, settlementApi,
     SETTLEMENT_ADDITION_CATEGORIES, SETTLEMENT_DEDUCTION_CATEGORIES,
     type AdditionCategory, type DeductionAttachment, type DeductionCategory,
     type LeaseDetail, type SettlementResponse, type SettlementStatement,
@@ -231,7 +233,19 @@ export default function SettlementPage() {
     const [lockedThrough, setLockedThrough] = useState<string | null>(null);
     const [rows, setRows] = useState<SettlementRow[]>([]);
     const [notes, setNotes] = useState("");
+    /** Plan A7: apply the deposit against the balance (default off: held and refunded separately). */
+    const [applyDeposit, setApplyDeposit] = useState(false);
     const [dirty, setDirty] = useState(false);
+    /** Plan A7: "Run recognition now" for an ended contract, and what it did. */
+    const [recognising, setRecognising] = useState(false);
+    const [recognitionNote, setRecognitionNote] = useState<string | null>(null);
+    /** Plan A7: Record settlement payment. */
+    const [paymentOpen, setPaymentOpen] = useState(false);
+    const [paymentNote, setPaymentNote] = useState<string | null>(null);
+    /** Plan A7 review: Pay refund while the tenant still owes needs a tick first. */
+    const [refundAck, setRefundAck] = useState(false);
+    const [applyingDeposit, setApplyingDeposit] = useState(false);
+    const [applyDepositError, setApplyDepositError] = useState<string | null>(null);
     const [settlementDate, setSettlementDate] = useState<string | null>(null);
     const [acknowledged, setAcknowledged] = useState(false);
     /**
@@ -294,6 +308,7 @@ export default function SettlementPage() {
             setStoredRow(saved);
             setRows(rowsOf(saved));
             setNotes(saved?.notes ?? "");
+            setApplyDeposit(saved?.applyDeposit ?? live.depositApplied ?? false);
             setLockedThrough(fiscal?.booksLockedThrough ?? null);
             setDirty(false);
         } catch (e) {
@@ -374,7 +389,15 @@ export default function SettlementPage() {
      */
     const shown = useMemo(() => {
         if (finalized && storedRow) {
+            // A settlement finalised before plan A7 netted the deposit.
+            const applied = storedRow.applyDeposit ?? true;
+            const deposits = storedRow.depositsHeld ?? 0;
+            const vat = storedRow.totalDeductionVat ?? totalVatOf(rows);
             return {
+                depositApplied: applied,
+                balanceBeforeDeposit: round2((storedRow.receivableBalance ?? 0) + (storedRow.totalDeductions ?? 0)
+                    + vat - (storedRow.totalAdditions ?? 0)),
+                refundPayable: storedRow.refundAmount ?? 0,
                 earnedRent: storedRow.earnedRent ?? 0,
                 receivedTotal: storedRow.receivedTotal ?? 0,
                 receivableBalance: storedRow.receivableBalance ?? 0,
@@ -382,13 +405,17 @@ export default function SettlementPage() {
                 penaltiesOutstanding: storedRow.penaltiesOutstanding ?? 0,
                 totalDeductions: storedRow.totalDeductions ?? 0,
                 totalAdditions: storedRow.totalAdditions ?? 0,
-                netRefund: (storedRow.refundAmount ?? 0) - (storedRow.balanceDue ?? 0),
+                netRefund: round2((storedRow.refundAmount ?? 0) - (storedRow.balanceDue ?? 0) - (applied ? 0 : deposits)),
                 // F14-61: what the STL booked, from the stored row.
-                totalDeductionVat: storedRow.totalDeductionVat ?? totalVatOf(rows),
+                totalDeductionVat: vat,
             };
         }
         if (!statement) return null;
+        const net = netRefundOf(statement, rows, applyDeposit);
         return {
+            depositApplied: applyDeposit,
+            balanceBeforeDeposit: balanceBeforeDepositOf(statement, rows),
+            refundPayable: refundPayableOf(net, statement.depositsHeld, applyDeposit),
             earnedRent: statement.earnedRent,
             receivedTotal: statement.receivedTotal,
             receivableBalance: statement.receivableBalance,
@@ -396,13 +423,15 @@ export default function SettlementPage() {
             penaltiesOutstanding: statement.penaltiesOutstanding,
             totalDeductions: totalOf(rows, "DEDUCTION"),
             totalAdditions: totalOf(rows, "ADDITION"),
-            netRefund: netRefundOf(statement, rows),
+            netRefund: net,
             totalDeductionVat: totalVatOf(pricedRows),
         };
-    }, [finalized, storedRow, statement, rows, pricedRows]);
+    }, [finalized, storedRow, statement, rows, pricedRows, applyDeposit]);
 
     const netRefund = shown?.netRefund ?? 0;
-    const refunds = netRefund > 0;
+    // Plan A7: finalise makes the deposit refundable when it is not applied, so the
+    // acknowledgement follows what will be refundable, as the server's rule does.
+    const refunds = (shown?.refundPayable ?? 0) > 0;
     // Absent means 0 — the same thing the screen shows when the register really
     // is empty, and finalise re-checks it either way.
     const instrumentsOutstanding = statement?.instrumentsOutstanding ?? 0;
@@ -495,6 +524,7 @@ export default function SettlementPage() {
             const saved = await settlementApi.saveDraft(leaseId, {
                 notes: notes.trim() || null,
                 deductions: toSaveLines(rows),
+                applyDeposit,
             });
             setStoredRow(saved);
             setRows(rowsOf(saved));
@@ -548,6 +578,41 @@ export default function SettlementPage() {
             setConfirmOpen(false);
         } finally {
             setFinalizing(false);
+        }
+    };
+
+    /** Plan A7: recognise this ended contract now, up to the day it ended. */
+    const runRecognition = async () => {
+        setRecognising(true);
+        setRecognitionNote(null);
+        try {
+            const run = await recognitionApi.runForEndedLease(leaseId);
+            setRecognitionNote(run.errors.length > 0
+                ? run.errors.join(" ")
+                : t("recognitionRunDone", {
+                    count: run.posted, amount: fmtAmount(run.amount), date: fmtIsoDate(run.through, locale),
+                    waiting: run.notYetEnded, locked: run.skippedLocked,
+                }));
+            setStatement(await settlementApi.statement(leaseId));
+        } catch (e) {
+            setRecognitionNote(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("recognitionRunFailed"));
+        } finally {
+            setRecognising(false);
+        }
+    };
+
+    /** Plan A7 review: after finalise, apply the deposit still refundable against the balance. */
+    const applyDepositNow = async () => {
+        setApplyingDeposit(true);
+        setApplyDepositError(null);
+        try {
+            const row = await settlementApi.applyDeposit(leaseId);
+            setPaymentNote(t("depositAppliedNote", { amount: fmtAmount(row.depositAppliedAfter ?? 0) }));
+            await load();
+        } catch (e) {
+            setApplyDepositError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("applyDepositFailed"));
+        } finally {
+            setApplyingDeposit(false);
         }
     };
 
@@ -646,6 +711,20 @@ export default function SettlementPage() {
                         {statement && !finalized && ` · ${t("asOf")} ${fmtIsoDate(statement.asOf, locale)}`}
                     </p>
                 </div>
+                {/* Plan A7: the statement prints at any stage; a draft prints what is saved. */}
+                {statement && (dirty ? (
+                    <span className="text-[11px] text-muted" data-testid="settlement-print-save-first">{t("printSaveFirst")}</span>
+                ) : (
+                    <a
+                        href={settlementApi.statementPdfUrl(leaseId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="settlement-print"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-border text-foreground hover:bg-input transition-colors"
+                    >
+                        <Printer size={13} /> {t("printStatement")}
+                    </a>
+                ))}
             </div>
 
             {loadError && <LoadErrorBanner message={loadError} onRetry={load} />}
@@ -656,10 +735,28 @@ export default function SettlementPage() {
                     className="bg-warning/10 border border-warning/30 text-warning rounded-xl px-5 py-3 text-sm flex flex-wrap items-center gap-2"
                 >
                     <span>{t("unrecognisedBanner", { count: statement.unrecognisedEntries })}</span>
+                    {canSettle && lease && (lease.status === "TERMINATED" || lease.status === "EXPIRED") && (
+                        <button
+                            type="button"
+                            data-testid="settlement-run-recognition"
+                            onClick={runRecognition}
+                            disabled={recognising}
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold bg-warning text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                        >
+                            {recognising && <Loader2 size={12} className="animate-spin" />}
+                            {t("runRecognitionNow")}
+                        </button>
+                    )}
                     <Link href="/dashboard/finance/recognition" className="font-semibold underline">
                         {t("runRecognition")}
                     </Link>
                 </div>
+            )}
+            {recognitionNote && (
+                <p role="status" data-testid="settlement-recognition-note"
+                   className="rounded-xl bg-info/10 border border-info/30 px-4 py-2.5 text-xs text-info">
+                    {recognitionNote}
+                </p>
             )}
 
             {/*
@@ -944,6 +1041,32 @@ export default function SettlementPage() {
                         </>
                     )}
                     <Row label={t("totalAdditions")} value={`+ ${fmtAmount(shown.totalAdditions)}`} tone="success" testId="settlement-total-additions" />
+                    {/* Plan A7: what the tenant owes before the deposit, then the deposit on its own. */}
+                    <Row
+                        label={shown.balanceBeforeDeposit >= 0 ? t("payableBeforeDeposit") : t("owedBeforeDeposit")}
+                        value={fmtAmount(Math.abs(shown.balanceBeforeDeposit))}
+                        testId="settlement-before-deposit"
+                    />
+                    {shown.depositApplied ? (
+                        <Row label={t("depositApplied")} value={`- ${fmtAmount(shown.depositsHeld)}`} tone="success" testId="settlement-deposit-applied" />
+                    ) : (
+                        <Row label={t("depositHeldSeparately")} value={fmtAmount(shown.depositsHeld)} testId="settlement-deposit-separate" />
+                    )}
+                    {editable && shown.depositsHeld > 0 && (
+                        <label className="flex items-start gap-2 text-xs text-foreground">
+                            <input
+                                type="checkbox"
+                                data-testid="settlement-apply-deposit"
+                                checked={applyDeposit}
+                                onChange={e => { setApplyDeposit(e.target.checked); setDirty(true); }}
+                                className="mt-0.5"
+                            />
+                            <span>
+                                {t("applyDeposit")}
+                                <span className="block text-[11px] text-muted">{t("applyDepositHint")}</span>
+                            </span>
+                        </label>
+                    )}
                     <div className="border-t-2 border-border pt-3 flex justify-between items-center">
                         <span className="text-sm font-bold text-foreground">
                             {netRefund > 0 ? t("refundDue") : netRefund < 0 ? t("balanceDue") : t("netRefund")}
@@ -955,7 +1078,10 @@ export default function SettlementPage() {
                             {fmtAmount(Math.abs(netRefund))}
                         </span>
                     </div>
-                    {netRefund === 0 && <p className="text-[11px] text-muted">{t("settled")}</p>}
+                    {!shown.depositApplied && shown.depositsHeld > 0 && (
+                        <Row label={t("depositRefundableSeparately")} value={fmtAmount(shown.depositsHeld)} tone="success" testId="settlement-deposit-refundable" />
+                    )}
+                    {netRefund === 0 && shown.depositApplied && <p className="text-[11px] text-muted">{t("settled")}</p>}
                     {finalized && netRefund < 0 && (writtenOff.total > 0 || (stillDue != null && stillDue !== finalBalanceDue)) && (
                         <div className="space-y-2" data-testid="settlement-write-off-breakdown">
                             {writtenOff.sinceMoveOut > 0 && (
@@ -970,6 +1096,49 @@ export default function SettlementPage() {
                         </div>
                     )}
                 </div>
+            )}
+
+            {/* Plan A7: finalise posts the charges; the balance is collected when it is paid. */}
+            {finalized && storedRow && (storedRow.receivableOutstanding ?? 0) > 0 && (
+                <div className="bg-surface border border-border rounded-xl px-5 py-4 space-y-3" data-testid="settlement-payment-due">
+                    <Row label={t("receivableOutstanding")} value={fmtAmount(storedRow.receivableOutstanding ?? 0)} tone="error" testId="settlement-receivable-outstanding" />
+                    <p className="text-[11px] text-muted">{t("receivableOutstandingHint")}</p>
+                    {canSettle && (
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                data-testid="settlement-record-payment"
+                                onClick={() => { setPaymentNote(null); setPaymentOpen(true); }}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground cursor-pointer"
+                            >
+                                <Banknote size={13} /> {t("recordPayment")}
+                            </button>
+                            {(storedRow.refundOutstanding ?? 0) > 0 && (
+                                <button
+                                    type="button"
+                                    data-testid="settlement-apply-deposit-after"
+                                    onClick={applyDepositNow}
+                                    disabled={applyingDeposit}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold border border-border text-foreground hover:bg-input cursor-pointer disabled:opacity-50"
+                                >
+                                    {applyingDeposit && <Loader2 size={13} className="animate-spin" />}
+                                    {t("applyDepositAfter", {
+                                        amount: fmtAmount(Math.min(storedRow.refundOutstanding ?? 0, storedRow.receivableOutstanding ?? 0)),
+                                    })}
+                                </button>
+                            )}
+                        </div>
+                    )}
+                    {applyDepositError && (
+                        <p role="alert" className="text-[11px] text-error" data-testid="settlement-apply-deposit-error">{applyDepositError}</p>
+                    )}
+                </div>
+            )}
+            {paymentNote && (
+                <p role="status" data-testid="settlement-payment-note"
+                   className="rounded-xl bg-success/10 border border-success/30 px-4 py-2.5 text-xs text-success">
+                    {paymentNote}
+                </p>
             )}
 
             {/* F14-36: once finalized, a refund owed is paid out by an ordinary
@@ -987,7 +1156,23 @@ export default function SettlementPage() {
                             {fmtAmount(storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0)}
                         </span>
                     </div>
-                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0 && (
+                    {/* Plan A7 review: the deposit is refundable on its own, but the tenant
+                        may still owe. Paying it out then is a decision taken on purpose. */}
+                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0
+                        && (storedRow.stillDue ?? 0) > 0 && (
+                        <label className="flex items-start gap-2 text-xs text-warning" data-testid="settlement-refund-owed-warning">
+                            <input
+                                type="checkbox"
+                                data-testid="settlement-refund-ack"
+                                checked={refundAck}
+                                onChange={e => setRefundAck(e.target.checked)}
+                                className="mt-0.5"
+                            />
+                            <span>{t("refundWhileOwed", { amount: fmtAmount(storedRow.stillDue ?? 0) })}</span>
+                        </label>
+                    )}
+                    {canPayRefund && (storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0) > 0
+                        && ((storedRow.stillDue ?? 0) <= 0 || refundAck) && (
                         <Link
                             data-testid="settlement-pay-refund"
                             href={`/dashboard/finance/vouchers/payment?${new URLSearchParams({
@@ -995,6 +1180,8 @@ export default function SettlementPage() {
                                 renter: lease?.renterName ?? "",
                                 unit: lease?.unitIdentifier ?? "",
                                 amount: String(storedRow.refundOutstanding ?? storedRow.refundAmount ?? 0),
+                                // Review 2 LOW 6: the tick above, carried to the voucher's post.
+                                ...((storedRow.stillDue ?? 0) > 0 && refundAck ? { ackOwed: "1" } : {}),
                             }).toString()}`}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground cursor-pointer"
                         >
@@ -1131,9 +1318,32 @@ export default function SettlementPage() {
                             : t("confirmBalanceDue", { amount: fmtAmount(-statement.netRefund) })}
                     </p>
                 )}
+                {statement && !statement.depositApplied && (statement.depositRefundable ?? 0) > 0 && (
+                    <p className="text-xs tabular-nums" data-testid="settlement-finalize-deposit">
+                        {t("confirmDepositRefundable", { amount: fmtAmount(statement.depositRefundable ?? 0) })}
+                    </p>
+                )}
+                <p className="text-[11px] text-muted">{t("confirmNoPayment")}</p>
             </ConfirmDialog>
 
             <AttachmentPreviewDialog attachment={previewAttachment} onClose={() => setPreviewAttachment(null)} />
+            {finalized && storedRow && (
+                <RecordSettlementPaymentDialog
+                    open={paymentOpen}
+                    leaseId={leaseId}
+                    propertyId={lease?.propertyId ?? null}
+                    outstanding={storedRow.receivableOutstanding ?? 0}
+                    onClose={() => setPaymentOpen(false)}
+                    onDone={async row => {
+                        setPaymentOpen(false);
+                        setPaymentNote(t("paymentRecorded", {
+                            amount: fmtAmount(row.amount ?? 0),
+                            status: tCheques(`status.${row.status}`),
+                        }));
+                        await load();
+                    }}
+                />
+            )}
         </div>
     );
 }
