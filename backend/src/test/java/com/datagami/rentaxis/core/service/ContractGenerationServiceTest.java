@@ -399,9 +399,9 @@ class ContractGenerationServiceTest {
     private Renter buildRenter(UUID tenantId) {
         Renter r = new Renter();
         r.setTenantId(tenantId);
-        r.setNameEn("FATHIMA RISWANA AHAMED KABEER");
-        r.setEmail("Noorfaizal91@hotmail.com");
-        r.setPhone("050 8831786");
+        r.setNameEn("SAMPLE TENANT ALPHA");
+        r.setEmail("sample.tenant@example.com");
+        r.setPhone("050 000 0001");
         return r;
     }
 
@@ -568,9 +568,9 @@ class ContractGenerationServiceTest {
         // Contract number is max+1 = 1751
         assertThat(html).contains("1751");
         assertThat(html).contains("SAMPLE RESIDENCES 2");
-        assertThat(html).contains("FATHIMA RISWANA AHAMED KABEER");
-        assertThat(html).contains("Noorfaizal91@hotmail.com");
-        assertThat(html).contains("050 8831786");
+        assertThat(html).contains("SAMPLE TENANT ALPHA");
+        assertThat(html).contains("sample.tenant@example.com");
+        assertThat(html).contains("050 000 0001");
         assertThat(html).contains("SR2-603");
 
         // Section 3 amounts
