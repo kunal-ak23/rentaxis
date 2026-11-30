@@ -48,11 +48,14 @@ const scenes = [
       await pace(page, 1200);
       await page.getByTestId('replace-confirm').click();
       await page.getByTestId('replace-confirm').waitFor({ state: 'detached', timeout: navTimeoutMs });
+      // Straight to the contract's whole register: the Bounced filter is empty now,
+      // and an empty table is not worth the seconds left in this scene.
+      await page.goto(`/en/dashboard/collections?tab=all&contractId=${MARIAM_LEASE}`);
+      await regRow(page, '630405').waitFor({ state: 'visible', timeout: navTimeoutMs });
     }, { weight: 16 }),
-  roleRouteScene('tenantAdmin', `/en/dashboard/collections?tab=all&contractId=${MARIAM_LEASE}`, 'The replacements are registered',
-    'The bounced cheque is marked Replaced; the two new cheques wait for their dates.', {
-      weight: 9,
-      afterNavigation: async (page) => {
+  stepScene('The replacements are registered',
+    'The bounced cheque is marked Replaced; the two new cheques wait for their dates.',
+      async (page) => {
         await waitStatus(regRow(page, '630205'), 'replaced');
         await waitStatus(regRow(page, '630405'), 'registered');
         await waitStatus(regRow(page, '630406'), 'registered');
@@ -64,8 +67,7 @@ const scenes = [
         await pointAt(regRow(page, '630405'));
         await pace(page, 800);
         await pointAt(regRow(page, '630406'));
-      },
-    }),
+      }, { weight: 9 }),
   stepScene('Cancel a cheque', 'May\'s cheque will be paid by transfer instead: cancel it with a reason.',
     async (page) => {
       const row = regRow(page, '630212');
