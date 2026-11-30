@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle, Info } from "lucide-react";
-import { fmtAmount } from "@/lib/api/ledger";
+import { formatCurrency } from "@/lib/format";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError, penaltyApi, type PenaltyAssessment } from "@/lib/api/leasing";
@@ -102,7 +102,7 @@ export default function RenterPenaltiesPage() {
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 text-muted">{p.description || "—"}</td>
-                                        <td className="px-4 py-3 text-end tabular-nums font-bold text-foreground">{fmtAmount(p.amount)}</td>
+                                        <td className="px-4 py-3 text-end tabular-nums font-bold text-foreground">{formatCurrency(p.amount)}</td>
                                         <td className="px-4 py-3">{p.chequeNumber || "—"}</td>
                                         <td className="px-4 py-3">{p.approvedAt ? fmtIsoDate(p.approvedAt, locale) : "—"}</td>
                                         <td className="px-4 py-3">
