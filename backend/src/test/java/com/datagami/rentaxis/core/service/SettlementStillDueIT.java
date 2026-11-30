@@ -130,11 +130,14 @@ class SettlementStillDueIT extends AbstractPostgresIT {
         damage.setDescription("damage");
         damage.setAmount(new BigDecimal("20000"));
         draft.setDeductions(List.of(damage));
+        draft.setApplyDeposit(true);
         settlement.saveDraft(leaseId, draft, null);
         SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
                 new FinalizeSettlementRequest(SETTLED_ON, null, false), null);
         assertThat(done.getBalanceDue()).isPositive();
-        assertThat(done.getCollectionChequeId()).isNotNull();
+        // Plan A7: finalise leaves the balance on the receivable; the tenant later pays
+        // by a cheque recorded against the settlement, received after the move-out.
+        assertThat(done.getCollectionChequeId()).isNull();
         BigDecimal oldMath = done.getBalanceDue().subtract(writtenOff).max(BigDecimal.ZERO);
         assertThat(oldMath).as("the scenario keeps the old arithmetic above zero").isPositive();
         assertThat(tx.execute(s -> settlement.buildSettlementResponse(leaseId)).getStillDue())
@@ -142,8 +145,10 @@ class SettlementStillDueIT extends AbstractPostgresIT {
                 .isEqualByComparingTo(ledgerOwed(leaseId))
                 .isEqualByComparingTo(done.getBalanceDue());
 
-        // After the move-out the renter pays the collection row.
-        chequeService.receive(done.getCollectionChequeId(), ChequeActionRequest.on(PAID_ON));
+        // After the move-out the renter pays the balance.
+        settlement.recordPayment(leaseId, new com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest(
+                com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH, done.getBalanceDue(), PAID_ON,
+                null, null, null, null, null));
 
         SettlementResponseDTO after = tx.execute(s -> settlement.buildSettlementResponse(leaseId));
         BigDecimal owed = ledgerOwed(leaseId);

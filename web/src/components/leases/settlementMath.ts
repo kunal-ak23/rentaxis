@@ -7,7 +7,10 @@
  * statement comes from the ledger and does not move as lines are edited, so
  * the recomputation is exactly `SettlementService.buildStatement`:290-293:
  *
- *     netRefund = depositsHeld − receivableBalance − Σdeductions − Σdeduction VAT + Σadditions
+ *     netRefund = depositApplied − receivableBalance − Σdeductions − Σdeduction VAT + Σadditions
+ *
+ * where `depositApplied` is `depositsHeld` only when the user chose to apply the
+ * deposit (plan A7) and 0 otherwise.
  *
  * `>0` the landlord pays out, `<0` the renter still owes. Nothing else is
  * netted here — not the outstanding penalties (already inside
@@ -93,14 +96,34 @@ export function totalVatOf(rows: SettlementRow[]): number {
     return round2(rows.filter(r => r.type === "DEDUCTION").reduce((s, r) => s + (r.vatAmount || 0), 0));
 }
 
-export function netRefundOf(statement: SettlementStatement, rows: SettlementRow[]): number {
+/**
+ * Plan A7: what the tenant owes before any deposit — the receivable plus the
+ * deductions (with their VAT) less the additions. `>0` the tenant owes.
+ */
+export function balanceBeforeDepositOf(statement: SettlementStatement, rows: SettlementRow[]): number {
     return round2(
-        statement.depositsHeld
-        - statement.receivableBalance
-        - totalOf(rows, "DEDUCTION")
-        - totalVatOf(withLineVat(rows, statement))
-        + totalOf(rows, "ADDITION"),
+        statement.receivableBalance
+        + totalOf(rows, "DEDUCTION")
+        + totalVatOf(withLineVat(rows, statement))
+        - totalOf(rows, "ADDITION"),
     );
+}
+
+/**
+ * The net, as the server draws it: the deposit counts only when the user chose to
+ * apply it (plan A7; default off — the deposit is then refunded on its own).
+ */
+export function netRefundOf(
+    statement: SettlementStatement,
+    rows: SettlementRow[],
+    applyDeposit: boolean = statement.depositApplied ?? false,
+): number {
+    return round2((applyDeposit ? statement.depositsHeld : 0) - balanceBeforeDepositOf(statement, rows));
+}
+
+/** Plan A7: what finalise makes refundable — a positive net plus a deposit that was not applied. */
+export function refundPayableOf(netRefund: number, depositsHeld: number, applyDeposit: boolean): number {
+    return round2(Math.max(netRefund, 0) + (applyDeposit ? 0 : depositsHeld));
 }
 
 /**

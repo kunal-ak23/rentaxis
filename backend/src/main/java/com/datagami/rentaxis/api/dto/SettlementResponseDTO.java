@@ -71,6 +71,13 @@ public class SettlementResponseDTO {
     private String journalNumber;
     /** The CASH row raised to collect a balance the deposit could not cover. */
     private UUID collectionChequeId;
+    /** Plan A7: whether the deposit is applied against the balance (false: refunded on its own). */
+    private boolean applyDeposit;
+    /**
+     * Plan A7: what the tenant still owes on the rent receivable of a FINALIZED
+     * settlement — the most a settlement payment may record. Null on a draft.
+     */
+    private BigDecimal receivableOutstanding;
 
     private List<DeductionDTO> deductions;
 

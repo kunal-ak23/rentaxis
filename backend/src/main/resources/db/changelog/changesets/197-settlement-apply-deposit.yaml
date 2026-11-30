@@ -1,0 +1,25 @@
+# Plan A7 (termination and settlement): the deposit held is shown on the
+# statement on its own and is no longer netted against what the tenant owes by
+# default. apply_deposit records the user's choice on the draft; when it is false,
+# finalise makes the whole deposit refundable (refunds payable) and leaves the
+# tenant's balance on the rent receivable, to be collected by a settlement
+# payment. Settlements already finalised were netted, so they are marked true.
+databaseChangeLog:
+  - changeSet:
+      id: 197-settlement-apply-deposit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: lease_settlements
+            columns:
+              - column:
+                  name: apply_deposit
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - sql:
+            comment: Finalised settlements netted the deposit against the balance
+            sql: UPDATE lease_settlements SET apply_deposit = TRUE WHERE status = 'FINALIZED'
+      rollback:
+        - dropColumn: { tableName: lease_settlements, columnName: apply_deposit }

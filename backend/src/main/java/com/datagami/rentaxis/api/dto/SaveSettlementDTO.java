@@ -16,6 +16,12 @@ import java.util.UUID;
 public class SaveSettlementDTO {
     private String notes;
     private List<@jakarta.validation.Valid DeductionItemDTO> deductions;
+    /**
+     * Plan A7: apply the deposit held against what the tenant owes. Absent keeps the
+     * draft's current choice (false on a new draft: the deposit is shown separately
+     * and refunded on its own).
+     */
+    private Boolean applyDeposit;
 
     @Getter
     @Setter

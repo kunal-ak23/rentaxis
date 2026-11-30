@@ -194,6 +194,9 @@ public class SettlementService {
                     DeductionCategory.KEY_REPLACEMENT, AccountRole.MAINTENANCE_CHARGES,
                     DeductionCategory.UTILITY_ARREARS, AccountRole.MAINTENANCE_CHARGES,
                     DeductionCategory.EARLY_TERMINATION_FEE, AccountRole.RENT_PENALTY,
+                    // Plan A7: pulling a cheque back from the bank is a penalty the
+                    // tenant pays, booked to the building's rent-penalty income.
+                    DeductionCategory.CHEQUE_PULLBACK, AccountRole.RENT_PENALTY,
                     DeductionCategory.OTHER, AccountRole.OTHER_INCOME));
 
     /**
@@ -294,7 +297,12 @@ public class SettlementService {
         // deposit and deduction detail of a building they were never assigned.
         leaseAccessPolicy.requireReadable(leaseRepository.findById(leaseId).orElse(null));
         Lease lease = findLeaseWithTenantCheck(leaseId);
-        return buildStatement(lease, storedLines(leaseId));
+        return buildStatement(lease, storedLines(leaseId), applyDepositOf(leaseId));
+    }
+
+    /** Plan A7: the draft's deposit choice; no draft yet means the default, not applied. */
+    private boolean applyDepositOf(UUID leaseId) {
+        return leaseSettlementRepository.findByLeaseId(leaseId).map(LeaseSettlement::isApplyDeposit).orElse(false);
     }
 
     /**
@@ -304,7 +312,8 @@ public class SettlementService {
      * that the statement a screen shows and the statement finalise posts are
      * literally the same computation over the same rows.</p>
      */
-    private SettlementStatementDTO buildStatement(Lease lease, List<LeaseSettlementDeduction> lines) {
+    private SettlementStatementDTO buildStatement(Lease lease, List<LeaseSettlementDeduction> lines,
+                                                  boolean applyDeposit) {
         UUID leaseId = lease.getId();
         UUID propertyId = propertyIdOf(lease);
 
@@ -382,11 +391,16 @@ public class SettlementService {
             }
         }
 
-        BigDecimal netRefund = money(depositsHeld)
-                .subtract(money(receivableBalance))
-                .subtract(totalDeductions)
-                .subtract(totalDeductionVat)
-                .add(totalAdditions);
+        // Plan A7: what the tenant owes before any deposit, and the deposit on its own.
+        // The deposit is netted only when the user chose to apply it; otherwise it is
+        // refunded separately and the balance is collected in full.
+        BigDecimal balanceBeforeDeposit = money(receivableBalance)
+                .add(totalDeductions)
+                .add(totalDeductionVat)
+                .subtract(totalAdditions);
+        BigDecimal applied = applyDeposit ? money(depositsHeld) : BigDecimal.ZERO;
+        BigDecimal depositRefundable = money(depositsHeld).subtract(applied);
+        BigDecimal netRefund = applied.subtract(balanceBeforeDeposit);
 
         return new SettlementStatementDTO(
                 LocalDate.now(clock),
@@ -400,7 +414,11 @@ public class SettlementService {
                 vatLease ? com.datagami.rentaxis.core.service.lease.LeaseVat.RATE : BigDecimal.ZERO,
                 List.copyOf(VATABLE_RECHARGES),
                 depositCarriedTo(lease),
-                unearnedFeeRefunds(lease));
+                unearnedFeeRefunds(lease),
+                applyDeposit,
+                money(balanceBeforeDeposit),
+                money(depositRefundable),
+                money(netRefund.max(BigDecimal.ZERO).add(depositRefundable)));
     }
 
     /**
@@ -601,6 +619,9 @@ public class SettlementService {
         // write safe on its own; the transaction is what does.
 
         settlement.setNotes(dto.getNotes());
+        if (dto.getApplyDeposit() != null) {
+            settlement.setApplyDeposit(dto.getApplyDeposit());
+        }
         LeaseSettlement saved = leaseSettlementRepository.save(settlement);
 
         // Every line is validated before any is written: a payload whose third row
@@ -614,7 +635,7 @@ public class SettlementService {
         reconcileLines(saved.getId(), items);
         leaseSettlementDeductionRepository.flush();
 
-        snapshot(saved, buildStatement(lease, storedLines(leaseId)));
+        snapshot(saved, buildStatement(lease, storedLines(leaseId), saved.isApplyDeposit()));
         return leaseSettlementRepository.save(saved);
     }
 
@@ -697,10 +718,10 @@ public class SettlementService {
      *
      * <p>One transaction, under the lease's own row lock. The lease goes CLOSED
      * only if nothing is outstanding on its register once this has run — see
-     * {@link LeaseClosureService}. When the renter still owes, the CASH row raised
-     * for the balance is itself outstanding; when §9.1's keep list left an
-     * instrument for collection, so is that; either way the contract closes later,
-     * when the last of them clears.</p>
+     * {@link LeaseClosureService}. When the renter still owes, the balance stays on
+     * the rent receivable until {@link #recordPayment} collects it (plan A7); when
+     * §9.1's keep list left an instrument for collection, that is outstanding too;
+     * either way the contract closes later, when the last of them clears.</p>
      */
     @Transactional
     public SettlementResponseDTO finalizeSettlement(UUID leaseId, FinalizeSettlementRequest request, UUID settledBy) {
@@ -754,8 +775,7 @@ public class SettlementService {
         }
         requireUnearnedFeeRefunds(lease, asItems(lines));
 
-        SettlementStatementDTO statement = buildStatement(lease, lines);
-        BigDecimal netRefund = statement.netRefund();
+        SettlementStatementDTO statement = buildStatement(lease, lines, settlement.isApplyDeposit());
         requireFiguresSeen(statement, request.expectedNetRefund());
         // F14-36: the refund is not paid here. It is owed to the renter (Cr
         // RENTER_REFUND_PAYABLE) and paid by a payment voucher that names this
@@ -772,16 +792,15 @@ public class SettlementService {
             vatTaxPoints.recordSettlementVat(lease, settlementDate, journalId, money(taxable),
                     statement.totalDeductionVat());
         }
-        UUID collectionChequeId = netRefund.signum() < 0
-                ? collectBalanceDue(lease, netRefund.negate(), settlementDate)
-                : null;
-
+        // Plan A7: finalise posts the charges and nothing else. A balance the tenant
+        // still owes stays on the rent receivable (the tenant's ledger shows it) and is
+        // collected by recordPayment — cash, transfer or cheque — when it arrives,
+        // instead of a CASH row being raised here as if it had been paid.
         snapshot(settlement, statement);
         settlement.setStatus(SettlementStatus.FINALIZED);
         settlement.setSettlementDate(settlementDate);
         settlement.setRefundBankAccountId(refundBank == null ? null : refundBank.getId());
         settlement.setJournalId(journalId);
-        settlement.setCollectionChequeId(collectionChequeId);
         settlement.setSettledBy(settledBy);
         settlement.setSettledAt(LocalDateTime.now(clock));
         leaseSettlementRepository.save(settlement);
@@ -789,8 +808,8 @@ public class SettlementService {
         penaltyLapse.lapse(leaseId, settlementDate, com.datagami.rentaxis.core.service.penalty.PenaltyLapse.End.SETTLED, null);
 
         // CLOSED only when nothing is left to collect, which is the register's
-        // question and not this method's: a balance due has just been raised as a
-        // CASH row and is outstanding by definition, and §9.1's keep list may have
+        // question and not this method's: a balance due stays on the rent receivable
+        // until a settlement payment collects it (plan A7), and §9.1's keep list may have
         // left an instrument on the register that nobody has banked yet. Closing on
         // "netRefund >= 0" alone retired contracts of the second kind — a finalised
         // settlement with a 12,750 cheque still in the drawer — which then could not
@@ -863,8 +882,11 @@ public class SettlementService {
                     .withNarration("Balance settled against deposit"));
         }
 
-        if (netRefund.signum() > 0) {
-            lines.add(PostingRequest.cr(AccountRole.RENTER_REFUND_PAYABLE, netRefund)
+        // Plan A7: a deposit that is not applied is released in full to refunds
+        // payable, beside (never netted with) the balance left on the receivable.
+        BigDecimal refundPayable = statement.refundPayable();
+        if (refundPayable.signum() > 0) {
+            lines.add(PostingRequest.cr(AccountRole.RENTER_REFUND_PAYABLE, refundPayable)
                     .withNarration(REFUND_PAYABLE_NARRATION));
         }
 
@@ -884,20 +906,75 @@ public class SettlementService {
     }
 
     /**
-     * The renter owes money the deposit could not cover, so the register gets a
-     * row for it.
+     * Plan A7: <b>Record settlement payment</b> — the tenant paid (some of) the balance a
+     * finalised settlement left on the rent receivable, by cash, bank transfer or cheque.
      *
      * <p>Through the settlement-only door on {@code ChequeService}: the user-facing
      * {@code addRowToPostedLease} refuses a TERMINATED lease on purpose — nobody
      * should be able to add instalments to a contract that has ended — and this is
      * the one case where a row legitimately arrives afterwards. The row's own
-     * {@code PDR} is the ordinary one, so the balance moves off the receivable and
-     * onto PDC receivable exactly as any other instrument's would.</p>
+     * {@code PDR} is the ordinary one, so the money moves off the receivable and onto
+     * PDC receivable exactly as any other instrument's would. Cash and transfers are
+     * received in the same transaction (the {@code CRT} into the account chosen, else
+     * the register's default), which is {@code cashReceipt}'s shape; a cheque stays on
+     * the register to be deposited and cleared like any other. Whichever clears last
+     * lets {@code LeaseClosureService} close the contract.</p>
+     *
+     * <p>At most the receivable's balance on this lease: more would be a credit the
+     * tenant never owed, and money already on the register (a kept cheque, an earlier
+     * settlement cheque) is collected through its own row.</p>
      */
-    private UUID collectBalanceDue(Lease lease, BigDecimal amount, LocalDate date) {
-        return chequeService.addCollectionRow(lease.getId(), new ChequeRowInput(
-                null, null, date, null, date, null, null, null,
-                money(amount), "Settlement balance due", ChequeMode.CASH)).id();
+    @Transactional
+    public com.datagami.rentaxis.api.dto.cheque.ChequeDTO recordPayment(UUID leaseId,
+            com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest request) {
+        if (request == null || request.mode() == null || request.amount() == null || request.date() == null) {
+            throw new BusinessRuleViolationException("A settlement payment needs a mode, an amount and a date");
+        }
+        Lease lease = lockLease(leaseId);
+        leaseAccessPolicy.requireManageable(lease);
+        LeaseSettlement settlement = leaseSettlementRepository.findByLeaseId(leaseId).orElse(null);
+        if (settlement == null || settlement.getStatus() != SettlementStatus.FINALIZED) {
+            throw new BusinessRuleViolationException("Finalise the settlement before recording its payment.",
+                    "settlement.paymentBeforeFinalise", Map.of());
+        }
+        ChequeMode mode = request.mode();
+        if (mode == ChequeMode.ONLINE) {
+            throw new BusinessRuleViolationException("A settlement payment is cash, a bank transfer or a cheque.");
+        }
+        BigDecimal amount = money(request.amount());
+        if (amount.signum() <= 0) {
+            throw new BusinessRuleViolationException("A settlement payment needs an amount above zero.");
+        }
+        manualDates.requireWithinAYear(request.date(), "A settlement payment");
+        manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CASH_RECEIPT, request.date());
+        BigDecimal outstanding = money(ledgerQueryService.accountLedger(receivableAccountOf(lease),
+                        new LedgerQueryService.LedgerFilter(null, null, null, null, leaseId, null))
+                .closingBalance());
+        if (outstanding.signum() <= 0) {
+            throw new BusinessRuleViolationException("Nothing is outstanding on this contract's rent receivable.",
+                    "settlement.nothingOutstanding", Map.of());
+        }
+        if (amount.compareTo(outstanding) > 0) {
+            throw new BusinessRuleViolationException("The tenant owes " + formatMoney(outstanding)
+                    + " on this contract; the payment cannot be more.",
+                    "settlement.paymentTooMuch", Map.of("max", formatMoney(outstanding)));
+        }
+        boolean cheque = mode == ChequeMode.PDC;
+        if (cheque && (request.chequeNumber() == null || request.chequeNumber().isBlank())) {
+            throw new BusinessRuleViolationException("A cheque payment needs the cheque number.");
+        }
+        LocalDate chequeDate = cheque && request.chequeDate() != null ? request.chequeDate() : request.date();
+        com.datagami.rentaxis.api.dto.cheque.ChequeDTO row = chequeService.addCollectionRow(leaseId, new ChequeRowInput(
+                null, null, request.date(), cheque ? request.chequeNumber().trim() : null, chequeDate,
+                request.bankName(), null, cheque ? null : request.accountId(),
+                amount, "Settlement payment", mode));
+        if (!cheque) {
+            row = chequeService.receive(row.id(), new com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest(
+                    request.date(), request.notes(), null, request.accountId()));
+        }
+        settlement.setCollectionChequeId(row.id());
+        leaseSettlementRepository.save(settlement);
+        return row;
     }
 
     // ------------------------------------------------------------------
@@ -980,6 +1057,12 @@ public class SettlementService {
                 : journalEntryRepository.findById(settlement.getJournalId())
                         .map(JournalEntry::getEntryNumber).orElse(null));
         response.setCollectionChequeId(settlement.getCollectionChequeId());
+        response.setApplyDeposit(settlement.isApplyDeposit());
+        response.setReceivableOutstanding(settlement.getStatus() == SettlementStatus.FINALIZED
+                ? money(ledgerQueryService.accountLedger(receivableAccountOf(lease),
+                        new LedgerQueryService.LedgerFilter(null, null, null, null, leaseId, null))
+                        .closingBalance().max(BigDecimal.ZERO))
+                : null);
 
         // F14-61: the VAT on the recharges, by the statement's own rule. On a FINALIZED
         // row it is what the STL booked (a settlement finalized before VAT existed
@@ -1106,7 +1189,7 @@ public class SettlementService {
      */
     private static boolean requireOutstandingAcknowledged(SettlementStatementDTO statement,
                                                           FinalizeSettlementRequest request) {
-        if (statement.netRefund().signum() <= 0 || statement.instrumentsOutstanding().signum() <= 0) {
+        if (statement.refundPayable().signum() <= 0 || statement.instrumentsOutstanding().signum() <= 0) {
             return false;
         }
         if (!request.acknowledged()) {
@@ -1133,7 +1216,7 @@ public class SettlementService {
         event.setNewState(lease.getStatus());
         event.setNotes("Settlement finalised with AED " + formatMoney(statement.instrumentsOutstanding())
                 + " still outstanding on the cheque register, acknowledged;"
-                + " refund of AED " + formatMoney(statement.netRefund()) + " paid out");
+                + " refund of AED " + formatMoney(statement.refundPayable()) + " made payable");
         event.setCreatedAt(Instant.now());
         leaseEventRepository.save(event);
     }
@@ -1373,7 +1456,9 @@ public class SettlementService {
         settlement.setTotalDeductions(statement.totalDeductions());
         settlement.setTotalAdditions(statement.totalAdditions());
         BigDecimal net = statement.netRefund();
-        settlement.setRefundAmount(net.signum() > 0 ? net : BigDecimal.ZERO);
+        // Plan A7: the refund owed includes a deposit refunded on its own; the balance
+        // due is what the tenant owes after the deposit only if it was applied.
+        settlement.setRefundAmount(statement.refundPayable());
         settlement.setBalanceDue(net.signum() < 0 ? net.negate() : BigDecimal.ZERO);
     }
 
