@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>{{RECEIPT_NUMBER}}</title>
+<meta charset="UTF-8"/>
+<style>
+    @page { size: A4; margin: 30px 40px; }
+    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 10px; color: #1a1a2e; line-height: 1.5; margin: 0; padding: 0; }
+    .ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 12px; margin-bottom: 16px; }
+    .org-name { font-size: 18px; font-weight: 700; color: #0F1B2D; margin-bottom: 3px; }
+    .org-details { font-size: 9px; color: #666; line-height: 1.6; }
+    .receipt-title { font-size: 14px; font-weight: 700; color: #0F766E; text-align: right; }
+    .receipt-title-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 13px; font-weight: 700; color: #0F766E; text-align: right; }
+    .meta { font-size: 10px; color: #444; text-align: right; }
+    .section-title { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; margin: 14px 0 6px 0; border-bottom: 1px solid #E2E0DC; padding-bottom: 3px; }
+    .info-table { width: 100%; border-collapse: collapse; }
+    .info-table td { padding: 3px 0; vertical-align: top; }
+    .label { font-size: 9px; font-weight: 600; color: #777; width: 170px; }
+    .value { font-size: 10px; color: #1a1a2e; }
+    .lines { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    .lines th { background: #F5F4F0; font-size: 8.5px; text-align: left; padding: 5px; border: 1px solid #E2E0DC; vertical-align: bottom; }
+    .lines td { font-size: 9.5px; padding: 5px; border: 1px solid #E2E0DC; vertical-align: top; }
+    .lines tr.total td { font-weight: 700; font-size: 10.5px; background: #F5F4F0; }
+    .num { text-align: right; white-space: nowrap; }
+    .th-ar { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-weight: 600; color: #777; }
+    .words { margin-top: 8px; font-size: 10px; }
+    .note { margin-top: 6px; font-size: 8.5px; color: #666; }
+    .signatures { width: 100%; margin-top: 40px; border-collapse: collapse; }
+    .signatures td { width: 50%; vertical-align: bottom; padding: 0 20px 0 0; }
+    .signatures td:last-child { padding: 0 0 0 20px; }
+    .sign-line { border-top: 1px solid #1a1a2e; padding-top: 4px; font-size: 9px; color: #444; }
+    .footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #E2E0DC; font-size: 8px; color: #999; text-align: center; line-height: 1.8; }
+</style>
+</head>
+<body>
+<table class="header-table" cellpadding="0" cellspacing="0">
+    <tr>
+        <td style="vertical-align: top; width: 55%;">
+            {{ORG_LOGO}}
+            <div class="org-name">{{ORG_NAME}}</div>
+            <div class="org-details">
+                {{ORG_ADDRESS}}<br/>
+                {{ORG_TRN}}
+            </div>
+        </td>
+        <td style="vertical-align: top;">
+            <div class="receipt-title">RECEIPT</div>
+            <div class="receipt-title-ar">إيصال استلام</div>
+            <div class="meta">No.: {{RECEIPT_NUMBER}}</div>
+            <div class="meta">Date: {{RECEIPT_DATE}}</div>
+        </td>
+    </tr>
+</table>
+
+<div class="section-title">Received from / استلمنا من</div>
+<table class="info-table">
+    <tr><td class="label">Tenant / المستأجر</td><td class="value">{{RENTER_NAME}}</td></tr>
+    {{RENTER_NAME_AR_ROW}}
+    <tr><td class="label">Contract No. / رقم العقد</td><td class="value">{{CONTRACT_NUMBER}}</td></tr>
+    <tr><td class="label">Property / Unit / العقار / الوحدة</td><td class="value">{{PROPERTY_UNIT}}</td></tr>
+    <tr><td class="label">Contract period / مدة العقد</td><td class="value">{{PERIOD}}</td></tr>
+</table>
+
+<div class="section-title">Instruments received / الأدوات المستلمة</div>
+<table class="lines">
+    <tr>
+        <th class="num">#</th>
+        <th>Description<span class="th-ar">البيان</span></th>
+        <th>Mode<span class="th-ar">طريقة الدفع</span></th>
+        <th>Cheque No.<span class="th-ar">رقم الشيك</span></th>
+        <th>Cheque / due date<span class="th-ar">تاريخ الاستحقاق</span></th>
+        <th>Bank<span class="th-ar">البنك</span></th>
+        <th class="num">Amount (AED)<span class="th-ar">المبلغ</span></th>
+    </tr>
+    {{ROWS}}
+    <tr class="total">
+        <td colspan="6">Total ({{COUNT}}) / الإجمالي</td>
+        <td class="num">{{TOTAL}}</td>
+    </tr>
+</table>
+
+<div class="words"><strong>Amount in words:</strong> {{TOTAL_WORDS}}</div>
+<div class="note">Cheques are received subject to realisation. / الشيكات مستلمة بشرط التحصيل.</div>
+
+<table class="signatures" cellpadding="0" cellspacing="0">
+    <tr>
+        <td><div class="sign-line">Received by / المستلم</div></td>
+        <td><div class="sign-line">Tenant's signature / توقيع المستأجر</div></td>
+    </tr>
+</table>
+
+<div class="footer">
+    This is a system-generated receipt from Miftah Property Management System.<br/>
+    Generated on {{GENERATED_AT}}
+</div>
+</body>
+</html>

@@ -143,6 +143,22 @@ describe("contract page — role gates (sandbox role test M2, M4)", () => {
         expect(attachmentCalls()).toEqual([]);
     });
 
+    // Plan A6: the contract receipt sits above the cheque grid for the roles that run cheques.
+    it.each(["ACCOUNTANT", "PROPERTY_MANAGER", "TENANT_ADMIN"])("offers %s the contract receipt on a posted contract", async r => {
+        role = r;
+        renderPage();
+        fireEvent.click(await screen.findByTestId("lease-tab-payments"));
+        expect(await screen.findByTestId("contract-receipt-download")).toBeInTheDocument();
+    });
+
+    it("offers no contract receipt before the contract is posted", async () => {
+        onLease("DRAFT", { postedAt: null, postingJournalId: null });
+        renderPage();
+        fireEvent.click(await screen.findByTestId("lease-tab-payments"));
+        expect(await screen.findByTestId("lease-tab-payments")).toHaveAttribute("aria-selected", "true");
+        expect(screen.queryByTestId("contract-receipt-download")).toBeNull();
+    });
+
     it.each(["PROPERTY_MANAGER", "TENANT_ADMIN"])("loads and shows attachments for %s", async r => {
         role = r;
         renderPage();

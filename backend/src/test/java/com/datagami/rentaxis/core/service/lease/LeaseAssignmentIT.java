@@ -507,6 +507,39 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
         return leaseId;
     }
 
+    /**
+     * Plan A6 / review #494 item 4: the contract receipt names who handed the set over,
+     * the renter the contract was posted with, not the assignee the lease names now.
+     */
+    @Test
+    void theContractReceiptNamesTheRenterAtPostingAfterAnAssignment() throws Exception {
+        UUID leaseId = lease(true);
+        Renter a = fixtures.renter();
+        Renter b = fixtures.createRenter("Assignee After Signing");
+        // Posting starts the signed-contract job, which holds the contract's row for a moment; draft locks it NOWAIT.
+        LeaseAssignmentDTO draft = null;
+        for (int attempt = 1; draft == null; attempt++) {
+            try {
+                draft = assignments.draft(leaseId, new AssignLeaseRequest(b.getId(), ON_CLEARED, "Novation", null));
+            } catch (com.datagami.rentaxis.api.exception.RowLockedException e) {
+                if (attempt == 20) throw e;
+                Thread.sleep(250);
+            }
+        }
+        assignments.post(leaseId, draft.id(), null);
+
+        byte[] pdf = contractReceipts.receipt(leaseId).pdf();
+
+        String text;
+        try (org.apache.pdfbox.pdmodel.PDDocument d = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            text = new org.apache.pdfbox.text.PDFTextStripper().getText(d);
+        }
+        assertThat(text).contains(a.getNameEn()).doesNotContain("Assignee After Signing")
+                .contains("500040").contains("500044").contains("Total (5)");
+    }
+
+    @Autowired com.datagami.rentaxis.core.service.ContractReceiptService contractReceipts;
+
     private UUID lease(boolean clearFirstTwo) {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
                 List.of(line("RENT", "51000"), line("SECURITY_DEPOSIT", "3000")));

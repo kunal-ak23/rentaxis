@@ -31,6 +31,7 @@ import LeaseInteractionsPanel from "@/components/leases/LeaseInteractionsPanel";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import RentFreePeriodsCard from "@/components/leases/RentFreePeriodsCard";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
+import ContractReceiptButton from "@/components/leases/ContractReceiptButton";
 import { pendingChequeSummary } from "@/components/leases/pendingCheques";
 import ChequeActionDialog, { type ChequeAction } from "@/components/cheques/ChequeActionDialog";
 import { chequeApi } from "@/lib/api/leasing";
@@ -999,6 +1000,8 @@ export default function LeaseDetailPage() {
                     <div className="space-y-4">
                         <LeaseSection id="cheques" title={tA("sectionCheques")} defaultOpen={true} lazy={false} forceOpen={focus.section === "cheques"} focusSeq={focus.seq}>
                             <div className="space-y-2">
+                                {/* Plan A6: the whole set handed over at posting, on one receipt (staff who run cheques). */}
+                                {posted && canCheques && <ContractReceiptButton leaseId={leaseId} />}
                                 <ChequeGrid
                                     cheques={cheques}
                                     editable={drafting && canCheques && !readOnly}

@@ -30,6 +30,30 @@ public final class AmountInWordsUtil {
         return currencyCode + " " + words + " Only";
     }
 
+    /**
+     * The same words with the fils spelled out: {@code 30500.50} reads "AED Thirty
+     * Thousand Five Hundred and Fifty Fils Only"; a whole amount reads as
+     * {@link #toEnglishWords} does. Rounded to the fils first. For a document that
+     * prints the figure with its fils next to the words (the contract receipt), so the
+     * two never disagree; {@link #toEnglishWords} keeps rounding to the dirham for
+     * its existing callers.
+     */
+    public static String toEnglishWordsWithFils(BigDecimal amount, String currencyCode) {
+        if (amount == null) {
+            throw new IllegalArgumentException("amount must not be null");
+        }
+        if (amount.signum() < 0) {
+            throw new IllegalArgumentException("amount must not be negative");
+        }
+        BigDecimal exact = amount.setScale(2, RoundingMode.HALF_UP);
+        long whole = exact.setScale(0, RoundingMode.DOWN).longValueExact();
+        int fils = exact.subtract(BigDecimal.valueOf(whole)).movePointRight(2).intValueExact();
+        String words = numberToWords(whole);
+        if (fils == 0) return currencyCode + " " + words + " Only";
+        if (whole == 0) return currencyCode + " " + numberToWords(fils) + " Fils Only";
+        return currencyCode + " " + words + " and " + numberToWords(fils) + " Fils Only";
+    }
+
     private static String numberToWords(long n) {
         if (n == 0) return "Zero";
         StringBuilder sb = new StringBuilder();

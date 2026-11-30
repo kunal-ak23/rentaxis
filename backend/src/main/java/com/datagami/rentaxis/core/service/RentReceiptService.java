@@ -376,7 +376,8 @@ public class RentReceiptService {
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
-    private byte[] renderPdf(String html) {
+    /** Package-visible: the contract receipt renders through the same fonts and resource policy. */
+    byte[] renderPdf(String html) {
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             PdfRendererBuilder builder = new PdfRendererBuilder();
             builder.useFastMode();
