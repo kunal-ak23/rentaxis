@@ -62,7 +62,13 @@ public final class ReportPdf {
     }
 
     /** numeric: per column, whether it holds an amount (right-aligned in LTR, left in RTL). */
-    public record Table(String caption, List<String> header, List<Boolean> numeric, List<Row> rows) { }
+    public record Table(String caption, List<String> header, List<Boolean> numeric, List<Row> rows, List<Boolean> ltr) {
+
+        /** A table without left-to-right text columns. */
+        public Table(String caption, List<String> header, List<Boolean> numeric, List<Row> rows) {
+            this(caption, header, numeric, rows, null);
+        }
+    }
 
     /**
      * orgName: printed above the title when not {@code null}. landscape: the caller's orientation.
@@ -113,6 +119,7 @@ public final class ReportPdf {
                 .append("th, td { padding: 1mm 1.4mm; border-bottom: 0.5px solid #ddd; text-align: ").append(start).append("; }")
                 .append("th { background: #f4f4f4; font-size: 7.5pt; } td.num, th.num { text-align: ").append(end).append("; }")
                 .append(".num span { direction: ltr; unicode-bidi: embed; }")
+                .append("span.ltr { direction: ltr; unicode-bidi: embed; }")
                 .append("tr.HEAD td { font-weight: bold; background: #fafafa; } tr.STRONG td { font-weight: bold; }")
                 .append("tr.TOTAL td { font-weight: bold; border-top: 1px solid #1B1B1B; }")
                 .append("tr.OK td { color: #1a7f37; font-weight: bold; } tr.BAD td { color: #b42318; font-weight: bold; }")
@@ -176,10 +183,14 @@ public final class ReportPdf {
     private static void cell(StringBuilder b, Table t, Row r, int c) {
         String v = c < r.cells().size() ? r.cells().get(c) : "";
         boolean n = num(t, c);
+        // An id or code ("101 (TWR)", "PDR-26/3") keeps its left-to-right order inside an RTL page. A span, not
+        // an LRM mark: the shared sanitiser strips bidi controls from the HTML.
+        boolean ltr = !n && t.ltr() != null && c < t.ltr().size() && Boolean.TRUE.equals(t.ltr().get(c)) && !v.isEmpty();
         b.append("<td").append(n ? " class=\"num\"" : "").append(">");
         if (n) b.append("<span>");
+        if (ltr) b.append("<span class=\"ltr\">");
         b.append(esc(v));
-        if (n) b.append("</span>");
+        if (n || ltr) b.append("</span>");
         b.append("</td>");
     }
 

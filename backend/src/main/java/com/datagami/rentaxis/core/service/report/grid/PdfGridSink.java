@@ -129,18 +129,21 @@ public final class PdfGridSink implements ReportSink {
         }
         List<String> header = new ArrayList<>();
         List<Boolean> numeric = new ArrayList<>();
+        List<Boolean> ltr = new ArrayList<>();
         for (int i = 0; i < this.header.columns().size(); i++) {
             ReportColumn c = this.header.columns().get(i);
             if (!c.hidden()) {
                 header.add(this.header.columnLabels().get(i));
                 numeric.add(isNumeric(c.kind()));
+                ltr.add(c.kind() == Kind.ID_TEXT);
             }
         }
         List<String> meta = new ArrayList<>(this.header.metaLines());
         if (this.header.generatedLine() != null && !this.header.generatedLine().isBlank()) {
             meta.add(this.header.generatedLine());
         }
-        ReportPdf.Table table = new ReportPdf.Table(null, List.copyOf(header), List.copyOf(numeric), List.copyOf(rows));
+        ReportPdf.Table table = new ReportPdf.Table(null, List.copyOf(header), List.copyOf(numeric), List.copyOf(rows),
+                List.copyOf(ltr));
         doc = new ReportPdf.Doc(this.header.lang(), this.header.title(), List.copyOf(meta), List.of(table), List.of(),
                 false, this.header.orgName(), true);
     }

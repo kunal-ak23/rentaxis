@@ -46,6 +46,19 @@ class ReportPdfTest {
     }
 
     @Test
+    void anIdColumnKeepsItsLeftToRightOrderInAnArabicPage() {
+        var t = new ReportPdf.Table(null, List.of("الوحدة", "البيان"), List.of(false, false), List.of(
+                ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("101 (TWR)", "إيجار")),
+                ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("", "x"))), List.of(true, false));
+        String html = ReportPdf.html(new ReportPdf.Doc("ar", "T", List.of(), List.of(t), List.of(), false));
+        // A span with direction: ltr, not an LRM mark (the shared sanitiser strips bidi controls). An Arabic page
+        // prints its columns end to start.
+        assertThat(html).contains("span.ltr { direction: ltr; unicode-bidi: embed; }")
+                .contains("<td>إيجار</td><td><span class=\"ltr\">101 (TWR)</span></td>")
+                .contains("<td>x</td><td></td>");
+    }
+
+    @Test
     void theFooterIsARunningElementSoArabicIsShaped() {
         // Generated margin-box text skips the bidi reorderer and shaper (صفحة printed reversed and
         // unjoined); a running element is laid out like body text.

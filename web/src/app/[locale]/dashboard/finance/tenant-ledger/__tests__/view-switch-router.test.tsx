@@ -80,8 +80,12 @@ function patchReplaceStateLikeNext() {
     };
 }
 
-/** Land on the page as the App Router does: its own marker in `history.state`, the router at the URL. */
-function arrive(search: string) {
+/**
+ * Land on the page as the App Router does: its own marker in `history.state`, the router at the URL. A URL that names
+ * no view and no contract opens the by-tenant layout; these tests start in Receivable, so they name it.
+ */
+function arrive(raw: string) {
+    const search = /(^|&)(view|leaseId)=/.test(raw) ? raw : raw ? `view=receivable&${raw}` : "view=receivable";
     nativeReplaceState.call(window.history, { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: ["tenant-ledger"] }, "", `${PATH}${search ? `?${search}` : ""}`);
     router.move(search);
 }

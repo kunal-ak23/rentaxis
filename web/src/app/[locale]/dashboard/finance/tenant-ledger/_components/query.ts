@@ -4,7 +4,7 @@ import type { TenantLedgerQuery } from "@/lib/api/reports";
 /**
  * The Tenant Ledger page's URL (PACT report spec §2, "Screen"):
  *
- *   view            receivable | all
+ *   view            tenant | receivable | all
  *   from, to        ISO days; the last 12 months when absent
  *   propertyId      one property
  *   accountIds      comma-separated account ids
@@ -15,18 +15,18 @@ import type { TenantLedgerQuery } from "@/lib/api/reports";
  *   page            0-based tenant-group page, omitted when 0
  */
 
-export type TenantLedgerView = "receivable" | "all";
+export type TenantLedgerView = "tenant" | "receivable" | "all";
 
 /**
  * The view a URL opens on: the one it names, else "All accounts" when it
- * carries a contract — the lease page's "Ledger" link (`?renterId=&leaseId=`)
- * and LeaseJournalsTab readers expect that one tenant's statement — else PACT's
- * receivable view.
+ * carries a contract without naming a view (older "Ledger" links,
+ * `?renterId=&leaseId=`, expect that one tenant's statement), else the
+ * by-tenant PACT layout the client's accountant asked for (27 Nov).
  */
 export function viewFrom(sp: URLSearchParams): TenantLedgerView {
     const view = sp.get("view");
-    if (view === "all" || view === "receivable") return view;
-    return sp.get("leaseId") ? "all" : "receivable";
+    if (view === "all" || view === "receivable" || view === "tenant") return view;
+    return sp.get("leaseId") ? "all" : "tenant";
 }
 
 /** A whole, non-negative page number, else the first page. */

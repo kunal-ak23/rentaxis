@@ -6210,7 +6210,12 @@
     "tlHideReversed": "Hide reversed pairs",
     "tlPickScope": "Pick a tenant, a property or an account to run the ledger",
     "tlGroups": "Account–tenant groups {from}–{to} of {total}",
-    "tlRemoveAccount": "Remove {name}"
+    "tlRemoveAccount": "Remove {name}",
+    "tlViewTenant": "By tenant (PACT)",
+    "tlDescTenant": "One ledger per tenant across every unit and building: posted entries with a running balance, then the cheques not yet cleared.",
+    "tlTenantGroups": "Tenants {from}–{to} of {total}",
+    "tlColumns": "Columns",
+    "tlColumnsTitle": "Show or hide columns"
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",

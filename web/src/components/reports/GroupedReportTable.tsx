@@ -91,13 +91,15 @@ function Cell({ col, value, refs, lead }: { col: GridColumn; value: string | und
  * sideways, and its header stays in view while the rows scroll. Figures, dates
  * and ids keep their natural width; a text column wraps only past its own floor.
  */
-export function GroupedReportTable({ grid, onPage, groupsLabel }: {
+export function GroupedReportTable({ grid, onPage, groupsLabel, hiddenKeys }: {
     grid: ReportGrid;
     onPage?: (page: number) => void;
     groupsLabel?: string;
+    /** Column keys the viewer chose to hide on screen (the server's own hidden columns stay hidden too). */
+    hiddenKeys?: readonly string[];
 }) {
     const t = useTranslations("Reports");
-    const cols = grid.columns.filter(c => !c.hidden);
+    const cols = grid.columns.filter(c => !c.hidden && !hiddenKeys?.includes(c.key));
     const balanceAt = cols.findIndex(c => c.kind === "BALANCE");
     const { page, pageCount, continuesOnNextPage } = grid.page;
 
