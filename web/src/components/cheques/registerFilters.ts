@@ -14,12 +14,23 @@ export type RegisterFilters = {
     status: ChequeStatus | "";
     mode: ChequeMode | "";
     propertyId: string;
+    /** The cheque's own date. */
     from: string;
     to: string;
+    /** Plan A4: the day it was banked ("everything I deposited yesterday"). */
+    depositedFrom: string;
+    depositedTo: string;
+    /**
+     * Plan A4: one contract's rows (sent as `leaseId`). Its URL key is `contractId`,
+     * not `leaseId`, which already opens the cash-receipt dialog for a contract.
+     */
+    contractId: string;
     search: string;
 };
 
-export const EMPTY_REGISTER_FILTERS: RegisterFilters = { status: "", mode: "", propertyId: "", from: "", to: "", search: "" };
+export const EMPTY_REGISTER_FILTERS: RegisterFilters = {
+    status: "", mode: "", propertyId: "", from: "", to: "", depositedFrom: "", depositedTo: "", contractId: "", search: "",
+};
 
 /** Draft rows never enter the register, so DRAFT is not a filter. */
 export const REGISTER_STATUSES: ChequeStatus[] = [
@@ -27,7 +38,7 @@ export const REGISTER_STATUSES: ChequeStatus[] = [
 ];
 export const REGISTER_MODES: ChequeMode[] = ["PDC", "CASH", "TRANSFER", "ONLINE"];
 
-const KEYS = ["status", "mode", "propertyId", "from", "to", "search"] as const;
+const KEYS = ["status", "mode", "propertyId", "from", "to", "depositedFrom", "depositedTo", "contractId", "search"] as const;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Query = { get(name: string): string | null };
@@ -38,12 +49,17 @@ export function filtersFromQuery(query: Query | null | undefined): RegisterFilte
     const mode = get("mode").toUpperCase();
     const from = get("from");
     const to = get("to");
+    const depositedFrom = get("depositedFrom");
+    const depositedTo = get("depositedTo");
     return {
         status: (REGISTER_STATUSES as string[]).includes(status) ? (status as ChequeStatus) : "",
         mode: (REGISTER_MODES as string[]).includes(mode) ? (mode as ChequeMode) : "",
         propertyId: idParam(get("propertyId")),
         from: ISO_DATE.test(from) ? from : "",
         to: ISO_DATE.test(to) ? to : "",
+        depositedFrom: ISO_DATE.test(depositedFrom) ? depositedFrom : "",
+        depositedTo: ISO_DATE.test(depositedTo) ? depositedTo : "",
+        contractId: idParam(get("contractId")),
         search: get("search"),
     };
 }

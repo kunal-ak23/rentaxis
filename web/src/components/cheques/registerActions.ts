@@ -11,12 +11,16 @@ import type { ChequeMode, ChequeStatus, LeaseStatus } from "@/lib/api/leasing";
  * comes to disagree with the server about what a row can do.
  *
  * Mirrors `ChequeController`'s own transitions (spec §7.4):
- *  - REGISTERED + PDC        → deposit, details, cancel
+ *  - REGISTERED + PDC        → deposit, replace, details, cancel — replace
+ *    before deposit (plan A4: the tenant swaps the cheque before its date)
  *  - REGISTERED + CASH/TRANSFER → receive, details, cancel
  *  - REGISTERED + ONLINE     → details, cancel only — `ChequeService#receive`
  *    accepts only CASH and TRANSFER, and an ONLINE row waiting to be paid
  *    moves to ONLINE_PENDING through the gateway, not through this dialog
- *  - DEPOSITED               → clear, bounce
+ *  - DEPOSITED + PDC         → withdraw, clear, bounce — withdraw (plan A4)
+ *    pulls the paper back from the bank to REGISTERED, no journal. Cash and
+ *    transfer rows are never DEPOSITED (deposit is PDC only), and are never
+ *    offered deposit or withdraw
  *  - CLEARED                 → receipt only — cleared means the bank has paid
  *    it and the transaction has happened, so `ChequeService#bounce` refuses
  *    any CLEARED row whatever its mode (ruling 2026-11-10)
@@ -40,6 +44,7 @@ export type RegisterAction =
     | "clear"
     | "bounce"
     | "replace"
+    | "withdraw"
     | "receipt"
     | "releaseOnline";
 
@@ -128,7 +133,7 @@ export function registerActionsFor(
      */
     settledBeforeAcquisition?: boolean,
 ): RegisterAction[] {
-    const REFUSED_IF_PRE_ACQUISITION: RegisterAction[] = ["bounce", "replace", "receipt"];
+    const REFUSED_IF_PRE_ACQUISITION: RegisterAction[] = ["bounce", "replace", "receipt", "withdraw"];
     const withoutRefused = (actions: RegisterAction[]) =>
         settledBeforeAcquisition ? actions.filter(a => !REFUSED_IF_PRE_ACQUISITION.includes(a)) : actions;
     // A lease status the caller DID supply and that `requireCollectable` refuses
@@ -156,14 +161,15 @@ export function registerActionsFor(
             // `receive()` on the server accepts only CASH and TRANSFER; an ONLINE
             // row is settled by the gateway, and offering "receive" for it here
             // would always 400.
-            if (mode === "PDC") actions.push("deposit");
+            if (mode === "PDC") actions.push("deposit", "replace");
             else if (mode === "CASH" || mode === "TRANSFER") actions.push("receive");
             actions.push("details");
             if (cancellable) actions.push("cancel");
-            return actions;
+            return withoutRefused(actions);
         }
         case "DEPOSITED":
-            return withoutRefused(["clear", "bounce"]);
+            // Only a cheque goes to the bank; a cash or transfer row is never offered withdraw.
+            return withoutRefused(mode === "PDC" ? ["withdraw", "clear", "bounce"] : ["clear", "bounce"]);
         case "CLEARED":
             // Never bounce: cleared means the bank has paid it (ruling 2026-11-10).
             return withoutRefused(["receipt"]);

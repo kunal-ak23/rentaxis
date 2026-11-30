@@ -120,6 +120,19 @@ describe("ChequeActionDialog — replace", () => {
         expect(confirm).toBeDisabled();
     });
 
+    // Plan A4: on the contract's grid, a registered cheque is swapped for exactly its amount.
+    it("blocks a registered cheque's replacement for a different amount, saying why", () => {
+        renderDialog("replace", { status: "REGISTERED", failureReason: null, bouncedAt: null });
+        const confirm = screen.getByTestId("cheque-replace-confirm");
+        fireEvent.change(screen.getByTestId("cheque-detail-number"), { target: { value: "100099" } });
+        expect(confirm).toBeEnabled();
+        expect(screen.queryByTestId("cheque-replace-must-match")).toBeNull();
+
+        fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "13000" } });
+        expect(confirm).toBeDisabled();
+        expect(screen.getByTestId("cheque-replace-must-match")).toHaveTextContent("exactly its amount");
+    });
+
     it("sends the row it showed", async () => {
         api.replace.mockResolvedValueOnce([]);
         renderDialog("replace");

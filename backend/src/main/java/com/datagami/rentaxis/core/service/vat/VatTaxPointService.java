@@ -373,6 +373,88 @@ public class VatTaxPointService {
         }
     }
 
+    /**
+     * Plan A4: a REGISTERED row is being replaced before it was banked. Its PLANNED
+     * VAT goes with the instalment onto the replacement rows, split by amount
+     * (the last row takes the rounding), so no row carries VAT it cannot collect:
+     * a replacement's VAT is never more than its own gross. A row whose VAT is
+     * already declared, or that carries none, moves nothing.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void beforeReplace(Cheque original, List<Cheque> replacements) {
+        VatTaxPoint point = points.findLiveByChequeId(original.getId()).map(this::lock).orElse(null);
+        if (point == null || point.getStatus() != VatTaxPointStatus.PLANNED || point.getVatAmount().signum() <= 0) {
+            return;
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (Cheque r : replacements) total = total.add(nz(r.getAmount()));
+        if (replacements.isEmpty() || total.signum() <= 0) {
+            throw new BusinessRuleViolationException("Instalment " + label(original)
+                    + " carries undeclared VAT; its replacements must collect something to carry it.");
+        }
+        LocalDate locked = lockedThroughShared(original.getTenantId());
+        BigDecimal vat = point.getVatAmount();
+        BigDecimal taxable = nz(point.getTaxableAmount());
+        BigDecimal vatLeft = vat;
+        BigDecimal taxableLeft = taxable;
+        List<BigDecimal[]> shares = new ArrayList<>(replacements.size());
+        for (int i = 0; i < replacements.size(); i++) {
+            Cheque target = replacements.get(i);
+            boolean last = i == replacements.size() - 1;
+            BigDecimal amount = nz(target.getAmount());
+            // Rounded DOWN for every row but the last, which takes what is left: each
+            // share is then never negative, and the shares add up to the whole exactly.
+            BigDecimal v = last ? vatLeft : vat.multiply(amount).divide(total, 2, RoundingMode.DOWN);
+            BigDecimal tx = last ? taxableLeft : taxable.multiply(amount).divide(total, 2, RoundingMode.DOWN);
+            if (v.signum() < 0 || tx.signum() < 0) {
+                throw new IllegalStateException("VAT share of " + label(target) + " came out negative");
+            }
+            if (v.compareTo(amount) > 0) {
+                throw new BusinessRuleViolationException("Replacement " + label(target) + " of "
+                        + amount.setScale(2, RoundingMode.HALF_UP) + " cannot carry its "
+                        + v.setScale(2, RoundingMode.HALF_UP) + " share of the instalment's VAT.");
+            }
+            if (v.signum() > 0 && target.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT) {
+                throw new BusinessRuleViolationException("Replacement " + label(target)
+                        + " is a deposit, which carries no VAT; replace with a rent or fee instalment.");
+            }
+            LocalDate targetDate = taxPointDate(target);
+            if (v.signum() > 0 && locked != null && targetDate != null && !targetDate.isAfter(locked)) {
+                throw new BusinessRuleViolationException("Replacement " + label(target) + "'s VAT tax point ("
+                        + targetDate + ") falls in a locked period: books are locked through " + locked
+                        + ". Date the replacement after it.");
+            }
+            shares.add(new BigDecimal[] { v, tx });
+            vatLeft = vatLeft.subtract(v);
+            taxableLeft = taxableLeft.subtract(tx);
+            if (vatLeft.signum() < 0 || taxableLeft.signum() < 0) {
+                throw new IllegalStateException("VAT shares of " + label(original) + " exceed its VAT");
+            }
+        }
+        original.setVatAmount(BigDecimal.ZERO);
+        original.setVatTaxableAmount(BigDecimal.ZERO);
+        point.setStatus(VatTaxPointStatus.CANCELLED);
+        points.saveAndFlush(point);
+        Lease lease = lease(original.getLease().getId());
+        for (int i = 0; i < replacements.size(); i++) {
+            Cheque target = replacements.get(i);
+            BigDecimal v = shares.get(i)[0];
+            BigDecimal tx = shares.get(i)[1];
+            if (v.signum() <= 0 && tx.signum() <= 0) continue;
+            target.setVatAmount(nz(target.getVatAmount()).add(v));
+            target.setVatTaxableAmount(nz(target.getVatTaxableAmount()).add(tx));
+            cheques.save(target);
+            VatTaxPoint targetPoint = points.findLiveByChequeId(target.getId()).map(this::lock).orElse(null);
+            if (targetPoint == null) {
+                points.save(plannedFor(lease, target));
+            } else {
+                targetPoint.setVatAmount(target.getVatAmount());
+                targetPoint.setTaxableAmount(target.getVatTaxableAmount());
+                points.save(targetPoint);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // amendment
     // ------------------------------------------------------------------

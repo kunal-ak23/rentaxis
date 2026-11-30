@@ -19,6 +19,8 @@ import ReplaceChequeDialog from "@/components/cheques/ReplaceChequeDialog";
 import ReceiveCashDialog from "@/components/cheques/ReceiveCashDialog";
 import { downloadChequeReceipt } from "@/components/cheques/receiptDownload";
 import ClearBatchDialog from "@/components/cheques/ClearBatchDialog";
+import WithdrawBatchDialog from "@/components/cheques/WithdrawBatchDialog";
+import { LeasePicker } from "@/components/pickers/LeasePicker";
 import UnappliedPaymentsTile from "@/components/cheques/UnappliedPaymentsTile";
 import { businessTodayIso } from "@/lib/businessDate";
 import { depositNotYetDue, registerActionsFor, type RegisterAction } from "@/components/cheques/registerActions";
@@ -59,7 +61,7 @@ const MODE_OPTIONS: ChequeMode[] = REGISTER_MODES;
 type Filters = RegisterFilters;
 
 /** The dialog's own single-row action set — bounce, replace and receipt are handled separately. */
-type SingleRowAction = Extract<RegisterAction, "deposit" | "receive" | "details" | "cancel" | "clear" | "releaseOnline">;
+type SingleRowAction = Extract<RegisterAction, "deposit" | "receive" | "details" | "cancel" | "clear" | "releaseOnline" | "withdraw">;
 
 /**
  * The cheque register (Cheque / Cash Collection › Cheque register). Embedded
@@ -113,6 +115,8 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
     const batchMode = applied.status === "DEPOSITED";
     const [selected, setSelected] = useState<Map<string, number>>(new Map());
     const [clearBatchOpen, setClearBatchOpen] = useState(false);
+    // Plan A4: the same Deposited selection, pulled back from the bank together.
+    const [withdrawBatchOpen, setWithdrawBatchOpen] = useState(false);
     const selectedIds = useMemo(() => [...selected.keys()], [selected]);
     const selectedTotal = useMemo(() => [...selected.values()].reduce((sum, a) => sum + a, 0), [selected]);
 
@@ -140,6 +144,9 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                 propertyId: applied.propertyId || undefined,
                 from: applied.from || undefined,
                 to: applied.to || undefined,
+                depositedFrom: applied.depositedFrom || undefined,
+                depositedTo: applied.depositedTo || undefined,
+                leaseId: applied.contractId || undefined,
                 search: applied.search || undefined,
                 page: pageIndex,
                 size,
@@ -419,6 +426,40 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                         <label className={label} htmlFor="cq-to">{tLedger("to")}</label>
                         <input id="cq-to" type="date" className={field} value={draft.to} onChange={ev => setDraft({ ...draft, to: ev.target.value })} />
                     </div>
+                    {/* Plan A4: the day the cheque was banked, beside the date written on it. */}
+                    <div>
+                        <label className={label} htmlFor="cq-deposited-from">{t("depositedFrom")}</label>
+                        <input
+                            id="cq-deposited-from"
+                            data-testid="cheque-deposited-from"
+                            type="date"
+                            className={field}
+                            value={draft.depositedFrom}
+                            onChange={ev => setDraft({ ...draft, depositedFrom: ev.target.value })}
+                        />
+                    </div>
+                    <div>
+                        <label className={label} htmlFor="cq-deposited-to">{t("depositedTo")}</label>
+                        <input
+                            id="cq-deposited-to"
+                            data-testid="cheque-deposited-to"
+                            type="date"
+                            className={field}
+                            value={draft.depositedTo}
+                            onChange={ev => setDraft({ ...draft, depositedTo: ev.target.value })}
+                        />
+                    </div>
+                    {/* Plan A4: one contract — searched by unit, tenant, property or Ejari. */}
+                    <div className="min-w-[14rem]">
+                        <label className={label} htmlFor="cq-contract">{t("contractFilter")}</label>
+                        <LeasePicker
+                            id="cq-contract"
+                            testId="cheque-contract-filter"
+                            value={draft.contractId}
+                            placeholder={t("allContracts")}
+                            onChange={id => setDraft({ ...draft, contractId: id })}
+                        />
+                    </div>
                     <button
                         type="button"
                         data-testid="cheque-filter-apply"
@@ -460,6 +501,15 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                                 {t("clearBatch")} ({selectedIds.length})
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="withdraw-batch-open"
+                                disabled={selectedIds.length === 0 || rows.some(c => selected.has(c.id) && c.mode !== "PDC")}
+                                onClick={() => setWithdrawBatchOpen(true)}
+                                className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border text-foreground text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                                {t("withdrawBatch")} ({selectedIds.length})
                             </button>
                         </div>
                     )}
@@ -549,6 +599,17 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                                                 {c.settledBeforeAcquisition && (
                                                     <span className="block text-[10px] text-muted" data-testid={`cheque-settled-before-acquisition-${c.id}`}>
                                                         {t("settledBeforeAcquisition")}
+                                                    </span>
+                                                )}
+                                                {c.status === "REGISTERED" && c.withdrawnAt && (
+                                                    <span
+                                                        className="block text-[10px] text-muted"
+                                                        data-testid={`cheque-withdrawn-${c.id}`}
+                                                        title={c.withdrawalReason ?? undefined}
+                                                    >
+                                                        {c.withdrawnByName
+                                                            ? t("withdrawnNoteBy", { date: fmtIsoDate(c.withdrawnAt, locale), name: c.withdrawnByName })
+                                                            : t("withdrawnNote", { date: fmtIsoDate(c.withdrawnAt, locale) })}
                                                     </span>
                                                 )}
                                             </td>
@@ -691,6 +752,18 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                 onClose={() => setClearBatchOpen(false)}
                 onDone={() => {
                     setClearBatchOpen(false);
+                    setSelected(new Map());
+                    refresh();
+                }}
+            />
+
+            <WithdrawBatchDialog
+                open={withdrawBatchOpen}
+                chequeIds={selectedIds}
+                total={selectedTotal}
+                onClose={() => setWithdrawBatchOpen(false)}
+                onDone={() => {
+                    setWithdrawBatchOpen(false);
                     setSelected(new Map());
                     refresh();
                 }}

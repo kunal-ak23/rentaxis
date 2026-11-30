@@ -1,0 +1,21 @@
+# Cheque register (plan A4): a deposited post-dated cheque the bank lets the
+# organisation pull back before it clears goes back to REGISTERED. Deposit posts
+# no journal, so withdrawing posts none either; these columns are the audit trail
+# of the last withdrawal (the row's notes keep every one as a dated log line).
+databaseChangeLog:
+  - changeSet:
+      id: 196-cheque-withdraw-audit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column: { name: withdrawn_at, type: date }
+              - column: { name: withdrawn_by, type: uuid }
+              - column: { name: withdrawn_by_name, type: varchar(255) }
+              - column: { name: withdrawal_reason, type: varchar(500) }
+      rollback:
+        - dropColumn: { tableName: cheques, columnName: withdrawal_reason }
+        - dropColumn: { tableName: cheques, columnName: withdrawn_by_name }
+        - dropColumn: { tableName: cheques, columnName: withdrawn_by }
+        - dropColumn: { tableName: cheques, columnName: withdrawn_at }

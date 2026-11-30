@@ -97,5 +97,10 @@ public record ChequeDTO(UUID id,
                         boolean writeOffPending,
                         /* PR #399 R1 P3-3: a CANCELLED row an approved bad-debt write-off took — it
                            left the contract, so the cheque grid nets it off the contract value. */
-                        boolean writtenOff) {
+                        boolean writtenOff,
+                        /* Plan A4: the last withdrawal from the bank (DEPOSITED back to
+                           REGISTERED) — when, by whom and why; null when never withdrawn. */
+                        LocalDate withdrawnAt,
+                        String withdrawnByName,
+                        String withdrawalReason) {
 }

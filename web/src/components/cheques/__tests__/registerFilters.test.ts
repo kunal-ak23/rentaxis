@@ -9,8 +9,29 @@ describe("register filters <-> URL (#85)", () => {
 
     it("reads every filter from the query", () => {
         expect(filtersFromQuery(new URLSearchParams(
-            "status=BOUNCED&mode=PDC&propertyId=b394c93d-94d8-40e2-91b6-0740febaf250&from=2026-01-01&to=2026-03-31&search=700102",
-        ))).toEqual({ status: "BOUNCED", mode: "PDC", propertyId: "b394c93d-94d8-40e2-91b6-0740febaf250", from: "2026-01-01", to: "2026-03-31", search: "700102" });
+            "status=BOUNCED&mode=PDC&propertyId=b394c93d-94d8-40e2-91b6-0740febaf250&from=2026-01-01&to=2026-03-31&search=700102"
+            + "&depositedFrom=2026-11-29&depositedTo=2026-11-29&contractId=0f2d6c1e-1b7a-4a59-9a43-6c1d2b0e7f11",
+        ))).toEqual({
+            status: "BOUNCED", mode: "PDC", propertyId: "b394c93d-94d8-40e2-91b6-0740febaf250", from: "2026-01-01", to: "2026-03-31",
+            depositedFrom: "2026-11-29", depositedTo: "2026-11-29", contractId: "0f2d6c1e-1b7a-4a59-9a43-6c1d2b0e7f11", search: "700102",
+        });
+    });
+
+    it("drops a deposited-on date that is not ISO and a contract id that is not a UUID (plan A4)", () => {
+        const f = filtersFromQuery(new URLSearchParams("depositedFrom=29/11/2026&contractId=not-an-id"));
+        expect(f.depositedFrom).toBe("");
+        expect(f.contractId).toBe("");
+    });
+
+    it("writes the deposited-on window and the contract back, leaving the cash-receipt leaseId alone (plan A4)", () => {
+        const q = queryWithFilters("?leaseId=l1", {
+            ...EMPTY_REGISTER_FILTERS, depositedFrom: "2026-11-29", depositedTo: "2026-11-29", contractId: "c-1",
+        });
+        const params = new URLSearchParams(q);
+        expect(params.get("depositedFrom")).toBe("2026-11-29");
+        expect(params.get("depositedTo")).toBe("2026-11-29");
+        expect(params.get("contractId")).toBe("c-1");
+        expect(params.get("leaseId")).toBe("l1");
     });
 
     it("drops what the register cannot ask for: DRAFT, unknown modes, non-ISO dates", () => {

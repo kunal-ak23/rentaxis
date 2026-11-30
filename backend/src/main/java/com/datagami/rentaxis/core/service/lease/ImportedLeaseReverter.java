@@ -135,6 +135,11 @@ public class ImportedLeaseReverter implements LeaseReverter {
             c.setClearedAt(null);
             c.setBouncedAt(null);
             c.setReturnedAt(null);
+            // Plan A4: a withdrawal is something the register did, not the sheet.
+            c.setWithdrawnAt(null);
+            c.setWithdrawnBy(null);
+            c.setWithdrawnByName(null);
+            c.setWithdrawalReason(null);
             c.setFailureReason(null);
             c.setStatusChangedAt(null);
             c.setReplaces(null);

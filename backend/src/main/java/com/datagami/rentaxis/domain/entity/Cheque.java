@@ -260,6 +260,24 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "returned_at")
     private LocalDate returnedAt;
 
+    /**
+     * Plan A4: the last time a DEPOSITED cheque was pulled back from the bank before
+     * it cleared (changeset 196). Withdrawing puts the row back to REGISTERED and
+     * clears {@link #depositedAt}; these say when, who and why. Every withdrawal is
+     * also a dated line in {@link #notes} and a lease event.
+     */
+    @Column(name = "withdrawn_at")
+    private LocalDate withdrawnAt;
+
+    @Column(name = "withdrawn_by")
+    private UUID withdrawnBy;
+
+    @Column(name = "withdrawn_by_name", length = 255)
+    private String withdrawnByName;
+
+    @Column(name = "withdrawal_reason", length = 500)
+    private String withdrawalReason;
+
     @Column(name = "status_changed_at")
     private Instant statusChangedAt;
 
