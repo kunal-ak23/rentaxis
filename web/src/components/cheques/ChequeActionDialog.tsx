@@ -249,6 +249,9 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                                 postingDate: date,
                                 payeeBank: payeeBank || null,
                                 debitAccountId,
+                                // The field is labelled Narration: what was typed names the new
+                                // cheque; left blank, the new cheque keeps the old one's.
+                                narration: notes.trim() || cheque.narration || null,
                             },
                         ],
                     });

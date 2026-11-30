@@ -740,6 +740,36 @@ class ChequeServiceIT extends AbstractPostgresIT {
         assertThat(balance(pdc, leaseId)).isEqualByComparingTo("52250");
     }
 
+    /**
+     * The replacement collects the same instalment, so a row sent without a
+     * narration keeps the bounced cheque's ("Rent - 2nd Installment"); the tenant
+     * portal otherwise names it "Cheque 6". A narration the user typed still wins.
+     */
+    @Test
+    void aReplacementWithoutANarrationKeepsTheBouncedChequesNarration() {
+        PostLeaseResponse r = posted();
+        UUID chequeId = r.cheques().get(0).id();
+        tx.executeWithoutResult(s -> {
+            Cheque c = chequeRepo.findById(chequeId).orElseThrow();
+            c.setNarration("Rent - 2nd Installment");
+            chequeRepo.save(c);
+        });
+        service.deposit(chequeId, ChequeActionRequest.on(DEPOSIT_DATE));
+        service.bounce(chequeId, new ChequeActionRequest(BOUNCE_DATE, null, ChequeFailureReason.BOUNCE, null));
+
+        List<ChequeDTO> made = service.replace(chequeId, new ReplaceChequeRequest(List.of(
+                new ChequeRowInput(null, null, REPLACE_DATE, "200011", LocalDate.of(2026, 11, 1), "Emirates NBD",
+                        null, null, new BigDecimal("6000"), null, ChequeMode.PDC),
+                new ChequeRowInput(null, null, REPLACE_DATE, "200012", LocalDate.of(2026, 12, 1), "Emirates NBD",
+                        null, null, new BigDecimal("2000"), "  ", ChequeMode.PDC),
+                new ChequeRowInput(null, null, REPLACE_DATE, "200013", LocalDate.of(2026, 12, 1), "Emirates NBD",
+                        null, null, new BigDecimal("1000"), "Balance by agreement", ChequeMode.PDC)),
+                REPLACE_DATE, "Paid in three"));
+
+        assertThat(made).extracting(ChequeDTO::narration)
+                .containsExactly("Rent - 2nd Installment", "Rent - 2nd Installment", "Balance by agreement");
+    }
+
     @Test
     void replacementsCannotCollectMoreThanTheBouncedCheque() {
         PostLeaseResponse r = posted();
