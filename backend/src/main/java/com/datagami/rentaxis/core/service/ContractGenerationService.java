@@ -287,6 +287,162 @@ public class ContractGenerationService {
         return existing.or(() -> saveSignedSnapshot(lease, docs)).map(this::mapToDTO).orElseThrow();
     }
 
+    /** What {@link #renumberUnnumberedSnapshot} did for one lease. */
+    public enum SnapshotRenumber {
+        /** The signed copy (and its executed copy, if any) now carry the contract number. */
+        RENUMBERED,
+        /** Nothing to do: no signed copy saved without a number. */
+        NOT_NEEDED,
+        /** Left exactly as it is: a re-render would differ in more than the number (see the log). */
+        KEPT
+    }
+
+    /** The file name {@link #saveSignedSnapshot} gave a signed copy saved while the lease had no number. */
+    static boolean savedWithoutNumber(LeaseDocument doc, Lease lease) {
+        return doc.getType() == DocumentType.CONTRACT && doc.getDocumentUrl() != null
+                && doc.getDocumentUrl().contains("RA-" + lease.getId() + "-signed-");
+    }
+
+    /** The file name {@link #createExecutedCopy} gave an executed copy of a lease with no number. */
+    static boolean executedWithoutNumber(LeaseDocument doc) {
+        return doc.getType() == DocumentType.EXECUTED_COPY && doc.getDocumentUrl() != null
+                && doc.getDocumentUrl().contains("RA-x-executed-");
+    }
+
+    private static final Pattern PRINTED_AT =
+            Pattern.compile("Print Date\\s*&\\s*Time\\s*:\\s*(\\d{2} [A-Z][a-z]{2} \\d{4})\\s+(\\d{2}:\\d{2} [AP]M)");
+
+    /**
+     * Signed copies saved at posting before posting numbered the contract (27 Nov to
+     * 1 Dec) print "—" as the contract number. The signed copy is the frozen record,
+     * so it is re-rendered only when that is provably the same document with the
+     * number filled in: today's render with "—" (and the original print time) must
+     * extract to exactly the text of the stored copy. If the lease, its cheques or
+     * the template changed since, the copy is KEPT as it is and logged.
+     *
+     * <p>Only a copy recognisably saved without a number (file name
+     * {@code RA-<lease id>-signed-}) and only when it is the lease's sole CONTRACT
+     * document; a copy that carries a number is never touched. An executed copy
+     * stamped from it ({@code RA-x-executed-}) is stamped again, by the same rule as
+     * at posting, from the renumbered copy, so the two keep agreeing; if that cannot
+     * be done (no stamp now) neither document changes. Both rows keep their id and
+     * creation time (the renter window after an assignment reads them) and point at
+     * the new files; the old files are deleted after commit.</p>
+     */
+    @Transactional
+    public SnapshotRenumber renumberUnnumberedSnapshot(UUID leaseId) {
+        Lease lease = leaseRepository.findByIdForUpdate(leaseId)
+                .orElseThrow(() -> new NotFoundException("Lease not found"));
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId != null && !tenantId.equals(lease.getTenantId())) {
+            throw new NotFoundException("Lease not found");
+        }
+        if (lease.getPostedAt() == null) {
+            return SnapshotRenumber.NOT_NEEDED;
+        }
+        List<LeaseDocument> docs = leaseDocumentRepository.findByLeaseId(leaseId);
+        List<LeaseDocument> signed = docs.stream().filter(d -> d.getType() == DocumentType.CONTRACT).toList();
+        Optional<LeaseDocument> target = signed.stream().filter(d -> savedWithoutNumber(d, lease)).findFirst();
+        if (target.isEmpty()) {
+            return SnapshotRenumber.NOT_NEEDED;
+        }
+        if (signed.size() != 1) {
+            log.warn("Signed contract of lease {} saved without a number kept: the lease has {} contract documents",
+                    leaseId, signed.size());
+            return SnapshotRenumber.KEPT;
+        }
+        Optional<LeaseDocument> executed = docs.stream()
+                .filter(d -> d.getType() == DocumentType.EXECUTED_COPY).findFirst();
+        if (executed.isPresent() && !executedWithoutNumber(executed.get())) {
+            log.warn("Signed contract of lease {} saved without a number kept: its executed copy has a number", leaseId);
+            return SnapshotRenumber.KEPT;
+        }
+        assignContractNumberIfNull(lease);
+        String number = String.valueOf(lease.getContractNumber());
+
+        String storedText;
+        try {
+            storedText = pdfText(readStoredBytes(target.get()));
+        } catch (RuntimeException e) {
+            log.warn("Signed contract of lease {} saved without a number kept: it could not be read", leaseId);
+            return SnapshotRenumber.KEPT;
+        }
+        Matcher printed = PRINTED_AT.matcher(storedText);
+        if (!printed.find()) {
+            log.warn("Signed contract of lease {} saved without a number kept: no print time found in it", leaseId);
+            return SnapshotRenumber.KEPT;
+        }
+        String printDateTime = printed.group(1) + "   " + printed.group(2);
+        String asSigned = pdfText(renderPdf(renderContractHtml(lease, "—", false, printDateTime)));
+        if (!normaliseText(asSigned).equals(normaliseText(storedText))) {
+            log.warn("Signed contract of lease {} saved without a number kept: the contract changed since it was"
+                    + " signed, so a re-render would differ in more than the number", leaseId);
+            return SnapshotRenumber.KEPT;
+        }
+        byte[] renumbered = renderPdf(renderContractHtml(lease, number, false, printDateTime));
+        byte[] restamped = null;
+        if (executed.isPresent()) {
+            Optional<byte[]> stamped = stampPrints(lease) ? stampedCopy(lease, renumbered) : Optional.empty();
+            if (stamped.isEmpty()) {
+                log.warn("Signed contract of lease {} saved without a number kept: its executed copy could not be"
+                        + " stamped again (no stamp or stamp area now)", leaseId);
+                return SnapshotRenumber.KEPT;
+            }
+            restamped = stamped.get();
+        }
+
+        long now = System.currentTimeMillis();
+        replaceStoredFile(lease, target.get(), "RA-" + number + "-signed-" + now + ".pdf", renumbered);
+        if (restamped != null) {
+            replaceStoredFile(lease, executed.get(), "RA-" + number + "-executed-" + now + ".pdf", restamped);
+        }
+        log.info("Signed contract of lease {} re-rendered with its contract number {}{}", leaseId, number,
+                restamped != null ? " (executed copy stamped again)" : "");
+        return SnapshotRenumber.RENUMBERED;
+    }
+
+    /** Points {@code doc} at a new file; the old file goes after commit, the new one on rollback. */
+    private void replaceStoredFile(Lease lease, LeaseDocument doc, String fileName, byte[] bytes) {
+        String url = useAzureStorage()
+                ? uploadToAzure(lease.getTenantId(), fileName, bytes)
+                : saveToLocalDisk(fileName, bytes);
+        String oldUrl = doc.getDocumentUrl();
+        if (!scheduleReplacementCleanup(lease.getTenantId(), List.of(oldUrl), url)) {
+            throw new IllegalStateException("A stored contract is replaced only inside a transaction");
+        }
+        doc.setDocumentUrl(url);
+        leaseDocumentRepository.saveAndFlush(doc);
+    }
+
+    static String pdfText(byte[] pdf) {
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            return new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String normaliseText(String text) {
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    /** The organisation's stamp on {@code signedBytes}, marked with the posting date; empty when there is none. */
+    private Optional<byte[]> stampedCopy(Lease lease, byte[] signedBytes) {
+        LandlordOrg org = landlordOrgRepository.findById(lease.getTenantId()).orElse(null);
+        Optional<OrgBrandImages.Image> stamp = org == null ? Optional.empty()
+                : OrgBrandImages.load(blobStorageService, lease.getTenantId(), org.getStampImageUrl());
+        if (stamp.isEmpty()) {
+            return Optional.empty();
+        }
+        return ExecutedCopyStamper.stamp(signedBytes, stamp.get().bytes(), executedCopyMark(lease));
+    }
+
+    private String executedCopyMark(Lease lease) {
+        LocalDate on = lease.getPostedAt() != null
+                ? lease.getPostedAt().atZone(java.time.ZoneId.systemDefault()).toLocalDate() : LocalDate.now();
+        return "Executed copy \u00B7 " + formatDate(on);
+    }
+
     /**
      * The executed copy (Kunal, 2026-09-28, "Executed copy at posting"): once a
      * contract is signed and posted, the organisation's digital stamp is added by
@@ -345,10 +501,8 @@ public class ContractGenerationService {
             log.warn("Executed copy not issued for lease {}: the signed contract could not be read", leaseId);
             return Optional.empty();
         }
-        LocalDate on = lease.getPostedAt() != null
-                ? lease.getPostedAt().atZone(java.time.ZoneId.systemDefault()).toLocalDate() : LocalDate.now();
         Optional<byte[]> stamped = ExecutedCopyStamper.stamp(signedBytes, stamp.get().bytes(),
-                "Executed copy \u00B7 " + formatDate(on));
+                executedCopyMark(lease));
         if (stamped.isEmpty()) {
             log.warn("Executed copy not issued for lease {}: no stamp area found in the signed contract", leaseId);
             return Optional.empty();
@@ -417,6 +571,15 @@ public class ContractGenerationService {
 
     /** {@code withStamp} false leaves the stamp area empty: the signed snapshot, stamped once later by the executed copy. */
     String renderContractHtml(Lease lease, String contractNumberDisplay, boolean withStamp) {
+        return renderContractHtml(lease, contractNumberDisplay, withStamp, null);
+    }
+
+    /**
+     * {@code printDateTime} is the "Print Date &amp; Time" as printed (null: now) — given only when a
+     * stored copy is re-rendered with its number ({@link #renumberUnnumberedSnapshot}), so the
+     * re-rendered copy keeps the print time of the one it replaces.
+     */
+    String renderContractHtml(Lease lease, String contractNumberDisplay, boolean withStamp, String printDateTime) {
         // Load landlord org for this tenant
         LandlordOrg org = landlordOrgRepository.findById(lease.getTenantId())
                 .orElseThrow(() -> new NotFoundException("Landlord organization not found for tenant"));
@@ -493,7 +656,8 @@ public class ContractGenerationService {
         values.put("SECTION_4_ROWS", section4Rows);
         values.put("AMOUNT_IN_WORDS", escapeUserText(amountInWords));
         values.put("GRAND_TOTAL", formatAmount(grandTotal));
-        values.put("PRINT_DATETIME", formatPrintDateTime(java.time.LocalDateTime.now()));
+        values.put("PRINT_DATETIME", printDateTime != null ? escapeUserText(printDateTime)
+                : formatPrintDateTime(java.time.LocalDateTime.now()));
         values.put("TERMS_TABLE", termsTable);
         values.putAll(tenancyFormValues(lease, unit, property, cheques));
 
@@ -955,9 +1119,25 @@ public class ContractGenerationService {
     /**
      * Assigns the next sequential per-tenant contract number to the lease if its
      * current contract number is null. Idempotent for already-assigned leases.
+     *
+     * <p>Called by "Generate contract" and by posting (a contract posted straight
+     * from draft never went through generation and used to stay unnumbered: its
+     * signed copy printed "—" and its receipts a short id). Max + 1 races when two
+     * contracts of one organisation are numbered at once, so the organisation's
+     * numbering is serialised by a transaction-scoped advisory lock taken before
+     * the max is read: the second caller waits for the first to commit (or roll
+     * back) and then reads a max that includes its number. The lock is released
+     * at commit, so callers take it as late in their transaction as they can.
+     * Without a JdbcTemplate (narrow unit tests) there is no lock and the unique
+     * index {@code uq_lease_contract_number_per_org} remains the backstop.</p>
      */
     public void assignContractNumberIfNull(Lease lease) {
         if (lease.getContractNumber() != null) return;
+        if (jdbc != null && lease.getTenantId() != null) {
+            jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))",
+                    (org.springframework.jdbc.core.ResultSetExtractor<Object>) rs -> null,
+                    "contract-number:" + lease.getTenantId());
+        }
         Long max = leaseRepository.findMaxContractNumberForTenant(lease.getTenantId());
         long base = max == null ? 0L : max;
         lease.setContractNumber(base + 1L);

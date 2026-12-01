@@ -166,6 +166,15 @@ public class LeasePostingService {
     @org.springframework.context.annotation.Lazy
     private BackdatedIncome backdatedIncome;
 
+    /**
+     * The contract number (owner, 1 Dec): a contract posted straight from draft never
+     * went through "Generate contract", the only place that numbered it. Lazy and
+     * field-injected like the collaborators above, so the constructor stays as it was.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.datagami.rentaxis.core.service.ContractGenerationService contractNumbers;
+
     /** PR #397 R1-P2-2: cheque responses carry the ledger's facts (due, ledgerSettled, openAmount). */
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.datagami.rentaxis.core.service.cheque.ChequeQueryService> chequeQueries;
@@ -479,6 +488,15 @@ public class LeasePostingService {
         // #99 / F15-06: each line remembers what this post did with it (overwritten,
         // so a cut-over lease reverted to draft and re-posted takes today's rule).
         lines.forEach(LeaseLine::snapshotRecognition);
+        // Every posted contract has a number (owner, 1 Dec): renewals, transfers,
+        // cut-over imports and contracts posted without "Generate contract" included,
+        // so the signed copy saved after this commit, its receipts and statements
+        // print it. Late in the post: the per-organisation numbering lock it takes is
+        // held until commit, so another post in the organisation waits only for the
+        // last steps of this one, not for its journals.
+        if (contractNumbers != null) {
+            contractNumbers.assignContractNumberIfNull(lease);
+        }
         lease.setPostedAt(Instant.now());
         if (InstalmentVat.contractVat(lines).signum() > 0) {
             // What the tax invoices fall back to if the TRN is cleared later — on a CONTRACT

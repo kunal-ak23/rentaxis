@@ -343,7 +343,9 @@ class TenantLedgerQueriesIT extends AbstractPostgresIT {
         UUID t = fx.tenantId();
         UUID leaseId = contract.lease().getId();
 
-        // Posted without a contract document, so it has no number yet, and it was never imported.
+        // Posting numbers a contract now (1 Dec); without a number, and never imported, it is
+        // named by its unit and start.
+        updateLease(leaseId, l -> l.setContractNumber(null));
         assertThat(read(() -> queries.lease(t, leaseId))).map(NamedRef::name)
                 .contains(fx.unit().getUnitNumber() + " · " + START);
 

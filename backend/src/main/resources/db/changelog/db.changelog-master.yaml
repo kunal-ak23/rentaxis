@@ -399,3 +399,5 @@ databaseChangeLog:
       file: db/changelog/changesets/196-cheque-withdraw.yaml
   - include:
       file: db/changelog/changesets/197-settlement-apply-deposit.yaml
+  - include:
+      file: db/changelog/changesets/198-contract-number-backfill.yaml

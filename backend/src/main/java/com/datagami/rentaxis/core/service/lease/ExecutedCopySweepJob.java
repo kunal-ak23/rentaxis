@@ -37,11 +37,38 @@ public class ExecutedCopySweepJob {
             log.info("Executed copy sweep is disabled (rentaxis.executed-copy-sweep.job.enabled=false); skipping");
             return;
         }
+        renumber();
         try {
             executedCopies.sweepMissing(ExecutedContractCopyService.SWEEP_MAX,
                     ExecutedContractCopyService.SWEEP_MAX_PER_ORG);
         } catch (RuntimeException e) {
             log.error("Executed copy sweep failed", e);
+        }
+    }
+
+    /** Whether start-up also renumbers signed copies saved without a number (off in tests: shared database). */
+    @Value("${rentaxis.executed-copy-sweep.renumber-on-startup:true}")
+    private boolean renumberOnStartup = true;
+
+    /**
+     * Once at start-up, off the startup thread, so the signed copies saved without a
+     * contract number are fixed on the deploy rather than at 01:30. Several replicas
+     * may run it at once: each lease is re-checked under its row lock, so a copy is
+     * renumbered once.
+     */
+    @org.springframework.scheduling.annotation.Async("documentExecutor")
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void renumberAtStartup() {
+        if (enabled && renumberOnStartup) {
+            renumber();
+        }
+    }
+
+    private void renumber() {
+        try {
+            executedCopies.renumberUnnumberedSnapshots();
+        } catch (RuntimeException e) {
+            log.error("Renumbering signed contracts saved without a number failed", e);
         }
     }
 }

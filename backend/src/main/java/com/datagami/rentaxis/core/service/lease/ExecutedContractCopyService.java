@@ -160,6 +160,65 @@ public class ExecutedContractCopyService {
         return new SweepRun(byOrg.size(), issued, none, failed);
     }
 
+    /** What one {@link #renumberUnnumberedSnapshots} run did. */
+    public record RenumberRun(int renumbered, int kept, int failed) {
+    }
+
+    /**
+     * Leases whose signed copy was saved while they had no contract number (the file
+     * name {@code RA-<lease id>-signed-} that {@code saveSignedSnapshot} gives it then).
+     * Cross-organisation, explicit tenant columns, like {@link #MISSING_SQL}.
+     */
+    static final String UNNUMBERED_SQL = """
+            SELECT DISTINCT d.tenant_id, d.lease_id
+              FROM lease_documents d
+             WHERE d.type = 'CONTRACT'
+               AND strpos(d.document_url, 'RA-' || d.lease_id::text || '-signed-') > 0
+            """;
+
+    /**
+     * Puts the contract number on signed copies saved without one (posted 27 Nov to
+     * 1 Dec, before posting numbered the contract): each lease in its own transaction
+     * under its organisation's tenant context, by
+     * {@link ContractGenerationService#renumberUnnumberedSnapshot}, which keeps any copy
+     * that would differ in more than the number. Run at start-up and nightly; a
+     * renumbered copy no longer matches, so a run after the first finds only the kept ones.
+     */
+    public RenumberRun renumberUnnumberedSnapshots() {
+        java.util.Map<UUID, java.util.List<UUID>> byOrg = new java.util.LinkedHashMap<>();
+        jdbc.query(UNNUMBERED_SQL, rs -> {
+            byOrg.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>())
+                    .add(rs.getObject(2, UUID.class));
+        });
+        int renumbered = 0, kept = 0, failed = 0;
+        UUID previous = TenantContextHolder.getTenantId();
+        try {
+            for (var org : byOrg.entrySet()) {
+                TenantContextHolder.setTenantId(org.getKey());
+                for (UUID leaseId : org.getValue()) {
+                    try {
+                        ContractGenerationService.SnapshotRenumber r =
+                                newTransaction.execute(status -> contracts.renumberUnnumberedSnapshot(leaseId));
+                        if (r == ContractGenerationService.SnapshotRenumber.RENUMBERED) renumbered++;
+                        else if (r == ContractGenerationService.SnapshotRenumber.KEPT) kept++;
+                    } catch (VirtualMachineError fatal) {
+                        throw fatal;
+                    } catch (Throwable e) {
+                        failed++;
+                        log.error("Renumbering the signed contract of lease {} failed; carrying on", leaseId, e);
+                    }
+                }
+            }
+        } finally {
+            if (previous == null) TenantContextHolder.clear(); else TenantContextHolder.setTenantId(previous);
+        }
+        if (renumbered + kept + failed > 0) {
+            log.info("Signed contracts saved without a number: renumbered={} kept={} failed={}",
+                    renumbered, kept, failed);
+        }
+        return new RenumberRun(renumbered, kept, failed);
+    }
+
     /** After this many failed sweep attempts a lease is left to the manual "Issue executed copy". */
     public static final int MAX_ATTEMPTS = 3;
 
