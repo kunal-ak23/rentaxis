@@ -1,0 +1,33 @@
+# Client demo 2026-12-01: parking bays carry three type flags beside "covered":
+# handicap (accessible bay), visitor (kept for guests, never bookable by tenants)
+# and EV charging. A bay can carry any mix of them. Existing bays get false.
+databaseChangeLog:
+  - changeSet:
+      id: 198-parking-spot-types
+      author: claude
+      changes:
+        - addColumn:
+            tableName: parking_spots
+            columns:
+              - column:
+                  name: handicap
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: visitor
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: ev_charging
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropColumn: { tableName: parking_spots, columnName: ev_charging }
+        - dropColumn: { tableName: parking_spots, columnName: visitor }
+        - dropColumn: { tableName: parking_spots, columnName: handicap }

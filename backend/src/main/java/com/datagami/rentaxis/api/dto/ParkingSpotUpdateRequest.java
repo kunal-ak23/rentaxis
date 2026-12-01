@@ -15,6 +15,9 @@ import java.util.UUID;
  *
  * <p>Income account (changeset 192): null {@code incomeAccountId} = unchanged;
  * {@code clearIncomeAccount = true} clears it.</p>
+ *
+ * <p>Bay types (changeset 198): null {@code handicap}, {@code visitor} or {@code evCharging}
+ * = unchanged.</p>
  */
 public record ParkingSpotUpdateRequest(
         @Size(max = 32) String spotNumber,
@@ -27,7 +30,17 @@ public record ParkingSpotUpdateRequest(
         Boolean setAttachment,
         UUID attachedUnitId,
         UUID incomeAccountId,
-        Boolean clearIncomeAccount) {
+        Boolean clearIncomeAccount,
+        /* changeset 198: bay types, null = unchanged */ Boolean handicap,
+        Boolean visitor,
+        Boolean evCharging) {
+    public ParkingSpotUpdateRequest(String spotNumber, String level, Boolean covered, Boolean active,
+                                    List<UUID> buildingIds, String feeType, java.math.BigDecimal feeAmount,
+                                    Boolean setAttachment, UUID attachedUnitId, UUID incomeAccountId,
+                                    Boolean clearIncomeAccount) {
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId,
+                incomeAccountId, clearIncomeAccount, null, null, null);
+    }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
         Boolean covered,
@@ -37,7 +50,7 @@ public record ParkingSpotUpdateRequest(
         java.math.BigDecimal feeAmount,
         Boolean setAttachment,
         UUID attachedUnitId) {
-        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId, null, null);
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId, null, null, null, null, null);
     }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
@@ -46,14 +59,14 @@ public record ParkingSpotUpdateRequest(
         List<UUID> buildingIds,
         String feeType,
         java.math.BigDecimal feeAmount) {
-        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, null, null, null, null);
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, null, null, null, null, null, null, null);
     }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
         Boolean covered,
         Boolean active,
         List<UUID> buildingIds) {
-        this(spotNumber, level, covered, active, buildingIds, null, null, null, null, null, null);
+        this(spotNumber, level, covered, active, buildingIds, null, null, null, null, null, null, null, null, null);
     }
 
 }

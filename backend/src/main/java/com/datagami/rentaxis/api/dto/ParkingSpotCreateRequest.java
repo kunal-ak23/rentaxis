@@ -9,7 +9,8 @@ import java.util.UUID;
 /**
  * covered null = true; buildingIds null/empty = visible to all towers;
  * attachedUnitId (changeset 175) null = a bookable bay, otherwise the unit it is
- * allocated to from the start; incomeAccountId (changeset 192) null = the role default.
+ * allocated to from the start; incomeAccountId (changeset 192) null = the role default;
+ * handicap / visitor / evCharging (changeset 198) null = false.
  */
 public record ParkingSpotCreateRequest(
         UUID propertyId,
@@ -18,7 +19,15 @@ public record ParkingSpotCreateRequest(
         Boolean covered,
         List<UUID> buildingIds,
         UUID attachedUnitId,
-        UUID incomeAccountId) {
+        UUID incomeAccountId,
+        /* changeset 198: bay types, null = false */ Boolean handicap,
+        Boolean visitor,
+        Boolean evCharging) {
+
+    public ParkingSpotCreateRequest(UUID propertyId, String spotNumber, String level, Boolean covered,
+                                    List<UUID> buildingIds, UUID attachedUnitId, UUID incomeAccountId) {
+        this(propertyId, spotNumber, level, covered, buildingIds, attachedUnitId, incomeAccountId, null, null, null);
+    }
 
     public ParkingSpotCreateRequest(UUID propertyId, String spotNumber, String level, Boolean covered,
                                     List<UUID> buildingIds, UUID attachedUnitId) {

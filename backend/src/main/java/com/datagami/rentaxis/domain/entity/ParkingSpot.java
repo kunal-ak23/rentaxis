@@ -29,6 +29,19 @@ public class ParkingSpot extends BaseTenantEntity {
     @Column(nullable = false)
     private boolean covered = true;
 
+    /**
+     * Bay types (changeset 198, client demo 2026-12-01): an accessible bay, a bay kept
+     * for visitors (never bookable by tenants), and a bay with an EV charger. Any mix.
+     */
+    @Column(nullable = false)
+    private boolean handicap = false;
+
+    @Column(nullable = false)
+    private boolean visitor = false;
+
+    @Column(name = "ev_charging", nullable = false)
+    private boolean evCharging = false;
+
     /** Newline-delimited HTTPS image URLs, exposed as a gallery to renters. */
     @Column(name = "photo_urls", columnDefinition = "text")
     private String photoUrls;

@@ -415,22 +415,61 @@ public class UnitService {
      */
     @Transactional
     public List<Unit> bulkCreateUnits(UUID propertyId, UUID buildingId, List<Unit> units, List<Integer> rowNumbers) {
+        return bulkCreateUnitsInBuildings(propertyId,
+                java.util.Collections.nCopies(units.size(), buildingId), units, rowNumbers);
+    }
+
+    /**
+     * {@link #bulkCreateUnits} with a building per row (client demo 2026-12-01: the CSV's
+     * optional Building column); a null entry puts that unit on the property without a
+     * building. Unit numbers are checked once per building. A DEWA premise number on a
+     * unit (set by the caller) must be valid, once in the file and not on another unit
+     * of the organisation.
+     */
+    @Transactional
+    public List<Unit> bulkCreateUnitsInBuildings(UUID propertyId, List<UUID> buildingIds, List<Unit> units,
+                                                 List<Integer> rowNumbers) {
         Property property = refs.property(propertyId);
-        Building building = buildingId == null ? null : refs.building(buildingId, property);
-        java.util.Set<String> taken = takenNumbers(property, building);
+        java.util.Map<UUID, Building> buildings = new java.util.HashMap<>();
+        java.util.Map<UUID, java.util.Set<String>> takenByBuilding = new java.util.HashMap<>();
+        java.util.Set<String> takenWithout = null;
         java.util.Map<String, Integer> seen = new java.util.HashMap<>();
+        java.util.Map<String, Integer> seenDewa = new java.util.LinkedHashMap<>();
         List<String> errors = new java.util.ArrayList<>();
         for (int i = 0; i < units.size(); i++) {
             Unit unit = units.get(i);
             int row = rowNumbers != null ? rowNumbers.get(i) : i + 2;
+            UUID buildingId = buildingIds.get(i);
+            Building building = buildingId == null ? null
+                    : buildings.computeIfAbsent(buildingId, id -> refs.building(id, property));
+            java.util.Set<String> taken;
+            if (building == null) {
+                if (takenWithout == null) takenWithout = takenNumbers(property, null);
+                taken = takenWithout;
+            } else {
+                taken = takenByBuilding.computeIfAbsent(building.getId(), id -> takenNumbers(property, building));
+            }
             for (String problem : UnitRules.fieldProblems(unit.getUnitNumber(), unit.getSizeSqft(),
                     unit.getExpectedRent(), unit.getActualRent())) {
                 errors.add("Row " + row + ": " + problem);
             }
+            String dewa = UnitRules.normaliseDewa(unit.getDewaPremiseNumber());
+            unit.setDewaPremiseNumber(dewa);
+            if (dewa != null) {
+                java.util.Optional<String> dewaProblem = UnitRules.dewaProblem(dewa);
+                if (dewaProblem.isPresent()) {
+                    errors.add("Row " + row + ": " + dewaProblem.get());
+                } else if (seenDewa.containsKey(dewa)) {
+                    errors.add("Row " + row + ": DEWA premise number " + dewa + " is listed twice in this file (also row "
+                            + seenDewa.get(dewa) + ")");
+                } else {
+                    seenDewa.put(dewa, row);
+                }
+            }
             String number = UnitRules.display(unit.getUnitNumber());
             if (number == null || number.isEmpty()) continue;
-            String key = UnitRules.normalise(number);
-            if (taken.contains(key)) {
+            String key = (building == null ? "" : building.getId().toString()) + "|" + UnitRules.normalise(number);
+            if (taken.contains(UnitRules.normalise(number))) {
                 errors.add(numberTaken(number, property, building, row).getMessage());
             } else if (seen.containsKey(key)) {
                 errors.add("Row " + row + ": Unit " + number + " is listed twice in this file (also row "
@@ -442,6 +481,12 @@ public class UnitService {
             unit.setProperty(property);
             unit.setBuilding(building);
         }
+        if (!seenDewa.isEmpty()) {
+            for (Unit held : repository.findByTenantIdAndDewaPremiseNumberIn(property.getTenantId(), seenDewa.keySet())) {
+                errors.add("Row " + seenDewa.get(held.getDewaPremiseNumber()) + ": DEWA premise number "
+                        + held.getDewaPremiseNumber() + " is already on another unit");
+            }
+        }
         if (!errors.isEmpty()) {
             throw new UnitRowsRejectedException(errors);
         }
@@ -449,7 +494,7 @@ public class UnitService {
         try {
             repository.flush();
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            if (isNumberIndexViolation(e)) {
+            if (isNumberIndexViolation(e) || isDewaIndexViolation(e)) {
                 // Another upload or Add Unit took one of these numbers meanwhile.
                 throw new UnitRowsRejectedException(List.of(
                         "A unit number in this file was just added elsewhere; nothing was saved. Upload again to see which."));

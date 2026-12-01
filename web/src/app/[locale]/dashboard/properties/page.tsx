@@ -1097,10 +1097,11 @@ function PropertiesPageInner() {
                             <div className="col-span-2 mt-2">
                                 <div className="flex items-center justify-between mb-2">
                                     <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] ms-1">{t("csvFile")} *</label>
-                                    <button type="button" onClick={downloadTemplate} className="cursor-pointer text-xs font-semibold text-primary hover:text-primary/80 transition-colors">
+                                    <button type="button" onClick={downloadTemplate} data-testid="properties-import-template" className="cursor-pointer text-xs font-semibold text-primary hover:text-primary/80 transition-colors">
                                         {t("downloadTemplate")}
                                     </button>
                                 </div>
+                                <p className="text-[10px] text-muted mb-2 ms-1" data-testid="properties-import-csv-help">{t("projectCsvHelp")}</p>
                                 <div
                                     className={cn(
                                         "border-2 border-dashed rounded-xl p-6 text-center transition-colors",

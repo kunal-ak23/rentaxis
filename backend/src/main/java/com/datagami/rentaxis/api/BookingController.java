@@ -322,7 +322,7 @@ public class BookingController {
                         propertyNameBySpot.get(s.getId()), s.getSpotNumber(), s.getLevel(),
                         photoUrls(s.getPhotoUrls()), s.isCovered(), spotHeld.contains(s.getId()),
                         spotPending.getOrDefault(s.getId(), 0L), s.getFeeType(), s.getFeeAmount(),
-                        bookedRanges.getOrDefault(s.getId(), List.of())))
+                        bookedRanges.getOrDefault(s.getId(), List.of()), s.isHandicap(), s.isEvCharging()))
                 .toList();
 
         // Attached parking: the bays allocated to the units of the renter's current
@@ -336,7 +336,8 @@ public class BookingController {
                     return new MyFacilitiesDTO.AllocatedParkingDTO(s.getId(), s.getPropertyId(),
                             u == null ? null : u.getProperty().getNameEn(), s.getAttachedUnitId(),
                             u == null ? null : u.getUnitNumber(), s.getSpotNumber(), s.getLevel(),
-                            s.isCovered(), photoUrls(s.getPhotoUrls()));
+                            s.isCovered(), photoUrls(s.getPhotoUrls()),
+                            s.isHandicap(), s.isVisitor(), s.isEvCharging());
                 })
                 .toList();
 

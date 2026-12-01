@@ -26,6 +26,10 @@ import java.util.UUID;
  * Covered means covered, and a blank AttachedUnitNumber leaves (or makes) the bay
  * bookable.</p>
  *
+ * <p><b>Bay types</b> (changeset 198). Optional Handicap, Visitor and EvCharging
+ * columns (TRUE/FALSE, blank = FALSE). A workbook without one of these columns leaves
+ * that type of an existing bay as it is, and a new bay without it.</p>
+ *
  * <p><b>Where names resolve.</b> A property named on the workbook's Properties
  * sheet is new — both dialects refuse a property that already exists — so its
  * buildings and units come from the Units sheet. Any other name must be a property
@@ -47,9 +51,19 @@ public final class ParkingSheet {
     private ParkingSheet() {
     }
 
-    /** One non-empty row, with its 1-based row number. {@code covered} is never null. */
+    /** The optional bay-type columns (changeset 198). */
+    public static final List<String> TYPE_HEADERS = List.of("Handicap", "Visitor", "EvCharging");
+
+    /**
+     * One non-empty row, with its 1-based row number. {@code covered} is never null; a
+     * bay type is null when the sheet has no column for it.
+     */
     public record Row(int rowNum, String property, String building, String bay, String level,
-                      boolean covered, String unit) {
+                      boolean covered, String unit, Boolean handicap, Boolean visitor, Boolean evCharging) {
+        public Row(int rowNum, String property, String building, String bay, String level,
+                   boolean covered, String unit) {
+            this(rowNum, property, building, bay, level, covered, unit, null, null, null);
+        }
     }
 
     /** A row with its names turned into ids (null where the row named none, or in the validation of a new property). */
@@ -168,8 +182,21 @@ public final class ParkingSheet {
             } else if (!coveredRaw.isEmpty() && !TRUE_VALUES.contains(coveredRaw)) {
                 errors.add(error(rowNum, "Covered", "Covered must be TRUE or FALSE"));
             }
+            Boolean[] types = new Boolean[TYPE_HEADERS.size()];
+            for (int t = 0; t < types.length; t++) {
+                String header = TYPE_HEADERS.get(t);
+                if (!hi.has(header)) continue;
+                String raw = SheetCells.cell(r, hi, header).trim().toLowerCase(Locale.ROOT);
+                if (raw.isEmpty() || FALSE_VALUES.contains(raw)) {
+                    types[t] = false;
+                } else if (TRUE_VALUES.contains(raw)) {
+                    types[t] = true;
+                } else {
+                    errors.add(error(rowNum, header, header + " must be TRUE or FALSE"));
+                }
+            }
             if (errors.size() == before) {
-                rows.add(new Row(rowNum, property, building, bay, level, covered, unit));
+                rows.add(new Row(rowNum, property, building, bay, level, covered, unit, types[0], types[1], types[2]));
             }
         }
         return rows;
