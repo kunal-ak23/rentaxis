@@ -384,7 +384,9 @@ public class ChequeService {
         if (replay == null) {
             // Break-it R2 money2 F1/F2: the slip records a visit to the bank that happened.
             manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_DEPOSIT, r.dateOrToday());
-            requireNotPresentedEarly(cheque, r.dateOrToday());
+            // Owner 1 Dec 2026: cheques may be banked before their date. The client
+            // sends post-dated cheques to the bank by scan ahead of time; the bank
+            // holds them until the date, so the deposit date is not a control.
             // F14-64: the slip cannot predate the row, the same rule clearing applies.
             requireNotDepositedBeforeBooked(cheque, bookedOn(cheque), r.dateOrToday());
         }
@@ -453,10 +455,6 @@ public class ChequeService {
                 // banking it today would be the early presentation below.
                 problems.add(label(c) + " is dated " + c.getChequeDate()
                         + ", which has not arrived yet — it cannot have been banked on its own date.");
-            } else if (c.getChequeDate() != null && request.dateFor(c.getChequeDate()).isBefore(c.getChequeDate())) {
-                // One date covers the whole selection, so a clerk banking
-                // October's pile can easily sweep up a November cheque.
-                problems.add(earlyPresentation(c, request.dateFor(c.getChequeDate())));
             } else if (bookedOn(c) != null && request.dateFor(c.getChequeDate()).isBefore(bookedOn(c))) {
                 // F14-64: nor a replacement booked after the slip's date.
                 problems.add(label(c) + " was put on the books on " + bookedOn(c).format(DMY)
@@ -2399,32 +2397,6 @@ public class ChequeService {
                     "Only a post-dated cheque can be deposited; " + label(cheque)
                             + " is a " + cheque.getMode() + " receipt. Record it as received instead.");
         }
-    }
-
-    /**
-     * A post-dated cheque cannot be banked before the day it is payable.
-     *
-     * <p>The clue is in the name: a bank refuses a PDC presented early, so a
-     * register that accepted one would be claiming cash in transit that could
-     * not exist, and the CRT that follows would carry a value date before the
-     * instrument was payable.</p>
-     *
-     * <p>Not applied to a {@link Replay}: a cut-over import states what the
-     * previous system recorded, and history has to be reproducible even where
-     * it was irregular.</p>
-     */
-    private static void requireNotPresentedEarly(Cheque cheque, LocalDate depositDate) {
-        LocalDate payableOn = cheque.getChequeDate();
-        if (payableOn != null && depositDate != null && depositDate.isBefore(payableOn)) {
-            throw new BusinessRuleViolationException(earlyPresentation(cheque, depositDate));
-        }
-    }
-
-    /** Shared wording so the single-cheque and batch paths read the same. */
-    private static String earlyPresentation(Cheque cheque, LocalDate depositDate) {
-        return label(cheque) + " is dated " + cheque.getChequeDate()
-                + " and cannot be banked on " + depositDate
-                + " — a post-dated cheque may not be presented before its date.";
     }
 
     /** Where a receipt of this kind lands when the row names no account of its own. */
