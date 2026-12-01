@@ -64,6 +64,7 @@ class UnitCsvParkingImportIT extends AbstractPostgresIT {
     private CrossTenantHttp http;
     private UUID tenantId;
     private UUID propertyId;
+    private Property project;
     private UUID towerA;
     private UUID towerB;
     private User admin;
@@ -77,6 +78,7 @@ class UnitCsvParkingImportIT extends AbstractPostgresIT {
 
         tenantId = http.tenant("Csv-");
         Property p = http.property("Harbour Point");
+        project = p;
         propertyId = p.getId();
         towerA = building(p, "Tower A");
         towerB = building(p, "Tower B");
@@ -333,5 +335,111 @@ class UnitCsvParkingImportIT extends AbstractPostgresIT {
                 .containsExactly("Row 3: Parking bay 'B-1' is listed twice in this file (also row 2)");
         assertThat(jdbc.queryForObject("select count(*) from properties where tenant_id = ? and name_en = ?",
                 Long.class, tenantId, "Refused With Parking")).isZero();
+    }
+
+    // ---- review of #504 ----
+
+    @Test
+    void anUnknownHeaderRefusesTheFileNamingItAndTheAcceptedNames() {
+        var res = upload(propertyId, null, """
+                Building,UnitNumber,Size (m2),Notes
+                Tower A,101,80,x
+                """);
+        assertThat(res.getStatusCode()).isEqualTo(400);
+        assertThat(res.errors()).hasSize(1);
+        assertThat((String) res.errors().getFirst())
+                .startsWith("Unknown columns in the header: Size (m2), Notes. Accepted columns: Building, UnitNumber");
+        assertThat(unitCount()).isEqualTo(1);
+    }
+
+    @Test
+    void friendlyHeaderNamesAreReadByName() {
+        var res = upload(propertyId, towerA, """
+                UnitNumber,Type,Size (sqft),Rent (AED),Status
+                501,BHK1,850,60000,VACANT
+                """);
+        assertThat(res.getStatusCode()).as(String.valueOf(res.body())).isEqualTo(200);
+        assertThat(((Number) units().get("501").get("size_sqft")).intValue()).isEqualTo(850);
+        assertThat(jdbc.queryForObject("select expected_rent from units where unit_number = '501' and property_id = ?",
+                java.math.BigDecimal.class, propertyId)).isEqualByComparingTo("60000");
+    }
+
+    @Test
+    void anOlderFilesExtraTrailingColumnsAreStillIgnored() {
+        var res = upload(propertyId, towerB, """
+                unitNumber,type,sizeSqft,expectedRent,status,notes,more
+                601,BHK1,850,60000,VACANT,P-1,Tower A
+                """);
+        assertThat(res.getStatusCode()).as(String.valueOf(res.body())).isEqualTo(200);
+        assertThat(units().get("601").get("building_id")).isEqualTo(towerB);
+        assertThat(bays()).containsOnlyKeys("P-9", "P-TAKEN");
+    }
+
+    @Test
+    void aQuotedBuildingNameMayHoldACommaAndAnUnknownBuildingIsNotAlsoAUnitClash() {
+        TenantContextHolder.setTenantId(tenantId);
+        UUID block = building(project, "Tower A, Block 1");
+        TenantContextHolder.clear();
+        var res = upload(propertyId, null, """
+                Building,UnitNumber,ParkingSpots
+                "Tower A, Block 1",701,"Q-1;Q-2"
+                """);
+        assertThat(res.getStatusCode()).as(String.valueOf(res.body())).isEqualTo(200);
+        assertThat(units().get("701").get("building_id")).isEqualTo(block);
+        assertThat(bays()).containsKeys("Q-1", "Q-2");
+
+        // 900 exists without a building; on an unknown building it is only the building error.
+        res = upload(propertyId, null, """
+                Building,UnitNumber
+                Tower Z,900
+                """);
+        assertThat(res.getStatusCode()).isEqualTo(400);
+        assertThat(res.errors()).containsExactly("Row 2: Building 'Tower Z' is not in this project");
+    }
+
+    @Test
+    void aVisitorBayCannotBeAttachedFromTheCsv() {
+        TenantContextHolder.setTenantId(tenantId);
+        ParkingSpot v = new ParkingSpot();
+        v.setTenantId(tenantId);
+        v.setPropertyId(propertyId);
+        v.setSpotNumber("VIS-1");
+        v.setVisitor(true);
+        spotRepo.save(v);
+        TenantContextHolder.clear();
+        var res = upload(propertyId, towerA, """
+                UnitNumber,ParkingSpots
+                801,VIS-1
+                """);
+        assertThat(res.getStatusCode()).isEqualTo(400);
+        assertThat(res.errors()).containsExactly(
+                "Row 2: Parking bay 'VIS-1' is a visitor bay and cannot be attached to a unit");
+        assertThat(unitCount()).isEqualTo(1);
+    }
+
+    @Test
+    void theProjectCsvReadsParkingOnlyWhereTheHeaderNamesIt() {
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource("""
+                BuildingName,UnitNumber,UnitType,SizeSqft,ExpectedRent,Status,Notes,Remarks
+                "Tower A, Block 1",101,BHK1,850,60000,VACANT,P-1,123456789
+                """.getBytes(StandardCharsets.UTF_8)) {
+            @Override public String getFilename() { return "project.csv"; }
+        });
+        form.add("nameEn", "Old Layout With Notes");
+        form.add("emirate", "DUBAI");
+        @SuppressWarnings("rawtypes")
+        ResponseEntity<Map> res = http.request(admin, HttpMethod.POST, "/api/v1/properties/import")
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(form)
+                .retrieve().onStatus(s -> true, (req, r) -> { }).toEntity(Map.class);
+        assertThat(res.getStatusCode().value()).as(String.valueOf(res.getBody())).isEqualTo(200);
+        assertThat(res.getBody().get("parkingSpotsCreated")).isEqualTo(0);
+        UUID newProperty = UUID.fromString((String) res.getBody().get("propertyId"));
+        assertThat(jdbc.queryForObject("select count(*) from parking_spots where property_id = ?", Long.class, newProperty))
+                .isZero();
+        assertThat(jdbc.queryForObject("select name_en from buildings where property_id = ?", String.class, newProperty))
+                .isEqualTo("Tower A, Block 1");
+        assertThat(jdbc.queryForObject("select dewa_premise_number from units where property_id = ?", String.class,
+                newProperty)).isNull();
     }
 }

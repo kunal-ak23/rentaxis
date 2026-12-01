@@ -266,4 +266,42 @@ class ParkingSpotTypesIT extends AbstractPostgresIT {
             }
         }
     }
+
+    @Test
+    void aVisitorBayIsNeverAUnitsParking() {
+        // Attaching a visitor bay is refused, from the edit form and at creation.
+        Object visitorBay = create(Map.of("visitor", true)).getBody().get("id");
+        Map<String, Object> attach = new HashMap<>();
+        attach.put("setAttachment", true);
+        attach.put("attachedUnitId", unit1.getId());
+        var res = update(visitorBay, attach);
+        assertThat(res.getStatusCode().value()).isEqualTo(400);
+        assertThat(res.getBody().get("code")).isEqualTo("parking.attachVisitor");
+        assertThat(reload(visitorBay).getAttachedUnitId()).isNull();
+
+        Map<String, Object> both = new HashMap<>();
+        both.put("visitor", true);
+        both.put("attachedUnitId", unit1.getId());
+        var created = create(both);
+        assertThat(created.getStatusCode().value()).isEqualTo(400);
+        assertThat(created.getBody().get("code")).isEqualTo("parking.attachVisitor");
+
+        // Ticking Visitor on an attached bay is refused; detaching in the same edit is fine.
+        Map<String, Object> attached = new HashMap<>();
+        attached.put("attachedUnitId", unit2.getId());
+        Object bay = create(attached).getBody().get("id");
+        var tick = update(bay, Map.of("visitor", true));
+        assertThat(tick.getStatusCode().value()).isEqualTo(400);
+        assertThat(tick.getBody().get("code")).isEqualTo("parking.visitorAttached");
+        assertThat(reload(bay).isVisitor()).isFalse();
+
+        Map<String, Object> detachAndTick = new HashMap<>();
+        detachAndTick.put("setAttachment", true);
+        detachAndTick.put("attachedUnitId", null);
+        detachAndTick.put("visitor", true);
+        var ok = update(bay, detachAndTick);
+        assertThat(ok.getStatusCode().value()).isEqualTo(200);
+        assertThat(reload(bay).isVisitor()).isTrue();
+        assertThat(reload(bay).getAttachedUnitId()).isNull();
+    }
 }

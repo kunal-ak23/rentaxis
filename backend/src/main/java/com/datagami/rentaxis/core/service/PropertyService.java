@@ -182,15 +182,25 @@ public class PropertyService {
             int rowNum = 1;
             java.util.Map<String, Integer> seenUnits = new java.util.HashMap<>();
             java.util.Map<String, Integer> seenSpots = new java.util.HashMap<>();
+            // The optional ParkingSpots / DewaPremiseNo columns are read only where the
+            // header names them; any other extra column is ignored, as before.
+            int parkingCol = -1;
+            int dewaCol = -1;
 
             while ((line = reader.readLine()) != null) {
                 if (firstLine) {
                     firstLine = false;
+                    String[] header = CsvLine.split(line.replace("\uFEFF", ""));
+                    for (int i = 6; i < header.length; i++) {
+                        String field = UnitCsvImportService.fieldOf(header[i]);
+                        if ("parking".equals(field) && parkingCol < 0) parkingCol = i;
+                        if ("dewa".equals(field) && dewaCol < 0) dewaCol = i;
+                    }
                     continue;
                 }
                 rowNum++;
 
-                String[] parts = line.split(",", -1);
+                String[] parts = CsvLine.split(line);
                 if (parts.length < 6) {
                     errors.add("Row " + rowNum + ": Expected 6 columns but found " + parts.length);
                     continue;
@@ -267,8 +277,8 @@ public class PropertyService {
                 // Client demo 2026-12-01: two optional columns after Status — the unit's
                 // attached parking bays (";"-separated, created with the project) and its
                 // DEWA premise number. Files without them import as before.
-                String parkingStr = parts.length > 6 ? parts[6].trim() : "";
-                String dewaStr = parts.length > 7 ? UnitRules.normaliseDewa(parts[7].trim()) : null;
+                String parkingStr = parkingCol >= 0 && parts.length > parkingCol ? parts[parkingCol].trim() : "";
+                String dewaStr = dewaCol >= 0 && parts.length > dewaCol ? UnitRules.normaliseDewa(parts[dewaCol].trim()) : null;
                 boolean rowOk = true;
                 java.util.List<String> spots = new java.util.ArrayList<>();
                 for (String raw : parkingStr.split(";")) {

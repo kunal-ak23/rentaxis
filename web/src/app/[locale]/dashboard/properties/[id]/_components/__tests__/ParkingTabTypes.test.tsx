@@ -18,6 +18,7 @@ vi.mock("@/lib/api/facilities", async (orig) => {
     return { ...real, ...api };
 });
 
+import { ApiError } from "@/lib/api/facilities";
 import { ParkingTab } from "../ParkingTab";
 
 const BUILDINGS = [{ id: "bA", nameEn: "Tower A", nameAr: "البرج أ" }];
@@ -118,5 +119,14 @@ describe("ParkingTab bay types", () => {
         expect(within(badges).getByText(ar.Facilities.handicap)).toBeInTheDocument();
         expect(await screen.findByText(ar.Facilities.summaryTitle)).toBeInTheDocument();
         expect(within(screen.getByTestId("parking-summary-bA")).getByText("البرج أ")).toBeInTheDocument();
+    });
+
+    it("says why ticking Visitor on an attached bay is refused, in the user's language", async () => {
+        renderTab([typed]);
+        api.updateParkingSpot.mockRejectedValue(new ApiError(400, "English fallback",
+            JSON.stringify({ message: "English fallback", code: "parking.visitorAttached", args: {} })));
+        fireEvent.click((await screen.findAllByLabelText(en.Facilities.editSpot))[0]);
+        fireEvent.click(screen.getByText(en.Facilities.save));
+        expect(await screen.findByText(en.Common.errors.parking.visitorAttached)).toBeInTheDocument();
     });
 });

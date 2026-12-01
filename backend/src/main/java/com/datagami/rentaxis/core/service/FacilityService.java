@@ -438,7 +438,10 @@ public class FacilityService {
         if (req.handicap() != null) spot.setHandicap(req.handicap());
         if (req.evCharging() != null) spot.setEvCharging(req.evCharging());
         if (req.visitor() != null) {
-            if (req.visitor() && !spot.isVisitor()) requireNoOpenBookingsForVisitor(tenantId, spot);
+            if (req.visitor() && !spot.isVisitor()) {
+                requireNotAttachedForVisitor(spot);
+                requireNoOpenBookingsForVisitor(tenantId, spot);
+            }
             spot.setVisitor(req.visitor());
         }
         if (req.feeType() != null) {
@@ -510,6 +513,13 @@ public class FacilityService {
         if (unitId.equals(spot.getAttachedUnitId())) {
             return spot;
         }
+        if (spot.isVisitor()) {
+            // Changeset 198: a visitor bay is kept for guests — never a unit's parking.
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " is a visitor bay and cannot be attached to a unit."
+                            + " Untick Visitor first.",
+                    "parking.attachVisitor", Map.of("spot", spot.getSpotNumber()));
+        }
         Unit unit = unitRepository.findWithPlaceByTenantIdAndId(tenantId, unitId)
                 .orElseThrow(() -> new NotFoundException("Unit not found"));
         requireUnitInBayPlace(spot, unit);
@@ -556,9 +566,17 @@ public class FacilityService {
         ParkingSpot spot;
         if (existing.isPresent()) {
             spot = existing.get();
+            if (Boolean.TRUE.equals(visitor) && !spot.isVisitor()) {
+                // A row that makes the bay a visitor bay and names no unit detaches it first
+                // (before the edits below: the detach re-reads the row under its lock).
+                if (unitId == null && spot.getAttachedUnitId() != null) {
+                    spot = setParkingSpotAttachment(tenantId, spot.getId(), null);
+                }
+                requireNotAttachedForVisitor(spot);
+                requireNoOpenBookingsForVisitor(tenantId, spot);
+            }
             spot.setLevel(level == null || level.isBlank() ? null : level);
             spot.setCovered(covered);
-            if (Boolean.TRUE.equals(visitor) && !spot.isVisitor()) requireNoOpenBookingsForVisitor(tenantId, spot);
             if (handicap != null) spot.setHandicap(handicap);
             if (visitor != null) spot.setVisitor(visitor);
             if (evCharging != null) spot.setEvCharging(evCharging);
@@ -776,6 +794,16 @@ public class FacilityService {
         spot.setHandicap(Boolean.TRUE.equals(handicap));
         spot.setVisitor(Boolean.TRUE.equals(visitor));
         spot.setEvCharging(Boolean.TRUE.equals(evCharging));
+    }
+
+    /** Changeset 198: an attached bay is a unit's parking, so it cannot also be a visitor bay. */
+    private static void requireNotAttachedForVisitor(ParkingSpot spot) {
+        if (spot.getAttachedUnitId() != null) {
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " is attached to a unit, so it cannot be a visitor bay."
+                            + " Detach it first.",
+                    "parking.visitorAttached", Map.of("spot", spot.getSpotNumber()));
+        }
     }
 
     /**

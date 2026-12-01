@@ -37,11 +37,13 @@ import java.util.UUID;
 /**
  * The unit CSV upload of a project's Units tab ({@code POST /units/bulk}).
  *
- * <p><b>Columns.</b> When the header row names a unit-number column, columns are read
- * by name (any order, case and spaces ignored): Building, UnitNumber, UnitType,
- * SizeSqft, ExpectedRent, Status, ParkingSpots, DewaPremiseNo. Otherwise the file is
- * read by position as it always was — unitNumber, type, sizeSqft, expectedRent,
- * status — so older files keep working.</p>
+ * <p><b>Columns.</b> Read by header name (any order; case, spaces and a bracketed unit
+ * such as "(sqft)" ignored): Building, UnitNumber, UnitType, SizeSqft, ExpectedRent,
+ * Status, ParkingSpots, DewaPremiseNo, or an alias of one ({@link #ALIASES}). A header
+ * naming a column the upload does not know refuses the file, naming it — unless the
+ * file is an older one: no Building, ParkingSpots or DewaPremiseNo column and every
+ * known header in its old place, which is read by position as it always was
+ * (unitNumber, type, sizeSqft, expectedRent, status), extra columns ignored.</p>
  *
  * <p><b>Building</b> (client demo 2026-12-01) names one of the project's buildings
  * (English or Arabic name); blank uses the building picked on the form, if any.</p>
@@ -50,7 +52,7 @@ import java.util.UUID;
  * {@code ;}. A bay the project does not have yet is created, scoped to the unit's
  * building, and attached to the unit; an existing bay is attached to it under the
  * usual rules ({@link FacilityService#setParkingSpotAttachment}). A bay already
- * attached to another unit, inactive, listed twice, or held by a booking is a row
+ * attached to another unit, a visitor bay, inactive, listed twice, or held by a booking is a row
  * error. Any row error refuses the whole file and nothing is saved.</p>
  */
 @Service
@@ -100,17 +102,55 @@ public class UnitCsvImportService {
     private static final Map<String, String> ALIASES = Map.ofEntries(
             Map.entry("building", "building"), Map.entry("buildingname", "building"), Map.entry("tower", "building"),
             Map.entry("unitnumber", "unit"), Map.entry("unitno", "unit"), Map.entry("unit", "unit"),
+            Map.entry("unitnum", "unit"),
             Map.entry("unittype", "type"), Map.entry("type", "type"),
-            Map.entry("sizesqft", "size"), Map.entry("size", "size"),
-            Map.entry("expectedrent", "rent"), Map.entry("rent", "rent"),
-            Map.entry("status", "status"),
+            Map.entry("sizesqft", "size"), Map.entry("size", "size"), Map.entry("sqft", "size"),
+            Map.entry("area", "size"), Map.entry("areasqft", "size"),
+            Map.entry("expectedrent", "rent"), Map.entry("rent", "rent"), Map.entry("rentaed", "rent"),
+            Map.entry("expectedrentaed", "rent"), Map.entry("annualrent", "rent"),
+            Map.entry("status", "status"), Map.entry("unitstatus", "status"),
             Map.entry("parkingspots", "parking"), Map.entry("parking", "parking"),
             Map.entry("parkingbays", "parking"),
             Map.entry("dewapremiseno", "dewa"), Map.entry("dewapremisenumber", "dewa"), Map.entry("dewa", "dewa"));
 
-    /** The legacy positional layout, then the optional columns appended after it. */
-    private static final List<String> POSITIONAL = List.of("unit", "type", "size", "rent", "status",
-            "building", "parking", "dewa");
+    /** The legacy positional layout. The optional columns are read only when the header names them. */
+    private static final List<String> POSITIONAL = List.of("unit", "type", "size", "rent", "status");
+
+    /** Columns an older file never had: naming one means the header is read strictly. */
+    private static final java.util.Set<String> NEW_COLUMNS = java.util.Set.of("building", "parking", "dewa");
+
+    /** The accepted header names, for the refusal message. */
+    static final String ACCEPTED = "Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots,"
+            + " DewaPremiseNo (also accepted: Unit, Type, Size, Size (sqft), Rent, Rent (AED), Expected Rent (AED),"
+            + " Building Name, Tower, Parking, DEWA)";
+
+    /** The field a header cell names ("unit", "parking", "dewa", ...), or null for an unknown one. */
+    public static String fieldOf(String headerCell) {
+        return ALIASES.get(headerKey(unquote(headerCell)));
+    }
+
+    /** How the header was read: column positions, or the reason the file is refused. */
+    record Columns(Map<String, Integer> positions, String error) {
+    }
+
+    /** Bracketed units a header may carry and still mean the column ("Size (sqft)", "Rent (AED)"). */
+    private static final java.util.Set<String> KNOWN_UNITS = java.util.Set.of("sqft", "sqfeet", "aed", "dhs");
+
+    /**
+     * A header cell as the matching sees it: lower case, letters and digits only, with a
+     * bracketed unit dropped when it is one the column is kept in — "Size (sqft)" is Size,
+     * "Size (m2)" is not.
+     */
+    static String headerKey(String raw) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([^)]*)\\)").matcher(raw.replace("\uFEFF", ""));
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String unit = m.group(1).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+            m.appendReplacement(out, KNOWN_UNITS.contains(unit) ? "" : java.util.regex.Matcher.quoteReplacement(m.group()));
+        }
+        m.appendTail(out);
+        return out.toString().toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+    }
 
     public static Parsed parse(InputStream in) throws IOException {
         List<Row> rows = new ArrayList<>();
@@ -118,32 +158,60 @@ public class UnitCsvImportService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             String header = reader.readLine();
             if (header == null) return new Parsed(rows, errors);
-            Map<String, Integer> cols = columns(header);
+            Columns columns = columns(header);
+            if (columns.error() != null) {
+                errors.add(columns.error());
+                return new Parsed(rows, errors);
+            }
+            Map<String, Integer> cols = columns.positions();
             String line;
             int rowNum = 1;
             while ((line = reader.readLine()) != null) {
                 rowNum++;
                 if (line.isBlank()) continue;
-                Row row = parseRow(line.split(",", -1), cols, rowNum, errors);
+                Row row = parseRow(CsvLine.split(line), cols, rowNum, errors);
                 if (row != null) rows.add(row);
             }
         }
         return new Parsed(rows, errors);
     }
 
-    /** Column positions by name when the header names a unit-number column, else the positional layout. */
-    static Map<String, Integer> columns(String header) {
-        String[] names = header.replace("﻿", "").split(",", -1);
+    /** Column positions by name, the legacy positional layout for an older file, or a refusal. */
+    static Columns columns(String header) {
+        String[] names = CsvLine.split(header.replace("\uFEFF", ""));
         Map<String, Integer> byName = new HashMap<>();
+        List<String> unknown = new ArrayList<>();
+        List<String> twice = new ArrayList<>();
+        boolean inOldPlaces = true;
         for (int i = 0; i < names.length; i++) {
-            String key = unquote(names[i]).toLowerCase(Locale.ROOT).replaceAll("[\\s_\\-]", "");
-            String field = ALIASES.get(key);
-            if (field != null) byName.putIfAbsent(field, i);
+            String label = unquote(names[i]);
+            if (label.isEmpty()) continue;
+            String field = ALIASES.get(headerKey(label));
+            if (field == null) {
+                unknown.add(label);
+                continue;
+            }
+            if (byName.putIfAbsent(field, i) != null) twice.add(label);
+            if (i >= POSITIONAL.size() || !POSITIONAL.get(i).equals(field)) inOldPlaces = false;
         }
-        if (byName.containsKey("unit")) return byName;
-        Map<String, Integer> positional = new HashMap<>();
-        for (int i = 0; i < POSITIONAL.size(); i++) positional.put(POSITIONAL.get(i), i);
-        return positional;
+        boolean namesNew = byName.keySet().stream().anyMatch(NEW_COLUMNS::contains);
+        if (!twice.isEmpty()) {
+            return new Columns(null, "The header names a column twice: " + String.join(", ", twice));
+        }
+        if (unknown.isEmpty() && byName.containsKey("unit")) {
+            return new Columns(byName, null);
+        }
+        if (!namesNew && inOldPlaces) {
+            // An older file: read by position as before, extra columns ignored.
+            Map<String, Integer> positional = new HashMap<>();
+            for (int i = 0; i < POSITIONAL.size(); i++) positional.put(POSITIONAL.get(i), i);
+            return new Columns(positional, null);
+        }
+        if (!unknown.isEmpty()) {
+            return new Columns(null, "Unknown column" + (unknown.size() > 1 ? "s" : "") + " in the header: "
+                    + String.join(", ", unknown) + ". Accepted columns: " + ACCEPTED);
+        }
+        return new Columns(null, "The header has no UnitNumber column. Accepted columns: " + ACCEPTED);
     }
 
     private static Row parseRow(String[] parts, Map<String, Integer> cols, int rowNum, List<String> errors) {
@@ -255,6 +323,7 @@ public class UnitCsvImportService {
             if (b.getNameAr() != null) buildingByName.putIfAbsent(lower(b.getNameAr()), b.getId());
         }
         List<UUID> buildingIds = new ArrayList<>();
+        java.util.Set<Integer> unknownBuilding = new java.util.HashSet<>();
         for (Row row : rows) {
             if (row.building() == null) {
                 buildingIds.add(defaultBuildingId);
@@ -263,6 +332,7 @@ public class UnitCsvImportService {
             UUID id = buildingByName.get(lower(row.building()));
             if (id == null) {
                 errors.add("Row " + row.rowNum() + ": Building '" + row.building() + "' is not in this project");
+                unknownBuilding.add(row.rowNum());
             }
             buildingIds.add(id);
         }
@@ -283,7 +353,10 @@ public class UnitCsvImportService {
                         propertyId, spot);
                 if (found.isEmpty()) continue;
                 ParkingSpot bay = found.get();
-                if (bay.getAttachedUnitId() != null) {
+                if (bay.isVisitor()) {
+                    errors.add("Row " + row.rowNum() + ": Parking bay '" + spot
+                            + "' is a visitor bay and cannot be attached to a unit");
+                } else if (bay.getAttachedUnitId() != null) {
                     errors.add("Row " + row.rowNum() + ": Parking bay '" + spot
                             + "' is already attached to another unit; detach it on the Parking tab first");
                 } else if (!bay.isActive()) {
@@ -298,10 +371,19 @@ public class UnitCsvImportService {
             }
         }
         if (!errors.isEmpty()) {
-            // The unit checks too, so one upload reports every problem.
+            // The unit checks too, so one upload reports every problem — but not for a row
+            // whose building is unknown: its unit number cannot be judged against any building.
+            List<UUID> checkBuildings = new ArrayList<>();
+            List<Unit> checkUnits = new ArrayList<>();
+            List<Integer> checkRows = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                if (unknownBuilding.contains(rows.get(i).rowNum())) continue;
+                checkBuildings.add(buildingIds.get(i));
+                checkUnits.add(rows.get(i).unit());
+                checkRows.add(rows.get(i).rowNum());
+            }
             try {
-                unitService.bulkCreateUnitsInBuildings(propertyId, nonNull(buildingIds, defaultBuildingId),
-                        rows.stream().map(Row::unit).toList(), rows.stream().map(Row::rowNum).toList());
+                unitService.bulkCreateUnitsInBuildings(propertyId, checkBuildings, checkUnits, checkRows);
             } catch (UnitRowsRejectedException e) {
                 errors.addAll(e.getErrors());
             }
@@ -329,11 +411,6 @@ public class UnitCsvImportService {
             }
         }
         return saved;
-    }
-
-    /** For the validation-only pass: an unknown building is already reported, so check the row without one. */
-    private static List<UUID> nonNull(List<UUID> ids, UUID fallback) {
-        return ids.stream().map(id -> id == null ? fallback : id).toList();
     }
 
     /** Row errors in file order ("Row 2: …" before "Row 10: …"), keeping each row's own order. */
