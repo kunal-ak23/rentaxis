@@ -281,41 +281,31 @@ class ChequeServiceIT extends AbstractPostgresIT {
     }
 
     /**
-     * The clue is in the name. A bank refuses a post-dated cheque presented before
-     * its date, so a register that accepted one would carry cash in transit that
-     * could not exist and a CRT dated before the instrument was payable.
+     * Owner 1 Dec 2026: the client sends post-dated cheques to the bank by scan
+     * ahead of their date (the bank holds them), so a cheque may be deposited
+     * before its date.
      */
     @Test
-    void aPostDatedChequeCannotBeBankedBeforeItsDate() {
+    void aPostDatedChequeMayBeBankedBeforeItsDate() {
         PostLeaseResponse r = posted();
-        // Row 1 falls due a quarter after row 0, so DEPOSIT_DATE is early for it.
+        // Row 1 falls due a quarter after row 0, so DEPOSIT_DATE is before its date.
         ChequeDTO notYetDue = r.cheques().get(1);
 
-        assertThatThrownBy(() -> service.deposit(notYetDue.id(), ChequeActionRequest.on(DEPOSIT_DATE)))
-                .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("may not be presented before its date");
+        service.deposit(notYetDue.id(), ChequeActionRequest.on(DEPOSIT_DATE));
 
-        assertThat(reread(notYetDue.id()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
-        assertThat(reread(notYetDue.id()).getDepositedAt()).isNull();
+        assertThat(reread(notYetDue.id()).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
     }
 
-    /**
-     * One date covers the whole selection, so a clerk banking October's pile can
-     * sweep up a January cheque without noticing. The run names the row and banks
-     * nothing.
-     */
+    /** The same for a deposit run: rows dated after the slip date are banked with the rest. */
     @Test
-    void depositBatchRefusesARowThatIsNotYetPayableAndBanksNothing() {
+    void depositBatchBanksRowsDatedAfterTheSlipDate() {
         PostLeaseResponse r = posted();
         List<UUID> ids = r.cheques().stream().map(ChequeDTO::id).toList();
 
-        assertThatThrownBy(() -> service.depositBatch(new DepositBatchRequest(ids, DEPOSIT_DATE, null)))
-                .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("may not be presented before its date");
+        service.depositBatch(new DepositBatchRequest(ids, DEPOSIT_DATE, null));
 
         for (UUID id : ids) {
-            assertThat(reread(id).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
-            assertThat(reread(id).getDepositedAt()).isNull();
+            assertThat(reread(id).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
         }
     }
 
