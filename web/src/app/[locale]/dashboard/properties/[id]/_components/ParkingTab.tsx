@@ -13,6 +13,7 @@ import {
     bulkCreateParkingSpots,
     deactivateParkingSpot,
     fetchPropertyUnits,
+    fetchParkingBuildingSummary,
     parseSpotNumbers,
     ApiError,
     MAX_BULK_SPOT_NUMBERS,
@@ -21,7 +22,7 @@ import { NumberInput } from "@/components/ui/NumberInput";
 import AccountPicker from "@/components/finance/AccountPicker";
 import { codedOf, serverText } from "@/components/finance/bankrec/serverText";
 import type { PropertyUnitRow } from "@/lib/api/facilities";
-import type { BookingFeeType, ParkingSpotDTO } from "@/types/facility";
+import type { BookingFeeType, ParkingBuildingSummaryDTO, ParkingSpotDTO } from "@/types/facility";
 import type { BuildingOption } from "./AmenitiesTab";
 
 interface ParkingTabProps {
@@ -55,6 +56,12 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
     const [bulkInput, setBulkInput] = useState("");
     const [level, setLevel] = useState("");
     const [covered, setCovered] = useState(true);
+    // Bay types (client demo 2026-12-01): any mix; a visitor bay is never bookable by tenants.
+    const [handicap, setHandicap] = useState(false);
+    const [visitor, setVisitor] = useState(false);
+    const [evCharging, setEvCharging] = useState(false);
+    const [summary, setSummary] = useState<ParkingBuildingSummaryDTO[] | null>(null);
+    const [summaryError, setSummaryError] = useState(false);
     // F14-50: free, a fixed fee per booking, per day or per month (set when editing a spot).
     const [feeType, setFeeType] = useState<BookingFeeType>("FREE");
     const [feeAmount, setFeeAmount] = useState(0);
@@ -71,7 +78,19 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
     const [formError, setFormError] = useState<string | null>(null);
     const [deactivating, setDeactivating] = useState<ParkingSpotDTO | null>(null);
 
+    const loadSummary = useCallback(async () => {
+        try {
+            const rows = await fetchParkingBuildingSummary(propertyId);
+            setSummary(Array.isArray(rows) ? rows : []);
+            setSummaryError(false);
+        } catch {
+            setSummary(null);
+            setSummaryError(true);
+        }
+    }, [propertyId]);
+
     const load = useCallback(async (p: number) => {
+        loadSummary();
         setLoading(true);
         setError(null);
         try {
@@ -84,7 +103,7 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
         } finally {
             setLoading(false);
         }
-    }, [propertyId, t]);
+    }, [propertyId, t, loadSummary]);
 
     useEffect(() => { load(0); }, [load]);
 
@@ -95,6 +114,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
             setSpotNumber(m.spot.spotNumber);
             setLevel(m.spot.level ?? "");
             setCovered(m.spot.covered);
+            setHandicap(!!m.spot.handicap);
+            setVisitor(!!m.spot.visitor);
+            setEvCharging(!!m.spot.evCharging);
             setFeeType(m.spot.feeType && m.spot.feeType !== "PER_HOUR" ? m.spot.feeType : "FREE");
             setIncomeAccountId(m.spot.incomeAccountId ?? null);
             setFeeAmount(m.spot.feeAmount ?? 0);
@@ -107,6 +129,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
             setBulkInput("");
             setLevel("");
             setCovered(true);
+            setHandicap(false);
+            setVisitor(false);
+            setEvCharging(false);
             setActive(true);
             setBuildingIds([]);
             setAttachedUnitId("");
@@ -155,6 +180,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                     spotNumber,
                     level,
                     covered,
+                    handicap,
+                    visitor,
+                    evCharging,
                     active,
                     buildingIds,
                     feeType,
@@ -171,6 +199,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                     spotNumber,
                     level: level || undefined,
                     covered,
+                    handicap,
+                    visitor,
+                    evCharging,
                     buildingIds,
                     // Created and attached in one server transaction; omitted = bookable.
                     ...(attachedUnitId ? { attachedUnitId } : {}),
@@ -207,6 +238,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                     spotNumbers,
                     level: level || undefined,
                     covered,
+                    handicap,
+                    visitor,
+                    evCharging,
                     buildingIds,
                     // Every bay created is attached to this one unit; omitted = bookable.
                     ...(attachedUnitId ? { attachedUnitId } : {}),
@@ -292,6 +326,45 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                 )}
             </div>
 
+            {summary && summary.length > 0 && (
+                <div className="mb-6 bg-surface border border-border rounded-xl overflow-hidden" data-testid="parking-building-summary">
+                    <h3 className="px-6 pt-4 text-xs font-bold text-foreground">{t("summaryTitle")}</h3>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                            <thead className="text-muted font-semibold">
+                                <tr>
+                                    <th className="px-6 py-2 text-start">{t("summaryBuilding")}</th>
+                                    <th className="px-3 py-2 text-end">{t("summaryTotal")}</th>
+                                    <th className="px-3 py-2 text-end">{t("summaryAttached")}</th>
+                                    <th className="px-3 py-2 text-end">{t("summaryAvailable")}</th>
+                                    <th className="px-3 py-2 text-end">{t("handicap")}</th>
+                                    <th className="px-3 py-2 text-end">{t("visitor")}</th>
+                                    <th className="px-3 py-2 text-end">{t("evCharging")}</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                                {summary.map(row => (
+                                    <tr key={row.buildingId ?? "all"} data-testid={`parking-summary-${row.buildingId ?? "all"}`}>
+                                        <td className="px-6 py-2 font-semibold text-foreground">
+                                            {row.buildingId ? (buildingName(row.buildingId) ?? row.buildingName) : t("allTowers")}
+                                        </td>
+                                        <td className="px-3 py-2 text-end tabular-nums">{row.total}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums">{row.attached}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums font-bold text-success">{row.available}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums">{row.handicap}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums">{row.visitor}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums">{row.evCharging}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+            {summaryError && (
+                <p className="mb-4 text-xs text-muted">{t("summaryLoadError")}</p>
+            )}
+
             {error && (
                 <div className="mb-4 px-4 py-3 rounded-xl bg-error/10 text-error border border-error/20 text-xs font-semibold">
                     {error}
@@ -317,7 +390,16 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                         <tbody className="divide-y divide-border">
                             {rows.map(s => (
                                 <tr key={s.id} className="hover:bg-background/50 transition-all duration-200">
-                                    <td className="px-6 py-4 font-bold text-foreground">{s.spotNumber}</td>
+                                    <td className="px-6 py-4 font-bold text-foreground">
+                                        <span dir="ltr">{s.spotNumber}</span>
+                                        {(s.handicap || s.visitor || s.evCharging) && (
+                                            <span className="flex flex-wrap gap-1 mt-1" data-testid={`spot-types-${s.id}`}>
+                                                {s.handicap && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-primary/10 text-primary">{t("handicap")}</span>}
+                                                {s.visitor && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-warning/10 text-warning">{t("visitor")}</span>}
+                                                {s.evCharging && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-success/10 text-success">{t("evCharging")}</span>}
+                                            </span>
+                                        )}
+                                    </td>
                                     <td className="px-6 py-4 text-muted text-xs">{s.level || "—"}</td>
                                     <td className="px-6 py-4 text-xs font-semibold text-muted">
                                         {s.covered ? t("yes") : t("no")}
@@ -331,7 +413,7 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                         )}
                                     </td>
                                     <td className="px-6 py-4">
-                                        {s.active && s.attachedUnitId ? (
+                                        {s.active && (s.attachedUnitId || s.visitor) ? (
                                             <span className="px-2 py-1 text-[10px] font-bold uppercase tracking-widest rounded-md bg-input text-muted">
                                                 {t("notBookable")}
                                             </span>
@@ -470,6 +552,28 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                     <span className="text-xs font-semibold text-foreground">{t("covered")}</span>
                                 </label>
                             </div>
+                            <fieldset>
+                                <legend className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("bayTypes")}</legend>
+                                <div className="flex flex-wrap gap-4">
+                                    {([
+                                        ["handicap", handicap, setHandicap],
+                                        ["visitor", visitor, setVisitor],
+                                        ["evCharging", evCharging, setEvCharging],
+                                    ] as const).map(([key, checked, set]) => (
+                                        <label key={key} className="flex items-center gap-2 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                data-testid={`spot-type-${key}`}
+                                                onChange={e => set(e.target.checked)}
+                                                className="accent-[var(--gold-500)]"
+                                            />
+                                            <span className="text-xs font-semibold text-foreground">{t(key)}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                                {visitor && <p className="text-[10px] text-muted mt-1">{t("visitorHint")}</p>}
+                            </fieldset>
                             {mode.kind === "edit" && (
                                 <p className="text-xs text-muted" data-testid="spot-current-attachment">
                                     {mode.spot.attachedUnitId
@@ -544,6 +648,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                     })}
                                 </select>
                                 <p className="text-[10px] text-muted mt-1">{t("attachedUnitHint")}</p>
+                                {mode.kind === "edit" && (attachedUnitId || null) !== (mode.spot.attachedUnitId ?? null) && attachedUnitId && (
+                                    <p className="text-[10px] font-semibold text-warning mt-1" data-testid="spot-attachment-change-note">{t("attachmentChangeNote")}</p>
+                                )}
                                 {unitsError && <p className="text-[10px] font-semibold text-error mt-1">{t("unitsLoadError")}</p>}
                             </div>
                             <div>

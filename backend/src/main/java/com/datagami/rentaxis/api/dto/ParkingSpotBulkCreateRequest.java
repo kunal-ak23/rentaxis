@@ -16,10 +16,18 @@ public record ParkingSpotBulkCreateRequest(
         @Size(max = 32) String level,
         Boolean covered,
         List<UUID> buildingIds,
-        UUID attachedUnitId) {
+        UUID attachedUnitId,
+        /* changeset 198: bay types for every bay created, null = false */ Boolean handicap,
+        Boolean visitor,
+        Boolean evCharging) {
+
+    public ParkingSpotBulkCreateRequest(UUID propertyId, List<String> spotNumbers, String level, Boolean covered,
+                                        List<UUID> buildingIds, UUID attachedUnitId) {
+        this(propertyId, spotNumbers, level, covered, buildingIds, attachedUnitId, null, null, null);
+    }
 
     public ParkingSpotBulkCreateRequest(UUID propertyId, List<String> spotNumbers, String level, Boolean covered,
                                         List<UUID> buildingIds) {
-        this(propertyId, spotNumbers, level, covered, buildingIds, null);
+        this(propertyId, spotNumbers, level, covered, buildingIds, null, null, null, null);
     }
 }

@@ -45,7 +45,9 @@ const renderAr = () => render(<NextIntlClientProvider locale="ar" messages={ar}>
 // Data: the building's English name sits beside its Arabic one on the card; amounts
 // carry "AED" from the shared currency formatter; the CSV column headers and the
 // format name are what the uploaded file must contain.
-const DATA = ["Tower A", "AED", "CSV", "unitNumber, type, sizeSqft, expectedRent, status"];
+// The CSV's column headers are file data, written as the file must carry them.
+const DATA = ["Tower A", "AED", "CSV", "Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots, DewaPremiseNo",
+    "Building", "ParkingSpots", "DewaPremiseNo", "UnitNumber", "unitNumber", "type", "sizeSqft", "expectedRent", "status"];
 
 const openTab = async (label: string) => {
     fireEvent.click(await screen.findByRole("button", { name: label }));

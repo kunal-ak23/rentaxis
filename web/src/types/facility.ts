@@ -44,6 +44,10 @@ export interface ParkingSpotDTO {
   attachedUnitNumber?: string | null
   /** EN name of the attached unit's building; null if the unit has none. */
   attachedBuildingName?: string | null
+  /** Bay types (changeset 198); optional for older fixtures/servers. A visitor bay is never bookable by tenants. */
+  handicap?: boolean
+  visitor?: boolean
+  evCharging?: boolean
   pendingCount: number
   createdAt: string
   updatedAt: string
@@ -120,6 +124,9 @@ export interface RenterParkingSpotDTO {
   pendingCount: number
   /** Approved bookings not yet ended, so the renter can pick free dates. Optional for older servers. */
   bookedRanges?: BookedRange[]
+  /** Bay types (changeset 198); visitor bays are never listed to tenants. Optional for older servers. */
+  handicap?: boolean
+  evCharging?: boolean
 }
 
 /** A bay attached to the renter's current unit: included with the unit, no booking or fee. */
@@ -133,6 +140,9 @@ export interface AllocatedParkingDTO {
   level: string | null
   covered: boolean
   photoUrls: string[]
+  handicap?: boolean
+  visitor?: boolean
+  evCharging?: boolean
 }
 
 export interface MyFacilitiesDTO {
@@ -180,6 +190,9 @@ export interface ParkingSpotCreateRequest {
   buildingIds?: string[]
   /** Create and attach in one transaction; omit for a bookable bay. */
   attachedUnitId?: string
+  handicap?: boolean
+  visitor?: boolean
+  evCharging?: boolean
 }
 
 export interface ParkingSpotUpdateRequest {
@@ -197,6 +210,10 @@ export interface ParkingSpotUpdateRequest {
   /** true: set the attachment to `attachedUnitId` (null = detach) in the same server transaction as the edit. */
   setAttachment?: boolean
   attachedUnitId?: string | null
+  /** Bay types; omitted = unchanged. */
+  handicap?: boolean
+  visitor?: boolean
+  evCharging?: boolean
 }
 
 export interface ParkingSpotBulkCreateRequest {
@@ -207,6 +224,21 @@ export interface ParkingSpotBulkCreateRequest {
   buildingIds?: string[]
   /** Create and attach in one transaction; omit for a bookable bay. */
   attachedUnitId?: string
+  handicap?: boolean
+  visitor?: boolean
+  evCharging?: boolean
+}
+
+/** One building's parking counts (`GET /parking-spots/summary/buildings`); a null buildingId is the "all towers" row. */
+export interface ParkingBuildingSummaryDTO {
+  buildingId: string | null
+  buildingName: string | null
+  total: number
+  attached: number
+  available: number
+  handicap: number
+  visitor: number
+  evCharging: number
 }
 
 export interface BookingCreateRequest {

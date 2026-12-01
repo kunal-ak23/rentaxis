@@ -95,6 +95,19 @@ public class ParkingSpotController {
         return ResponseEntity.ok(facilityService.parkingSummary(TenantContextHolder.getTenantId(), propertyId));
     }
 
+    /**
+     * Client demo 2026-12-01: the parking counts per building (attached, available,
+     * handicap, visitor, EV) for the Parking tab's summary.
+     */
+    @GetMapping("/summary/buildings")
+    public ResponseEntity<List<com.datagami.rentaxis.api.dto.ParkingBuildingSummaryDTO>> buildingSummary(
+            @RequestParam UUID propertyId) {
+        checkPropertyManagerAccess(propertyId);
+        UUID tenantId = TenantContextHolder.getTenantId();
+        return ResponseEntity.ok(facilityService.parkingBuildingSummary(tenantId, propertyId,
+                ids -> bookingService.spotsHeldToday(tenantId, ids)));
+    }
+
     @PostMapping
     public ResponseEntity<ParkingSpotDTO> create(@Valid @RequestBody ParkingSpotCreateRequest req) {
         checkPropertyManagerAccess(req.propertyId());
@@ -210,7 +223,8 @@ public class ParkingSpotController {
                 held && s.getAttachedUnitId() == null, pendingCount,
                 s.getCreatedAt(), s.getUpdatedAt(), s.getFeeType(), s.getFeeAmount(),
                 s.getAttachedUnitId(), unit == null ? null : unit.unitNumber(),
-                unit == null ? null : unit.buildingName(), s.getIncomeAccountId());
+                unit == null ? null : unit.buildingName(), s.getIncomeAccountId(),
+                s.isHandicap(), s.isVisitor(), s.isEvCharging());
     }
 
     private List<String> photoUrls(String raw) {

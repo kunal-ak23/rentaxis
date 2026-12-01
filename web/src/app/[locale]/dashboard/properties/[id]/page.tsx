@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { Link } from "@/i18n/routing";
-import { Building2, Home, FileText, ArrowLeft, Plus, MapPin, Upload, Calendar, DollarSign, Settings, Wrench, Zap, Hammer, Shield, Hospital, Pill, Siren, HelpCircle, Phone, Mail, Pencil, Trash2, Dumbbell, Car, BookOpen, TrendingUp } from "lucide-react";
+import { Building2, Home, FileText, ArrowLeft, Plus, MapPin, Upload, Calendar, DollarSign, Settings, Wrench, Zap, Hammer, Shield, Hospital, Pill, Siren, HelpCircle, Phone, Mail, Pencil, Trash2, Dumbbell, Car, BookOpen, TrendingUp, Download } from "lucide-react";
 import { AmenitiesTab } from "./_components/AmenitiesTab";
 import { ParkingTab } from "./_components/ParkingTab";
 import { OverviewCounts } from "./_components/OverviewCounts";
@@ -737,8 +737,10 @@ function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
 
 // ------ UNITS TAB SUB-COMPONENT ------
 
-// The bulk upload's column headers: the file must use these exact names, in either language.
-const UNIT_CSV_COLUMNS = "unitNumber, type, sizeSqft, expectedRent, status";
+// The bulk upload's column headers (read by name, any order; only UnitNumber is required).
+// Client demo 2026-12-01: Building, ParkingSpots and DewaPremiseNo are optional; the sample
+// CSV next to the upload shows every column.
+const UNIT_CSV_COLUMNS = "Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots, DewaPremiseNo";
 const UNIT_STATUS_KEY: Record<string, string> = {
     VACANT: "vacant", OCCUPIED: "occupied", RESERVED: "reservedStatus", MAINTENANCE: "maintenanceStatus",
 };
@@ -800,6 +802,28 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                 : err instanceof ApiError ? err.message : t("unitSaveFailed"));
         } finally {
             setSubmitting(false);
+        }
+    };
+
+    const [sampleError, setSampleError] = useState<string | null>(null);
+    // The sample CSV for the upload (lost in a UI change; client demo 2026-12-01).
+    const downloadSample = async () => {
+        setSampleError(null);
+        try {
+            const res = await fetch("/api/proxy/v1/units/import/template");
+            if (!res.ok) {
+                setSampleError(t("templateDownloadFailed"));
+                return;
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "units-import-sample.csv";
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch {
+            setSampleError(t("templateDownloadFailed"));
         }
     };
 
@@ -921,11 +945,19 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
             )}
 
             {showBulkUpload && (
-                <form onSubmit={handleBulkUpload} className="bg-surface p-6 rounded-xl border border-border mb-6 flex items-end gap-4">
-                    <div className="flex-1">
-                        <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("csvFile")}</label>
+                <form onSubmit={handleBulkUpload} className="bg-surface p-6 rounded-xl border border-border mb-6 flex flex-wrap items-end gap-4">
+                    <div className="flex-1 min-w-[16rem]">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em]">{t("csvFile")}</label>
+                            <button type="button" onClick={downloadSample} data-testid="units-download-sample"
+                                    className="flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-primary/80 transition-colors cursor-pointer focus:ring-2 focus:ring-primary/30 focus:outline-none rounded">
+                                <Download size={12} /> {t("downloadSampleCsv")}
+                            </button>
+                        </div>
                         <input type="file" accept=".csv" required onChange={e => setFile(e.target.files?.[0] || null)} className="w-full text-xs" />
-                        <p className="text-[10px] text-muted mt-1">{t("csvColumns", { columns: UNIT_CSV_COLUMNS })}</p>
+                        <p className="text-[10px] text-muted mt-1"><span dir="ltr">{t("csvColumns", { columns: UNIT_CSV_COLUMNS })}</span></p>
+                        <p className="text-[10px] text-muted mt-1" data-testid="units-csv-help">{t("unitCsvHelp")}</p>
+                        {sampleError && <p className="text-[10px] font-semibold text-error mt-1" role="alert">{sampleError}</p>}
                     </div>
                     <div className="flex-1">
                         <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("assignToBuildingOptional")}</label>

@@ -10,9 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,9 +24,31 @@ public class UnitController {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(UnitController.class);
 
     private final UnitService service;
+    private final com.datagami.rentaxis.core.service.UnitCsvImportService csvImport;
 
     public UnitController(UnitService service) {
+        this(service, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public UnitController(UnitService service, com.datagami.rentaxis.core.service.UnitCsvImportService csvImport) {
         this.service = service;
+        this.csvImport = csvImport;
+    }
+
+    /**
+     * Client demo 2026-12-01: the sample CSV offered next to the Units tab's upload —
+     * every column the upload reads, with one row of each case.
+     */
+    @GetMapping("/import/template")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<byte[]> downloadImportTemplate() {
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"units-import-sample.csv\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv"))
+                .body(com.datagami.rentaxis.core.service.UnitCsvImportService.TEMPLATE
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     @PostMapping
@@ -140,28 +160,9 @@ public class UnitController {
             ));
         }
 
-        List<Unit> units = new ArrayList<>();
-        List<Integer> rowNumbers = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream()))) {
-            String line;
-            boolean firstLine = true;
-            int rowNum = 1; // header row
-            while ((line = reader.readLine()) != null) {
-                if (firstLine) { // Skip header
-                    firstLine = false;
-                    continue;
-                }
-                rowNum++;
-                if (line.isBlank()) {
-                    continue;
-                }
-                Unit u = parseRow(line.split(","), rowNum, errors);
-                if (u != null) {
-                    units.add(u);
-                    rowNumbers.add(rowNum);
-                }
-            }
+        com.datagami.rentaxis.core.service.UnitCsvImportService.Parsed parsed;
+        try {
+            parsed = com.datagami.rentaxis.core.service.UnitCsvImportService.parse(file.getInputStream());
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(Map.of(
                     "error", true,
@@ -171,19 +172,32 @@ public class UnitController {
             ));
         }
 
-        if (!errors.isEmpty()) {
+        if (!parsed.errors().isEmpty()) {
             // Malformed content is a client error: report it row-by-row
             // (mirroring POST /api/v1/properties/import) instead of a bodyless 500.
             return ResponseEntity.badRequest().body(Map.of(
                     "error", true,
                     "message", "CSV contains invalid rows",
                     "status", 400,
-                    "errors", errors
+                    "errors", parsed.errors()
             ));
         }
 
+        List<Unit> units = new ArrayList<>();
+        List<Integer> rowNumbers = new ArrayList<>();
+        boolean usesNewColumns = false;
+        for (var row : parsed.rows()) {
+            units.add(row.unit());
+            rowNumbers.add(row.rowNum());
+            usesNewColumns |= row.building() != null || !row.parkingSpots().isEmpty();
+        }
+
         try {
-            return ResponseEntity.ok(service.bulkCreateUnits(propertyId, buildingId, units, rowNumbers));
+            // A file with a Building or ParkingSpots value goes through the importer that
+            // resolves them; any other file is saved exactly as before.
+            return ResponseEntity.ok(usesNewColumns && csvImport != null
+                    ? csvImport.importRows(propertyId, buildingId, parsed.rows())
+                    : service.bulkCreateUnits(propertyId, buildingId, units, rowNumbers));
         } catch (com.datagami.rentaxis.core.service.UnitRowsRejectedException e) {
             // Break-it R3 ops3 F1: a unit number already in the building, or twice in the file.
             return ResponseEntity.badRequest().body(Map.of(
@@ -193,57 +207,5 @@ public class UnitController {
                     "errors", e.getErrors()
             ));
         }
-    }
-
-    private static Unit parseRow(String[] parts, int rowNum, List<String> errors) {
-        if (parts.length < 1 || parts[0].isBlank()) {
-            errors.add("Row " + rowNum + ": UnitNumber is required");
-            return null;
-        }
-        Unit u = new Unit();
-        u.setUnitNumber(parts[0].trim());
-        boolean valid = true;
-        if (parts.length > 1 && !parts[1].isBlank()) {
-            try {
-                u.setType(UnitType.valueOf(parts[1].trim()));
-            } catch (IllegalArgumentException e) {
-                errors.add("Row " + rowNum + ": Invalid unit type '" + parts[1].trim() + "'");
-                valid = false;
-            }
-        }
-        if (parts.length > 2 && !parts[2].isBlank()) {
-            try {
-                u.setSizeSqft(new BigDecimal(parts[2].trim()));
-            } catch (NumberFormatException e) {
-                errors.add("Row " + rowNum + ": Invalid SizeSqft '" + parts[2].trim() + "'");
-                valid = false;
-            }
-        }
-        if (parts.length > 3 && !parts[3].isBlank()) {
-            try {
-                u.setExpectedRent(new BigDecimal(parts[3].trim()));
-            } catch (NumberFormatException e) {
-                errors.add("Row " + rowNum + ": Invalid ExpectedRent '" + parts[3].trim() + "'");
-                valid = false;
-            }
-        }
-        if (parts.length > 4 && !parts[4].isBlank()) {
-            try {
-                u.setStatus(UnitStatus.valueOf(parts[4].trim()));
-            } catch (IllegalArgumentException e) {
-                errors.add("Row " + rowNum + ": Invalid status '" + parts[4].trim() + "'");
-                valid = false;
-            }
-        }
-        if (!valid) return null;
-        // Break-it R3 ops3 F2: the field rules Add Unit applies (UnitRules), per row —
-        // a negative size or rent, or a rent of 1000.555, is a row error, never saved
-        // or rounded.
-        List<String> problems = com.datagami.rentaxis.core.service.UnitRules.fieldProblems(
-                u.getUnitNumber(), u.getSizeSqft(), u.getExpectedRent(), u.getActualRent());
-        for (String problem : problems) {
-            errors.add("Row " + rowNum + ": " + problem);
-        }
-        return problems.isEmpty() ? u : null;
     }
 }
