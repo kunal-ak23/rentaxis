@@ -12,5 +12,7 @@ public class BulkPropertyImportResultDTO {
     private String propertyName;
     private int buildingsCreated;
     private int unitsCreated;
+    /** Parking bays created from the optional ParkingSpots column (client demo 2026-12-01). */
+    private int parkingSpotsCreated;
     private List<String> errors = new ArrayList<>();
 }

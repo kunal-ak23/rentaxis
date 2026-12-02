@@ -15,6 +15,7 @@ import type {
   BookingResourceType,
   BookingQuoteDTO,
   BookingRequestStatus,
+  ParkingBuildingSummaryDTO,
 } from '@/types/facility'
 
 // Auth is injected by the Next.js middleware for every /api/proxy/* request
@@ -195,6 +196,12 @@ export interface PropertyUnitRow {
 /** Every unit of a property, for the bay's "Attached unit" picker. */
 export async function fetchPropertyUnits(propertyId: string): Promise<PropertyUnitRow[]> {
   return handle(await fetch(`/api/proxy/v1/units/property/${encodeURIComponent(propertyId)}`))
+}
+
+/** The Parking tab's per-building counts: attached, available, handicap, visitor, EV. */
+export async function fetchParkingBuildingSummary(propertyId: string): Promise<ParkingBuildingSummaryDTO[]> {
+  const q = new URLSearchParams({ propertyId })
+  return handle(await fetch(`${SPOTS}/summary/buildings?${q}`))
 }
 
 export async function deactivateParkingSpot(id: string): Promise<void> {

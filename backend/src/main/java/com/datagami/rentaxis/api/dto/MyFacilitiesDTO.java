@@ -28,7 +28,15 @@ public record MyFacilitiesDTO(
             String spotNumber,
             String level,
             boolean covered,
-            List<String> photoUrls) {
+            List<String> photoUrls,
+            /* Changeset 198: bay types */ boolean handicap,
+            boolean visitor,
+            boolean evCharging) {
+        public AllocatedParkingDTO(UUID id, UUID propertyId, String propertyName, UUID unitId, String unitNumber,
+                                   String spotNumber, String level, boolean covered, List<String> photoUrls) {
+            this(id, propertyId, propertyName, unitId, unitNumber, spotNumber, level, covered, photoUrls,
+                    false, false, false);
+        }
     }
 
     /** An approved booking's dates (no identities); a null bound is open. */
@@ -74,7 +82,16 @@ public record MyFacilitiesDTO(
         /* F14-50 */ String feeType,
         java.math.BigDecimal feeAmount,
         /* Changeset 175: approved bookings not yet ended — the dates the bay is taken. */
-        List<BookedRangeDTO> bookedRanges) {
+        List<BookedRangeDTO> bookedRanges,
+        /* Changeset 198: bay types (visitor bays are never listed to tenants). */ boolean handicap,
+        boolean evCharging) {
+    public RenterParkingSpotDTO(UUID id, UUID propertyId, String propertyName, String spotNumber, String level,
+            List<String> photoUrls, boolean covered, boolean held, long pendingCount, String feeType,
+            java.math.BigDecimal feeAmount, List<BookedRangeDTO> bookedRanges) {
+        this(id, propertyId, propertyName, spotNumber, level, photoUrls, covered, held, pendingCount,
+                feeType, feeAmount, bookedRanges, false, false);
+    }
+
     public RenterParkingSpotDTO(UUID id,
             UUID propertyId,
             String propertyName,

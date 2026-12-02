@@ -102,7 +102,8 @@ public class PortfolioImportPersistService {
             ParkingSheet.Row row = r.row();
             try {
                 FacilityService.ImportedSpot spot = facilityService.importParkingSpot(tenantId, r.propertyId(),
-                        row.bay(), row.level(), row.covered(), r.buildingId(), r.unitId());
+                        row.bay(), row.level(), row.covered(), r.buildingId(), r.unitId(),
+                        row.handicap(), row.visitor(), row.evCharging());
                 if (spot.created()) {
                     createdIds.add(spot.id());
                 } else {

@@ -60,6 +60,14 @@ public class PropertyService {
         this.propertyAccountService = propertyAccountService;
     }
 
+    /** Creates the bays named in the import CSV's optional ParkingSpots column (client demo 2026-12-01). */
+    private FacilityService facilityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFacilityService(FacilityService facilityService) {
+        this.facilityService = facilityService;
+    }
+
     @Transactional
     public Property createProperty(Property property) {
         // Within-tenant uniqueness on name_en is enforced by the partial
@@ -166,21 +174,33 @@ public class PropertyService {
         // Parse and validate CSV first (no DB writes yet)
         List<String[]> parsedRows = new ArrayList<>();
         Set<String> buildingNames = new LinkedHashSet<>();
+        java.util.Map<String, Integer> seenDewa = new java.util.LinkedHashMap<>();
 
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream()))) {
             String line;
             boolean firstLine = true;
             int rowNum = 1;
             java.util.Map<String, Integer> seenUnits = new java.util.HashMap<>();
+            java.util.Map<String, Integer> seenSpots = new java.util.HashMap<>();
+            // The optional ParkingSpots / DewaPremiseNo columns are read only where the
+            // header names them; any other extra column is ignored, as before.
+            int parkingCol = -1;
+            int dewaCol = -1;
 
             while ((line = reader.readLine()) != null) {
                 if (firstLine) {
                     firstLine = false;
+                    String[] header = CsvLine.split(line.replace("\uFEFF", ""));
+                    for (int i = 6; i < header.length; i++) {
+                        String field = UnitCsvImportService.fieldOf(header[i]);
+                        if ("parking".equals(field) && parkingCol < 0) parkingCol = i;
+                        if ("dewa".equals(field) && dewaCol < 0) dewaCol = i;
+                    }
                     continue;
                 }
                 rowNum++;
 
-                String[] parts = line.split(",", -1);
+                String[] parts = CsvLine.split(line);
                 if (parts.length < 6) {
                     errors.add("Row " + rowNum + ": Expected 6 columns but found " + parts.length);
                     continue;
@@ -254,15 +274,64 @@ public class PropertyService {
                     continue;
                 }
 
+                // Client demo 2026-12-01: two optional columns after Status — the unit's
+                // attached parking bays (";"-separated, created with the project) and its
+                // DEWA premise number. Files without them import as before.
+                String parkingStr = parkingCol >= 0 && parts.length > parkingCol ? parts[parkingCol].trim() : "";
+                String dewaStr = dewaCol >= 0 && parts.length > dewaCol ? UnitRules.normaliseDewa(parts[dewaCol].trim()) : null;
+                boolean rowOk = true;
+                java.util.List<String> spots = new java.util.ArrayList<>();
+                for (String raw : parkingStr.split(";")) {
+                    String spot = raw.trim();
+                    if (spot.isEmpty()) continue;
+                    if (spot.length() > UnitCsvImportService.MAX_SPOT_LEN) {
+                        errors.add("Row " + rowNum + ": Parking bay '" + spot + "' is longer than "
+                                + UnitCsvImportService.MAX_SPOT_LEN + " characters");
+                        rowOk = false;
+                        continue;
+                    }
+                    Integer spotRow = seenSpots.putIfAbsent(spot, rowNum);
+                    if (spotRow != null) {
+                        errors.add("Row " + rowNum + ": Parking bay '" + spot + "' is listed twice in this file (also row "
+                                + spotRow + ")");
+                        rowOk = false;
+                        continue;
+                    }
+                    spots.add(spot);
+                }
+                if (dewaStr != null) {
+                    java.util.Optional<String> dewaProblem = UnitRules.dewaProblem(dewaStr);
+                    if (dewaProblem.isPresent()) {
+                        errors.add("Row " + rowNum + ": " + dewaProblem.get());
+                        rowOk = false;
+                    } else if (seenDewa.containsKey(dewaStr)) {
+                        errors.add("Row " + rowNum + ": DEWA premise number " + dewaStr
+                                + " is listed twice in this file (also row " + seenDewa.get(dewaStr) + ")");
+                        rowOk = false;
+                    } else {
+                        seenDewa.put(dewaStr, rowNum);
+                    }
+                }
+                if (!rowOk) continue;
+
                 if (!buildingName.isEmpty()) {
                     buildingNames.add(buildingName);
                 }
 
-                parsedRows.add(new String[]{buildingName, unitNumber, unitTypeStr, sizeSqftStr, expectedRentStr, statusStr});
+                parsedRows.add(new String[]{buildingName, unitNumber, unitTypeStr, sizeSqftStr, expectedRentStr, statusStr,
+                        String.join(";", spots), dewaStr == null ? "" : dewaStr});
             }
         } catch (Exception e) {
             // Break-it R3 data3 F4 (review round 2): no reader exception text on screen.
             errors.add(ImportFailures.unreadableFile(e, LOG, "Property import CSV"));
+        }
+
+        if (errors.isEmpty() && !seenDewa.isEmpty()) {
+            for (Unit held : unitRepository.findByTenantIdAndDewaPremiseNumberIn(
+                    TenantContextHolder.getTenantId(), seenDewa.keySet())) {
+                errors.add("Row " + seenDewa.get(held.getDewaPremiseNumber()) + ": DEWA premise number "
+                        + held.getDewaPremiseNumber() + " is already on another unit");
+            }
         }
 
         // If validation errors, return early without saving anything
@@ -297,6 +366,7 @@ public class PropertyService {
         }
 
         // Create units
+        int parkingCreated = 0;
         for (String[] row : parsedRows) {
             Unit unit = new Unit();
             unit.setProperty(property);
@@ -310,8 +380,19 @@ public class PropertyService {
             if (!row[5].isEmpty()) {
                 unit.setStatus(UnitStatus.valueOf(row[5]));
             }
-            unitRepository.save(unit);
+            if (!row[7].isEmpty()) unit.setDewaPremiseNumber(row[7]);
+            unit = unitRepository.save(unit);
+            if (!row[6].isEmpty() && facilityService != null) {
+                List<UUID> scope = unit.getBuilding() == null ? List.of() : List.of(unit.getBuilding().getId());
+                for (String spot : row[6].split(";")) {
+                    facilityService.createParkingSpot(TenantContextHolder.getTenantId(),
+                            new com.datagami.rentaxis.api.dto.ParkingSpotCreateRequest(
+                                    property.getId(), spot, null, true, scope, unit.getId()));
+                    parkingCreated++;
+                }
+            }
         }
+        result.setParkingSpotsCreated(parkingCreated);
 
         result.setBuildingsCreated(buildingMap.size());
         result.setUnitsCreated(parsedRows.size());

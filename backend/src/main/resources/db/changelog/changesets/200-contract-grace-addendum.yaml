@@ -1,0 +1,43 @@
+# Client meeting 2026-12-01 (plan 2026-12-02 step 1, items 1d, 1e, 1g).
+#
+#   - leases.grace_start_date / grace_end_date: a contract's free grace period
+#     (e.g. a 13-month term whose last month is free). Contract text only: the rent
+#     is still spread over the whole term and nothing in cheques, recognition or the
+#     overdue rules reads them. Null on every existing contract.
+#   - leases.grace_clause_in_addendum: print the organisation's grace clause in the
+#     contract's additional terms. False on every existing contract.
+#   - contract_addendum_settings: one row per organisation that has edited the
+#     contract's additional terms (the addendum after the tenancy form) or the grace
+#     clause. No row, or a null column, means the built-in text, so organisations
+#     that never edit keep today's contract exactly.
+# 199 is reserved for an open PR; this file is independent of it.
+databaseChangeLog:
+  - changeSet:
+      id: 200-contract-grace-addendum
+      author: claude
+      changes:
+        - addColumn:
+            tableName: leases
+            columns:
+              - column: { name: grace_start_date, type: date }
+              - column: { name: grace_end_date, type: date }
+              - column:
+                  name: grace_clause_in_addendum
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints: { nullable: false }
+        - createTable:
+            tableName: contract_addendum_settings
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, unique: true, uniqueConstraintName: uq_contract_addendum_settings_tenant, foreignKeyName: fk_contract_addendum_settings_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: clauses, type: jsonb }
+              - column: { name: grace_clause_en, type: text }
+              - column: { name: grace_clause_ar, type: text }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+      rollback:
+        - dropTable: { tableName: contract_addendum_settings }
+        - dropColumn: { tableName: leases, columnName: grace_clause_in_addendum }
+        - dropColumn: { tableName: leases, columnName: grace_end_date }
+        - dropColumn: { tableName: leases, columnName: grace_start_date }

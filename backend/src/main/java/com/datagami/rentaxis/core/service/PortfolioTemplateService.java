@@ -191,16 +191,24 @@ public class PortfolioTemplateService {
      *
      * <p>The two sample rows are one of each, on the workbook's own sample property,
      * so the template imports unchanged.</p>
+     *
+     * <p>Changeset 198: three optional bay-type columns follow — Handicap, Visitor and
+     * EvCharging (TRUE/FALSE, blank = FALSE). A visitor bay is never bookable by tenants.</p>
      */
     private void createParkingSheet(XSSFWorkbook workbook, CellStyle headerStyle,
                                     String sampleProperty, String sampleBuilding, String sampleUnit) {
         XSSFSheet sheet = workbook.createSheet(PortfolioSheets.PARKING);
-        String[] headers = PortfolioSheets.PARKING_HEADERS.toArray(String[]::new);
+        java.util.List<String> all = new java.util.ArrayList<>(PortfolioSheets.PARKING_HEADERS);
+        all.addAll(ParkingSheet.TYPE_HEADERS);
+        String[] headers = all.toArray(String[]::new);
         createHeaderRow(sheet, headers, headerStyle);
         addDropdown(sheet, 1, 5000, 4, 4, new String[]{"TRUE", "FALSE"});
+        for (int c = 6; c < headers.length; c++) {
+            addDropdown(sheet, 1, 5000, c, c, new String[]{"TRUE", "FALSE"});
+        }
 
-        addRow(sheet, 1, sampleProperty, sampleBuilding, "P-001", "B1", "TRUE", sampleUnit);
-        addRow(sheet, 2, sampleProperty, sampleBuilding, "P-002", "B1", "FALSE", "");
+        addRow(sheet, 1, sampleProperty, sampleBuilding, "P-001", "B1", "TRUE", sampleUnit, "FALSE", "FALSE", "TRUE");
+        addRow(sheet, 2, sampleProperty, sampleBuilding, "P-002", "B1", "FALSE", "", "TRUE", "FALSE", "FALSE");
 
         autoSizeColumns(sheet, headers.length);
     }

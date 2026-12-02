@@ -260,6 +260,15 @@ public class BookingService {
         }
     }
 
+    /** Changeset 198: a visitor bay is kept for guests and is never booked for a tenant. */
+    private static void requireNotVisitor(ParkingSpot spot) {
+        if (spot.isVisitor()) {
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " is a visitor bay and cannot be booked.",
+                    "booking.spotVisitor", Map.of("spot", spot.getSpotNumber()));
+        }
+    }
+
     /** Whether another APPROVED booking of the bay overlaps this one's dates (null bound = open end). */
     private boolean overlapsApproved(UUID tenantId, UUID spotId, BookingRequest booking) {
         LocalDate from = booking.getPreferredDate() == null ? FAR_PAST : booking.getPreferredDate();
@@ -592,6 +601,7 @@ public class BookingService {
             // approval racing an attach) run their checks one after the other.
             ParkingSpot spot = facilityService.lockParkingSpot(tenantId, booking.getParkingSpotId());
             requireNotAttached(spot);
+            requireNotVisitor(spot);
             if (overlapsApproved(tenantId, spot.getId(), booking)) {
                 throw new SlotConflictException("Parking spot is already booked for those dates", null,
                         "booking.spotTaken");

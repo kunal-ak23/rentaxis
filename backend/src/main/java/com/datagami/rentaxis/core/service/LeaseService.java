@@ -1909,6 +1909,47 @@ public class LeaseService {
         }
         lease.setFirstDueDate(dto.getFirstDueDate() != null ? dto.getFirstDueDate() : dto.getStartDate());
         applyGracePeriod(lease, dto.getGracePeriodDays(), unit);
+        applyContractGrace(lease, dto.getGraceStartDate(), dto.getGraceEndDate(), dto.getGraceClauseInAddendum());
+    }
+
+    /**
+     * The contract's free grace period (client meeting 1 Dec 2026), written on
+     * every draft door. Contract text only: the rent spread, cheques and
+     * recognition do not read it, and it is not the "grace before overdue"
+     * ({@link #applyGracePeriod}). Both dates or neither, start not after end,
+     * both inside the term. The addendum clause needs the dates.
+     */
+    public static void applyContractGrace(Lease lease, LocalDate graceStart, LocalDate graceEnd, Boolean clauseInAddendum) {
+        requireValidContractGrace(lease.getStartDate(), lease.getEndDate(), graceStart, graceEnd);
+        lease.setGraceStartDate(graceStart);
+        lease.setGraceEndDate(graceEnd);
+        lease.setGraceClauseInAddendum(graceStart != null && Boolean.TRUE.equals(clauseInAddendum));
+    }
+
+    /** Refuses a grace period with one date only, out of order, or outside the term. */
+    public static void requireValidContractGrace(LocalDate start, LocalDate end, LocalDate graceStart, LocalDate graceEnd) {
+        if (graceStart == null && graceEnd == null) return;
+        java.time.format.DateTimeFormatter dmy = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        if (graceStart == null || graceEnd == null) {
+            throw new BusinessRuleViolationException(
+                    "Give both the grace period's start and end dates, or neither.",
+                    "lease.graceBothDates", java.util.Map.of());
+        }
+        if (graceEnd.isBefore(graceStart)) {
+            throw new BusinessRuleViolationException(
+                    "The grace period ends (" + graceEnd.format(dmy) + ") before it starts ("
+                            + graceStart.format(dmy) + ").",
+                    "lease.graceOrder", java.util.Map.of("start", graceStart.format(dmy), "end", graceEnd.format(dmy)));
+        }
+        if (start == null || end == null || graceStart.isBefore(start) || graceEnd.isAfter(end)) {
+            String term = start == null || end == null ? "the contract term"
+                    : start.format(dmy) + " to " + end.format(dmy);
+            throw new BusinessRuleViolationException(
+                    "The grace period " + graceStart.format(dmy) + " to " + graceEnd.format(dmy)
+                            + " must lie inside the contract term (" + term + ").",
+                    "lease.graceOutsideTerm", java.util.Map.of("start", graceStart.format(dmy),
+                            "end", graceEnd.format(dmy)));
+        }
     }
 
     /**
@@ -2795,6 +2836,9 @@ public class LeaseService {
         dto.setTotalDays(lease.getTotalDays());
         dto.setGracePeriodDays(lease.getGracePeriodDays());
         dto.setGracePeriodOverridden(lease.isGracePeriodOverridden());
+        dto.setGraceStartDate(lease.getGraceStartDate());
+        dto.setGraceEndDate(lease.getGraceEndDate());
+        dto.setGraceClauseInAddendum(lease.isGraceClauseInAddendum());
         dto.setVatTiming(lease.getVatTiming());
         dto.setFirstDueDate(lease.getFirstDueDate());
         dto.setRenterAcceptedAt(lease.getRenterAcceptedAt());

@@ -20,7 +20,7 @@ databaseChangeLog:
   # Idempotent by construction (only rows with no number), so a re-run is a no-op.
   # No rollback: numbers printed on documents since cannot be taken back.
   - changeSet:
-      id: 198-contract-number-backfill
+      id: 199-contract-number-backfill
       author: claude
       changes:
         - sql:

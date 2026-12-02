@@ -251,8 +251,83 @@ public class FacilityService {
         long attached = spotRepository.countByTenantIdAndPropertyIdAndActiveTrueAndAttachedUnitIdIsNotNull(
                 tenantId, propertyId);
         long inactive = spotRepository.countByTenantIdAndPropertyIdAndActiveFalse(tenantId, propertyId);
+        // Changeset 198: the type counts, and visitor bays that are not attached — not
+        // bookable, so never free. (A bay cannot become a visitor bay while a booking
+        // holds it, so it is not also in "assigned".)
+        List<ParkingSpot> active = spotRepository.findByTenantIdAndPropertyIdAndActiveTrue(tenantId, propertyId);
+        long handicap = active.stream().filter(ParkingSpot::isHandicap).count();
+        long visitor = active.stream().filter(ParkingSpot::isVisitor).count();
+        long ev = active.stream().filter(ParkingSpot::isEvCharging).count();
+        long unattachedVisitor = active.stream().filter(sp -> sp.isVisitor() && sp.getAttachedUnitId() == null).count();
         return new com.datagami.rentaxis.api.dto.ParkingSummaryDTO(
-                total, assigned, Math.max(0, total - assigned - attached), inactive, attached);
+                total, assigned, Math.max(0, total - assigned - attached - unattachedVisitor), inactive, attached,
+                handicap, visitor, ev);
+    }
+
+    /**
+     * Client demo 2026-12-01: the parking counts per building of a property. A bay
+     * attached to a unit counts in that unit's building; an unattached bay counts in
+     * each tower it is scoped to, or in the "all towers" row (null building) when it
+     * is not scoped. Available = active, unattached, not a visitor bay and not held
+     * today by an approved booking ({@code heldToday}).
+     */
+    @Transactional(readOnly = true)
+    public List<com.datagami.rentaxis.api.dto.ParkingBuildingSummaryDTO> parkingBuildingSummary(
+            UUID tenantId, UUID propertyId, java.util.function.Function<List<UUID>, Set<UUID>> heldToday) {
+        List<ParkingSpot> active = spotRepository.findByTenantIdAndPropertyIdAndActiveTrue(tenantId, propertyId);
+        List<UUID> ids = active.stream().map(ParkingSpot::getId).toList();
+        Set<UUID> held = ids.isEmpty() ? Set.of() : heldToday.apply(ids);
+        Map<UUID, List<UUID>> scopes = ids.isEmpty() ? Map.of()
+                : spotScopeRepository.findByParkingSpotIdIn(ids).stream()
+                .collect(Collectors.groupingBy(ParkingSpotBuildingScope::getParkingSpotId,
+                        Collectors.mapping(ParkingSpotBuildingScope::getBuildingId, Collectors.toList())));
+        Map<UUID, UUID> unitBuilding = new java.util.HashMap<>();
+        Set<UUID> unitIds = active.stream().map(ParkingSpot::getAttachedUnitId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (!unitIds.isEmpty()) {
+            for (Unit u : unitRepository.findWithBuildingByTenantIdAndIdIn(tenantId, unitIds)) {
+                unitBuilding.put(u.getId(), u.getBuilding() == null ? null : u.getBuilding().getId());
+            }
+        }
+        // Every building of the property gets a row, in name order, then "all towers".
+        Map<UUID, long[]> counts = new java.util.LinkedHashMap<>();
+        Map<UUID, String> names = new java.util.LinkedHashMap<>();
+        buildingRepository.findByPropertyId(propertyId).stream()
+                .filter(b -> Objects.equals(b.getTenantId(), tenantId))
+                .sorted(java.util.Comparator.comparing(b -> b.getNameEn() == null ? "" : b.getNameEn(),
+                        String.CASE_INSENSITIVE_ORDER))
+                .forEach(b -> {
+                    counts.put(b.getId(), new long[6]);
+                    names.put(b.getId(), b.getNameEn());
+                });
+        long[] shared = new long[6];
+        for (ParkingSpot sp : active) {
+            List<long[]> rows = new ArrayList<>();
+            if (sp.getAttachedUnitId() != null) {
+                UUID b = unitBuilding.get(sp.getAttachedUnitId());
+                rows.add(b != null && counts.containsKey(b) ? counts.get(b) : shared);
+            } else {
+                List<UUID> towers = scopes.getOrDefault(sp.getId(), List.of());
+                for (UUID b : towers) if (counts.containsKey(b)) rows.add(counts.get(b));
+                if (rows.isEmpty()) rows.add(shared);
+            }
+            for (long[] c : rows) {
+                c[0]++;
+                if (sp.getAttachedUnitId() != null) c[1]++;
+                else if (!sp.isVisitor() && !held.contains(sp.getId())) c[2]++;
+                if (sp.isHandicap()) c[3]++;
+                if (sp.isVisitor()) c[4]++;
+                if (sp.isEvCharging()) c[5]++;
+            }
+        }
+        List<com.datagami.rentaxis.api.dto.ParkingBuildingSummaryDTO> out = new ArrayList<>();
+        counts.forEach((id, c) -> out.add(new com.datagami.rentaxis.api.dto.ParkingBuildingSummaryDTO(
+                id, names.get(id), c[0], c[1], c[2], c[3], c[4], c[5])));
+        if (shared[0] > 0) {
+            out.add(new com.datagami.rentaxis.api.dto.ParkingBuildingSummaryDTO(
+                    null, null, shared[0], shared[1], shared[2], shared[3], shared[4], shared[5]));
+        }
+        return out;
     }
 
     @Transactional(readOnly = true)
@@ -276,6 +351,7 @@ public class FacilityService {
 
         if (req.incomeAccountId() != null) requireIncomeAccount(req.propertyId(), req.incomeAccountId());
         ParkingSpot newSpot = newSpot(tenantId, req.propertyId(), spotNumber, req.level(), req.covered());
+        applyTypes(newSpot, req.handicap(), req.visitor(), req.evCharging());
         newSpot.setIncomeAccountId(req.incomeAccountId());
         ParkingSpot saved = saveSpot(newSpot, spotNumber);
 
@@ -320,8 +396,9 @@ public class FacilityService {
                 req.buildingIds() == null ? List.of() : req.buildingIds());
         List<ParkingSpot> created = new ArrayList<>();
         for (String number : numbers) {
-            ParkingSpot saved = saveSpot(
-                    newSpot(tenantId, req.propertyId(), number, req.level(), req.covered()), number);
+            ParkingSpot fresh = newSpot(tenantId, req.propertyId(), number, req.level(), req.covered());
+            applyTypes(fresh, req.handicap(), req.visitor(), req.evCharging());
+            ParkingSpot saved = saveSpot(fresh, number);
             insertSpotScopeRows(tenantId, saved.getId(), requestedBuildingIds);
             if (req.attachedUnitId() != null) {
                 spotScopeRepository.flush();
@@ -358,6 +435,15 @@ public class FacilityService {
         if (req.level() != null) spot.setLevel(req.level());
         if (req.covered() != null) spot.setCovered(req.covered());
         if (req.active() != null) spot.setActive(req.active());
+        if (req.handicap() != null) spot.setHandicap(req.handicap());
+        if (req.evCharging() != null) spot.setEvCharging(req.evCharging());
+        if (req.visitor() != null) {
+            if (req.visitor() && !spot.isVisitor()) {
+                requireNotAttachedForVisitor(spot);
+                requireNoOpenBookingsForVisitor(tenantId, spot);
+            }
+            spot.setVisitor(req.visitor());
+        }
         if (req.feeType() != null) {
             BookingFeeService.validate(req.feeType(), req.feeAmount(), true);
             spot.setFeeType(req.feeType());
@@ -427,6 +513,13 @@ public class FacilityService {
         if (unitId.equals(spot.getAttachedUnitId())) {
             return spot;
         }
+        if (spot.isVisitor()) {
+            // Changeset 198: a visitor bay is kept for guests — never a unit's parking.
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " is a visitor bay and cannot be attached to a unit."
+                            + " Untick Visitor first.",
+                    "parking.attachVisitor", Map.of("spot", spot.getSpotNumber()));
+        }
         Unit unit = unitRepository.findWithPlaceByTenantIdAndId(tenantId, unitId)
                 .orElseThrow(() -> new NotFoundException("Unit not found"));
         requireUnitInBayPlace(spot, unit);
@@ -453,6 +546,18 @@ public class FacilityService {
      */
     public ImportedSpot importParkingSpot(UUID tenantId, UUID propertyId, String spotNumber, String level,
                                      boolean covered, UUID buildingId, UUID unitId) {
+        return importParkingSpot(tenantId, propertyId, spotNumber, level, covered, buildingId, unitId,
+                null, null, null);
+    }
+
+    /**
+     * {@link #importParkingSpot} with the bay types (changeset 198); a null type leaves an
+     * existing bay's value as it is (an older workbook without the column) and is false
+     * on a new bay. Making a bay a visitor bay is refused while a booking holds it.
+     */
+    public ImportedSpot importParkingSpot(UUID tenantId, UUID propertyId, String spotNumber, String level,
+                                     boolean covered, UUID buildingId, UUID unitId,
+                                     Boolean handicap, Boolean visitor, Boolean evCharging) {
         requirePropertyInTenant(tenantId, propertyId);
         java.util.Optional<ParkingSpot> existing =
                 spotRepository.findByTenantIdAndPropertyIdAndSpotNumber(tenantId, propertyId, spotNumber)
@@ -461,13 +566,27 @@ public class FacilityService {
         ParkingSpot spot;
         if (existing.isPresent()) {
             spot = existing.get();
+            if (Boolean.TRUE.equals(visitor) && !spot.isVisitor()) {
+                // A row that makes the bay a visitor bay and names no unit detaches it first
+                // (before the edits below: the detach re-reads the row under its lock).
+                if (unitId == null && spot.getAttachedUnitId() != null) {
+                    spot = setParkingSpotAttachment(tenantId, spot.getId(), null);
+                }
+                requireNotAttachedForVisitor(spot);
+                requireNoOpenBookingsForVisitor(tenantId, spot);
+            }
             spot.setLevel(level == null || level.isBlank() ? null : level);
             spot.setCovered(covered);
+            if (handicap != null) spot.setHandicap(handicap);
+            if (visitor != null) spot.setVisitor(visitor);
+            if (evCharging != null) spot.setEvCharging(evCharging);
             spot = spotRepository.saveAndFlush(spot);
             replaceSpotScopes(tenantId, spot, scope);
         } else {
-            spot = saveSpot(newSpot(tenantId, propertyId, spotNumber,
-                    level == null || level.isBlank() ? null : level, covered), spotNumber);
+            ParkingSpot fresh = newSpot(tenantId, propertyId, spotNumber,
+                    level == null || level.isBlank() ? null : level, covered);
+            applyTypes(fresh, handicap, visitor, evCharging);
+            spot = saveSpot(fresh, spotNumber);
             insertSpotScopeRows(tenantId, spot.getId(), validateBuildings(propertyId, scope));
             spotScopeRepository.flush();
         }
@@ -569,8 +688,10 @@ public class FacilityService {
                 .filter(a -> visible(amenityScopes.getOrDefault(a.getId(), List.of()), unitBuildingId))
                 .toList();
 
+        // Changeset 198: visitor bays are kept for guests and are never offered to tenants.
         List<ParkingSpot> spots = spotRepository
-                .findByTenantIdAndPropertyIdAndActiveTrueAndAttachedUnitIdIsNullOrderByCreatedAtAsc(tenantId, propertyId);
+                .findByTenantIdAndPropertyIdAndActiveTrueAndAttachedUnitIdIsNullOrderByCreatedAtAsc(tenantId, propertyId)
+                .stream().filter(sp -> !sp.isVisitor()).toList();
         return new VisibleFacilities(visibleAmenities, spots);
     }
 
@@ -584,10 +705,10 @@ public class FacilityService {
         return visible(amenityBuildingIds(amenity.getId()), unitBuildingId);
     }
 
-    /** Parking is visible and requestable to every active renter of the same property. */
+    /** Parking is visible and requestable to every active renter of the same property, except visitor bays. */
     @Transactional(readOnly = true)
     public boolean parkingSpotVisibleToUnit(ParkingSpot spot, Unit unit) {
-        return Objects.equals(spot.getPropertyId(), unit.getProperty().getId());
+        return !spot.isVisitor() && Objects.equals(spot.getPropertyId(), unit.getProperty().getId());
     }
 
     private static boolean visible(List<UUID> scopeBuildingIds, UUID unitBuildingId) {
@@ -666,6 +787,38 @@ public class FacilityService {
         spot.setCovered(covered == null || covered);
         spot.setActive(true);
         return spot;
+    }
+
+    /** Changeset 198: the bay types of a new bay; null = false. */
+    private static void applyTypes(ParkingSpot spot, Boolean handicap, Boolean visitor, Boolean evCharging) {
+        spot.setHandicap(Boolean.TRUE.equals(handicap));
+        spot.setVisitor(Boolean.TRUE.equals(visitor));
+        spot.setEvCharging(Boolean.TRUE.equals(evCharging));
+    }
+
+    /** Changeset 198: an attached bay is a unit's parking, so it cannot also be a visitor bay. */
+    private static void requireNotAttachedForVisitor(ParkingSpot spot) {
+        if (spot.getAttachedUnitId() != null) {
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " is attached to a unit, so it cannot be a visitor bay."
+                            + " Detach it first.",
+                    "parking.visitorAttached", Map.of("spot", spot.getSpotNumber()));
+        }
+    }
+
+    /**
+     * Changeset 198: a visitor bay is not bookable by tenants, so a bay a tenant was
+     * promised (a PENDING or APPROVED booking reaching today or later) cannot become one
+     * — the same rule as attaching it to a unit.
+     */
+    private void requireNoOpenBookingsForVisitor(UUID tenantId, ParkingSpot spot) {
+        if (bookingRepository != null
+                && bookingRepository.existsOpenSpotBookingReaching(tenantId, spot.getId(), LocalDate.now(clock))) {
+            throw new BusinessRuleViolationException(
+                    "Parking bay " + spot.getSpotNumber() + " has an approved or pending booking for today or later."
+                            + " Release or reject it, or wait for it to end, before making it a visitor bay.",
+                    "parking.visitorHasBookings", Map.of("spot", spot.getSpotNumber()));
+        }
     }
 
     /** Delete+flush+insert: only for the edit path, where scope rows may already exist. */

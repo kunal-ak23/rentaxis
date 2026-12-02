@@ -220,6 +220,28 @@ public class Lease extends BaseTenantEntity {
     @Column(name = "grace_period_overridden", nullable = false)
     private boolean gracePeriodOverridden = true;
 
+    /**
+     * Client meeting 1 Dec 2026: a contract can carry a free "grace period" (e.g.
+     * a 13-month term whose last month is free). Printed on the contract only:
+     * rent is still spread over the whole term, and cheques, recognition and the
+     * overdue rules ({@link #gracePeriodDays}) do not read these. Both set or both
+     * null, start not after end, both inside the term ({@code LeaseService.applyHeader}).
+     * A renewal does not copy them.
+     */
+    @Column(name = "grace_start_date")
+    private LocalDate graceStartDate;
+
+    @Column(name = "grace_end_date")
+    private LocalDate graceEndDate;
+
+    /**
+     * Whether the contract's addendum (additional terms) carries the
+     * organisation's grace clause with these dates. Only meaningful while the
+     * grace dates are set; {@code applyHeader} clears it otherwise.
+     */
+    @Column(name = "grace_clause_in_addendum", nullable = false)
+    private boolean graceClauseInAddendum = false;
+
     /** When the first instalment falls due; defaults to the tenancy start. */
     @Column(name = "first_due_date")
     private LocalDate firstDueDate;

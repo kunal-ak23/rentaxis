@@ -15,6 +15,7 @@ import OnlinePaymentSwitch from "@/components/settings/OnlinePaymentSwitch";
 import OrganisationSection from "@/components/settings/OrganisationSection";
 import PayeeCheckSettings from "@/components/settings/PayeeCheckSettings";
 import OfficeHoursSettings from "@/components/settings/OfficeHoursSettings";
+import ContractAddendumSettings from "@/components/settings/ContractAddendumSettings";
 import StaffManager from "@/components/staff/StaffManager";
 import UsersManager from "@/components/users/UsersManager";
 
@@ -54,6 +55,8 @@ export default function SettingsPage() {
                         <OrganisationSection />
                         <PayeeCheckSettings />
                         <OfficeHoursSettings />
+                        {/* Client meeting 1 Dec 2026: the contract's addendum text (SA/TA, as this section). */}
+                        <ContractAddendumSettings />
                     </>
                 )}
                 {active.id === "users" && (

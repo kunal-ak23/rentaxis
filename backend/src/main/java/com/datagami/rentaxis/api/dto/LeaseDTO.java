@@ -82,6 +82,10 @@ public class LeaseDTO {
     private Integer gracePeriodDays;
     /** TRUE when the grace was set on this lease, FALSE when it came from the property (gap #65). */
     private Boolean gracePeriodOverridden;
+    /** The contract's free grace period (contract text only), or null. */
+    private LocalDate graceStartDate;
+    private LocalDate graceEndDate;
+    private Boolean graceClauseInAddendum;
     /**
      * When this lease's output VAT is declared (spec 2026-09-24 §1): INSTALMENT on
      * each instalment's tax point, CONTRACT on the contract date (leases posted

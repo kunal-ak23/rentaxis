@@ -328,7 +328,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
             UUID xGenerated = rawLease(x, "PENDING_SIGNATURE", null, 9L, "2026-11-01"); // max is 9, not 4
             UUID yOnly = rawLease(y, "ACTIVE", "2026-11-29 09:00", null, "2026-11-01");
 
-            ChangesetSql.of("198-contract-number-backfill.yaml").forEach(jdbc::execute);
+            ChangesetSql.of("199-contract-number-backfill.yaml").forEach(jdbc::execute);
 
             assertThat(number(xNumbered)).isEqualTo(4L);
             assertThat(number(xGenerated)).isEqualTo(9L);
@@ -340,7 +340,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
             assertThat(number(yOnly)).isEqualTo(1L);      // per organisation
 
             // A second run changes nothing.
-            ChangesetSql.of("198-contract-number-backfill.yaml").forEach(jdbc::execute);
+            ChangesetSql.of("199-contract-number-backfill.yaml").forEach(jdbc::execute);
             assertThat(Arrays.asList(number(xEarlier), number(xLater), number(xLegacy), number(yOnly)))
                     .containsExactly(10L, 11L, 12L, 1L);
             status.setRollbackOnly();

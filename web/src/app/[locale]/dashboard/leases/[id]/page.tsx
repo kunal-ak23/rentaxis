@@ -923,6 +923,15 @@ export default function LeaseDetailPage() {
                                                 ? t("graceSetOnLease", { days: lease.gracePeriodDays ?? 0 })
                                                 : String(lease.gracePeriodDays ?? 0)}
                                     />
+                                    {/* Client meeting 1 Dec 2026: the contract's free grace period, contract text only. */}
+                                    {lease.graceStartDate && lease.graceEndDate && (
+                                        <Detail label={t("graceContractPeriod")} value={
+                                            t("graceContractPeriodValue", {
+                                                start: fmtIsoDate(lease.graceStartDate, locale),
+                                                end: fmtIsoDate(lease.graceEndDate, locale),
+                                            }) + (lease.graceClauseInAddendum ? ` · ${t("graceClauseOnContract")}` : "")
+                                        } />
+                                    )}
                                     <Detail label={t("firstDueDate")} value={fmtIsoDate(lease.firstDueDate, locale)} />
                                     <Detail label={t("paymentMethod")} value={
                                         // QA-33: the method in the page's language, not the enum.

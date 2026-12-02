@@ -7,9 +7,11 @@ import type { LineRow } from "@/components/leases/leaseMath";
 /**
  * Gap #65: the wizard started the grace field at 0 and always sent it, and an
  * explicit 0 beats the property's collection policy on the server — so a
- * building's "5 days" never reached a lease drafted here. The field now starts
- * empty with the property's default as its placeholder, and empty is sent as
- * null, which the server resolves to the property's value.
+ * building's "5 days" never reached a lease drafted here. Client meeting
+ * 1 Dec 2026: the "grace before overdue" field left the form altogether; a new
+ * contract sends null and inherits the property's default. In its place: the
+ * contract's grace period (two dates inside the term) with its addendum tick box,
+ * and duration buttons beside the end date.
  */
 
 vi.mock("@/i18n/routing", () => ({
@@ -103,51 +105,107 @@ async function toTermsStep() {
     fireEvent.change(screen.getByTestId("wizard-rent"), { target: { value: "60000" } });
 }
 
+const value = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
+
 async function saveCharges() {
     fireEvent.click(screen.getByTestId("wizard-next"));
     await waitFor(() => expect(screen.getByText("fill-rent")).toBeInTheDocument());
     fireEvent.click(screen.getByText("fill-rent"));
     fireEvent.click(screen.getByTestId("wizard-next"));
     await waitFor(() => expect(createDraft).toHaveBeenCalledTimes(1));
-    return createDraft.mock.calls[0][0] as { gracePeriodDays: number | null };
+    return createDraft.mock.calls[0][0] as {
+        gracePeriodDays: number | null; graceStartDate: string | null; graceEndDate: string | null;
+        graceClauseInAddendum: boolean; endDate: string;
+    };
 }
 
-describe("lease wizard: grace inherits the property's default (#65)", () => {
-    it("starts empty with the property's default as placeholder, and sends null", async () => {
+describe("lease wizard: grace before overdue inherits the property's default (#65)", () => {
+    it("has no grace-days field and sends null", async () => {
         await toTermsStep();
-        const input = screen.getByTestId("grace-days-input") as HTMLInputElement;
-        expect(input.value).toBe("");
-        await waitFor(() => expect(input.placeholder).toBe("Property default: 5 days"));
-        expect(screen.queryByTestId("grace-use-property-default")).toBeNull();
+        expect(screen.queryByTestId("grace-days-input")).toBeNull();
 
         const body = await saveCharges();
         expect(body.gracePeriodDays).toBeNull();
+        expect(body.graceStartDate).toBeNull();
+        expect(body.graceEndDate).toBeNull();
+        expect(body.graceClauseInAddendum).toBe(false);
+    });
+});
+
+describe("lease wizard: duration buttons", () => {
+    it("set the end date from the start date", async () => {
+        await toTermsStep();
+        fireEvent.click(screen.getByTestId("wizard-term-preset-45d"));
+        expect(value("wizard-end-date")).toBe("2026-11-14");
+        fireEvent.click(screen.getByTestId("wizard-term-preset-3m"));
+        expect(value("wizard-end-date")).toBe("2026-12-31");
+        fireEvent.click(screen.getByTestId("wizard-term-preset-6m"));
+        expect(value("wizard-end-date")).toBe("2027-03-31");
+        fireEvent.click(screen.getByTestId("wizard-term-preset-1y"));
+        expect(value("wizard-end-date")).toBe("2027-09-30");
     });
 
-    it("sends a typed 0 as the lease's own grace", async () => {
+    it("a 31 January start + 3 months ends on 30 April", async () => {
         await toTermsStep();
-        fireEvent.change(screen.getByTestId("grace-days-input"), { target: { value: "0" } });
-
-        const body = await saveCharges();
-        expect(body.gracePeriodDays).toBe(0);
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2027-01-31" } });
+        fireEvent.click(screen.getByTestId("wizard-term-preset-3m"));
+        expect(value("wizard-end-date")).toBe("2027-04-30");
     });
 
-    it("caps a typed grace at 90 days, the server's limit", async () => {
+    it("are disabled until there is a start date", async () => {
         await toTermsStep();
-        fireEvent.change(screen.getByTestId("grace-days-input"), { target: { value: "999" } });
-        expect((screen.getByTestId("grace-days-input") as HTMLInputElement).value).toBe("90");
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "" } });
+        expect(screen.getByTestId("wizard-term-preset-45d")).toBeDisabled();
+        expect(screen.getByTestId("wizard-term-preset-1y")).toBeDisabled();
+    });
+});
+
+describe("lease wizard: the contract's grace period", () => {
+    it("is sent with its addendum clause when both dates lie inside the term", async () => {
+        await toTermsStep();
+        const clause = screen.getByTestId("wizard-grace-clause") as HTMLInputElement;
+        expect(clause).toBeDisabled();
+        fireEvent.change(screen.getByTestId("wizard-grace-start"), { target: { value: "2027-09-01" } });
+        expect(clause).toBeDisabled();
+        fireEvent.change(screen.getByTestId("wizard-grace-end"), { target: { value: "2027-09-30" } });
+        expect(clause).not.toBeDisabled();
+        fireEvent.click(clause);
+        expect(screen.queryByTestId("wizard-grace-error")).toBeNull();
 
         const body = await saveCharges();
-        expect(body.gracePeriodDays).toBe(90);
+        expect(body.graceStartDate).toBe("2027-09-01");
+        expect(body.graceEndDate).toBe("2027-09-30");
+        expect(body.graceClauseInAddendum).toBe(true);
+        expect(body.endDate).toBe("2027-09-30");
     });
 
-    it("'Use property default' clears an override back to null", async () => {
+    it("one date alone, the wrong order or a date outside the term blocks the step", async () => {
         await toTermsStep();
-        fireEvent.change(screen.getByTestId("grace-days-input"), { target: { value: "7" } });
-        fireEvent.click(screen.getByTestId("grace-use-property-default"));
-        expect((screen.getByTestId("grace-days-input") as HTMLInputElement).value).toBe("");
+        fireEvent.change(screen.getByTestId("wizard-grace-start"), { target: { value: "2027-09-01" } });
+        expect(screen.getByTestId("wizard-grace-error")).toHaveTextContent("Give both grace period dates");
+
+        fireEvent.change(screen.getByTestId("wizard-grace-end"), { target: { value: "2027-08-01" } });
+        expect(screen.getByTestId("wizard-grace-error")).toHaveTextContent("ends before it starts");
+
+        fireEvent.change(screen.getByTestId("wizard-grace-end"), { target: { value: "2027-10-31" } });
+        expect(screen.getByTestId("wizard-grace-error")).toHaveTextContent("inside the contract's start and end dates");
+
+        fireEvent.click(screen.getByTestId("wizard-next"));
+        expect(screen.queryByText("fill-rent")).toBeNull();
+        expect(createDraft).not.toHaveBeenCalled();
+    });
+
+    it("'Remove grace period' clears both dates and the clause", async () => {
+        await toTermsStep();
+        fireEvent.change(screen.getByTestId("wizard-grace-start"), { target: { value: "2027-09-01" } });
+        fireEvent.change(screen.getByTestId("wizard-grace-end"), { target: { value: "2027-09-30" } });
+        fireEvent.click(screen.getByTestId("wizard-grace-clause"));
+        fireEvent.click(screen.getByTestId("wizard-grace-clear"));
+        expect(value("wizard-grace-start")).toBe("");
+        expect(value("wizard-grace-end")).toBe("");
 
         const body = await saveCharges();
-        expect(body.gracePeriodDays).toBeNull();
+        expect(body.graceStartDate).toBeNull();
+        expect(body.graceClauseInAddendum).toBe(false);
     });
 });

@@ -400,4 +400,8 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/197-settlement-apply-deposit.yaml
   - include:
-      file: db/changelog/changesets/198-contract-number-backfill.yaml
+      file: db/changelog/changesets/198-parking-spot-types.yaml
+  - include:
+      file: db/changelog/changesets/199-contract-number-backfill.yaml
+  - include:
+      file: db/changelog/changesets/200-contract-grace-addendum.yaml
