@@ -256,6 +256,11 @@ export type DraftLeaseInput = {
   endDate: string;
   contractDate?: string | null;
   gracePeriodDays?: number | null;
+  /** The contract's free grace period (contract text only); both or neither, inside the term. */
+  graceStartDate?: string | null;
+  graceEndDate?: string | null;
+  /** Print the organisation's grace clause in the contract's addendum; needs the dates. */
+  graceClauseInAddendum?: boolean | null;
   firstDueDate?: string | null;
   ejariNumber?: string | null;
   paymentTerms?: number | null;
@@ -337,6 +342,10 @@ export type LeaseDetail = {
   gracePeriodDays: number | null;
   /** False when the grace came from the property's default (gap #65); absent on an older server. */
   gracePeriodOverridden?: boolean | null;
+  /** The contract's free grace period; absent on an older server. */
+  graceStartDate?: string | null;
+  graceEndDate?: string | null;
+  graceClauseInAddendum?: boolean | null;
   /**
    * When the lease's output VAT is declared (spec 2026-09-24 §1): per instalment,
    * or all at the contract date (older leases and cut-over imports). Absent on an

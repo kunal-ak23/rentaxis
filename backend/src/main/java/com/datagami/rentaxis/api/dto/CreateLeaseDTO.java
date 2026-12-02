@@ -68,6 +68,18 @@ public class CreateLeaseDTO {
     @Max(value = 90, message = "grace period must be between 0 and 90 days")
     private Integer gracePeriodDays;
 
+    /**
+     * The contract's free grace period (printed on the contract only; no rent,
+     * cheque or recognition change). Both or neither, start not after end, both
+     * inside the term. Null clears them, so a renewal that leaves them out does
+     * not carry last year's grace.
+     */
+    private LocalDate graceStartDate;
+    private LocalDate graceEndDate;
+
+    /** Print the organisation's grace clause in the contract's addendum. Ignored without grace dates. */
+    private Boolean graceClauseInAddendum;
+
     /** First instalment due date. Defaults to {@code startDate}. */
     private LocalDate firstDueDate;
 

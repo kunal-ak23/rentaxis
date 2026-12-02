@@ -16,13 +16,14 @@ import { UnitPicker } from "@/components/pickers/UnitPicker";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
-import { GraceDaysField, usePropertyDefaultGrace } from "@/components/leases/GraceDaysField";
+import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
+import { TermDurationButtons } from "@/components/leases/TermDurationButtons";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
 import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
 import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkChequeUploadFlow";
-import { blankLine, defaultInstallmentsFor, defaultTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
+import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, chargeTypeApi, leaseApi,
     type ChargeType, type Cheque, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
@@ -58,8 +59,15 @@ type Terms = {
     contractDate: string;
     startDate: string;
     endDate: string;
-    /** Null means the property's default (gap #65). */
+    /**
+     * Null means the property's default (gap #65). No longer on the form (client,
+     * 1 Dec 2026): a new contract inherits; a draft that set its own keeps it.
+     */
     gracePeriodDays: number | null;
+    /** The contract's free grace period ("" = none) and its addendum clause. */
+    graceStartDate: string;
+    graceEndDate: string;
+    graceClauseInAddendum: boolean;
     paymentTerms: number;
     firstDueDate: string;
     installmentDistribution: InstallmentDistribution;
@@ -75,6 +83,9 @@ const initialTerms: Terms = {
     startDate: "",
     endDate: "",
     gracePeriodDays: null,
+    graceStartDate: "",
+    graceEndDate: "",
+    graceClauseInAddendum: false,
     // Owner request (2026-09-29): one cheque a month of the term — 12 for the
     // default 12-month term — until the user types a count. (Was a hard-coded 4
     // here, not a per-property setting.)
@@ -111,6 +122,9 @@ function termsFromLease(lease: LeaseDetail): Terms {
         endDate: (lease.endDate || "").slice(0, 10),
         // An inherited grace stays null so it keeps inheriting (as the draft editor does).
         gracePeriodDays: lease.gracePeriodOverridden === false ? null : lease.gracePeriodDays ?? null,
+        graceStartDate: (lease.graceStartDate || "").slice(0, 10),
+        graceEndDate: (lease.graceEndDate || "").slice(0, 10),
+        graceClauseInAddendum: !!lease.graceClauseInAddendum,
         paymentTerms: lease.paymentTerms ?? initialTerms.paymentTerms,
         firstDueDate: (lease.firstDueDate || "").slice(0, 10),
         installmentDistribution: lease.installmentDistribution ?? initialTerms.installmentDistribution,
@@ -304,7 +318,6 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         : !rentChargeType(chargeTypes) && !(rentAmountOf(rows, chargeTypes) > 0) ? t("rentNoChargeType")
         : null;
 
-    const propertyDefaultGrace = usePropertyDefaultGrace(selectedUnit?.propertyId ?? undefined);
 
     /*
      * #254 (client request, lost in the v2 rebuild): warn — never block — when the
@@ -340,6 +353,9 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         endDate: terms.endDate,
         contractDate: terms.contractDate || null,
         gracePeriodDays: terms.gracePeriodDays,
+        graceStartDate: terms.graceStartDate || null,
+        graceEndDate: terms.graceEndDate || null,
+        graceClauseInAddendum: !!terms.graceStartDate && !!terms.graceEndDate && terms.graceClauseInAddendum,
         firstDueDate: terms.firstDueDate || null,
         ejariNumber: terms.ejariNumber || null,
         paymentTerms: terms.paymentTerms,
@@ -371,6 +387,10 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                 // Same bound (and wording) as the backend's LeaseService.requireSaneTerm.
                 if (termExceedsYears(terms.startDate, terms.endDate, MAX_TERM_YEARS)) {
                     return t("errTermTooLong", { max: MAX_TERM_YEARS });
+                }
+                {
+                    const graceError = contractGraceError(terms.startDate, terms.endDate, terms.graceStartDate, terms.graceEndDate);
+                    if (graceError) return t(graceError);
                 }
                 // Owner request (2026-09-29): the rent for the full term is asked here.
                 if (!(rentAmountOf(rows, chargeTypes) > 0)) return rentUnavailable ?? t("errRentRequired");
@@ -854,6 +874,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                             </Field>
                             <Field label={`${t("endDate")} *`}>
                                 <input type="date" data-testid="wizard-end-date" className={field} value={terms.endDate} onChange={e => onEndChange(e.target.value)} />
+                                <TermDurationButtons startDate={terms.startDate} onEndDate={onEndChange} testIdPrefix="wizard-term-preset" />
                             </Field>
                             <Field label={`${t("rentFullTerm")} *`}>
                                 <NumberInput money data-testid="wizard-rent" className={field} value={rentAmount}
@@ -876,9 +897,9 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                     </p>
                                 )}
                             </Field>
-                            <Field label={t("gracePeriodDays")}>
-                                <GraceDaysField className={field} value={terms.gracePeriodDays} propertyDefault={propertyDefaultGrace} onChange={v => patch({ gracePeriodDays: v })} />
-                            </Field>
+                            <ContractGraceFields className={field} termStart={terms.startDate} termEnd={terms.endDate}
+                                graceStart={terms.graceStartDate} graceEnd={terms.graceEndDate}
+                                clause={terms.graceClauseInAddendum} onChange={patch} testIdPrefix="wizard-grace" />
                             <Field label={t("paymentTerms")}>
                                 <NumberInput showZero min={1}
                                     max={terms.startDate && terms.endDate ? chequeMonths(terms.firstDueDate || terms.startDate, terms.endDate) : 36}

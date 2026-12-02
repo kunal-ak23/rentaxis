@@ -6,9 +6,10 @@ import { useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, RefreshCw, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NumberInput } from "@/components/ui/NumberInput";
-import { GraceDaysField, usePropertyDefaultGrace } from "@/components/leases/GraceDaysField";
+import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
+import { TermDurationButtons } from "@/components/leases/TermDurationButtons";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
-import { linesAreValid, splitLineErrors, toInputs, toRows, withRentVat, type LineRow } from "@/components/leases/leaseMath";
+import { contractGraceError, linesAreValid, splitLineErrors, toInputs, toRows, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, leaseApi,
     type ChargeType, type DraftLeaseInput, type DraftPaymentMethod,
@@ -44,8 +45,15 @@ type Header = {
     startDate: string;
     endDate: string;
     contractDate: string;
-    /** Null means the property's default (gap #65). */
+    /**
+     * Null means the property's default (gap #65). No longer on the form (client,
+     * 1 Dec 2026), but sent back as loaded so a draft that set its own keeps it.
+     */
     gracePeriodDays: number | null;
+    /** The contract's free grace period ("" = none) and its addendum clause. */
+    graceStartDate: string;
+    graceEndDate: string;
+    graceClauseInAddendum: boolean;
     paymentTerms: number;
     firstDueDate: string;
     installmentDistribution: InstallmentDistribution;
@@ -69,6 +77,9 @@ function toHeader(lease: LeaseDetail): Header {
         // An inherited grace is shown as the property default, and saved as null
         // so it keeps inheriting; only one set on this lease fills the box.
         gracePeriodDays: lease.gracePeriodOverridden === false ? null : lease.gracePeriodDays ?? null,
+        graceStartDate: (lease.graceStartDate || "").slice(0, 10),
+        graceEndDate: (lease.graceEndDate || "").slice(0, 10),
+        graceClauseInAddendum: !!lease.graceClauseInAddendum,
         paymentTerms: lease.paymentTerms ?? 1,
         firstDueDate: (lease.firstDueDate || "").slice(0, 10),
         installmentDistribution: lease.installmentDistribution ?? "LAST_LARGER",
@@ -98,7 +109,6 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
     const t = useTranslations("Leasing");
     const tCommon = useTranslations("Common");
     const [header, setHeader] = useState<Header>(() => toHeader(lease));
-    const propertyDefaultGrace = usePropertyDefaultGrace(lease.propertyId);
     const [rows, setRows] = useState<LineRow[]>(() => toRows(lease.lines));
     const [collapsed, setCollapsed] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -159,6 +169,11 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
             setErrors([t("errDiscountOverAmount")]);
             return;
         }
+        const graceError = contractGraceError(header.startDate, header.endDate, header.graceStartDate, header.graceEndDate);
+        if (graceError) {
+            setErrors([t(graceError)]);
+            return;
+        }
         setSaving(true);
         setErrors([]);
         setSaved(false);
@@ -173,6 +188,9 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
                 // server keeps (or defaults) the agreement date.
                 agreementDate: null,
                 gracePeriodDays: header.gracePeriodDays,
+                graceStartDate: header.graceStartDate || null,
+                graceEndDate: header.graceEndDate || null,
+                graceClauseInAddendum: !!header.graceStartDate && !!header.graceEndDate && header.graceClauseInAddendum,
                 paymentTerms: header.paymentTerms,
                 firstDueDate: header.firstDueDate || null,
                 installmentDistribution: header.installmentDistribution,
@@ -234,10 +252,11 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
                         </Field>
                         <Field label={`${t("endDate")} *`}>
                             <input type="date" data-testid="edit-end-date" className={field} value={header.endDate} onChange={e => patch({ endDate: e.target.value })} />
+                            <TermDurationButtons startDate={header.startDate} onEndDate={endDate => patch({ endDate })} testIdPrefix="edit-term-preset" />
                         </Field>
-                        <Field label={t("gracePeriodDays")}>
-                            <GraceDaysField className={field} value={header.gracePeriodDays} propertyDefault={propertyDefaultGrace} onChange={v => patch({ gracePeriodDays: v })} />
-                        </Field>
+                        <ContractGraceFields className={field} termStart={header.startDate} termEnd={header.endDate}
+                            graceStart={header.graceStartDate} graceEnd={header.graceEndDate}
+                            clause={header.graceClauseInAddendum} onChange={patch} testIdPrefix="edit-grace" />
                         <Field label={t("paymentTerms")}>
                             <NumberInput showZero min={1} max={36} className={field} value={header.paymentTerms} onChange={v => patch({ paymentTerms: Math.max(1, v) })} />
                         </Field>

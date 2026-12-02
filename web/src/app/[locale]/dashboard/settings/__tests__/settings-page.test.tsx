@@ -12,6 +12,7 @@ vi.mock("@/components/settings/RentSettings", () => ({ default: (p: { hideOnline
 vi.mock("@/components/settings/GatewaySettings", () => ({ default: () => <div data-testid="probe-gateway" /> }));
 vi.mock("@/components/settings/OnlinePaymentSwitch", () => ({ default: () => <div data-testid="probe-online-switch" /> }));
 vi.mock("@/components/settings/OrganisationSection", () => ({ default: () => <div data-testid="probe-organisation" /> }));
+vi.mock("@/components/settings/ContractAddendumSettings", () => ({ default: () => <div data-testid="probe-contract-addendum" /> }));
 vi.mock("@/components/staff/StaffManager", () => ({ default: () => <div data-testid="probe-staff" /> }));
 vi.mock("@/components/users/UsersManager", () => ({ default: () => <div data-testid="probe-users" /> }));
 import SettingsPage from "../page";
@@ -21,8 +22,8 @@ afterEach(cleanup);
 
 describe("Settings page", () => {
     it.each([
-        ["", ["probe-organisation"]],
-        ["section=organisation", ["probe-organisation"]],
+        ["", ["probe-organisation", "probe-contract-addendum"]],
+        ["section=organisation", ["probe-organisation", "probe-contract-addendum"]],
         ["section=users", ["probe-users", "probe-staff"]],
         ["section=rent", ["probe-fines", "probe-rent"]],
         ["section=payments", ["probe-gateway", "probe-online-switch"]],

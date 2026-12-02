@@ -137,8 +137,9 @@ describe("lease wizard: server-backed Unit and Renter pickers", () => {
         await waitFor(() => expect(screen.getByTestId("wizard-rent-vat")).toBeInTheDocument());
         // A commercial unit's rent carries VAT by default.
         expect((screen.getByTestId("wizard-rent-vat") as HTMLInputElement).checked).toBe(true);
-        // The grace default is the picked unit's property's.
-        await waitFor(() => expect((screen.getByTestId("grace-days-input") as HTMLInputElement).placeholder).toBe("Property default: 7 days"));
+        // The grace before overdue is no longer on the form (client, 1 Dec 2026);
+        // a new contract inherits the property's default on the server.
+        expect(screen.queryByTestId("grace-days-input")).toBeNull();
 
         fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2026-10-01" } });
         fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2027-09-30" } });
