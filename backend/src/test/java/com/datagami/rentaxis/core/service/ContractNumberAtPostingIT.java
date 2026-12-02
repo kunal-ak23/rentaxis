@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Owner, 1 Dec: a contract posted straight from draft, without "Generate contract",
  * had no contract number — its signed copy printed "—", its contract receipt
  * "RS/3B880D46" and the lease page nothing. Posting numbers it now; the per-organisation
- * numbering is serialised; changeset 198 numbers the leases already posted; signed
+ * numbering is serialised; changeset 199 numbers the leases already posted; signed
  * copies saved without a number are re-rendered with it only when nothing else differs.
  */
 @SpringBootTest
@@ -239,7 +239,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
         LeaseDocument before = savedWithoutNumber(lease);
         String oldText = text(tx.execute(s -> contracts.currentContractPdf(lease)));
         assertThat(oldText).containsPattern("Contract No\\. ?: ?— ");
-        jdbc.update("update leases set contract_number = 7 where id = ?", lease); // what changeset 198 gives it
+        jdbc.update("update leases set contract_number = 7 where id = ?", lease); // what changeset 199 gives it
 
         assertThat(contracts.renumberUnnumberedSnapshot(lease))
                 .isEqualTo(ContractGenerationService.SnapshotRenumber.RENUMBERED);
@@ -290,7 +290,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
     }
 
     // ------------------------------------------------------------------
-    // Changeset 198: the leases already past draft without a number
+    // Changeset 199: the leases already past draft without a number
     // ------------------------------------------------------------------
 
     private UUID rawLease(UUID tenantId, String status, String postedAt, Long number, String contractDate) {
