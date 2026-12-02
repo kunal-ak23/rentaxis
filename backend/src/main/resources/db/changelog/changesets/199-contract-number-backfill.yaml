@@ -1,0 +1,47 @@
+databaseChangeLog:
+  # Owner, 1 Dec: a contract posted straight from draft, without "Generate contract",
+  # never got a contract number: generation was the only place that assigned one. Its
+  # signed copy printed "—", its receipts and settlement statement a short id
+  # (RS/3B880D46), and the lease pages showed no number. Posting now assigns one
+  # (LeasePostingService); this gives one to every lease already past draft without.
+  #
+  # Which leases: posted (posted_at set) or past draft by status (anything but DRAFT
+  # and PENDING_SIGNATURE), with no number. Drafts and leases awaiting signature
+  # keep none: they are numbered when generated or posted, as before.
+  #
+  # Numbers continue after each organisation's current highest, in posting order
+  # (posted_at, unposted ones last), then contract date, start date and id (leases
+  # have no created_at). Every new number is above the organisation's max, and the
+  # ROW_NUMBER is distinct within the organisation, so the unique index
+  # uq_lease_contract_number_per_org (tenant_id, contract_number; changeset 45)
+  # cannot be violated. Runs before the application serves requests, so no post
+  # can number a lease at the same time.
+  #
+  # Idempotent by construction (only rows with no number), so a re-run is a no-op.
+  # No rollback: numbers printed on documents since cannot be taken back.
+  - changeSet:
+      id: 199-contract-number-backfill
+      author: claude
+      changes:
+        - sql:
+            sql: |
+              WITH base AS (
+                SELECT tenant_id, COALESCE(MAX(contract_number), 0) AS mx
+                FROM leases
+                GROUP BY tenant_id
+              ),
+              numbered AS (
+                SELECT id,
+                       tenant_id,
+                       ROW_NUMBER() OVER (
+                         PARTITION BY tenant_id
+                         ORDER BY posted_at NULLS LAST, contract_date NULLS LAST, start_date NULLS LAST, id) AS n
+                FROM leases
+                WHERE contract_number IS NULL
+                  AND (posted_at IS NOT NULL OR status NOT IN ('DRAFT', 'PENDING_SIGNATURE'))
+              )
+              UPDATE leases l
+              SET contract_number = base.mx + numbered.n
+              FROM numbered
+              JOIN base ON base.tenant_id = numbered.tenant_id
+              WHERE l.id = numbered.id;

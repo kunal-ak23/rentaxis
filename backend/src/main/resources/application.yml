@@ -111,6 +111,9 @@ rentaxis:
       enabled: ${RENTAXIS_EXECUTED_COPY_SWEEP_JOB_ENABLED:true}
     # Spring cron (sec min hour day month weekday), server time zone.
     cron: ${RENTAXIS_EXECUTED_COPY_SWEEP_CRON:0 30 1 * * *}
+    # Also at start-up (and before each nightly sweep): signed contracts saved at posting
+    # while the contract had no number are re-rendered with it, when only the number differs.
+    renumber-on-startup: ${RENTAXIS_RENUMBER_SIGNED_ON_STARTUP:true}
 
 azure:
   storage:
