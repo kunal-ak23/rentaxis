@@ -612,3 +612,42 @@ export function withRentAmount(rows: LineRow[], chargeTypes: ChargeType[], amoun
     if (blank >= 0) return rows.map((r, i) => (i === blank ? { ...line, key: r.key } : r));
     return [line, ...rows];
 }
+
+// ---- Client meeting 1 Dec 2026: term duration buttons and the contract grace period ----
+
+/** The contract form's duration buttons (45 days, 3 / 6 months, 1 year). */
+export type TermPreset = "45d" | "3m" | "6m" | "1y";
+export const TERM_PRESETS: TermPreset[] = ["45d", "3m", "6m", "1y"];
+
+/**
+ * The end of a term of {@code preset} from {@code start}, inclusive: 45 days ends on
+ * the 45th day (start + 44); months end the day before the anniversary, as the
+ * 1-year default does ({@link termEnd}: 01/02 + 12 months → 31/01; 31/01 + 3
+ * months → 30/04). "" when the start is not a date.
+ */
+export function presetTermEnd(start: string, preset: TermPreset): string {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(start)) return "";
+    const s = start.slice(0, 10);
+    switch (preset) {
+        case "45d": return plusDays(s, 44);
+        case "3m": return termEnd(s, 3);
+        case "6m": return termEnd(s, 6);
+        case "1y": return termEnd(s, 12);
+    }
+}
+
+/**
+ * Why a contract's grace period cannot be saved, as a `Leasing` message key, or
+ * null when it can — the same three rules as the server's
+ * `LeaseService.requireValidContractGrace`: both dates or neither, start not after
+ * end, both inside the term.
+ */
+export function contractGraceError(
+    termStart: string, termEnd: string, graceStart: string, graceEnd: string,
+): "graceBothDates" | "graceOrder" | "graceOutsideTerm" | null {
+    if (!graceStart && !graceEnd) return null;
+    if (!graceStart || !graceEnd) return "graceBothDates";
+    if (graceEnd < graceStart) return "graceOrder";
+    if (!termStart || !termEnd || graceStart < termStart || graceEnd > termEnd) return "graceOutsideTerm";
+    return null;
+}

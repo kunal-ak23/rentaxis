@@ -455,8 +455,29 @@ public class ContractGenerationService {
         LocalDate agreementDate = lease.getAgreementDate() != null ? lease.getAgreementDate()
                 : lease.getContractDate() != null ? lease.getContractDate() : LocalDate.now();
 
-        // Build the row-aligned terms table from the two partials.
-        String termsTable = buildTermsTable(termsEn, termsAr);
+        // Build the row-aligned terms table: the organisation's own addendum
+        // clauses when it has edited them (Settings › Contract addendum), else the
+        // two built-in partials exactly as before. Then the grace clause, when this
+        // contract asks for it.
+        ContractAddendumService.ForContract addendum = contractAddendum == null
+                ? new ContractAddendumService.ForContract(null,
+                        ContractAddendumService.DEFAULT_GRACE_CLAUSE_EN, ContractAddendumService.DEFAULT_GRACE_CLAUSE_AR)
+                : contractAddendum.forContract(lease.getTenantId());
+        String termsTable;
+        int lastClause;
+        if (addendum.clauses() != null) {
+            termsTable = buildTermsTable(addendum.clauses());
+            lastClause = addendum.clauses().size();
+        } else {
+            termsTable = buildTermsTable(termsEn, termsAr);
+            lastClause = lastTermNumber(termsEn, termsAr);
+        }
+        if (lease.isGraceClauseInAddendum() && lease.getGraceStartDate() != null && lease.getGraceEndDate() != null) {
+            termsTable = appendTermsRow(termsTable, termsRow(lastClause + 1,
+                    graceClause(addendum.graceClauseEn(), formatDate(lease.getGraceStartDate()), formatDate(lease.getGraceEndDate())),
+                    graceClause(addendum.graceClauseAr(), NUMERIC_DATE.format(lease.getGraceStartDate()),
+                            NUMERIC_DATE.format(lease.getGraceEndDate()))));
+        }
 
         // Substitute placeholders in a single pass so user-provided values can't
         // accidentally introduce new {{...}} tokens that the next replace picks up.
@@ -495,6 +516,8 @@ public class ContractGenerationService {
         values.put("GRAND_TOTAL", formatAmount(grandTotal));
         values.put("PRINT_DATETIME", formatPrintDateTime(java.time.LocalDateTime.now()));
         values.put("TERMS_TABLE", termsTable);
+        values.put("FORM_GRACE_ROW", graceFormRow(lease));
+        values.put("SCHEDULE_GRACE_ROW", graceScheduleRow(lease));
         values.putAll(tenancyFormValues(lease, unit, property, cheques));
 
         return substituteAll(template, values);
@@ -704,24 +727,77 @@ public class ContractGenerationService {
         keys.addAll(ar.keySet());
         StringBuilder sb = new StringBuilder("<table class=\"terms-rows\">");
         for (Integer n : keys) {
-            String enContent = en.getOrDefault(n, "");
-            String arContent = ar.getOrDefault(n, "");
-            // EN cell: "N." (digit then period). AR cell: ".N" (period then
-            // digit) — proper RTL Arabic-style numbering, with the marker
-            // sitting at the logical start of the line, which renders on the
-            // visual right inside an RTL cell.
-            sb.append("<tr>")
-                    .append("<td class=\"en\"><span class=\"num\">").append(n).append(".</span> ")
-                    .append(enContent).append("</td>")
-                    .append("<td class=\"ar\"><span class=\"num\">.").append(n).append("</span> ")
-                    .append(arContent).append("</td>")
-                    .append("</tr>");
+            sb.append(termsRow(n, en.getOrDefault(n, ""), ar.getOrDefault(n, "")));
         }
         sb.append("</table>");
         return sb.toString();
     }
 
-    private static java.util.LinkedHashMap<Integer, String> extractTerms(String html) {
+    /**
+     * The organisation's own addendum clauses (Settings › Contract addendum),
+     * numbered 1..n in order. Plain text, so each is HTML-escaped here.
+     */
+    static String buildTermsTable(List<com.datagami.rentaxis.domain.entity.ContractAddendumSettings.Clause> clauses) {
+        StringBuilder sb = new StringBuilder("<table class=\"terms-rows\">");
+        int n = 1;
+        for (var c : clauses) {
+            sb.append(termsRow(n++, escapeUserText(c.en()), escapeUserText(c.ar())));
+        }
+        sb.append("</table>");
+        return sb.toString();
+    }
+
+    /**
+     * One clause row. EN cell: "N." (digit then period). AR cell: ".N" (period
+     * then digit) — proper RTL Arabic-style numbering, with the marker sitting at
+     * the logical start of the line, which renders on the visual right inside an
+     * RTL cell. Contents are HTML already.
+     */
+    static String termsRow(int n, String enHtml, String arHtml) {
+        return "<tr>"
+                + "<td class=\"en\"><span class=\"num\">" + n + ".</span> " + enHtml + "</td>"
+                + "<td class=\"ar\"><span class=\"num\">." + n + "</span> " + arHtml + "</td>"
+                + "</tr>";
+    }
+
+    /** {@code row} added as the table's last row. */
+    static String appendTermsRow(String table, String row) {
+        int end = table.lastIndexOf("</table>");
+        return end < 0 ? table + "<table class=\"terms-rows\">" + row + "</table>"
+                : table.substring(0, end) + row + table.substring(end);
+    }
+
+    /** The highest clause number in the built-in partials. */
+    private static int lastTermNumber(String termsEnHtml, String termsArHtml) {
+        int max = 0;
+        for (Integer n : extractTerms(termsEnHtml).keySet()) max = Math.max(max, n);
+        for (Integer n : extractTerms(termsArHtml).keySet()) max = Math.max(max, n);
+        return max;
+    }
+
+    private static final DateTimeFormatter NUMERIC_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    /** The grace clause template, escaped, with its dates filled in. */
+    static String graceClause(String template, String start, String end) {
+        return escapeUserText(template).replace("{start}", start).replace("{end}", end);
+    }
+
+    /** Page 1, Contract Information: the grace period row, or nothing. */
+    private String graceFormRow(Lease lease) {
+        if (lease.getGraceStartDate() == null || lease.getGraceEndDate() == null) return "";
+        return "<tr><td class=\"k\">Grace Period: From</td><td class=\"v\">" + formatDate(lease.getGraceStartDate())
+                + "</td><td class=\"ka\">فترة السماح: من</td><td class=\"k\">To</td><td class=\"v\">"
+                + formatDate(lease.getGraceEndDate()) + "</td><td class=\"ka\">إلى</td></tr>";
+    }
+
+    /** Lease schedule, section 2: "Grace period from .. to ..", or nothing. */
+    private String graceScheduleRow(Lease lease) {
+        if (lease.getGraceStartDate() == null || lease.getGraceEndDate() == null) return "";
+        return "<tr><td class=\"period-lbl\" colspan=\"8\">Grace period from " + formatDate(lease.getGraceStartDate())
+                + " to " + formatDate(lease.getGraceEndDate()) + "</td></tr>";
+    }
+
+    static java.util.LinkedHashMap<Integer, String> extractTerms(String html) {
         java.util.LinkedHashMap<Integer, String> out = new java.util.LinkedHashMap<>();
         if (html == null) return out;
         Matcher m = TERM_LI.matcher(html);
@@ -854,6 +930,14 @@ public class ContractGenerationService {
     }
 
     private com.datagami.rentaxis.domain.repository.LeaseRentFreePeriodRepository rentFreePeriods;
+
+    private ContractAddendumService contractAddendum;
+
+    /** Settings › Contract addendum; absent in unit tests built by hand, which print the built-in terms. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setContractAddendum(ContractAddendumService contractAddendum) {
+        this.contractAddendum = contractAddendum;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setRentFreePeriods(com.datagami.rentaxis.domain.repository.LeaseRentFreePeriodRepository repo) {
