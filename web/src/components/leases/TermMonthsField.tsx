@@ -8,7 +8,8 @@ import { MAX_TERM_MONTHS, monthsTermEnd, termMonths, termTotalDays } from "@/com
  * Anil, 5 Dec 2026 (replaces the 45 days / 3 / 6 / 12 month buttons of PR #505):
  * as in PACT, the contract's length is typed as a number of months under the end
  * date — 12 by default, 13, 14, ... — and sets the end date from the start date
- * ({@link monthsTermEnd}). The end date can still be typed by hand (a 45-day term):
+ * ({@link monthsTermEnd}) when the box is left or Enter is pressed, not on each
+ * keystroke (typing 14 must not pass through a 1-month term, review of #506). The end date can still be typed by hand (a 45-day term):
  * the box then shows the whole months it runs, or stays blank when it is not a
  * whole-month term. Total days (both ends included) is shown read-only.
  */
@@ -21,23 +22,25 @@ export function TermMonthsField({
 }: {
     startDate: string;
     endDate: string;
-    onEndDate: (endDate: string) => void;
+    onEndDate: (endDate: string, months: number) => void;
     className: string;
     testIdPrefix?: string;
 }) {
     const t = useTranslations("Leasing");
     const months = termMonths(startDate, endDate);
     const days = termTotalDays(startDate, endDate);
-    // What the operator is typing while it is not (yet) a valid count — "" or 0 —
-    // otherwise null, and the box shows the months the dates run.
+    // What the operator is typing, until the box is left or Enter is pressed;
+    // null = the box shows the months the dates run.
     const [draft, setDraft] = useState<string | null>(null);
     const noStart = !monthsTermEnd(startDate, 12);
 
-    const onChange = (text: string) => {
-        const end = /^\d+$/.test(text) ? monthsTermEnd(startDate, Number(text)) : "";
-        if (!end) return setDraft(text);
+    /** Apply the typed count; an empty, 0 or out-of-range count leaves the end date as it is. */
+    const commit = () => {
+        if (draft === null) return;
         setDraft(null);
-        if (end !== endDate) onEndDate(end);
+        const n = /^\d+$/.test(draft) ? Number(draft) : NaN;
+        const end = monthsTermEnd(startDate, n);
+        if (end) onEndDate(end, n);
     };
 
     return (
@@ -55,8 +58,9 @@ export function TermMonthsField({
                     value={draft ?? (months == null ? "" : String(months))}
                     disabled={noStart}
                     title={noStart ? t("termMonthsNeedsStart") : undefined}
-                    onChange={e => onChange(e.target.value)}
-                    onBlur={() => setDraft(null)}
+                    onChange={e => setDraft(e.target.value)}
+                    onBlur={commit}
+                    onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
                 />
             </label>
             <label className="block">

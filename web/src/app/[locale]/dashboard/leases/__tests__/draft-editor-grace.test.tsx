@@ -108,12 +108,13 @@ describe("draft editor: term in months (Anil, 5 Dec 2026)", () => {
         renderEditor({ startDate: "2027-01-31" });
         const end = () => (screen.getByTestId("edit-end-date") as HTMLInputElement).value;
         const months = screen.getByTestId("edit-term-months");
-        fireEvent.change(months, { target: { value: "3" } });
+        const type = (text: string) => { fireEvent.change(months, { target: { value: text } }); fireEvent.blur(months); };
+        type("3");
         expect(end()).toBe("2027-04-30");
         expect((screen.getByTestId("edit-term-total-days") as HTMLInputElement).value).toBe("90");
-        fireEvent.change(months, { target: { value: "6" } });
+        type("6");
         expect(end()).toBe("2027-07-30");
-        fireEvent.change(months, { target: { value: "12" } });
+        type("12");
         expect(end()).toBe("2028-01-30");
     });
 });
