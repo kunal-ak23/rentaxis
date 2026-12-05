@@ -182,6 +182,7 @@ public final class StatementLabels {
         put("vat.status.OPEN", "Not filed", "غير مقدم");
         put("vat.status.FILED", "Filed", "مقدم");
         put("vat.status.REOPENED", "Re-opened", "أعيد فتحه");
+        put("vat.status.RANGE", "Date range (not a filing period)", "نطاق تواريخ (ليس فترة إقرار)");
         put("vat.filedAt", "Filed", "تاريخ التقديم");
         put("vat.reference", "FTA reference", "مرجع الهيئة");
         put("vat.box", "Box", "الخانة");

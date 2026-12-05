@@ -125,6 +125,54 @@ public class VatReturnService {
                 reason == null && !live.check.ok(), null, null);
     }
 
+    /** The longest free range a return is read over: ten years, so a typo of a century is refused, not scanned. */
+    static final int MAX_RANGE_YEARS = 10;
+
+    /** {@link VatReturnDTO#status()} of a return read over a free date range: figures only, nothing to file. */
+    public static final String RANGE = "RANGE";
+
+    /**
+     * The return over any {@code from}–{@code to} (both days included). A range that is
+     * exactly a VAT period (the first of a month to three months later less a day) is that
+     * period's return, filing state and all ({@link #get(LocalDate)}); any other range is
+     * computed live with the same boxes and checks, status {@link #RANGE}, and cannot be filed.
+     */
+    @Transactional(readOnly = true)
+    public VatReturnDTO get(LocalDate from, LocalDate to) {
+        requireRange(from, to);
+        if (isPeriod(from, to)) return get(from);
+        UUID t = tenant();
+        Computed live = compute(t, from, to);
+        return new VatReturnDTO(null, from, to, RANGE, null, null, null, live.boxes, live.net, live.check,
+                live.commercialWithoutVat, live.inputOther, live.inputExempt, false, "vat.customRange", false, null, null);
+    }
+
+    /** The documents behind a box over a free range; see {@link #get(LocalDate, LocalDate)}. */
+    @Transactional(readOnly = true)
+    public List<Document> documents(LocalDate from, LocalDate to, String box) {
+        requireRange(from, to);
+        return documentsIn(tenant(), from, to, box);
+    }
+
+    /** Whether {@code from}–{@code to} is exactly one VAT period. */
+    static boolean isPeriod(LocalDate from, LocalDate to) {
+        return from.getDayOfMonth() == 1 && to.equals(from.plusMonths(3).minusDays(1));
+    }
+
+    static void requireRange(LocalDate from, LocalDate to) {
+        if (from == null || to == null) {
+            throw new BusinessRuleViolationException("Give both the from and the to date", "vat.rangeRequired", Map.of());
+        }
+        if (to.isBefore(from)) {
+            throw new BusinessRuleViolationException("The from date must be on or before the to date",
+                    "vat.rangeOrder", Map.of());
+        }
+        if (to.isAfter(from.plusYears(MAX_RANGE_YEARS))) {
+            throw new BusinessRuleViolationException("A VAT return covers at most " + MAX_RANGE_YEARS + " years",
+                    "vat.rangeTooLong", Map.of("years", MAX_RANGE_YEARS));
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<Filing> filings() {
         tenant();
@@ -274,6 +322,10 @@ public class VatReturnService {
     public List<Document> documents(LocalDate periodStart, String box) {
         UUID t = tenant();
         LocalDate end = endOf(periodStart);
+        return documentsIn(t, periodStart, end, box);
+    }
+
+    private List<Document> documentsIn(UUID t, LocalDate periodStart, LocalDate end, String box) {
         if (box == null) throw new BusinessRuleViolationException("box is required");
         if (box.startsWith("1")) {
             return outputDocuments(t, periodStart, end).stream()
