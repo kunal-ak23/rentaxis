@@ -28,7 +28,8 @@ import java.util.regex.Pattern;
  *
  * <p>Anyone may load such an image only while something live shows it: an
  * active, unexpired, approved ad of an active business uses it as artwork, or an active
- * business uses it as its logo. Before that (an upload not yet saved, a paused
+ * business uses it as its logo, or an active directory category uses it as its
+ * home-tile icon. Before that (an upload not yet saved, a paused
  * or expired ad) only the organisation's own admins see it, through
  * {@code GET /api/v1/promotions/images/{file}}.</p>
  *
@@ -150,6 +151,14 @@ public class PromotionImageService {
         this.promoterGrants = promoterGrants;
     }
 
+    /** Directory categories; optional so unit tests constructing the service keep working. */
+    private com.datagami.rentaxis.domain.repository.PromoDirectoryCategoryRepository categories;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCategories(com.datagami.rentaxis.domain.repository.PromoDirectoryCategoryRepository categories) {
+        this.categories = categories;
+    }
+
     /**
      * Review M6: a business a promoter was granted shows its logo to the public only
      * once an admin has approved one of its ads (that is not archived) — the promoter
@@ -179,6 +188,15 @@ public class PromotionImageService {
         for (PromoBusiness b : businesses.findByLogoUrl(route)) {
             if (b.isActive() && b.getArchivedAt() == null && b.getTenantId() != null && logoMayShow(b)) {
                 owners.add(b.getTenantId());
+            }
+        }
+        // A category's icon is the renter's home tile; only admins set it (promoters
+        // cannot reach categories), so an active, unarchived category may show it.
+        if (categories != null) {
+            for (com.datagami.rentaxis.domain.entity.PromoDirectoryCategory c : categories.findByIconUrl(route)) {
+                if (c.isActive() && c.getArchivedAt() == null && c.getTenantId() != null) {
+                    owners.add(c.getTenantId());
+                }
             }
         }
         for (PromoAd ad : ads.findByBackgroundImageUrl(route)) {
