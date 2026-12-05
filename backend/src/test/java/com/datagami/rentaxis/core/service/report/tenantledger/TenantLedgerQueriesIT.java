@@ -320,12 +320,16 @@ class TenantLedgerQueriesIT extends AbstractPostgresIT {
         assertThat(closing(withPairs)).isEqualByComparingTo(closing(without));
 
         // A pair straddling the window's start: the original's 1,000 is in the opening, the mirror in the
-        // window. Hidden, both leave, and with nothing left the group is dropped.
+        // window. Hidden or not, it stays (#498): hiding it would change the opening, so the last period's
+        // closing would no longer be this one's brought forward.
         GroupRow straddling = read(() -> queries.groups(scope().from(OCT_6).build())).get(0);
         assertThat(straddling.opening()).isEqualByComparingTo("1000");
         assertThat(straddling.credit()).isEqualByComparingTo("1000");
         assertThat(straddling.rowCount()).isEqualTo(1);
-        assertThat(read(() -> queries.groups(scope().from(OCT_6).hideReversed(true).build()))).isEmpty();
+        assertThat(read(() -> queries.groups(scope().from(OCT_6).hideReversed(true).build())))
+                .singleElement().isEqualTo(straddling);
+        assertThat(read(() -> queries.lines(scope().from(OCT_6).hideReversed(true).build(), null)))
+                .extracting(LineRow::entryId).containsExactly(mirror);
 
         // A pair straddling the window's end: the mirror falls after `to`, so on that day the original is still
         // open. Hidden or not, it stays, and the closing at `to` is the same either way.
