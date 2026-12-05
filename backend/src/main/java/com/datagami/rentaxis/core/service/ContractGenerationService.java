@@ -525,6 +525,27 @@ public class ContractGenerationService {
         return Optional.of(mapToDTO(saved));
     }
 
+    /**
+     * Stores a PDF the lease issues (a NOC) where the contracts are stored and records it
+     * as one of the lease's documents. Joins the caller's transaction: a rollback removes
+     * the stored file, so a refused approval never leaves a certificate behind.
+     */
+    @Transactional
+    public LeaseDocument storeLeaseDocument(Lease lease, DocumentType type, String fileName, byte[] pdf) {
+        String stored = fileName.replaceAll("[^A-Za-z0-9._-]", "-");
+        String name = stored.endsWith(".pdf") ? stored.substring(0, stored.length() - 4) : stored;
+        String unique = name + "-" + System.currentTimeMillis() + ".pdf";
+        String url = useAzureStorage()
+                ? uploadToAzure(lease.getTenantId(), unique, pdf)
+                : saveToLocalDisk(unique, pdf);
+        scheduleReplacementCleanup(lease.getTenantId(), List.of(), url);
+        LeaseDocument doc = new LeaseDocument();
+        doc.setLease(lease);
+        doc.setDocumentUrl(url);
+        doc.setType(type);
+        return leaseDocumentRepository.saveAndFlush(doc);
+    }
+
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -1877,6 +1898,7 @@ public class ContractGenerationService {
             case CONTRACT -> doc.getLease() != null && (doc.getLease().getStatus() == LeaseStatus.DRAFT
                     || doc.getLease().getStatus() == LeaseStatus.PENDING_SIGNATURE) ? "Contract" : "Signed contract";
             case EXECUTED_COPY -> "Executed copy";
+            case NOC -> "No objection certificate";
             default -> doc.getType().name();
         });
         return dto;

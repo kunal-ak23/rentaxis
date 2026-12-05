@@ -42,7 +42,8 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
         const res = await fetch(`/api/proxy/v1/leases/${leaseId}/documents`);
         if (!res.ok) { setDocs([]); return; }
         const all = (await res.json()) as ContractDocument[];
-        setDocs(all.filter(d => d.type === "CONTRACT" || d.type === "EXECUTED_COPY")
+        // The NOC (issued on approval of a NOC request) is one of the contract's documents too.
+        setDocs(all.filter(d => d.type === "CONTRACT" || d.type === "EXECUTED_COPY" || d.type === "NOC")
             .sort((a, b) => (a.type === "EXECUTED_COPY" ? -1 : 0) - (b.type === "EXECUTED_COPY" ? -1 : 0)));
     }, [leaseId]);
 
@@ -74,7 +75,7 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
         const href = URL.createObjectURL(await res.blob());
         const a = document.createElement("a");
         a.href = href;
-        a.download = `${doc.type === "EXECUTED_COPY" ? "executed-copy" : "signed-contract"}-${leaseId.slice(0, 8)}.pdf`;
+        a.download = `${doc.type === "EXECUTED_COPY" ? "executed-copy" : doc.type === "NOC" ? "noc" : "signed-contract"}-${leaseId.slice(0, 8)}.pdf`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -111,7 +112,7 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
     // Not "signed" while nobody has signed it yet (R3 minor 4).
     const unsigned = leaseStatus === "DRAFT" || leaseStatus === "PENDING_SIGNATURE";
     const nameOf = (doc: ContractDocument) =>
-        doc.type === "EXECUTED_COPY" ? t("executedCopy") : unsigned ? t("contract") : t("signedContract");
+        doc.type === "EXECUTED_COPY" ? t("executedCopy") : doc.type === "NOC" ? t("noc") : unsigned ? t("contract") : t("signedContract");
     const hasSigned = docs.some(d => d.type === "CONTRACT");
     const hasExecuted = docs.some(d => d.type === "EXECUTED_COPY");
     if (!hasSigned && !hasExecuted) {

@@ -333,7 +333,7 @@ public class LeaseClosureService {
     }
 
     /** What the landlord is still holding on paper, on this lease's dimension. */
-    private BigDecimal instrumentBalance(Lease lease) {
+    public BigDecimal instrumentBalance(Lease lease) {
         return balanceOn(accountResolver.resolve(AccountRole.PDC_RECEIVABLE, propertyIdOf(lease)).getId(),
                 lease.getId());
     }

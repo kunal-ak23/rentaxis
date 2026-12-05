@@ -102,6 +102,8 @@ export function buildNav(ctx: NavModelContext): RailSection[] {
         ...(can("canViewLeases") ? [pi("contracts", "/dashboard/leases", N("tenancyContracts"), "sidebar-leases")] : []),
         // Scale #16/#17: the month's expiring contracts in one queue (renew, extend, notice, bulk terminate).
         ...(can("canViewLeases") ? [pi("renewal-season", "/dashboard/leases/renewals", N("renewalSeason"), "sidebar-renewal-season")] : []),
+        // Final settlement brief (4 Dec 2026): NOC requests waiting for a check or an approval.
+        ...(can("canViewLeases") ? [pi("noc-requests", "/dashboard/leases/noc", N("nocRequests"), "sidebar-noc-requests")] : []),
         ...(ops ? [pi("tenants", "/dashboard/renters", { ns: "MasterData", key: "renters" }, "sidebar-renters")] : []),
         // Premium tenant rating (staff only): flag on for the org AND a viewing role.
         ...(isEnabled("RENTER_RATING") && can("canViewRenterRatings") ? [pi("renter-ratings", "/dashboard/renter-ratings", N("renterRatings"), "sidebar-renter-ratings")] : []),
