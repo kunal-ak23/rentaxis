@@ -53,6 +53,7 @@ import { stillDueOf, writtenOffTotals } from "@/components/leases/writtenOff";
 import TransferLeaseDialog from "@/components/leases/TransferLeaseDialog";
 import LeaseHistoryStrip from "@/components/leases/LeaseHistoryStrip";
 import LeaseAddendaPanel from "@/components/leases/LeaseAddendaPanel";
+import NocPanel from "@/components/leases/NocPanel";
 import LeaseIndexChecks from "@/components/rentalIndex/LeaseIndexChecks";
 import LeaseJournalsTab from "@/components/leases/LeaseJournalsTab";
 import LeasePenaltiesTab from "@/components/leases/LeasePenaltiesTab";
@@ -173,8 +174,10 @@ export default function LeaseDetailPage() {
     const tSettlement = useTranslations("Settlement");
     const tRenewal = useTranslations("Renewal");
     const tA = useTranslations("LeaseActions");
+    const tNoc = useTranslations("Noc");
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
+    const userId = session?.user?.id as string | undefined;
 
     const canView = hasPermission(userRole, "canViewLeases");
     const canDraft = hasPermission(userRole, "canManageLeases");
@@ -1166,6 +1169,14 @@ export default function LeaseDetailPage() {
                                 </div>
                             </div>
                         </LeaseSection>
+                        {/* Final settlement brief (4 Dec 2026): the NOC, once the contract is signed. */}
+                        {canView && lease.status !== "DRAFT" && lease.status !== "PENDING_SIGNATURE" && (
+                        <LeaseSection id="noc" title={tNoc("title")} defaultOpen={true} forceOpen={focus.section === "noc"} focusSeq={focus.seq}>
+                            <div className="bg-surface rounded-xl border border-border p-4">
+                                <NocPanel leaseId={leaseId} userRole={userRole} userId={userId} />
+                            </div>
+                        </LeaseSection>
+                        )}
                         {canViewAttachments && (
                         <LeaseSection id="attachments" title={tA("sectionAttachments")} defaultOpen={true} forceOpen={focus.section === "attachments"} focusSeq={focus.seq}>
                             <div className="bg-surface rounded-xl border border-border">

@@ -18,7 +18,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
         expect(shape(rail).map(([id]) => id)).toEqual(["home", "leasing", "collection", "accounting", "operations", "settings", "more"]);
         expect(shape(rail)).toEqual([
             ["home", ["today", "unit-status"]],
-            ["leasing", ["contracts", "renewal-season", "tenants", "properties", "enquiry"]],
+            ["leasing", ["contracts", "renewal-season", "noc-requests", "tenants", "properties", "enquiry"]],
             ["collection", ["deposit", "due", "overdue", "returned", "post-dated", "penalties", "all"]],
             ["accounting", ["cash-receipt", "cheque-registers", "debit-note", "penalties", "tenant-outstanding", "ar-ageing",
                 "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger",
@@ -44,7 +44,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
     it("PROPERTY_MANAGER", () => {
         expect(shape(buildNav(ctx("PROPERTY_MANAGER")))).toEqual([
             ["home", ["today", "unit-status"]],
-            ["leasing", ["contracts", "renewal-season", "tenants", "properties", "enquiry"]],
+            ["leasing", ["contracts", "renewal-season", "noc-requests", "tenants", "properties", "enquiry"]],
             ["collection", ["deposit", "due", "overdue", "returned", "post-dated", "penalties", "all"]],
             // Penalties stays on the Collection rail; Accounting no longer repeats it beside AP ageing.
             ["accounting", ["aging", "reports-hub", "property-pl", "property-statement", "balance-sheet"]],
@@ -56,7 +56,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
     it("ACCOUNTANT sees Home, Leasing (contracts and the renewal season), Collection and Accounting", () => {
         const rail = buildNav(ctx("ACCOUNTANT"));
         expect(rail.map(s => s.id)).toEqual(["home", "leasing", "collection", "accounting"]);
-        expect(rail[1].groups.flatMap(g => g.items.map(i => i.id))).toEqual(["contracts", "renewal-season"]);
+        expect(rail[1].groups.flatMap(g => g.items.map(i => i.id))).toEqual(["contracts", "renewal-season", "noc-requests"]);
     });
 
     it("TENANT_USER and SECURITY_GUARD see Home only — no My Unit link", () => {
@@ -124,14 +124,14 @@ describe("flags", () => {
     });
     it("gates Enquiry on LISTINGS", () => {
         const leasing = buildNav(ctx("TENANT_ADMIN", [])).find(s => s.id === "leasing")!;
-        expect(leasing.groups[0].items.map(i => i.id)).toEqual(["contracts", "renewal-season", "tenants", "properties"]);
+        expect(leasing.groups[0].items.map(i => i.id)).toEqual(["contracts", "renewal-season", "noc-requests", "tenants", "properties"]);
     });
 });
 
 describe("tenant ratings entry", () => {
     const ids = (role: UserRole, on: string[]) => (buildNav(ctx(role, on)).find(s => s.id === "leasing")?.groups[0].items.map(i => i.id) ?? []);
     it("is present only when RENTER_RATING is on and the role is staff", () => {
-        expect(ids("TENANT_ADMIN", ["RENTER_RATING"])).toEqual(["contracts", "renewal-season", "tenants", "renter-ratings", "properties"]);
+        expect(ids("TENANT_ADMIN", ["RENTER_RATING"])).toEqual(["contracts", "renewal-season", "noc-requests", "tenants", "renter-ratings", "properties"]);
         // The entry follows canViewRenterRatings, so the accountant (no Tenants/Properties entry) still sees it.
         for (const role of ["SUPER_ADMIN", "TENANT_ADMIN", "PROPERTY_MANAGER", "ACCOUNTANT"] as UserRole[])
             expect(ids(role, ["RENTER_RATING"]), role).toContain("renter-ratings");
@@ -197,6 +197,7 @@ describe("activeNav", () => {
         ["/en/dashboard", "home", "today"],
         ["/ar/dashboard/leases/abc", "leasing", "contracts"],
         ["/dashboard/leases/renewals", "leasing", "renewal-season"],
+        ["/en/dashboard/leases/noc", "leasing", "noc-requests"],
         ["/en/dashboard/finance/journals/new", "accounting", "journals"],
         ["/ar/dashboard/reports", "accounting", "reports-hub"],
         ["/en/dashboard/collections", "collection", "deposit"],

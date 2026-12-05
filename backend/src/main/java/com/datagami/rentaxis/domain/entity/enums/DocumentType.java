@@ -11,5 +11,7 @@ public enum DocumentType {
     ADDENDUM,
     SIGNATURE_DOC,
     ID_PROOF,
-    CHEQUE_SCANS
+    CHEQUE_SCANS,
+    /** A No Objection Certificate issued on approval of a NOC request (changeset 201). */
+    NOC
 }
