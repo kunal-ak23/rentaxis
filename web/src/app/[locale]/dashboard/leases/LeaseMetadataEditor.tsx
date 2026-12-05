@@ -7,7 +7,7 @@ import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, RefreshCw, Save } f
 import { cn } from "@/lib/utils";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
-import { TermDurationButtons } from "@/components/leases/TermDurationButtons";
+import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import { contractGraceError, linesAreValid, splitLineErrors, toInputs, toRows, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
@@ -252,7 +252,7 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
                         </Field>
                         <Field label={`${t("endDate")} *`}>
                             <input type="date" data-testid="edit-end-date" className={field} value={header.endDate} onChange={e => patch({ endDate: e.target.value })} />
-                            <TermDurationButtons startDate={header.startDate} onEndDate={endDate => patch({ endDate })} testIdPrefix="edit-term-preset" />
+                            <TermMonthsField startDate={header.startDate} endDate={header.endDate} onEndDate={endDate => patch({ endDate })} className={field} testIdPrefix="edit-term" />
                         </Field>
                         <ContractGraceFields className={field} termStart={header.startDate} termEnd={header.endDate}
                             graceStart={header.graceStartDate} graceEnd={header.graceEndDate}

@@ -132,31 +132,106 @@ describe("lease wizard: grace before overdue inherits the property's default (#6
     });
 });
 
-describe("lease wizard: duration buttons", () => {
-    it("set the end date from the start date", async () => {
+describe("lease wizard: term in months (Anil, 5 Dec 2026)", () => {
+    const months = () => screen.getByTestId("wizard-term-months");
+    /** Type a count and leave the box, as an operator does. */
+    const typeMonths = (text: string) => {
+        fireEvent.change(months(), { target: { value: text } });
+        fireEvent.blur(months());
+    };
+
+    it("shows 12 months and the total days for the default term", async () => {
         await toTermsStep();
-        fireEvent.click(screen.getByTestId("wizard-term-preset-45d"));
-        expect(value("wizard-end-date")).toBe("2026-11-14");
-        fireEvent.click(screen.getByTestId("wizard-term-preset-3m"));
-        expect(value("wizard-end-date")).toBe("2026-12-31");
-        fireEvent.click(screen.getByTestId("wizard-term-preset-6m"));
-        expect(value("wizard-end-date")).toBe("2027-03-31");
-        fireEvent.click(screen.getByTestId("wizard-term-preset-1y"));
         expect(value("wizard-end-date")).toBe("2027-09-30");
+        expect(value("wizard-term-months")).toBe("12");
+        expect(value("wizard-term-total-days")).toBe("365");
+        expect(screen.queryByTestId("wizard-term-preset-45d")).toBeNull();
+    });
+
+    it("typing the months sets the end date from the start date when the box is left", async () => {
+        await toTermsStep();
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2027-01-01" } });
+        typeMonths("14");
+        expect(value("wizard-end-date")).toBe("2028-02-29");
+        expect(value("wizard-term-total-days")).toBe("425");
+        typeMonths("3");
+        expect(value("wizard-end-date")).toBe("2027-03-31");
+    });
+
+    it("does not move the end date on each keystroke; Enter applies it", async () => {
+        await toTermsStep();
+        fireEvent.change(months(), { target: { value: "1" } });
+        expect(value("wizard-end-date")).toBe("2027-09-30");
+        fireEvent.change(months(), { target: { value: "14" } });
+        expect(value("wizard-end-date")).toBe("2027-09-30");
+        fireEvent.keyDown(months(), { key: "Enter" });
+        expect(value("wizard-end-date")).toBe("2027-11-30");
+        expect(value("wizard-term-months")).toBe("14");
     });
 
     it("a 31 January start + 3 months ends on 30 April", async () => {
         await toTermsStep();
         fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2027-01-31" } });
-        fireEvent.click(screen.getByTestId("wizard-term-preset-3m"));
+        typeMonths("3");
         expect(value("wizard-end-date")).toBe("2027-04-30");
     });
 
-    it("are disabled until there is a start date", async () => {
+    it("a later start date keeps the typed months", async () => {
+        await toTermsStep();
+        typeMonths("14");
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2027-01-01" } });
+        expect(value("wizard-end-date")).toBe("2028-02-29");
+        expect(value("wizard-term-months")).toBe("14");
+    });
+
+    it("a hand-typed 45-day end leaves the months blank, shows 45 days, and stays put on a start change", async () => {
+        await toTermsStep();
+        fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2026-11-14" } });
+        expect(value("wizard-term-months")).toBe("");
+        expect(value("wizard-term-total-days")).toBe("45");
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2026-10-02" } });
+        expect(value("wizard-end-date")).toBe("2026-11-14");
+    });
+
+    it("an empty or zero count does not move the end date and the box shows the months again", async () => {
+        await toTermsStep();
+        typeMonths("");
+        expect(value("wizard-end-date")).toBe("2027-09-30");
+        expect(value("wizard-term-months")).toBe("12");
+        typeMonths("0");
+        expect(value("wizard-end-date")).toBe("2027-09-30");
+        expect(value("wizard-term-months")).toBe("12");
+    });
+
+    it("typing the current months over a hand-typed end keeps it the user's own", async () => {
+        await toTermsStep();
+        fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2027-03-31" } });
+        expect(value("wizard-term-months")).toBe("6");
+        typeMonths("06"); // the same 6 months, typed again
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2026-11-01" } });
+        expect(value("wizard-end-date")).toBe("2027-03-31");
+    });
+
+    it("a draft goes stale when the end date is typed by hand before the box is left", async () => {
+        await toTermsStep();
+        fireEvent.change(months(), { target: { value: "14" } });
+        fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2026-11-14" } });
+        expect(value("wizard-term-months")).toBe("");
+        fireEvent.blur(months());
+        expect(value("wizard-end-date")).toBe("2026-11-14");
+    });
+
+    it("is disabled until there is a start date", async () => {
         await toTermsStep();
         fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "" } });
-        expect(screen.getByTestId("wizard-term-preset-45d")).toBeDisabled();
-        expect(screen.getByTestId("wizard-term-preset-1y")).toBeDisabled();
+        expect(months()).toBeDisabled();
+    });
+
+    it("sends the end date the months produced", async () => {
+        await toTermsStep();
+        typeMonths("13");
+        const body = await saveCharges();
+        expect(body.endDate).toBe("2027-10-31");
     });
 });
 

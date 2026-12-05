@@ -17,13 +17,13 @@ import { useNameLookup } from "@/components/finance/useNameLookup";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
-import { TermDurationButtons } from "@/components/leases/TermDurationButtons";
+import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
 import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
 import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkChequeUploadFlow";
-import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
+import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, chargeTypeApi, leaseApi,
     type ChargeType, type Cheque, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
@@ -184,6 +184,9 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     // start date while they still hold the value the wizard put there; a value the
     // user typed is theirs. Null = the user's own (or a saved draft's).
     const [autoEnd, setAutoEnd] = useState<string | null>(null);
+    // Anil, 5 Dec 2026: the months the automatic end runs — 12, or what was typed in
+    // the Months box, so a later start-date change keeps that length.
+    const [autoMonths, setAutoMonths] = useState(12);
     const [autoCount, setAutoCount] = useState<number | null>(initialTerms.paymentTerms);
     const [rows, setRows] = useState<LineRow[]>([blankLine(0)]);
     const [chargeTypes, setChargeTypes] = useState<ChargeType[]>([]);
@@ -229,6 +232,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         setFilterPropertyId("");
         setFilterBuildingId("");
         setAutoEnd(null);
+        setAutoMonths(12);
         setAutoCount(initialTerms.paymentTerms);
         setRows([blankLine(0)]);
         setLease(null);
@@ -454,6 +458,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         // Review A M4: the header too — parties and terms — not only the lines.
         setTerms(termsFromLease(fresh));
         setAutoEnd(null);
+        setAutoMonths(12);
         setAutoCount(null);
         setLongTermAck(`${(fresh.startDate || "").slice(0, 10)}|${(fresh.endDate || "").slice(0, 10)}`);
         if (fresh.unitId !== unitId) {
@@ -672,12 +677,19 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     };
     const onStartChange = (startDate: string) => {
         const endIsAuto = !terms.endDate || terms.endDate === autoEnd;
-        const endDate = endIsAuto ? defaultTermEnd(startDate) : terms.endDate;
+        const endDate = endIsAuto ? (monthsTermEnd(startDate, autoMonths) || defaultTermEnd(startDate)) : terms.endDate;
         setAutoEnd(endIsAuto ? endDate : autoEnd);
         patch({ startDate, endDate, ...followCount(startDate, endDate) });
     };
     const onEndChange = (endDate: string) => {
         setAutoEnd(null);
+        setAutoMonths(12);
+        patch({ endDate, ...followCount(terms.startDate, endDate) });
+    };
+    /** The Months box: an end the start date keeps following, at this many months. */
+    const onMonthsEnd = (endDate: string, months: number) => {
+        setAutoEnd(endDate);
+        setAutoMonths(months);
         patch({ endDate, ...followCount(terms.startDate, endDate) });
     };
     const rentAmount = rentAmountOf(rows, chargeTypes);
@@ -874,7 +886,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                             </Field>
                             <Field label={`${t("endDate")} *`}>
                                 <input type="date" data-testid="wizard-end-date" className={field} value={terms.endDate} onChange={e => onEndChange(e.target.value)} />
-                                <TermDurationButtons startDate={terms.startDate} onEndDate={onEndChange} testIdPrefix="wizard-term-preset" />
+                                <TermMonthsField startDate={terms.startDate} endDate={terms.endDate} onEndDate={onMonthsEnd} className={field} testIdPrefix="wizard-term" />
                             </Field>
                             <Field label={`${t("rentFullTerm")} *`}>
                                 <NumberInput money data-testid="wizard-rent" className={field} value={rentAmount}

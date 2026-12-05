@@ -613,27 +613,40 @@ export function withRentAmount(rows: LineRow[], chargeTypes: ChargeType[], amoun
     return [line, ...rows];
 }
 
-// ---- Client meeting 1 Dec 2026: term duration buttons and the contract grace period ----
+// ---- Client meeting 1 Dec 2026 + Anil, 5 Dec 2026: the term in months, and the contract grace period ----
 
-/** The contract form's duration buttons (45 days, 3 / 6 months, 1 year). */
-export type TermPreset = "45d" | "3m" | "6m" | "1y";
-export const TERM_PRESETS: TermPreset[] = ["45d", "3m", "6m", "1y"];
+/** The longest term the Months box takes (10 years). */
+export const MAX_TERM_MONTHS = 120;
 
 /**
- * The end of a term of {@code preset} from {@code start}, inclusive: 45 days ends on
- * the 45th day (start + 44); months end the day before the anniversary, as the
- * 1-year default does ({@link termEnd}: 01/02 + 12 months → 31/01; 31/01 + 3
- * months → 30/04). "" when the start is not a date.
+ * Anil, 5 Dec 2026 (replaces the 45 days / 3 / 6 / 12 month buttons): the end of a
+ * term of {@code months} whole months from {@code start} — the day before the
+ * anniversary, as the 12-month default does ({@link termEnd}: 01/01/2027 + 14 →
+ * 29/02/2028; 31/01/2027 + 3 → 30/04/2027). "" when the start is not a date or
+ * the count is not a whole number from 1 to {@link MAX_TERM_MONTHS}.
  */
-export function presetTermEnd(start: string, preset: TermPreset): string {
+export function monthsTermEnd(start: string, months: number): string {
     if (!/^\d{4}-\d{2}-\d{2}/.test(start)) return "";
+    if (!Number.isInteger(months) || months < 1 || months > MAX_TERM_MONTHS) return "";
+    return termEnd(start.slice(0, 10), months);
+}
+
+/**
+ * The whole months a term runs ({@link monthsTermEnd}'s convention), or null when
+ * it is not a whole-month term (e.g. 45 days) or either date is missing.
+ */
+export function termMonths(start: string, end: string): number | null {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(start) || !/^\d{4}-\d{2}-\d{2}/.test(end)) return null;
     const s = start.slice(0, 10);
-    switch (preset) {
-        case "45d": return plusDays(s, 44);
-        case "3m": return termEnd(s, 3);
-        case "6m": return termEnd(s, 6);
-        case "1y": return termEnd(s, 12);
-    }
+    const e = end.slice(0, 10);
+    return e < s ? null : wholeMonthTerm(s, e);
+}
+
+/** The days a term runs, both ends included (01/01/2027 → 31/12/2027 is 365), or null when it has no valid dates. */
+export function termTotalDays(start: string, end: string): number | null {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(start) || !/^\d{4}-\d{2}-\d{2}/.test(end)) return null;
+    const days = Math.round((Date.parse(end.slice(0, 10)) - Date.parse(start.slice(0, 10))) / 86_400_000) + 1;
+    return days >= 1 ? days : null;
 }
 
 /**
