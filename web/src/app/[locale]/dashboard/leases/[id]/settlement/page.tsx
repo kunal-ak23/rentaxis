@@ -213,6 +213,7 @@ export default function SettlementPage() {
 
     const t = useTranslations("Settlement");
     const tLeasing = useTranslations("Leasing");
+    const tNoc = useTranslations("Noc");
     const tCheques = useTranslations("Cheques");
     const tLedger = useTranslations("Ledger");
     const tCommon = useTranslations("Common");
@@ -711,6 +712,16 @@ export default function SettlementPage() {
                         {statement && !finalized && ` · ${t("asOf")} ${fmtIsoDate(statement.asOf, locale)}`}
                     </p>
                 </div>
+                {/* Final settlement brief (4 Dec 2026): once settled, the NOC is requested on the contract. */}
+                {finalized && (
+                    <Link
+                        href={`/dashboard/leases/${leaseId}?tab=noc`}
+                        data-testid="settlement-noc"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-border text-foreground hover:bg-input transition-colors"
+                    >
+                        {tNoc("title")}
+                    </Link>
+                )}
                 {/* Plan A7: the statement prints at any stage; a draft prints what is saved. */}
                 {statement && (dirty ? (
                     <span className="text-[11px] text-muted" data-testid="settlement-print-save-first">{t("printSaveFirst")}</span>
