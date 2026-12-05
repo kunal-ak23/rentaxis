@@ -5,7 +5,7 @@ import { HELP_PAGE_MAP } from "../../help";
 import { buildAccountingNav } from "../../nav/accountingNav";
 import { DASHBOARD_ROUTES } from "../../nav/routeRegistry";
 import { PERMISSIONS } from "../../rbac";
-import { REPORT_CATALOG, catalogNavItems, visibleReports } from "../catalog";
+import { REPORT_CATALOG, catalogNavItem, catalogNavItems, visibleReports } from "../catalog";
 
 describe("report catalog", () => {
     it("every entry has a real permission, a registered route with the same gate and a help entry", () => {
@@ -25,19 +25,28 @@ describe("report catalog", () => {
     });
 
     it("filters by role", () => {
-        expect(visibleReports("PROPERTY_MANAGER").map(e => e.key)).toEqual(["balance-sheet", "property-pl", "property-statement", "payables-aging"]);
-        expect(visibleReports("ACCOUNTANT").map(e => e.key)).toContain("tenant-ledger");
+        expect(visibleReports("PROPERTY_MANAGER").map(e => e.key)).toEqual(["property-pl", "property-statement", "balance-sheet", "payables-aging"]);
+        expect(visibleReports("ACCOUNTANT").map(e => e.key)).toEqual(expect.arrayContaining([
+            "tenant-ledger", "tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "advances-paid"]));
         expect(visibleReports("RENTER")).toEqual([]);
         expect(visibleReports(undefined)).toEqual([]);
     });
 
-    it("drives the Accounting nav's report items", () => {
-        expect(buildAccountingNav("TENANT_ADMIN", { booksLive: true }).find(g => g.id === "registers")!.items.map(i => i.id))
-            .toEqual(["general-ledger", "tenant-ledger", "trial-balance", "cheque-registers"]);
-        expect(buildAccountingNav("TENANT_ADMIN", { booksLive: true }).find(g => g.id === "finalReports")!.items.map(i => i.id))
-            .toEqual(["reports-hub", "balance-sheet", "company-pl", "property-pl", "property-statement", "vat-return"]);
-        expect(catalogNavItems("registers").map(i => i.testId))
-            .toEqual(["sidebar-general-ledger", "sidebar-tenant-ledger", "sidebar-trial-balance"]);
+    it("drives the Accounting nav's report items, each exactly once under its heading", () => {
+        const nav = buildAccountingNav("TENANT_ADMIN", { booksLive: true });
+        const ids = (g: string) => nav.find(x => x.id === g)!.items.map(i => i.id);
+        expect(ids("receivable")).toEqual(expect.arrayContaining(["tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "tenant-ledger"]));
+        expect(ids("payable")).toEqual(expect.arrayContaining(["advances-paid"]));
+        expect(ids("generalLedger")).toEqual(expect.arrayContaining(["general-ledger"]));
+        expect(ids("reports")).toEqual(["reports-hub", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]);
+        const all = nav.flatMap(g => g.items.map(i => i.id));
+        for (const e of REPORT_CATALOG.filter(r => r.nav)) {
+            expect(all.filter(id => id === e.key), e.key).toHaveLength(1);
+            expect(ids(e.nav!.group), e.key).toContain(e.key);
+        }
+        expect(catalogNavItems("reports").map(i => i.testId))
+            .toEqual(["sidebar-trial-balance", "sidebar-company-pl", "sidebar-property-pl", "sidebar-property-statement", "sidebar-balance-sheet", "sidebar-vat-return"]);
+        expect(() => catalogNavItem("payables-aging")).toThrow();
     });
 
     it("has unique keys, and a title and description in both catalogs", () => {

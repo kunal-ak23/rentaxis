@@ -27,9 +27,11 @@ describe("Reports hub", () => {
         expect(screen.getByRole("heading", { name: "Registers & ledgers" })).toBeInTheDocument();
         expect(screen.getByRole("heading", { name: "Final reports" })).toBeInTheDocument();
         expect(cards()).toEqual([
-            "report-card-general-ledger", "report-card-tenant-ledger", "report-card-trial-balance",
-            "report-card-balance-sheet", "report-card-company-pl", "report-card-property-pl",
-            "report-card-property-statement", "report-card-vat-return", "report-card-payables-aging",
+            "report-card-tenant-outstanding", "report-card-ar-ageing", "report-card-unit-receivables",
+            "report-card-cheque-bounces", "report-card-tenant-ledger", "report-card-advances-paid",
+            "report-card-general-ledger", "report-card-trial-balance",
+            "report-card-company-pl", "report-card-property-pl", "report-card-property-statement",
+            "report-card-balance-sheet", "report-card-vat-return", "report-card-payables-aging",
         ]);
         // The manager scope note is for managers: an accountant sees the full portfolio on the
         // reports a manager can also run (balance sheet, property P&L/statement, payables aging).
@@ -43,7 +45,7 @@ describe("Reports hub", () => {
         session.role = "PROPERTY_MANAGER";
         render(<Page />);
         expect(screen.queryByTestId("report-card-tenant-ledger")).toBeNull();
-        expect(cards()).toEqual(["report-card-balance-sheet", "report-card-property-pl", "report-card-property-statement", "report-card-payables-aging"]);
+        expect(cards()).toEqual(["report-card-property-pl", "report-card-property-statement", "report-card-balance-sheet", "report-card-payables-aging"]);
         for (const id of cards()) expect(screen.getByTestId(id!)).toHaveTextContent("Your assigned properties only");
         // No register is open to a manager, so the section is not shown empty.
         expect(screen.queryByRole("heading", { name: "Registers & ledgers" })).toBeNull();
@@ -53,9 +55,9 @@ describe("Reports hub", () => {
         render(<Page />);
         const search = screen.getByRole("searchbox", { name: "Search reports" });
         fireEvent.change(search, { target: { value: "cheque" } });
-        expect(cards()).toEqual(["report-card-tenant-ledger"]);
+        expect(cards()).toEqual(["report-card-cheque-bounces", "report-card-tenant-ledger"]);
         fireEvent.change(search, { target: { value: "BALANCE" } });
-        expect(cards()).toEqual(["report-card-general-ledger", "report-card-trial-balance", "report-card-balance-sheet"]);
+        expect(cards()).toEqual(["report-card-tenant-outstanding", "report-card-general-ledger", "report-card-trial-balance", "report-card-balance-sheet"]);
         fireEvent.change(search, { target: { value: "zzz" } });
         expect(cards()).toEqual([]);
         expect(screen.getByText("No report matches “zzz”.")).toBeInTheDocument();

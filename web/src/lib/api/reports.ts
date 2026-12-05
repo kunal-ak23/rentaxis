@@ -128,3 +128,40 @@ export const reportsApi = {
             `${BASE}${TENANT_STATEMENT}.${format}${qs({ ...tenantLedgerParams(q), hide: hide?.length ? hide : undefined, lang })}`,
     },
 };
+
+// ---- Receivables and payables summaries (the accountant's list, 5 Dec 2026) ----
+
+/** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
+export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid";
+
+/**
+ * A summary report's filter. `asOf` for the balance reports, `from`/`to` (the returned day) for the
+ * cheque bounce report; `propertyId` and `onlyWithBalance` where the report takes them.
+ */
+export interface SummaryQuery {
+    asOf?: string;
+    from?: string;
+    to?: string;
+    propertyId?: string;
+    onlyWithBalance?: boolean;
+}
+
+/** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
+export function summaryParams(q: SummaryQuery) {
+    return {
+        asOf: q.asOf || undefined,
+        from: q.from || undefined,
+        to: q.to || undefined,
+        propertyId: q.propertyId || undefined,
+        onlyWithBalance: q.onlyWithBalance ? true : undefined,
+    };
+}
+
+export const summaryReportsApi = {
+    /** One screen page (≤ 200 rows; whole groups where they fit). `page` is 0-based. */
+    get: (key: SummaryReportKey, q: SummaryQuery, page: number, lang: string, signal?: AbortSignal) =>
+        apiGet<ReportGrid>(`/finance/reports/${key}${qs({ ...summaryParams(q), page, lang })}`, signal),
+    /** The whole report as a file; `hide` names the columns hidden on screen, left out of the file too. */
+    fileUrl: (key: SummaryReportKey, format: FileFormat, q: SummaryQuery, lang: string, hide?: string[]) =>
+        `${BASE}/finance/reports/${key}.${format}${qs({ ...summaryParams(q), hide: hide?.length ? hide : undefined, lang })}`,
+};
