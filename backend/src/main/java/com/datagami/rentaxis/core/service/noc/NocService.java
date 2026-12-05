@@ -7,6 +7,7 @@ import com.datagami.rentaxis.api.exception.AccessDeniedException;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
+import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.ContractGenerationService;
 import com.datagami.rentaxis.core.service.LeaseService;
 import com.datagami.rentaxis.core.service.NocCertificatePdfService;
@@ -87,6 +88,7 @@ public class NocService {
     private final NocRequestRepository requests;
     private final LeaseRepository leases;
     private final LeaseAccessPolicy access;
+    private final PropertyScope propertyScope;
     private final NocEligibilityService gate;
     private final EntryNumberService numbers;
     private final NocCertificatePdfService certificates;
@@ -98,7 +100,7 @@ public class NocService {
     public NocService(NocRequestRepository requests, LeaseRepository leases, LeaseAccessPolicy access,
                       NocEligibilityService gate, EntryNumberService numbers, NocCertificatePdfService certificates,
                       ContractGenerationService documents, LandlordOrgRepository orgs, JdbcTemplate jdbc,
-                      Clock clock) {
+                      Clock clock, PropertyScope propertyScope) {
         this.requests = requests;
         this.leases = leases;
         this.access = access;
@@ -109,6 +111,7 @@ public class NocService {
         this.orgs = orgs;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.propertyScope = propertyScope;
     }
 
     // ---------------------------------------------------------------- reads
@@ -141,6 +144,8 @@ public class NocService {
     /** The finance list: by state and property, newest first; a property manager sees their buildings only. */
     @Transactional(readOnly = true)
     public Page<NocRequestDTO> search(NocStatus status, UUID propertyId, int page, int size) {
+        // A manager filtering by a building that is not theirs reads "not found", like every property id.
+        if (propertyId != null) propertyScope.requireCanAccessProperty(propertyId);
         List<UUID> visible = access.visiblePropertyIds();
         boolean restricted = visible != null;
         List<UUID> scope = restricted && !visible.isEmpty() ? visible : List.of(new UUID(0L, 0L));
