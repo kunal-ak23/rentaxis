@@ -533,6 +533,8 @@ class NocServiceIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> noc.eligibility(leaseId)).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> noc.request(leaseId, null)).isInstanceOf(NotFoundException.class);
         assertThat(noc.search(null, null, 0, 50).getContent()).isEmpty();
+        assertThatThrownBy(() -> noc.search(null, fixtures.property().getId(), 0, 50))
+                .as("filtering by a building that is not theirs").isInstanceOf(NotFoundException.class);
     }
 
     // ------------------------------------------------------------------ number and certificate
