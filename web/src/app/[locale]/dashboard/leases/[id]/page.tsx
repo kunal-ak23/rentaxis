@@ -7,6 +7,7 @@ import { saveResponse } from "@/lib/download";
 import { downloadChequeReceipt } from "@/components/cheques/receiptDownload";
 import { useCallback, useEffect, useState } from "react";
 import { ContractDocuments } from "@/components/leases/ContractDocuments";
+import { ContractPackDownload } from "@/components/leases/ContractPackDownload";
 import { useParams, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
@@ -1144,6 +1145,8 @@ export default function LeaseDetailPage() {
                                                 {tMaster("generatePreview")}
                                             </button>
                                         )}
+                                        {/* Client, 5 Dec 2026: the whole contract pack in one PDF (admins only: it carries the internal forms). */}
+                                        {canGenerateContract && <ContractPackDownload leaseId={leaseId} />}
                                         {/* Break-it R4: only where the Settlement action is offered (same rule). */}
                                         {primary.concat(menu).includes("settlement") && (
                                             <Link

@@ -1,0 +1,414 @@
+package com.datagami.rentaxis.core.service;
+
+import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
+import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
+import com.datagami.rentaxis.core.service.ledger.PropertyAccountService;
+import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
+import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
+import com.datagami.rentaxis.core.service.lease.LeasePostingService;
+import com.datagami.rentaxis.core.service.lease.LeaseRenewalService;
+import com.datagami.rentaxis.core.tenant.TenantContextHolder;
+import com.datagami.rentaxis.domain.entity.Lease;
+import com.datagami.rentaxis.domain.entity.RenewalIndexCheck;
+import com.datagami.rentaxis.domain.entity.Renter;
+import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.UnitType;
+import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
+import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.RenewalIndexCheckRepository;
+import com.datagami.rentaxis.domain.repository.RenterRepository;
+import com.datagami.rentaxis.domain.repository.UnitRepository;
+import com.datagami.rentaxis.domain.repository.UserRepository;
+import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
+import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Function;
+
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Client, 5 Dec 2026: "when we download the contract it must come as one pack" —
+ * the tenancy form, the addendum, the lease agreement (saying New or Renewal, with
+ * the unit type), then the new-lease approval sheet or the renewal approval form,
+ * then the lease checklist, every field the system knows filled in. Synthetic
+ * names and figures only.
+ */
+@SpringBootTest
+class ContractPackIT extends AbstractPostgresIT {
+
+    @Autowired LeaseService leaseService;
+    @Autowired LeaseRenewalService renewal;
+    @Autowired LeasePostingService posting;
+    @Autowired ChequeGenerationService chequeGeneration;
+    @Autowired ContractGenerationService contracts;
+    @Autowired ContractPackService packs;
+    @Autowired AccountService accountService;
+    @Autowired LeaseRepository leaseRepo;
+    @Autowired UnitRepository unitRepo;
+    @Autowired LandlordOrgRepository orgRepo;
+    @Autowired UserRepository userRepo;
+    @Autowired RenterRepository renterRepo;
+    @Autowired RenewalIndexCheckRepository indexChecks;
+    @Autowired PropertyService propertyService;
+    @Autowired PropertyAccountService propertyAccountService;
+    @Autowired ChargeTypeService chargeTypeService;
+    @Autowired TransactionTemplate tx;
+    @Autowired JdbcTemplate jdbc;
+
+    private static final LocalDate Y1_START = LocalDate.of(2027, 1, 1);
+    private static final LocalDate Y1_END = LocalDate.of(2027, 12, 31);
+
+    private LeaseTestFixtures fixtures;
+
+    @BeforeEach
+    void setUp() {
+        fixtures = newFixtures();
+    }
+
+    private LeaseTestFixtures newFixtures() {
+        return new LeaseTestFixtures(orgRepo, userRepo, renterRepo, unitRepo,
+                propertyService, accountService, propertyAccountService, chargeTypeService)
+                .bootstrap()
+                .withLeaseServices(leaseService, chequeGeneration, posting);
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContextHolder.clear();
+        LeaseTestFixtures.clearAuth();
+    }
+
+    // ---- the new-lease pack ------------------------------------------------
+
+    /**
+     * Unit 101 (1 bed) was let at 60,000 for 2027 and has stood empty since. The new
+     * contract lets it from 15 Jan 2028 at 66,000. In the building: 102 (1 bed) at
+     * 70,000 a year, 103 (1 bed) at 40,000 for six months (80,662.98 a year), 104
+     * (2 bed) at 90,000; 105 (1 bed) and 106 (2 bed) empty.
+     */
+    private Lease newLeaseScene() {
+        Unit u101 = fixtures.unit();
+        UUID previous = fixtures.postedLease(u101, fixtures.renter(), LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "60000")), 4, null).lease().getId();
+        jdbc.update("update leases set status = 'EXPIRED' where id = ?", previous);
+        jdbc.update("update units set status = 'VACANT' where id = ?", u101.getId());
+
+        postedOn(unit("102", UnitType.BHK1), "70000", Y1_START, Y1_END);
+        postedOn(unit("103", UnitType.BHK1), "40000", Y1_START, LocalDate.of(2027, 6, 30));
+        postedOn(unit("104", UnitType.BHK2), "90000", Y1_START, Y1_END);
+        unit("105", UnitType.BHK1);
+        unit("106", UnitType.BHK2);
+
+        Renter newcomer = fixtures.createRenter("Synthetic Newcomer");
+        UUID id = fixtures.draftLease(u101, newcomer, LocalDate.of(2026, 12, 20),
+                LocalDate.of(2028, 1, 15), LocalDate.of(2029, 1, 14),
+                List.of(line("RENT", "66000"), line("ADMIN_FEE", "1050"), line("SECURITY_DEPOSIT", "5000")));
+        fixtures.generateGrid(id, 4, LocalDate.of(2028, 1, 15));
+        return leaseRepo.findById(id).orElseThrow();
+    }
+
+    @Test
+    void theBuildingFiguresOfANewLeaseAreComputedFromTheBuilding() {
+        Lease lease = newLeaseScene();
+
+        ContractPackService.BuildingStats stats = inTx(lease, packs::buildingStats);
+        // 102 and 103 are the live one-bed contracts; 103's six months are stated per year.
+        assertThat(stats.comparables()).isEqualTo(2);
+        assertThat(stats.averageRent()).isEqualByComparingTo("75331.49");
+        assertThat(stats.maxRent()).isEqualByComparingTo("80662.98");
+        assertThat(stats.minRent()).isEqualByComparingTo("70000.00");
+        // 101 (this contract's unit, still empty), 105 and 106; of them 101 and 105 are one-beds.
+        assertThat(stats.vacantAll()).isEqualTo(3);
+        assertThat(stats.vacantSameType()).isEqualTo(2);
+
+        ContractPackService.PreviousLetting prev = inTx(lease, l -> packs.previousLetting(l).orElseThrow());
+        assertThat(prev.annualRent()).isEqualByComparingTo("60000");
+        assertThat(prev.start()).isEqualTo(Y1_START);
+        assertThat(prev.end()).isEqualTo(Y1_END);
+        // Empty from 1 Jan 2028 to 14 Jan 2028.
+        assertThat(prev.daysVacant()).isEqualTo(14L);
+    }
+
+    @Test
+    void theNewLeaseSheetIsFilledFromTheContractAndTheBuilding() {
+        Lease lease = newLeaseScene();
+        String html = inTx(lease, l -> packs.approvalHtml(l, "77"));
+
+        assertThat(html).contains("NEW LEASE RENT APPROVAL FORM").doesNotContain("RENEWAL APPROVAL FORM")
+                .contains("Synthetic Newcomer")
+                .contains("15 Jan 2028").contains("14 Jan 2029").contains("20 Dec 2026")
+                .contains("1 Bedroom + Hall")
+                .contains("75,331.49").contains("(2 active contracts)")
+                // last rent, offered rent, and the deviation between them
+                .contains("60,000.00").contains("66,000.00").contains("+6,000.00 (+10.00%)")
+                .contains("01 Jan 2027").contains("31 Dec 2027")
+                // professional fee as proposed
+                .contains("1,050.00");
+        assertThat(cell(html, "Vacant units - All")).isEqualTo("3");
+        assertThat(cell(html, "Vacant units - Unit Type")).isEqualTo("2");
+        assertThat(cell(html, "This Unit vacant for - Days")).isEqualTo("14");
+    }
+
+    @Test
+    void theChecklistIsFilledAndTicksWhatTheSystemKnows() {
+        Lease lease = newLeaseScene();
+        String html = inTx(lease, l -> packs.checklistHtml(l, "77"));
+
+        assertThat(html).contains("LEASE CONTRACT PREPARATION CHECKLIST")
+                .contains("<span class=\"cb on\">X</span>New").contains("<span class=\"cb\">&#160;</span>Renewal")
+                .contains("<span class=\"cb on\">X</span>Residential")
+                .contains("Unit Type: <b>1 Bedroom + Hall</b>")
+                .contains("Unit No.: <b>101</b>")
+                .contains("Annual Rent: AED <b>66,000.00</b>")
+                .contains("Security Deposit: AED <b>5,000.00</b>")
+                .contains("Administration Fee: AED <b>1,050.00</b>")
+                .contains("Previous Rent: AED <b></b>")
+                // four rent instalments by cheque, plus the fee and the deposit
+                .contains("Rent Received: <b>6</b> Cheques")
+                .contains("<span class=\"cb on\">X</span>4")
+                // payee: the organisation's name (no payee names in Settings)
+                .contains("Cheques payable to <b>" + orgName() + "</b>");
+    }
+
+    @Test
+    void theNewLeasePackIsOnePdfInTheClientsOrder() throws Exception {
+        Lease lease = newLeaseScene();
+        byte[] pdf = packs.pack(lease.getId()).pdf();
+        String text = text(pdf);
+
+        assertInOrder(text, "TENANCY CONTRACT", "ADDITIONAL TERMS AND CONDITIONS", "LEASE AGREEMENT",
+                "Contract Type : NEW", "Unit Type : 1 Bedroom + Hall",
+                "NEW LEASE RENT APPROVAL FORM", "LEASE CONTRACT PREPARATION CHECKLIST");
+        assertThat(text).doesNotContain("RENEWAL APPROVAL FORM").doesNotContain("Contract Type : RENEWAL");
+        assertEachFormIsOnePage(lease, pdf);
+        savePdf(pdf, "pack-sample-new.pdf");
+    }
+
+    // ---- the renewal pack --------------------------------------------------
+
+    /** 2027 at 60,000 on four cheques (one bounced); renewed for 2028 at 63,000 on six; index says 65,000 average, cap 63,000. */
+    private Lease renewalScene() {
+        UUID previous = fixtures.postedLease(LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "60000"), line("ADMIN_FEE", "500"), line("SECURITY_DEPOSIT", "4000")),
+                4, null).lease().getId();
+        jdbc.update("update cheques set status = 'BOUNCED', bounced_at = ? where lease_id = ? and seq_no ="
+                + " (select min(seq_no) from cheques where lease_id = ?)", LocalDate.of(2027, 3, 1), previous, previous);
+
+        UUID successor = renewal.renew(previous, new RenewLeaseRequest(LocalDate.of(2027, 11, 20),
+                LocalDate.of(2028, 1, 1), LocalDate.of(2028, 12, 31), null, false,
+                new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null, new BigDecimal("63000")),
+                null, null)).getId();
+        fixtures.generateGrid(successor, 6, LocalDate.of(2028, 1, 1));
+
+        RenewalIndexCheck c = new RenewalIndexCheck();
+        c.setTenantId(fixtures.tenantId());
+        c.setLeaseId(previous);
+        c.setSuccessorLeaseId(successor);
+        c.setRateSource("RERA");
+        c.setRateCheckedOn(LocalDate.of(2027, 11, 1));
+        c.setBaseRent(new BigDecimal("60000"));
+        c.setAverage(new BigDecimal("65000"));
+        c.setGapPercent(new BigDecimal("-7.6923"));
+        c.setAllowedPercent(5);
+        c.setCapRent(new BigDecimal("63000"));
+        c.setNewRent(new BigDecimal("63000"));
+        c.setAboveCap(false);
+        c.setDecidedAt(Instant.now());
+        indexChecks.save(c);
+        return leaseRepo.findById(successor).orElseThrow();
+    }
+
+    @Test
+    void theRenewalFormIsFilledFromBothContractsAndTheIndex() {
+        Lease lease = renewalScene();
+        String html = inTx(lease, l -> packs.approvalHtml(l, "78"));
+
+        assertThat(html).contains("TENANT LEASE RENEWAL APPROVAL FORM").doesNotContain("NEW LEASE RENT APPROVAL FORM")
+                .contains("Test Renter").contains("1 Bedroom + Hall")
+                .contains("01 Jan 2028").contains("31 Dec 2028");
+        assertThat(cell(html, "Current Annual Rent (AED)")).isEqualTo("60,000.00");
+        assertThat(cell(html, "Current No. of Cheques")).isEqualTo("4");
+        assertThat(cell(html, "Current Admin Fee (AED)")).isEqualTo("500.00");
+        assertThat(cell(html, "Security Deposit (AED)")).isEqualTo("4,000.00");
+        assertThat(cell(html, "Proposed Annual Rent (AED)")).isEqualTo("63,000.00");
+        assertThat(cell(html, "Proposed No. of Cheques")).isEqualTo("6");
+        assertThat(cell(html, "RERA Rental Reference (AED)")).isEqualTo("65,000.00");
+        assertThat(cell(html, "Rent Increase")).isEqualTo("+5.00%");
+        assertThat(cell(html, "Payment Status")).contains("bounced cheques: 1");
+        // Not an extension: a full year.
+        assertThat(cell(html, "Is it extension of the Contract (&lt;12 months)"))
+                .contains("<span class=\"cb\">&#160;</span>Yes").contains("<span class=\"cb on\">X</span>No");
+        // RERA cap against the proposed rent: on the cap.
+        assertThat(html).contains("+0.00 (0.00%)");
+        // Notice sent / days served are not held: blank.
+        assertThat(cell(html, "Date of renewal notice sent to tenant")).isEqualTo("&#160;");
+        assertThat(cell(html, "Tenant relationship period")).contains("01 Jan 2027");
+    }
+
+    @Test
+    void theRenewalChecklistCarriesThePreviousRentAndTheIndex() {
+        Lease lease = renewalScene();
+        String html = inTx(lease, l -> packs.checklistHtml(l, "78"));
+
+        assertThat(html).contains("<span class=\"cb\">&#160;</span>New").contains("<span class=\"cb on\">X</span>Renewal")
+                .contains("Previous Rent: AED <b>60,000.00</b>")
+                .contains("RERA Rent: AED <b>65,000.00</b>")
+                .contains("<b>5% / AED 3,000.00</b>")
+                .contains("<span class=\"cb on\">X</span>6");
+    }
+
+    @Test
+    void theRenewalPackCarriesTheRenewalFormAndSaysRenewal() throws Exception {
+        Lease lease = renewalScene();
+        byte[] pdf = packs.pack(lease.getId()).pdf();
+        String text = text(pdf);
+
+        assertInOrder(text, "TENANCY CONTRACT", "ADDITIONAL TERMS AND CONDITIONS", "LEASE AGREEMENT",
+                "Contract Type : RENEWAL", "Unit Type : 1 Bedroom + Hall",
+                "TENANT LEASE RENEWAL APPROVAL FORM", "LEASE CONTRACT PREPARATION CHECKLIST");
+        assertThat(text).doesNotContain("NEW LEASE RENT APPROVAL FORM");
+        assertEachFormIsOnePage(lease, pdf);
+        savePdf(pdf, "pack-sample-renewal.pdf");
+    }
+
+    // ---- the contract itself ------------------------------------------------
+
+    @Test
+    void theLeaseAgreementSaysNewOrRenewalAndCarriesTheUnitType() {
+        Lease renewed = renewalScene();
+        String html = inTx(renewed, l -> contracts.renderContractHtml(l, "T-1"));
+        assertThat(html).contains("Contract Type :</span>&#160;<b>RENEWAL</b>")
+                .contains("<td class=\"period-lbl\">Unit Type :</td>\n        <td>1 Bedroom + Hall</td>");
+
+        Lease predecessor = leaseRepo.findById(renewed.getRenewedFromLeaseId()).orElseThrow();
+        String first = inTx(predecessor, l -> contracts.renderContractHtml(l, "T-0"));
+        assertThat(first).contains("Contract Type :</span>&#160;<b>NEW</b>");
+    }
+
+    @Test
+    void figuresHaveTheirArithmetic() {
+        assertThat(ContractPackService.increasePercent(new BigDecimal("60000"), new BigDecimal("63000")))
+                .isEqualByComparingTo("5.00");
+        assertThat(ContractPackService.increasePercent(new BigDecimal("80000"), new BigDecimal("76000")))
+                .isEqualByComparingTo("-5.00");
+        assertThat(ContractPackService.increasePercent(BigDecimal.ZERO, BigDecimal.ONE)).isNull();
+        // Ends 31 Dec, next starts 1 Jan: not a day empty.
+        assertThat(ContractPackService.daysVacant(LocalDate.of(2027, 12, 31), LocalDate.of(2028, 1, 1))).isZero();
+        assertThat(ContractPackService.daysVacant(LocalDate.of(2027, 12, 31), LocalDate.of(2028, 3, 1))).isEqualTo(60L);
+    }
+
+    // ---- tenant isolation --------------------------------------------------
+
+    /**
+     * Another organisation's contract and empty unit, planted in this building, never
+     * count — with this organisation's context, and with none (a super admin, for
+     * whom the Hibernate filter is off and only the queries' own tenant clause holds).
+     */
+    @Test
+    void anotherOrganisationsContractsAndUnitsNeverCount() {
+        UUID tenantA = fixtures.tenantId();
+        Unit u102 = unit("102", UnitType.BHK1);
+        postedOn(u102, "70000", Y1_START, Y1_END);
+        UUID subject = fixtures.draftLease(LocalDate.of(2026, 12, 20), LocalDate.of(2027, 2, 1),
+                LocalDate.of(2028, 1, 31), List.of(line("RENT", "66000")));
+
+        LeaseTestFixtures other = newFixtures(); // org B, now current
+        UUID foreignLease = other.postedLease(LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "999000")), 4, null).lease().getId();
+        Unit foreignVacant = other.createUnit(other.property(), "B-2");
+        // On this organisation's unit 102 (dated clear of its own contract there, which
+        // the per-unit overlap constraint would otherwise refuse).
+        jdbc.update("update leases set unit_id = ?, start_date = ?, end_date = ? where id = ?", u102.getId(),
+                LocalDate.of(2029, 1, 1), LocalDate.of(2029, 12, 31), foreignLease);
+        jdbc.update("update units set property_id = ? where id = ?", fixtures.property().getId(), foreignVacant.getId());
+
+        for (UUID context : new UUID[]{tenantA, null}) {
+            if (context == null) TenantContextHolder.clear();
+            else TenantContextHolder.setTenantId(context);
+            ContractPackService.BuildingStats stats = tx.execute(s ->
+                    packs.buildingStats(leaseRepo.findById(subject).orElseThrow()));
+            assertThat(stats.comparables()).as("context %s", context).isEqualTo(1);
+            assertThat(stats.averageRent()).as("context %s", context).isEqualByComparingTo("70000");
+            // Only the subject's own unit (101) stands empty in this organisation.
+            assertThat(stats.vacantAll()).as("context %s", context).isEqualTo(1);
+        }
+    }
+
+    // ---- helpers -----------------------------------------------------------
+
+    private Unit unit(String number, UnitType type) {
+        Unit u = fixtures.createUnit(fixtures.property(), number);
+        u.setType(type);
+        return unitRepo.save(u);
+    }
+
+    private void postedOn(Unit unit, String rent, LocalDate start, LocalDate end) {
+        Renter r = fixtures.createRenter("Synthetic Renter " + unit.getUnitNumber());
+        fixtures.postedLease(unit, r, LocalDate.of(2026, 12, 10), start, end, List.<LeaseLineInput>of(line("RENT", rent)),
+                4, null);
+    }
+
+    private String orgName() {
+        return orgRepo.findById(fixtures.tenantId()).orElseThrow().getName();
+    }
+
+    private <T> T inTx(Lease lease, Function<Lease, T> f) {
+        return tx.execute(s -> f.apply(leaseRepo.findById(lease.getId()).orElseThrow()));
+    }
+
+    /** The value cell after the label cell {@code label} in a form's HTML. */
+    private static String cell(String html, String label) {
+        String key = "<td class=\"k\">" + label + "</td>";
+        int at = html.indexOf(key);
+        assertThat(at).as("label %s", label).isGreaterThanOrEqualTo(0);
+        int open = html.indexOf('>', html.indexOf("<td", at + key.length())) + 1;
+        return html.substring(open, html.indexOf("</td>", open)).trim();
+    }
+
+    private static String text(byte[] pdf) throws Exception {
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            return new PDFTextStripper().getText(doc).replace('\u00a0', ' ').replaceAll("\\s+", " ");
+        }
+    }
+
+    /** The pack is the contract plus exactly two pages: the approval form and the checklist fit one A4 each. */
+    private void assertEachFormIsOnePage(Lease lease, byte[] pack) throws Exception {
+        byte[] contract = inTx(lease, l -> contracts.renderPdf(contracts.renderContractHtml(l, "DRAFT")));
+        try (PDDocument c = Loader.loadPDF(contract); PDDocument p = Loader.loadPDF(pack)) {
+            assertThat(p.getNumberOfPages()).isEqualTo(c.getNumberOfPages() + 2);
+        }
+    }
+
+    private static void assertInOrder(String text, String... parts) {
+        int from = 0;
+        for (String p : parts) {
+            int at = text.indexOf(p, from);
+            assertThat(at).as("\"%s\" after position %d", p, from).isGreaterThanOrEqualTo(0);
+            from = at + p.length();
+        }
+    }
+
+    /** A sample under build/ for eyeballing the layout (synthetic data; never committed). */
+    private static void savePdf(byte[] pdf, String name) throws Exception {
+        Path dir = Files.createDirectories(Path.of("build", "contract-pack-samples"));
+        Files.write(dir.resolve(name), pdf);
+    }
+}

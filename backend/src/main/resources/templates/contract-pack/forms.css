@@ -1,0 +1,70 @@
+/* Contract pack: the internal forms (approval sheet, renewal approval form, lease
+   checklist), printed for signature. One A4 page each; no tenant signature footer. */
+@page {
+    size: A4;
+    margin: 1.1cm 1.2cm 1.5cm 1.2cm;
+    @bottom-center {
+        content: element(pack-footer);
+        vertical-align: top;
+    }
+}
+.pack-footer {
+    position: running(pack-footer);
+    width: 100%;
+    font-size: 6.5pt;
+    color: #555;
+    border-top: 1px solid #999;
+    padding-top: 2pt;
+}
+body {
+    font-family: 'Noto Sans', 'Noto Sans Arabic', sans-serif;
+    font-size: 7.8pt;
+    line-height: 1.3;
+    color: #111;
+    margin: 0;
+    padding: 0;
+}
+.hdr { width: 100%; border-collapse: collapse; }
+.hdr td { vertical-align: middle; }
+.org-name { font-size: 13pt; font-weight: bold; text-transform: uppercase; text-align: center; }
+.org-addr { font-size: 7.8pt; text-align: center; margin-top: 1pt; }
+.form-title {
+    text-align: center;
+    font-size: 10.5pt;
+    font-weight: bold;
+    letter-spacing: 0.5pt;
+    margin: 4pt 0 4pt 0;
+    padding: 2pt 0;
+    border-top: 1.5px solid #1f2a44;
+    border-bottom: 1.5px solid #1f2a44;
+}
+.form-meta { width: 100%; border-collapse: collapse; margin-bottom: 4pt; font-size: 7.5pt; }
+.form-meta td { padding: 0 2pt; }
+table.f { width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 5pt; }
+table.f td, table.f th {
+    border: 1px solid #666;
+    padding: 1.8pt 4pt;
+    vertical-align: middle;
+    font-size: 7.8pt;
+    word-wrap: break-word;
+}
+table.f td.k { font-weight: bold; background: #f1f3f6; }
+table.f td.band { background: #1f2a44; color: #fff; font-weight: bold; font-size: 8pt; }
+table.f th { background: #e3e6eb; font-weight: bold; text-align: left; }
+table.f td.v { font-weight: bold; }
+table.f td.blank { height: 22pt; vertical-align: top; }
+table.f tr.sig td { height: 16pt; }
+.cb {
+    display: inline-block;
+    width: 8pt;
+    height: 8pt;
+    border: 1px solid #111;
+    font-size: 6.5pt;
+    line-height: 8pt;
+    text-align: center;
+    font-weight: bold;
+    margin-right: 3pt;
+    vertical-align: middle;
+}
+.note { font-size: 6.8pt; color: #555; font-weight: normal; }
+.section { font-weight: bold; font-size: 8.5pt; }

@@ -153,6 +153,36 @@ class RenterContractDownloadIT extends AbstractPostgresIT {
         assertThat(getAsRenterOf(draftWithoutDoc, draftWithoutDoc).getStatusCode().value()).isEqualTo(404);
     }
 
+    /**
+     * Client, 5 Dec 2026: the contract pack carries the internal approval form and
+     * checklist, so it is for the organisation's admins only; a renter is refused
+     * even for their own lease, and their contract download is unchanged.
+     */
+    @Test
+    void theContractPackIsForAdminsNotRenters() {
+        RestClient client = RestClient.builder().baseUrl("http://localhost:" + port).build();
+        ResponseEntity<byte[]> asRenter = client.get().uri("/api/v1/leases/" + renewedWithoutDoc.getId() + "/contract-pack")
+                .header("X-User-Id", renewedWithoutDoc.getRenter().getUserId().toString())
+                .header("X-User-Role", "RENTER")
+                .header("X-Tenant-Id", tenantId.toString())
+                .header("X-User-Tenant-Id", tenantId.toString())
+                .retrieve().onStatus(s -> true, (rq, rs) -> { })
+                .toEntity(byte[].class);
+        assertThat(asRenter.getStatusCode().value()).isEqualTo(403);
+
+        ResponseEntity<byte[]> asAdmin = client.get().uri("/api/v1/leases/" + renewedWithoutDoc.getId() + "/contract-pack")
+                .header("X-User-Id", TestIdentities.user(userRepo,
+                        com.datagami.rentaxis.domain.entity.enums.UserRole.TENANT_ADMIN, tenantId).toString())
+                .header("X-User-Role", "TENANT_ADMIN")
+                .header("X-Tenant-Id", tenantId.toString())
+                .header("X-User-Tenant-Id", tenantId.toString())
+                .retrieve().onStatus(s -> true, (rq, rs) -> { })
+                .toEntity(byte[].class);
+        assertThat(asAdmin.getStatusCode().value()).isEqualTo(200);
+        assertThat(new String(asAdmin.getBody(), 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+        assertThat(asAdmin.getHeaders().getFirst("Content-Disposition")).contains("contract-pack-42.pdf");
+    }
+
     /** #75: the renewal with no contract number, as its renter, and as staff previewing it. */
     @Test
     void aRenewalWithNoContractNumberRendersInsteadOf500() {

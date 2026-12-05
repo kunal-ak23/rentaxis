@@ -5910,7 +5910,10 @@
       "issue": "Issue executed copy",
       "notDue": "No executed copy is due: the organisation has no stamp, or the contract is not signed yet.",
       "issueFailed": "The executed copy could not be issued. Try again.",
-      "downloadFailed": "The document could not be downloaded. Try again, or download the contract from More actions."
+      "downloadFailed": "The document could not be downloaded. Try again, or download the contract from More actions.",
+      "downloadPack": "Download all (contract pack)",
+      "downloadPackHint": "One PDF: the tenancy form, the addendum, the contract schedule, the approval form and the contract checklist.",
+      "downloadPackFailed": "The contract pack could not be downloaded. Try again."
   },
   "GuardSignIn": {
     "title": "Security guard sign-in",
