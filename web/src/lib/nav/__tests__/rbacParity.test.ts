@@ -28,6 +28,22 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/renter-ratings": "/dashboard/renters",
     // The Reports hub lists pages the role already had (canViewReportsHub = the union of the catalog's gates).
     "/dashboard/reports": "/dashboard/finance/reports/property-pl",
+    // The accountant's list (5 Dec 2026). The voucher forms were one click away on Vouchers (same canManageVouchers gate);
+    // the debit note posts the contract journal voucher the finance roles already post from the contract page.
+    "/dashboard/finance/vouchers/purchase-invoice": "/dashboard/finance/vouchers",
+    "/dashboard/finance/vouchers/payment": "/dashboard/finance/vouchers",
+    "/dashboard/finance/vouchers/debit-note": "/dashboard/finance/vouchers",
+    // Cash receipt opens the cheque register's own "Cash receipt" dialog; Upcoming PDCs is the Post-dated pill.
+    "/dashboard/collections?receive=1&tab=all": "/dashboard/finance/cheques",
+    // The receivables reports read the same ledger as the Tenant Ledger, under its gate (canAccessFinance).
+    "/dashboard/finance/receivables/tenant-outstanding": "/dashboard/finance/tenant-ledger",
+    "/dashboard/finance/receivables/ageing": "/dashboard/finance/tenant-ledger",
+    "/dashboard/finance/receivables/unit-wise": "/dashboard/finance/tenant-ledger",
+    "/dashboard/finance/receivables/cheque-bounces": "/dashboard/finance/tenant-ledger",
+    // Advance Paid lists the advances the payables aging and the vendor pages already show (canManagePayables).
+    "/dashboard/finance/payables/advances": "/dashboard/finance/payables/payment-runs",
+    // Masters › Customer master: the tenants list the accountant reads (RenterController GETs, route canViewLeases).
+    "/dashboard/renters": "/dashboard/leases",
 };
 
 /**

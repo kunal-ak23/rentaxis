@@ -58,6 +58,12 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/tenant-ledger`, "canAccessFinance"), r(`${F}/trial-balance`, "canAccessFinance"),
     r(`${F}/vouchers`, "canManageVouchers"), r(`${F}/vouchers/payment`, "canManageVouchers"),
     r(`${F}/vouchers/credit-note`, "canManageVouchers"), r(`${F}/vouchers/purchase-invoice`, "canManageVouchers"),
+    // Debit note: picks a contract and posts the contract journal voucher (PenaltyAssessmentController: finance roles).
+    r(`${F}/vouchers/debit-note`, "canManageVouchers"),
+    // The accountant's receivables reports (FinanceRegister roles: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT).
+    r(`${F}/receivables/tenant-outstanding`, "canAccessFinance"), r(`${F}/receivables/ageing`, "canAccessFinance"),
+    r(`${F}/receivables/unit-wise`, "canAccessFinance"), r(`${F}/receivables/cheque-bounces`, "canAccessFinance"),
+    r(`${F}/payables/advances`, "canManagePayables"),
     r(`${F}/import-batches`, "canManageImportBatches"),
     r(`${F}/opening-balances`, "canManageOpeningBalances"), r(`${F}/reconciliation`, "canManageOpeningBalances"),
     r(`${F}/recognition`, "canRunRecognition"),

@@ -95,7 +95,7 @@ describe("section panel", () => {
         // The switcher is the header's (one instance); the panel only names the organisation.
         expect(within(panel).getByTestId("panel-org-name")).toHaveTextContent("Acme Holdings");
         expect(within(panel).queryByTestId("org-switcher")).toBeNull();
-        expect(within(panel).getByText(en.AccountingNav.groupJournalEntries)).toBeInTheDocument();
+        expect(within(panel).getByText(en.AccountingNav.groupPayable)).toBeInTheDocument();
         expect(within(panel).getByTestId("sidebar-journals")).toHaveAttribute("aria-current", "page");
         expect(within(panel).getByTestId("nav-status-card")).toHaveTextContent("2025");
     });
