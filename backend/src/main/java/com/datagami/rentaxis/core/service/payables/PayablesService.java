@@ -225,6 +225,16 @@ public class PayablesService {
         return payments(t, NOW, vendorId, vendorNames()).stream().filter(a -> a.unallocated().signum() > 0).toList();
     }
 
+    /**
+     * Every vendor's posted payments with an unallocated part on {@code asOf} ({@code null}: now), oldest first: the
+     * Advance Paid report. Same rule as the aging's advances column.
+     */
+    public List<AdvanceDTO> advancesAsOf(LocalDate asOf) {
+        UUID t = requireTenant();
+        return payments(t, asOf == null ? NOW : asOf, null, vendorNames()).stream()
+                .filter(a -> a.unallocated().signum() > 0).toList();
+    }
+
     // ------------------------------------------------------------------ aging
 
     /** Credit balance of each vendor's payable leaf as of {@code asOf}. */

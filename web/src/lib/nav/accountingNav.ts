@@ -1,13 +1,12 @@
 // src/lib/nav/accountingNav.ts
 import type { FiscalSettings } from "../api/ledger";
 import { hasPermission, type Permission, type UserRole } from "../rbac";
-import { catalogNavItems } from "../reports/catalog";
+import { catalogNavItem, catalogNavItems } from "../reports/catalog";
 import { buildCollectionsTabs } from "./collectionsModel";
 import type { Label } from "./types";
 
 export type AccountingGroupId =
-    | "accounts" | "receiptsPayments" | "journalEntries" | "registers"
-    | "receivablesPayables" | "bank" | "finalReports" | "yearEnd" | "setup";
+    | "receivable" | "payable" | "masters" | "generalLedger" | "reports" | "yearEnd" | "setup";
 export interface AccountingItem { id: string; href: string; label: Label; testId: string; crossLink?: boolean }
 export interface AccountingGroup { id: AccountingGroupId; label: Label; items: AccountingItem[]; defaultOpen: boolean }
 
@@ -17,52 +16,68 @@ const item = (id: string, href: string, ns: string, key: string, testId: string,
     ({ id, href, label: { ns, key }, testId, allow, ...(crossLink ? { crossLink } : {}) });
 
 /** Cheques and penalties live in Collections; the Accounting menu links there. */
-function collectionsHref(id: "all" | "penalties"): string {
+function collectionsHref(id: "all" | "penalties" | "post-dated"): string {
     const tabs = buildCollectionsTabs("SUPER_ADMIN");
     return tabs.find(t => t.id === id)!.href;
 }
 
 /**
- * The Accounting area, grouped the way the PACT RevenU Finance ribbon groups
- * it (spec "Terminology"). Every item keeps the exact gate its sidebar link
- * had before (MvpSidebar.tsx at 2026-09-25), so no role gains or loses a page.
- * Debit Note is not listed: there is no debit-note page to link to.
- * The report items of Registers and Final Reports come from the report
- * catalog (lib/reports/catalog.ts), so the nav and the Reports hub list the
- * same pages under the same gates; the hub itself heads Final Reports.
+ * The Accounting area, arranged the way the client's accountant listed it
+ * (5 Dec 2026): Accounts Receivable, Accounts Payable, Masters, General
+ * Ledger, Reports, then Year End Closing and One-time setup. Every page the
+ * menu linked before is still here, under the same gate, so no role gains or
+ * loses a page except where `rbacParity.test.ts` says why.
+ *
+ * Not listed, because there is no page to link to yet: a tenant credit note,
+ * a petty cash voucher and multiple-invoice booking (another PR builds them).
+ * The report items come from the report catalog (lib/reports/catalog.ts), so
+ * the nav and the Reports hub list the same pages under the same gates.
  */
 const GROUPS: { id: AccountingGroupId; key: string; items: ItemDef[] }[] = [
-    { id: "accounts", key: "groupAccounts", items: [
-        item("accounts", `${F}/accounts`, "MasterData", "chartOfAccounts", "sidebar-accounts", "canAccessFinance"),
-        item("opening-balances", `${F}/opening-balances`, "Cutover", "openingBalances", "sidebar-opening-balances", "canManageOpeningBalances"),
+    { id: "receivable", key: "groupReceivable", items: [
+        // Vouchers
+        item("cash-receipt", `${collectionsHref("all")}&receive=1`, "AccountingNav", "cashReceipt", "sidebar-cash-receipt", "canManageCheques", true),
+        item("cheque-registers", collectionsHref("all"), "AccountingNav", "pdcReceipt", "sidebar-cheques-register", "canManageCheques", true),
+        item("debit-note", `${F}/vouchers/debit-note`, "AccountingNav", "debitNote", "sidebar-debit-note", "canManageVouchers"),
+        item("penalties", collectionsHref("penalties"), "AccountingNav", "penalties", "sidebar-penalties", "canProposePenalties", true),
+        // Reports, in the accountant's order
+        catalogNavItem("tenant-outstanding"),
+        catalogNavItem("ar-ageing"),
+        catalogNavItem("unit-receivables"),
+        catalogNavItem("cheque-bounces"),
+        item("upcoming-pdcs", collectionsHref("post-dated"), "AccountingNav", "upcomingPdcs", "sidebar-upcoming-pdcs", "canManageCheques", true),
+        catalogNavItem("tenant-ledger"),
     ] },
-    { id: "receiptsPayments", key: "groupReceiptsPayments", items: [
+    { id: "payable", key: "groupPayable", items: [
+        // Vouchers
+        item("purchase-invoice", `${F}/vouchers/purchase-invoice`, "AccountingNav", "invoiceBooking", "sidebar-purchase-invoice", "canManageVouchers"),
+        item("payment-voucher", `${F}/vouchers/payment`, "AccountingNav", "paymentVoucher", "sidebar-payment-voucher", "canManageVouchers"),
+        item("credit-note", `${F}/vouchers/credit-note`, "AccountingNav", "supplierCreditNote", "sidebar-credit-note", "canManageVouchers"),
         item("vouchers", `${F}/vouchers`, "AccountingNav", "receiptPaymentVouchers", "sidebar-vouchers", "canManageVouchers"),
         item("payment-runs", `${F}/payables/payment-runs`, "Payables", "paymentRuns", "sidebar-payables-runs", "canManagePayables"),
         item("issued-cheques", `${F}/payables/issued-cheques`, "Payables", "issuedCheques", "sidebar-payables-issued-cheques", "canManagePayables"),
-    ] },
-    { id: "journalEntries", key: "groupJournalEntries", items: [
-        item("journals", `${F}/journals`, "Ledger", "journals", "sidebar-journals", "canAccessFinance"),
-        item("credit-note", `${F}/vouchers/credit-note`, "AccountingNav", "creditNote", "sidebar-credit-note", "canManageVouchers"),
-    ] },
-    { id: "registers", key: "groupRegisters", items: [
-        ...catalogNavItems("registers"),
-        item("cheque-registers", collectionsHref("all"), "AccountingNav", "chequeRegisters", "sidebar-cheques-register", "canManageCheques", true),
-    ] },
-    { id: "receivablesPayables", key: "groupReceivablesPayables", items: [
-        item("aging", `${F}/payables/aging`, "Payables", "aging", "sidebar-payables-aging", "canViewPayablesAging"),
         item("opening-items", `${F}/payables/opening-items`, "Payables", "openingItems", "sidebar-payables-opening", "canManagePayables"),
-        item("vendors", `${F}/vendors`, "Vendors", "title", "sidebar-vendors", "canManageVendors"),
-        item("recognition", `${F}/recognition`, "Recognition", "title", "sidebar-recognition", "canRunRecognition"),
-        item("penalties", collectionsHref("penalties"), "AccountingNav", "penalties", "sidebar-penalties", "canProposePenalties", true),
+        // Reports
+        item("aging", `${F}/payables/aging`, "AccountingNav", "apAgeing", "sidebar-payables-aging", "canViewPayablesAging"),
+        ...catalogNavItems("payable"),
     ] },
-    { id: "bank", key: "groupBank", items: [
+    { id: "masters", key: "groupMasters", items: [
+        item("vendors", `${F}/vendors`, "AccountingNav", "supplierMaster", "sidebar-vendors", "canManageVendors"),
+        // The same tenants list as Leasing › Tenants; the accountant reads it (RenterController's GETs admit the role).
+        item("customers", "/dashboard/renters", "AccountingNav", "customerMaster", "sidebar-customer-master", "canViewLeases", true),
+    ] },
+    { id: "generalLedger", key: "groupGeneralLedger", items: [
+        item("accounts", `${F}/accounts`, "MasterData", "chartOfAccounts", "sidebar-accounts", "canAccessFinance"),
+        item("journals", `${F}/journals`, "Ledger", "journals", "sidebar-journals", "canAccessFinance"),
+        ...catalogNavItems("generalLedger"),
+        item("opening-balances", `${F}/opening-balances`, "Cutover", "openingBalances", "sidebar-opening-balances", "canManageOpeningBalances"),
+        item("recognition", `${F}/recognition`, "AccountingNav", "revenueRecognition", "sidebar-recognition", "canRunRecognition"),
         item("bank-accounts", `${F}/bank-accounts`, "BankAccounts", "title", "sidebar-bank-accounts", "canViewBankAccounts"),
         item("bank-reconciliation", `${F}/bank-reconciliation`, "BankRec", "sidebar", "sidebar-bank-reconciliation", "canReconcileBank"),
     ] },
-    { id: "finalReports", key: "groupFinalReports", items: [
+    { id: "reports", key: "groupReports", items: [
         item("reports-hub", "/dashboard/reports", "AccountingNav", "reportsHub", "sidebar-reports-hub", "canViewReportsHub"),
-        ...catalogNavItems("finalReports"),
+        ...catalogNavItems("reports"),
     ] },
     { id: "yearEnd", key: "groupYearEnd", items: [
         item("fiscal", `${F}/fiscal`, "Ledger", "fiscal", "sidebar-fiscal", "canManageAccountSetup"),

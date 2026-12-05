@@ -10,19 +10,66 @@ const hrefs = (role: UserRole, booksLive = true) =>
     buildAccountingNav(role, { booksLive }).flatMap(g => g.items.map(i => i.href));
 
 describe("buildAccountingNav", () => {
-    it("groups a tenant admin's pages the PACT Finance ribbon's way", () => {
+    it("groups a tenant admin's pages under the accountant's headings, in his order", () => {
         const groups = buildAccountingNav("TENANT_ADMIN", { booksLive: false });
         expect(groups.map(g => [g.id, g.items.map(i => i.id)])).toEqual([
-            ["accounts", ["accounts", "opening-balances"]],
-            ["receiptsPayments", ["vouchers", "payment-runs", "issued-cheques"]],
-            ["journalEntries", ["journals", "credit-note"]],
-            ["registers", ["general-ledger", "tenant-ledger", "trial-balance", "cheque-registers"]],
-            ["receivablesPayables", ["aging", "opening-items", "vendors", "recognition", "penalties"]],
-            ["bank", ["bank-accounts", "bank-reconciliation"]],
-            ["finalReports", ["reports-hub", "balance-sheet", "company-pl", "property-pl", "property-statement", "vat-return"]],
+            ["receivable", ["cash-receipt", "cheque-registers", "debit-note", "penalties",
+                "tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger"]],
+            ["payable", ["purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques",
+                "opening-items", "aging", "advances-paid"]],
+            ["masters", ["vendors", "customers"]],
+            ["generalLedger", ["accounts", "journals", "general-ledger", "opening-balances", "recognition", "bank-accounts",
+                "bank-reconciliation"]],
+            ["reports", ["reports-hub", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]],
             ["yearEnd", ["fiscal"]],
             ["setup", ["account-template", "charge-types", "import-batches", "reconciliation"]],
         ]);
+        expect(groups.map(g => g.label)).toEqual([
+            "groupReceivable", "groupPayable", "groupMasters", "groupGeneralLedger", "groupReports", "groupYearEnd", "groupSetup",
+        ].map(key => ({ ns: "AccountingNav", key })));
+    });
+
+    it("points each of the accountant's items at its page", () => {
+        const byId = new Map(buildAccountingNav("TENANT_ADMIN", { booksLive: true }).flatMap(g => g.items).map(i => [i.id, i]));
+        const F = "/dashboard/finance";
+        expect(Object.fromEntries([...byId].map(([id, i]) => [id, i.href]))).toMatchObject({
+            "cash-receipt": "/dashboard/collections?tab=all&receive=1",
+            "cheque-registers": "/dashboard/collections?tab=all",
+            "debit-note": `${F}/vouchers/debit-note`,
+            "tenant-outstanding": `${F}/receivables/tenant-outstanding`,
+            "ar-ageing": `${F}/receivables/ageing`,
+            "unit-receivables": `${F}/receivables/unit-wise`,
+            "cheque-bounces": `${F}/receivables/cheque-bounces`,
+            "upcoming-pdcs": "/dashboard/collections?tab=post-dated",
+            "tenant-ledger": `${F}/tenant-ledger`,
+            "purchase-invoice": `${F}/vouchers/purchase-invoice`,
+            "payment-voucher": `${F}/vouchers/payment`,
+            "credit-note": `${F}/vouchers/credit-note`,
+            "aging": `${F}/payables/aging`,
+            "advances-paid": `${F}/payables/advances`,
+            "vendors": `${F}/vendors`,
+            "customers": "/dashboard/renters",
+            "general-ledger": `${F}/general-ledger`,
+            "trial-balance": `${F}/trial-balance`,
+        });
+        // The supplier credit note is named as such; a tenant credit note, petty cash and multi-invoice booking are not built yet.
+        expect(byId.get("credit-note")!.label).toEqual({ ns: "AccountingNav", key: "supplierCreditNote" });
+        expect([...byId.keys()].filter(id => /petty|multi|tenant-credit/.test(id))).toEqual([]);
+    });
+
+    it("keeps every page the Accounting menu linked before the regrouping", () => {
+        const F = "/dashboard/finance";
+        const before = [
+            `${F}/accounts`, `${F}/opening-balances`, `${F}/vouchers`, `${F}/payables/payment-runs`, `${F}/payables/issued-cheques`,
+            `${F}/journals`, `${F}/vouchers/credit-note`, `${F}/general-ledger`, `${F}/tenant-ledger`, `${F}/trial-balance`,
+            "/dashboard/collections?tab=all", `${F}/payables/aging`, `${F}/payables/opening-items`, `${F}/vendors`,
+            `${F}/recognition`, "/dashboard/collections?tab=penalties", `${F}/bank-accounts`, `${F}/bank-reconciliation`,
+            "/dashboard/reports", `${F}/reports/balance-sheet`, `${F}/reports/company-pl`, `${F}/reports/property-pl`,
+            `${F}/reports/property-statement`, `${F}/reports/vat-return`, `${F}/fiscal`, `${F}/account-template`,
+            `${F}/charge-types`, `${F}/import-batches`, `${F}/reconciliation`,
+        ];
+        expect(before.filter(h => !hrefs("TENANT_ADMIN", false).includes(h))).toEqual([]);
+        expect(before.filter(h => !hrefs("SUPER_ADMIN", false).includes(h))).toEqual([]);
     });
 
     it("offers an accountant NO link whose controller refuses the role", () => {
