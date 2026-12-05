@@ -203,6 +203,24 @@ describe("lease wizard: term in months (Anil, 5 Dec 2026)", () => {
         expect(value("wizard-term-months")).toBe("12");
     });
 
+    it("typing the current months over a hand-typed end keeps it the user's own", async () => {
+        await toTermsStep();
+        fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2027-03-31" } });
+        expect(value("wizard-term-months")).toBe("6");
+        typeMonths("06"); // the same 6 months, typed again
+        fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "2026-11-01" } });
+        expect(value("wizard-end-date")).toBe("2027-03-31");
+    });
+
+    it("a draft goes stale when the end date is typed by hand before the box is left", async () => {
+        await toTermsStep();
+        fireEvent.change(months(), { target: { value: "14" } });
+        fireEvent.change(screen.getByTestId("wizard-end-date"), { target: { value: "2026-11-14" } });
+        expect(value("wizard-term-months")).toBe("");
+        fireEvent.blur(months());
+        expect(value("wizard-end-date")).toBe("2026-11-14");
+    });
+
     it("is disabled until there is a start date", async () => {
         await toTermsStep();
         fireEvent.change(screen.getByTestId("wizard-start-date"), { target: { value: "" } });

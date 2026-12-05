@@ -683,6 +683,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     };
     const onEndChange = (endDate: string) => {
         setAutoEnd(null);
+        setAutoMonths(12);
         patch({ endDate, ...followCount(terms.startDate, endDate) });
     };
     /** The Months box: an end the start date keeps following, at this many months. */

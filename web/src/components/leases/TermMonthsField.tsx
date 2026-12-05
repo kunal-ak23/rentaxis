@@ -29,18 +29,21 @@ export function TermMonthsField({
     const t = useTranslations("Leasing");
     const months = termMonths(startDate, endDate);
     const days = termTotalDays(startDate, endDate);
-    // What the operator is typing, until the box is left or Enter is pressed;
-    // null = the box shows the months the dates run.
-    const [draft, setDraft] = useState<string | null>(null);
+    // What the operator is typing, until the box is left or Enter is pressed, with
+    // the dates it was typed against: once the dates change elsewhere (start
+    // cleared, end typed by hand) it is stale and the box shows the dates' months.
+    const dates = `${startDate}|${endDate}`;
+    const [draft, setDraft] = useState<{ text: string; dates: string } | null>(null);
+    const typed = draft && draft.dates === dates ? draft.text : null;
     const noStart = !monthsTermEnd(startDate, 12);
 
-    /** Apply the typed count; an empty, 0 or out-of-range count leaves the end date as it is. */
+    /** Apply the typed count; an empty, 0 or out-of-range count, or the current term, leaves the end date as it is. */
     const commit = () => {
-        if (draft === null) return;
         setDraft(null);
-        const n = /^\d+$/.test(draft) ? Number(draft) : NaN;
+        if (typed === null) return;
+        const n = /^\d+$/.test(typed) ? Number(typed) : NaN;
         const end = monthsTermEnd(startDate, n);
-        if (end) onEndDate(end, n);
+        if (end && end !== endDate) onEndDate(end, n);
     };
 
     return (
@@ -55,10 +58,10 @@ export function TermMonthsField({
                     step={1}
                     data-testid={`${testIdPrefix}-months`}
                     className={className}
-                    value={draft ?? (months == null ? "" : String(months))}
+                    value={typed ?? (months == null ? "" : String(months))}
                     disabled={noStart}
                     title={noStart ? t("termMonthsNeedsStart") : undefined}
-                    onChange={e => setDraft(e.target.value)}
+                    onChange={e => setDraft({ text: e.target.value, dates })}
                     onBlur={commit}
                     onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
                 />
