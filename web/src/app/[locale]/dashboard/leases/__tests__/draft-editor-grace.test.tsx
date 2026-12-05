@@ -103,17 +103,17 @@ describe("draft editor: contract grace period", () => {
     });
 });
 
-describe("draft editor: duration buttons", () => {
-    it("set the end date from the start date", () => {
+describe("draft editor: term in months (Anil, 5 Dec 2026)", () => {
+    it("typing the months sets the end date from the start date", () => {
         renderEditor({ startDate: "2027-01-31" });
         const end = () => (screen.getByTestId("edit-end-date") as HTMLInputElement).value;
-        fireEvent.click(screen.getByTestId("edit-term-preset-3m"));
+        const months = screen.getByTestId("edit-term-months");
+        fireEvent.change(months, { target: { value: "3" } });
         expect(end()).toBe("2027-04-30");
-        fireEvent.click(screen.getByTestId("edit-term-preset-45d"));
-        expect(end()).toBe("2027-03-16");
-        fireEvent.click(screen.getByTestId("edit-term-preset-6m"));
+        expect((screen.getByTestId("edit-term-total-days") as HTMLInputElement).value).toBe("90");
+        fireEvent.change(months, { target: { value: "6" } });
         expect(end()).toBe("2027-07-30");
-        fireEvent.click(screen.getByTestId("edit-term-preset-1y"));
+        fireEvent.change(months, { target: { value: "12" } });
         expect(end()).toBe("2028-01-30");
     });
 });

@@ -17,7 +17,7 @@ import { useNameLookup } from "@/components/finance/useNameLookup";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
-import { TermDurationButtons } from "@/components/leases/TermDurationButtons";
+import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
@@ -874,7 +874,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                             </Field>
                             <Field label={`${t("endDate")} *`}>
                                 <input type="date" data-testid="wizard-end-date" className={field} value={terms.endDate} onChange={e => onEndChange(e.target.value)} />
-                                <TermDurationButtons startDate={terms.startDate} onEndDate={onEndChange} testIdPrefix="wizard-term-preset" />
+                                <TermMonthsField startDate={terms.startDate} endDate={terms.endDate} onEndDate={onEndChange} className={field} testIdPrefix="wizard-term" />
                             </Field>
                             <Field label={`${t("rentFullTerm")} *`}>
                                 <NumberInput money data-testid="wizard-rent" className={field} value={rentAmount}

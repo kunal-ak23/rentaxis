@@ -1,31 +1,64 @@
 import { describe, expect, it } from "vitest";
-import { contractGraceError, defaultTermEnd, presetTermEnd } from "@/components/leases/leaseMath";
+import { contractGraceError, defaultTermEnd, monthsTermEnd, termMonths, termTotalDays } from "@/components/leases/leaseMath";
 
-/** Client meeting 1 Dec 2026: duration buttons and the contract grace period's rules. */
-describe("presetTermEnd", () => {
-    it("45 days is inclusive: the 45th day, start + 44", () => {
-        expect(presetTermEnd("2027-01-01", "45d")).toBe("2027-02-14");
-        expect(presetTermEnd("2027-12-20", "45d")).toBe("2028-02-02");
+/** Anil, 5 Dec 2026: the term typed in months (replaces the duration buttons), and the contract grace period's rules. */
+describe("monthsTermEnd", () => {
+    it("ends the day before the anniversary, as the 12-month default does", () => {
+        expect(monthsTermEnd("2027-02-01", 12)).toBe("2028-01-31");
+        expect(monthsTermEnd("2027-02-01", 12)).toBe(defaultTermEnd("2027-02-01"));
+        expect(monthsTermEnd("2027-01-01", 3)).toBe("2027-03-31");
+        expect(monthsTermEnd("2027-01-15", 6)).toBe("2027-07-14");
     });
 
-    it("months end the day before the anniversary, as the 1-year default does", () => {
-        expect(presetTermEnd("2027-02-01", "1y")).toBe("2028-01-31");
-        expect(presetTermEnd("2027-02-01", "1y")).toBe(defaultTermEnd("2027-02-01"));
-        expect(presetTermEnd("2027-01-01", "3m")).toBe("2027-03-31");
-        expect(presetTermEnd("2027-01-15", "6m")).toBe("2027-07-14");
+    it("13 and 14 months, as Sumesh types them", () => {
+        expect(monthsTermEnd("2027-01-01", 13)).toBe("2028-01-31");
+        expect(monthsTermEnd("2027-01-01", 14)).toBe("2028-02-29");
     });
 
     it("a month-end start ends on the target month's last day", () => {
         // 31 Jan + 3 months: April has no 31st, so the term ends on 30 April.
-        expect(presetTermEnd("2027-01-31", "3m")).toBe("2027-04-30");
-        expect(presetTermEnd("2027-08-31", "6m")).toBe("2028-02-29");
-        expect(presetTermEnd("2028-02-29", "1y")).toBe("2029-02-28");
-        expect(presetTermEnd("2027-03-31", "6m")).toBe("2027-09-30");
+        expect(monthsTermEnd("2027-01-31", 3)).toBe("2027-04-30");
+        expect(monthsTermEnd("2027-08-31", 6)).toBe("2028-02-29");
+        expect(monthsTermEnd("2028-02-29", 12)).toBe("2029-02-28");
+        expect(monthsTermEnd("2027-03-31", 6)).toBe("2027-09-30");
     });
 
-    it("no start, no end", () => {
-        expect(presetTermEnd("", "3m")).toBe("");
-        expect(presetTermEnd("not-a-date", "45d")).toBe("");
+    it("no start, or not a whole count from 1 to 120: no end", () => {
+        expect(monthsTermEnd("", 3)).toBe("");
+        expect(monthsTermEnd("not-a-date", 12)).toBe("");
+        expect(monthsTermEnd("2027-01-01", 0)).toBe("");
+        expect(monthsTermEnd("2027-01-01", 1.5)).toBe("");
+        expect(monthsTermEnd("2027-01-01", 121)).toBe("");
+        expect(monthsTermEnd("2027-01-01", 120)).toBe("2036-12-31");
+    });
+});
+
+describe("termMonths", () => {
+    it("reads back the months of a whole-month term", () => {
+        for (const [start, n] of [["2027-01-01", 14], ["2027-01-31", 3], ["2028-02-29", 12], ["2027-08-31", 6], ["2027-01-15", 1]] as const) {
+            expect(termMonths(start, monthsTermEnd(start, n))).toBe(n);
+        }
+    });
+
+    it("null for a term that is not whole months, or without both dates", () => {
+        expect(termMonths("2027-01-01", "2027-02-14")).toBeNull(); // 45 days
+        expect(termMonths("2027-01-01", "")).toBeNull();
+        expect(termMonths("", "2027-12-31")).toBeNull();
+        expect(termMonths("2027-12-31", "2027-01-01")).toBeNull();
+    });
+});
+
+describe("termTotalDays", () => {
+    it("counts both ends", () => {
+        expect(termTotalDays("2027-01-01", "2027-12-31")).toBe(365);
+        expect(termTotalDays("2027-01-01", "2028-02-29")).toBe(425);
+        expect(termTotalDays("2027-01-01", "2027-02-14")).toBe(45);
+        expect(termTotalDays("2027-01-01", "2027-01-01")).toBe(1);
+    });
+
+    it("null without both dates or with the end before the start", () => {
+        expect(termTotalDays("2027-01-01", "")).toBeNull();
+        expect(termTotalDays("2027-01-02", "2027-01-01")).toBeNull();
     });
 });
 
