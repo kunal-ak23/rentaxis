@@ -51,9 +51,16 @@ public class ReceivablesQueries {
      *       zero): a contract amendment's old TCO, a mistaken charge taken back, a registration reversed because the
      *       cheque was replaced (the replacement's own registration takes over). Otherwise a later mirror would pull
      *       an old debt into a recent bucket.</li>
-     *   <li>Except when a registration is reversed and nothing replaced the cheque (cancelled, returned to the
-     *       tenant, carried, written off): the instalment is owed again, so the mirror's debit stays an open item,
-     *       due on the cheque's own date. A cheque cancelled months ahead of its date is not overdue.</li>
+     *   <li>Except when the instalment is really owed again: a contract instalment (not a charge's collection row,
+     *       not a settlement row) the user cancelled, with nothing replacing it, on a contract still running (active,
+     *       on notice or on hold), its current registration being the one reversed (not lowered and registered
+     *       again) and no bad-debt write-off taking it. Then the mirror's debit stays an open item, due on the
+     *       cheque's own date, so a cheque cancelled months ahead of its date is not overdue. The case is named, not
+     *       the exceptions: a hand-back (RETURNED) only ever comes from a termination, a transfer or a credit
+     *       addendum, each crediting the receivable itself; a transfer marks rows TRANSFERRED and carries the
+     *       balance; a reversed or credited charge cancels its collection row; a write-off credits the debt. None of
+     *       them is owed again, and any other flow is not an open item either until it is named here. Like the
+     *       past-due list, the row's and the contract's status are today's.</li>
      * </ul>
      * {@code due} is that cheque date for such a mirror; for another line about a cheque the earlier of the cheque's
      * date and the entry's (a bounce puts the debt back as of the cheque's date, or the bounce day when the cheque
@@ -80,7 +87,18 @@ public class ReceivablesQueries {
                                         where m.tenant_id = :t
                                           and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
                                           and m.entry_date <= :asOf)
-                            or (e.reversal_of_id is not null and c.id is not null and c.replaced_by_id is null)) as item,
+                            or (e.reversal_of_id is not null
+                                and c.pdr_journal_id = e.reversal_of_id
+                                and c.status = 'CANCELLED'
+                                and c.replaced_by_id is null
+                                and c.penalty_assessment_id is null
+                                and c.settlement_id is null
+                                and cl.status in ('ACTIVE', 'NOTICE_GIVEN', 'ON_HOLD')
+                                and not exists (select 1 from bad_debt_write_offs w
+                                                where w.tenant_id = :t
+                                                  and w.lease_id = c.lease_id
+                                                  and w.journal_id is not null
+                                                  and position(cast(c.id as text) in coalesce(w.item_ids, '')) > 0))) as item,
                            case when l.lease_id is null then l.unit_id end as unit_id,
                            case when l.lease_id is null then coalesce(l.property_id, a.property_id) end as property_id,
                            l.debit, l.credit
@@ -88,6 +106,7 @@ public class ReceivablesQueries {
                     join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
                     join accounts a on a.id = l.account_id and a.tenant_id = :t
                     left join cheques c on c.id = l.cheque_id and c.tenant_id = :t
+                    left join leases cl on cl.id = c.lease_id and cl.tenant_id = :t
                     where l.tenant_id = :t
                       and e.entry_date <= :asOf
                       and a.is_group = false
@@ -109,7 +128,9 @@ public class ReceivablesQueries {
      * its contract's grace period. {@link ChequeRepository#OPEN_DUE_CTE} decides, word for word, with the as-of day
      * as its "today"; a bounced row is left out here because the ledger's receivable already carries it. Such a row
      * still sits in the PDC receivable (it is part of the uncleared PDCs), so these are shown beside the net due,
-     * never added to it. The row's status is today's: a report on a past day sees a row cleared since as cleared.
+     * never added to it. The row's status is today's: a report on a past day sees a row cleared since as cleared. The
+     * renter is the contract's (as on its ledger lines), not the row's own stamp, so the row cannot open a
+     * tenant line of its own.
      */
     public record PastDue(UUID chequeId, UUID renterId, UUID leaseId, LocalDate due, BigDecimal amount) {}
 
@@ -125,9 +146,11 @@ public class ReceivablesQueries {
                 .addValue("unrestricted", selection.unrestricted())
                 .addValue("propertyIds", selection.sqlIds());
         return jdbc.query(ChequeRepository.OPEN_DUE_CTE + """
-                select od.id, od.renter_id, od.lease_id, od.cheque_date, od.open_amount
+                select od.id, coalesce(lz.renter_id, od.renter_id) as renter_id, od.lease_id, od.cheque_date,
+                       od.open_amount
                 from open_due od
                 join cheques c on c.id = od.id and c.tenant_id = :t
+                join leases lz on lz.id = od.lease_id and lz.tenant_id = :t
                 where od.tenant_id = :t
                   and od.status <> 'BOUNCED'
                   and od.overdue
