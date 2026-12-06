@@ -118,6 +118,7 @@ export default function ImportBatchesPage() {
     const [size, setSize] = useState(25);
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [errorPage, setErrorPage] = useState(0);
+    const [warningPage, setWarningPage] = useState(0);
     /**
      * Scoped by tenant and user: an unscoped key meant a SUPER_ADMIN who started
      * an import, switched organisation and reloaded rejoined the previous
@@ -319,6 +320,7 @@ export default function ImportBatchesPage() {
         }
         setUploadError(null);
         setErrorPage(0);
+        setWarningPage(0);
         cutoverApi.contractImport
             .upload(file)
             .then(({ jobId }) => importJob.start(jobId))
@@ -567,6 +569,55 @@ export default function ImportBatchesPage() {
                                     totalItems={importJob.job.errors.length}
                                     itemsPerPage={ERRORS_PER_PAGE}
                                     onPageChange={p => setErrorPage(p - 1)}
+                                />
+                            )}
+                        </div>
+                    )}
+
+                    {/*
+                     * B2 (2026-12-06): warnings went through. The shipped template
+                     * leaves its six account cells blank, so every first upload has
+                     * some; they sit under the success line, never as an error.
+                     */}
+                    {importJob.job.status === "COMPLETED" && (importJob.job.warnings?.length ?? 0) > 0 && (
+                        <div className="mt-4" data-testid="import-warnings">
+                            <p data-testid="import-warnings-title" className="text-xs font-bold text-warning mb-2 flex items-center gap-2">
+                                <AlertTriangle size={14} className="shrink-0" />
+                                {t("importWarningsTitle", { n: importJob.job.warnings.length })}
+                            </p>
+                            <div className="overflow-x-auto border border-border rounded-lg">
+                                <table className="w-full" data-testid="import-warnings-table">
+                                    <thead className="bg-input/60 border-b border-border">
+                                        <tr>
+                                            <th className={th}>{t("sheet")}</th>
+                                            <th className={`${th} text-end`}>{t("row")}</th>
+                                            <th className={th}>{t("column")}</th>
+                                            <th className={th}>{t("problem")}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-border">
+                                        {importJob.job.warnings
+                                            .slice(warningPage * ERRORS_PER_PAGE, warningPage * ERRORS_PER_PAGE + ERRORS_PER_PAGE)
+                                            .map((w, i) => {
+                                                const index = warningPage * ERRORS_PER_PAGE + i;
+                                                return (
+                                                    <tr key={index} data-testid={`import-warning-${index}`}>
+                                                        <td className={td}>{w.sheet}</td>
+                                                        <td className={`${td} text-end tabular-nums`}>{w.row || "—"}</td>
+                                                        <td className={`${td} font-mono text-muted`}>{w.field || "—"}</td>
+                                                        <td className={td}>{importErrorText(tImportErr, w)}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {importJob.job.warnings.length > ERRORS_PER_PAGE && (
+                                <Pagination
+                                    currentPage={warningPage + 1}
+                                    totalItems={importJob.job.warnings.length}
+                                    itemsPerPage={ERRORS_PER_PAGE}
+                                    onPageChange={p => setWarningPage(p - 1)}
                                 />
                             )}
                         </div>

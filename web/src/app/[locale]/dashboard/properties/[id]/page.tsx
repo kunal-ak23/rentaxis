@@ -827,9 +827,17 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
         }
     };
 
+    // B3 (2026-12-06): an .xlsx dropped here used to come back as one "unit number too
+    // long" per row. Refused by name before the upload; the server refuses by content.
+    const isCsvName = (f: File) => f.name.toLowerCase().endsWith(".csv");
+
     const handleBulkUpload = async (e: any) => {
         e.preventDefault();
         if (!file) return;
+        if (!isCsvName(file)) {
+            setBulkError(t("unitCsvNotCsv"));
+            return;
+        }
         setSubmitting(true);
         setBulkError(null);
         try {
@@ -848,11 +856,14 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                 setFile(null);
                 onUpdate();
             } else {
-                // Backend returns { message, errors: ["Row N: ..."] } for invalid CSVs.
+                // Backend returns { message, errors: ["Row N: ..."] } for invalid CSVs,
+                // and { message, code: "import.notCsv" } for a workbook or binary file.
                 const data = await res.json().catch(() => null);
                 const rows = Array.isArray(data?.errors) ? data.errors : [];
                 setBulkError(
-                    rows.length > 0
+                    data?.code === "import.notCsv"
+                        ? t("unitCsvNotCsv")
+                        : rows.length > 0
                         ? rows.join("\n")
                         : data?.message ?? t("uploadFailedStatus", { status: res.status }),
                 );
@@ -954,7 +965,13 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                                 <Download size={12} /> {t("downloadSampleCsv")}
                             </button>
                         </div>
-                        <input type="file" accept=".csv" required onChange={e => setFile(e.target.files?.[0] || null)} className="w-full text-xs" />
+                        <input type="file" accept=".csv,text/csv" required data-testid="units-csv-file"
+                               onChange={e => {
+                                   const f = e.target.files?.[0] || null;
+                                   setFile(f);
+                                   setBulkError(f && !isCsvName(f) ? t("unitCsvNotCsv") : null);
+                               }}
+                               className="w-full text-xs" />
                         <p className="text-[10px] text-muted mt-1"><span dir="ltr">{t("csvColumns", { columns: UNIT_CSV_COLUMNS })}</span></p>
                         <p className="text-[10px] text-muted mt-1" data-testid="units-csv-help">{t("unitCsvHelp")}</p>
                         {sampleError && <p className="text-[10px] font-semibold text-error mt-1" role="alert">{sampleError}</p>}
@@ -971,7 +988,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
             )}
 
             {showBulkUpload && bulkError && (
-                <div className="bg-error/10 border border-error/30 rounded-lg px-4 py-3 mb-6 text-xs text-error whitespace-pre-line">
+                <div role="alert" data-testid="units-bulk-error" className="bg-error/10 border border-error/30 rounded-lg px-4 py-3 mb-6 text-xs text-error whitespace-pre-line">
                     {bulkError}
                 </div>
             )}

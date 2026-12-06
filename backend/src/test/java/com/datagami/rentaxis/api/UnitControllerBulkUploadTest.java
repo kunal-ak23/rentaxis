@@ -170,4 +170,80 @@ class UnitControllerBulkUploadTest {
         assertThat(message).doesNotContain("/var/lib").doesNotContain("Permission denied");
         verify(service, never()).bulkCreateUnits(any(), any(), any(), any());
     }
+
+    // ------------------------------------------------------------------
+    // B3 (end-to-end run on main, 2026-12-06): a workbook on the CSV upload
+    // ------------------------------------------------------------------
+
+    private static final String NOT_CSV =
+            "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties \u2192 More \u2192 Import Portfolio for an Excel workbook.";
+
+    private static MockMultipartFile named(String name, byte[] bytes) {
+        return new MockMultipartFile("file", name, "text/csv", bytes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertRefusedAsNotCsv(ResponseEntity<?> res) {
+        assertThat(res.getStatusCode().value()).isEqualTo(400);
+        Map<String, Object> body = (Map<String, Object>) res.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.get("message")).isEqualTo(NOT_CSV);
+        assertThat(body.get("code")).isEqualTo("import.notCsv");
+        // One sentence about the file, never a row error per line of zip bytes.
+        assertThat(body).doesNotContainKey("errors");
+        verify(service, never()).bulkCreateUnits(any(), any(), any(), any());
+    }
+
+    /** The real thing: an .xlsx workbook, renamed .csv so the name cannot give it away. */
+    @Test
+    void anXlsxWorkbookIsRefusedAsNotACsv() throws Exception {
+        byte[] xlsx = new com.datagami.rentaxis.core.service.PortfolioTemplateService().generateTemplate();
+        assertRefusedAsNotCsv(controller.bulkUploadUnits(named("units.csv", xlsx), propertyId, null));
+    }
+
+    @Test
+    void anOldXlsWorkbookIsRefusedAsNotACsv() throws Exception {
+        byte[] xls;
+        try (org.apache.poi.hssf.usermodel.HSSFWorkbook wb = new org.apache.poi.hssf.usermodel.HSSFWorkbook()) {
+            var row = wb.createSheet("Units").createRow(0);
+            row.createCell(0).setCellValue("UnitNumber");
+            wb.getSheet("Units").createRow(1).createCell(0).setCellValue("101");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            wb.write(out);
+            xls = out.toByteArray();
+        }
+        assertThat(xls).startsWith((byte) 0xD0, (byte) 0xCF, (byte) 0x11, (byte) 0xE0);
+        assertRefusedAsNotCsv(controller.bulkUploadUnits(named("units.xls", xls), propertyId, null));
+    }
+
+    @Test
+    void anyOtherBinaryFileIsRefusedAsNotACsv() {
+        byte[] binary = "unitNumber,type\n101,BHK1\n".getBytes(StandardCharsets.UTF_8);
+        byte[] withNul = java.util.Arrays.copyOf(binary, binary.length + 4);   // trailing NULs
+        assertRefusedAsNotCsv(controller.bulkUploadUnits(named("units.csv", withNul), propertyId, null));
+    }
+
+    /** The guard does not touch real text: a CSV saved by Excel with a UTF-8 BOM still imports. */
+    @Test
+    void aRealCsvWithAByteOrderMarkStillImports() {
+        byte[] text = "unitNumber,type,sizeSqft,expectedRent,status\n101,BHK1,850,55000,VACANT\n"
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] bom = new byte[text.length + 3];
+        bom[0] = (byte) 0xEF; bom[1] = (byte) 0xBB; bom[2] = (byte) 0xBF;
+        System.arraycopy(text, 0, bom, 3, text.length);
+        when(service.bulkCreateUnits(eq(propertyId), eq(null), any(), any())).thenAnswer(inv -> inv.getArgument(2));
+
+        ResponseEntity<?> res = controller.bulkUploadUnits(named("units.csv", bom), propertyId, null);
+
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+        verify(service).bulkCreateUnits(eq(propertyId), eq(null), any(), eq(List.of(2)));
+    }
+
+    /** The sample a user downloads next to the upload is, of course, a CSV. */
+    @Test
+    void theDownloadableSampleIsNotMistakenForABinaryFile() {
+        assertThat(com.datagami.rentaxis.core.service.UnitCsvImportService.notCsv(
+                com.datagami.rentaxis.core.service.UnitCsvImportService.TEMPLATE.getBytes(StandardCharsets.UTF_8)))
+                .isFalse();
+    }
 }

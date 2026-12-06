@@ -83,7 +83,7 @@ public class CutoverFixture {
     }
 
     /**
-     * The chart the cut-over template's sample row names, plus the default
+     * The chart {@link #template()} names, plus the default
      * template and tenant defaults (which is where OUTPUT_VAT's mapping comes
      * from — the Properties sheet has no column for it).
      */
@@ -117,8 +117,45 @@ public class CutoverFixture {
         return tenantId;
     }
 
+    /**
+     * The six account names {@link #seedChart()} creates, in the order of the
+     * Properties sheet's six account columns (RentalIncomeAccount …
+     * SecurityDepositAccount).
+     */
+    public static final List<String> SAMPLE_ACCOUNTS = List.of(
+            "Rental Income ST1", "Rent Receivable - ST1", "Advance Rent - ST1",
+            "Sample Bank - ST1", "PDC Receivable ST1", "Security Deposit ST1");
+
+    /** The Properties sheet's first account column, 0-based (RentalIncomeAccount). */
+    public static final int FIRST_ACCOUNT_COLUMN = 6;
+
+    /**
+     * The shipped template with its sample property's six account cells filled in
+     * with {@link #SAMPLE_ACCOUNTS} — what an accountant who names their own leaves
+     * uploads.
+     *
+     * <p>Filled here, deliberately, rather than in the template: since 2026-12-06
+     * the template leaves the six cells blank, because no real organisation's chart
+     * has these names and the template must import as it stands
+     * ({@code CutOverTemplateFreshOrgIT}). The tests built on this fixture assert
+     * balances in the named leaves, so they keep naming them, on top of the real
+     * template bytes.</p>
+     */
     public Workbook template() throws Exception {
+        return withSampleAccounts(shippedTemplate());
+    }
+
+    /** The template exactly as the download serves it. */
+    public Workbook shippedTemplate() throws Exception {
         return new XSSFWorkbook(new ByteArrayInputStream(templates.generateCutOverTemplate()));
+    }
+
+    /** Writes {@link #SAMPLE_ACCOUNTS} into the sample property row of a cut-over workbook. */
+    public static Workbook withSampleAccounts(Workbook wb) {
+        for (int i = 0; i < SAMPLE_ACCOUNTS.size(); i++) {
+            set(wb, "Properties", 1, FIRST_ACCOUNT_COLUMN + i, SAMPLE_ACCOUNTS.get(i));
+        }
+        return wb;
     }
 
     public byte[] bytesOf(Workbook wb) throws Exception {

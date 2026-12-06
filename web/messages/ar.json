@@ -279,6 +279,7 @@
     "csvColumns": "الصيغة: {columns}",
     "downloadSampleCsv": "تنزيل ملف CSV نموذجي",
     "unitCsvHelp": "Building: أحد مباني هذا المشروع (فارغ = المبنى المختار هنا). ParkingSpots: مواقف الوحدة المخصصة مفصولة بـ \";\" — يُنشأ الموقف الجديد ويُخصَّص الموقف الشاغر الموجود. DewaPremiseNo: من 6 إلى 12 رقمًا. رقم الوحدة UnitNumber فقط إلزامي. الملفات القديمة بالأعمدة unitNumber و type و sizeSqft و expectedRent و status ما زالت مقبولة.",
+    "unitCsvNotCsv": "هذا الملف ليس بصيغة CSV. احفظ الورقة بصيغة CSV (مفصولة بفواصل)، أو استخدم العقارات ← المزيد ← استيراد المحفظة لملف Excel.",
     "projectCsvHelp": "أعمدة اختيارية بعد Status: ParkingSpots (مواقف الوحدة المخصصة مفصولة بـ \";\") و DewaPremiseNo. الملفات القديمة بدونها ما زالت مقبولة.",
     "assignToBuildingOptional": "إسناد إلى مبنى (اختياري)",
     "noBuildingDirect": "بدون مبنى (مباشرة إلى المشروع)",
@@ -4005,6 +4006,7 @@
     "importFailed": "فشل الاستيراد ولم يُحفَظ شيء.",
     "importValidationFailed": "لم يجتز الملف التحقق، ولذلك لم يُحفَظ شيء — لا عقارات ولا عقود ولا شيكات. صحّح الأسطر أدناه وارفعه مرة أخرى.",
     "importErrorsTitle": "{n, plural, one {مشكلة واحدة} two {مشكلتان} few {# مشكلات} other {# مشكلة}} في الملف",
+    "importWarningsTitle": "{n, plural, one {تنبيه واحد} two {تنبيهان} few {# تنبيهات} other {# تنبيهًا}}: تمّ الاستيراد، لكن راجعها قبل الترحيل",
     "sheet": "الورقة",
     "row": "السطر",
     "column": "العمود",
@@ -4016,7 +4018,7 @@
     "dismissImportResult": "إغلاق",
     "cutoverHelpTitle": "قبل الرفع",
     "cutoverHelpNewProperties": "يجب أن يكون كل عقار في الملف جديدًا. إعادة استيراد الملف نفسه بعد عكس دفعة تفشل برسالة «موجود بالفعل» — صحّح العقود المسودة بدلًا من ذلك.",
-    "cutoverHelpAccounts": "أسماء الحسابات التي لا تطابق دليل حساباتك تُعدّ أخطاء، لا تنبيهات.",
+    "cutoverHelpAccounts": "أعمدة الحسابات الستة في ورقة Properties ‏(RentalIncomeAccount وRentalReceivableAccount وAdvanceRentAccount وBankAccount وPdcReceivableAccount وSecurityDepositAccount) تأخذ الاسم الدقيق لحساب فرعي في دليل حساباتك. إن تركت أحدها فارغًا يأخذ العقار ذلك الحساب من قالب الحسابات، ويُبلَّغ عنه في الاستيراد كتنبيه. الاسم الذي لا يطابق دليل حساباتك خطأ، لا تنبيه.",
     "cutoverHelpCreditAccount": "يُترك حقل CreditAccount فارغًا عادةً؛ إذ يحدّده معالج العقود.",
     "cutoverHelpEjari": "لا يوجد عمود TrackingNumber — استخدم EjariNumber.",
     "cutoverHelpParking": "ورقة Parking الاختيارية تضيف مواقف السيارات أو تحدّثها. اترك AttachedUnitNumber فارغًا للموقف الذي يمكن للمستأجرين حجزه؛ وإعادة استيراد موقف تحدّثه في مكانه.",
@@ -5947,7 +5949,8 @@
     "import_alreadyRunning": "يجري استيراد هذا الملف بالفعل — حدّث الصفحة لرؤية النتيجة",
     "import_failedRef": "فشل الاستيراد — المرجع {reference}",
     "post_alreadyRunning": "يجري ترحيل هذا بالفعل — حدّث الصفحة لرؤية النتيجة",
-    "post_failedRef": "فشل الترحيل — المرجع {reference}"
+    "post_failedRef": "فشل الترحيل — المرجع {reference}",
+    "import_roleFromTemplate": "لم يُحدَّد حساب {role} للعقار «{property}»؛ سيُؤخذ من قالب الحسابات إن كان يغطيه."
   },
   "ContractDocuments": {
     "noc": "شهادة عدم ممانعة",

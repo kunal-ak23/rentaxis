@@ -75,6 +75,15 @@ public class PortfolioTemplateService {
      * supplies them in the same pass. A blank one is not a failure — the tenant's
      * account template fills it — but it is reported, because a role filled by
      * guesswork routes a whole tower's rent into another tower's ledger.</p>
+     *
+     * <p><b>The sample row leaves all six blank</b> (end-to-end run on main,
+     * 2026-12-06). It used to name six "… ST1" accounts that no organisation's
+     * chart has, so the template failed its own import with six "No ledger
+     * account is named …" errors everywhere but in the tests that created those
+     * accounts first. Blank, it imports in an organisation with only the default
+     * chart: each role comes from the account template and is reported as a
+     * warning. What the accountant types instead is said on each header cell's
+     * comment, and in the "Before you upload" notes on the import-batches page.</p>
      */
     private void createCutOverPropertiesSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
         XSSFSheet sheet = workbook.createSheet("Properties");
@@ -86,11 +95,32 @@ public class PortfolioTemplateService {
                 "RAS_AL_KHAIMAH", "FUJAIRAH", "UMM_AL_QUWAIN"});
         addDropdown(sheet, 1, 100, 4, 4, new String[]{"RESIDENTIAL", "COMMERCIAL", "MIXED"});
 
+        String[] accountKinds = {"rental income (income)", "rent receivable (asset)", "advance rent (liability)",
+                "bank (asset)", "PDC receivable (asset)", "security deposit (liability)"};
+        for (int i = 0; i < accountKinds.length; i++) {
+            addComment(sheet, 6 + i, "The exact name of the " + accountKinds[i]
+                    + " leaf account in your chart of accounts that this property posts to."
+                    + " Leave it blank to take it from the account template; the import then reports a warning."
+                    + " A name not in your chart is an error.");
+        }
+
         addRow(sheet, 1, "Sample Tower", "", "DUBAI", "Sample Street, Sample District", "RESIDENTIAL", "",
-                "Rental Income ST1", "Rent Receivable - ST1", "Advance Rent - ST1",
-                "Sample Bank - ST1", "PDC Receivable ST1", "Security Deposit ST1");
+                "", "", "", "", "", "");
 
         autoSizeColumns(sheet, headers.length);
+    }
+
+    /** A note on a header cell: what the column wants, readable in Excel by hovering. */
+    private void addComment(XSSFSheet sheet, int col, String text) {
+        XSSFDrawing drawing = sheet.createDrawingPatriarch();
+        XSSFClientAnchor anchor = sheet.getWorkbook().getCreationHelper().createClientAnchor();
+        anchor.setCol1(col);
+        anchor.setCol2(col + 3);
+        anchor.setRow1(0);
+        anchor.setRow2(5);
+        Comment comment = drawing.createCellComment(anchor);
+        comment.setString(new XSSFRichTextString(text));
+        sheet.getRow(0).getCell(col).setCellComment(comment);
     }
 
     private void createCutOverUnitsSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
