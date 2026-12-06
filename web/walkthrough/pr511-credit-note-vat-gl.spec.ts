@@ -270,6 +270,33 @@ async function openSidebar(page: Page, testId: string) {
     await link.click();
 }
 
+/**
+ * What a downloaded file holds, laid over the page for a few seconds so the take shows the
+ * result and not only a click. The lines are read from the downloaded file itself.
+ */
+async function showFile(page: Page, name: string, lines: string[]) {
+    await page.evaluate(({ name, lines }) => {
+        const box = document.createElement('div');
+        box.id = 'wt-file-view';
+        box.style.cssText = 'position:fixed;inset:120px 160px auto 360px;z-index:99999;background:#fffdf7;border:1px solid #d6cfbf;'
+            + 'border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:24px;font:13px system-ui;max-height:640px;overflow:auto';
+        const h = document.createElement('h3');
+        h.textContent = `Downloaded: ${name}`;
+        h.style.cssText = 'margin:0 0 12px;font-size:16px';
+        box.appendChild(h);
+        for (const l of lines) {
+            const p = document.createElement('p');
+            p.textContent = l;
+            p.style.cssText = 'margin:6px 0;font-family:ui-monospace,monospace;font-size:12px';
+            box.appendChild(p);
+        }
+        document.body.appendChild(box);
+    }, { name, lines });
+    await page.waitForTimeout(4000);
+    await page.evaluate(() => document.getElementById('wt-file-view')?.remove());
+    await beat(page, 600);
+}
+
 // ── 01 ───────────────────────────────────────────────────────────────────────
 
 test('01 credit note from the contract, no VAT, then its journal', async ({ browser }) => {
@@ -444,7 +471,10 @@ test('05 VAT return over a custom range, then over a quarter', async ({ browser 
         await expect(page.getByText('A date range that is not a whole quarter is for reading only')).toBeVisible();
         await expect(page.getByTestId('vat-file')).toHaveCount(0);
         await expect(page.getByTestId('vat-boxes')).toBeVisible();
-        await beat(page, 2500);
+        await beat(page, 1500);
+        await page.getByText('A date range that is not a whole quarter is for reading only').scrollIntoViewIfNeeded();
+        await beat(page, 2000);
+        await page.evaluate(() => window.scrollTo(0, 0));
 
         await page.getByTestId('vat-from').fill(D(1, 1));
         await page.getByTestId('vat-to').fill(D(3, 31));
@@ -452,6 +482,8 @@ test('05 VAT return over a custom range, then over a quarter', async ({ browser 
         await expect(page.getByTestId('vat-quarter')).toHaveValue(D(1, 1));
         await expect(page.getByTestId('vat-file')).toBeVisible();
         await expect(page.getByTestId('vat-file')).toBeEnabled();
+        await beat(page, 1500);
+        await page.getByTestId('vat-file').scrollIntoViewIfNeeded();
         await beat(page, 2500);
     } finally {
         await take.close();
@@ -498,7 +530,11 @@ test('06 Export all accounts: CSV and XLSX, opening-only accounts, disabled unde
         console.log(`  opening-only accounts in the file: ${openingOnly.length}`);
         const closing = [...byAccount.values()].reduce((s, rs) => s + Number(rs[rs.length - 1][7]), 0);
         expect(Math.abs(closing), 'every account\'s closing balance adds up to zero').toBeLessThan(0.005);
-        await beat(page, 1200);
+        await showFile(page, csv.suggestedFilename(), [
+            `${rows.length} rows, ${byAccount.size} accounts; the closing balances add up to ${nf.format(Math.abs(closing))}.`,
+            `${openingOnly.length} accounts did not move in the range; each is listed with its balance brought forward only:`,
+            ...openingOnly.map(([, rs]) => `${rs[0][0]}  ${rs[0][1]}  ·  ${rs[0][4]}  ${rs[0][7]} ${rs[0][8]}`),
+        ]);
 
         // XLSX
         await all.click();
@@ -513,7 +549,7 @@ test('06 Export all accounts: CSV and XLSX, opening-only accounts, disabled unde
         const bytes = fs.readFileSync(xlsxPath);
         expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
         expect(bytes.length).toBeGreaterThan(2000);
-        await beat(page, 1200);
+        await showFile(page, xlsx.suggestedFilename(), [`An Excel workbook (${nf.format(bytes.length / 1024)} KB) of the same rows as the CSV.`]);
 
         // Hide reversed pairs on: the export would not match the screen, so it is disabled and says why.
         await page.getByLabel('Hide reversed pairs').check();
