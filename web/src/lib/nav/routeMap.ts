@@ -92,7 +92,7 @@ export function canonicalHref(href: string): string {
 export type LeaseTab = "overview" | "payments" | "documents" | "activity";
 export type LeaseSectionId =
     | "cheques" | "penalties" | "journals" | "recognition" | "vat"
-    | "contract" | "noc" | "attachments" | "addenda" | "interactions" | "maintenance";
+    | "contract" | "noc" | "handover" | "attachments" | "addenda" | "interactions" | "maintenance";
 
 /**
  * The contract page's nine old tabs (and the four new ones) → the new tab and
@@ -117,12 +117,14 @@ export const LEGACY_LEASE_TABS: Record<string, { tab: LeaseTab; section: LeaseSe
     attachments: { tab: "documents", section: "attachments" },
     // The NOC requests list links each row to the contract's NOC panel.
     noc: { tab: "documents", section: "noc" },
+    // Client item B1: the contract-files list links each row to its file's handover panel.
+    handover: { tab: "documents", section: "handover" },
 };
 
 export const LEASE_SECTIONS_BY_TAB: Record<LeaseTab, LeaseSectionId[]> = {
     overview: [],
     payments: ["cheques", "penalties", "journals", "recognition", "vat"],
-    documents: ["contract", "noc", "attachments", "addenda"],
+    documents: ["contract", "noc", "handover", "attachments", "addenda"],
     activity: ["interactions", "maintenance"],
 };
 

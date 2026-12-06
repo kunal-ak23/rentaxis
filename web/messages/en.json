@@ -2315,7 +2315,7 @@
     "chequesToDeposit": "{count, plural, one {# cheque to deposit} other {# cheques to deposit}}",
     "badgeLabel": "{count} need attention",
     "breadcrumb": "Breadcrumb",
-    "collectionShort": "Collection", "renewalSeason": "Renewal season", "renterRatings": "Tenant ratings"
+    "collectionShort": "Collection", "renewalSeason": "Renewal season", "renterRatings": "Tenant ratings", "contractFiles": "Contract files"
   },
   "TenantSwitcher": {
     "administering": "Administering",
@@ -5743,6 +5743,7 @@
     "sectionAttachments": "Attachments",
     "sectionAddenda": "Addenda & Ejari",
     "sectionInteractions": "Notes",
+    "sectionHandover": "Contract file: leasing to accounts",
     "sectionMaintenance": "Maintenance",
     "loading": "Loading…"
   },
@@ -6780,5 +6781,87 @@
       "wrongState": "This request has moved on. Refresh to see where it stands.",
       "blocked": "The NOC cannot be issued: something is owed or a cheque is pending."
     }
+  },
+  "ContractHandover": {
+    "pageTitle": "Contract files",
+    "pageSubtitle": "Where each posted contract's paper file is, from leasing to accounts.",
+    "stagesLabel": "File stages",
+    "stage": {
+      "WITH_LEASING": "With leasing",
+      "SUBMITTED_TO_ACCOUNTS": "Submitted to accounts",
+      "VERIFIED_BY_ACCOUNTS": "Verified by accounts",
+      "CHEQUES_SENT_TO_BANK": "Cheques sent to bank",
+      "FILED": "Filed"
+    },
+    "team": {
+      "LEASING": "Leasing",
+      "ACCOUNTS": "Accounts"
+    },
+    "action": {
+      "SUBMITTED_TO_ACCOUNTS": "Submit to accounts",
+      "VERIFIED_BY_ACCOUNTS": "Mark verified",
+      "CHEQUES_SENT_TO_BANK": "Mark cheques sent to bank",
+      "FILED": "Mark filed"
+    },
+    "checklist": {
+      "SIGNED_CONTRACT": "Signed contract is in the file",
+      "CHEQUES_COLLECTED": "All cheques collected",
+      "TENANT_DOCUMENTS": "Tenant's ID copy attached (and trade licence for a company)",
+      "LEDGER_CHECKED": "Ledger checked and clear",
+      "DOCUMENTS_COMPLETE": "Documents complete",
+      "CHEQUE_COUNT_MATCHES": "Cheque count matches the contract's schedule",
+      "CHEQUES_SCANNED": "Cheques scanned",
+      "CHEQUES_SENT_TO_BANK": "Cheques sent to the bank",
+      "FILE_ARCHIVED": "File placed in the archive"
+    },
+    "heldBy": "Held by",
+    "since": "since {date}",
+    "expectedCheques": "Cheques on the contract's schedule",
+    "expectedCount": "expected: {count}",
+    "otherInstalments": "paid other than by cheque: {count}",
+    "nextAction": "Next",
+    "waitingFor": "waiting for {team}",
+    "tickAll": "Tick every item to move the file on.",
+    "notePlaceholder": "Note (optional)",
+    "filedDone": "The file is filed. Nothing more to do.",
+    "returnTo": "Return to {stage}",
+    "returnNote": "Why is the file going back to {stage}?",
+    "returnNotePlaceholder": "For example: Emirates ID copy missing",
+    "confirmReturn": "Return file",
+    "cancel": "Cancel",
+    "history": "History",
+    "noHistory": "No moves yet: the file has been with leasing since the contract was posted.",
+    "historyMoved": "Moved to {stage}",
+    "historyReturned": "Returned to {stage}",
+    "systemNotes": {"FILED_BEFORE_TRACKING": "Filed before handover tracking"},
+    "unknownUser": "A former user",
+    "loading": "Loading…",
+    "retry": "Retry",
+    "errors": {
+      "loadFailed": "Couldn't load the contract file's status.",
+      "moveFailed": "Couldn't move the file. Try again.",
+      "conflict": "Someone else moved this file meanwhile. It has been reloaded.",
+      "HANDOVER_CHECKLIST_UNKNOWN_ITEM": "That checklist item is not on this step. Reload and try again.",
+      "HANDOVER_CHECKLIST_INCOMPLETE": "Tick every checklist item first.",
+      "HANDOVER_RETURN_NOTE_REQUIRED": "Say why the file is going back.",
+      "HANDOVER_OUT_OF_ORDER": "The file moves one stage at a time.",
+      "HANDOVER_NOTHING_TO_RETURN": "The file is already with leasing.",
+      "HANDOVER_NOT_POSTED": "A contract has a file once it is posted."
+    },
+    "filterStage": "File stage",
+    "allStages": "All stages",
+    "property": "Property",
+    "allProperties": "All properties",
+    "search": "Search contract no., tenant or unit",
+    "colContract": "Contract",
+    "colTenant": "Tenant",
+    "colUnit": "Unit",
+    "colProperty": "Property",
+    "colTerm": "Term",
+    "colStage": "File stage",
+    "colSince": "Since",
+    "noNumber": "No number",
+    "noMatch": "No posted contracts match.",
+    "loadError": "Couldn't load the contract files."
   }
 }
