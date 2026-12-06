@@ -409,12 +409,17 @@ test('04 reverse the credit note from the journal screen', async ({ browser }) =
         await page.locator('#jv-reverse-reason').pressSequentially('Raised on the wrong contract', { delay: 30 });
         await beat(page, 700);
         await page.getByRole('dialog').getByRole('button', { name: 'Reverse' }).click();
+        // The screen moves to the reversing entry: the mirror of the credit note, posted, linked back to it.
+        const back = page.getByRole('link', { name: `Reversal of ${scnNumber}` });
+        await expect(back).toBeVisible();
+        await expect(page.getByText('500.00').first()).toBeVisible();
+        await expect(page.getByTestId('reverse-journal')).toHaveCount(0);
+        await beat(page, 2000);
+        // The credit note itself now reads Reversed, with no Reverse button left.
+        await back.click();
         await expect(page.getByText('Reversed', { exact: true }).first()).toBeVisible();
         await expect(page.getByText(/Reversed by /).first()).toBeVisible();
         await expect(page.getByTestId('reverse-journal')).toHaveCount(0);
-        await beat(page, 1500);
-        await page.getByText(/Reversed by /).first().click();
-        await expect(page.getByText(/Reversal of /).first()).toBeVisible();
         await beat(page, 2200);
     } finally {
         await take.close();
