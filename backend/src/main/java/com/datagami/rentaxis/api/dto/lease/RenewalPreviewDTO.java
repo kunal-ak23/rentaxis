@@ -37,14 +37,43 @@ public record RenewalPreviewDTO(BigDecimal baseRent,
                                 Boolean indexUnitResult,
                                 /* Lease end − 90 days, and whether today is past it (warning only). */
                                 LocalDate noticeDeadline,
-                                Boolean noticePassed) {
+                                Boolean noticePassed,
+                                /* PR #509: when the two rents cover terms of different lengths (an extension),
+                                   the change between the annual rents, as the renewal approval form states it;
+                                   all null when both cover a year and the term figures above compare. */
+                                BigDecimal annualBaseRent,
+                                BigDecimal annualNewRent,
+                                BigDecimal annualChangePercent) {
+
+    /** The shape before PR #509: no annual comparison. */
+    public RenewalPreviewDTO(BigDecimal baseRent, BigDecimal newRent, BigDecimal changePercent, List<Line> copiedLines,
+                             List<LeaseLineDTO> skippedOneOffLines, BigDecimal warnPercent, boolean exceedsWarn,
+                             BigDecimal droppedDiscount, String indexStatus, BigDecimal indexMin, BigDecimal indexMax,
+                             BigDecimal indexAverage, BigDecimal indexGapPercent, Integer indexAllowedPercent,
+                             BigDecimal indexCapRent, Boolean indexAboveCap, UUID indexRateId, String indexSource,
+                             LocalDate indexCheckedOn, Boolean indexUnitResult, LocalDate noticeDeadline,
+                             Boolean noticePassed) {
+        this(baseRent, newRent, changePercent, copiedLines, skippedOneOffLines, warnPercent, exceedsWarn,
+                droppedDiscount, indexStatus, indexMin, indexMax, indexAverage, indexGapPercent, indexAllowedPercent,
+                indexCapRent, indexAboveCap, indexRateId, indexSource, indexCheckedOn, indexUnitResult, noticeDeadline,
+                noticePassed, null, null, null);
+    }
+
+    /** The same preview with the annual comparison. */
+    public RenewalPreviewDTO withAnnual(BigDecimal annualBase, BigDecimal annualNew, BigDecimal annualChange) {
+        return new RenewalPreviewDTO(baseRent, newRent, changePercent, copiedLines, skippedOneOffLines, warnPercent,
+                exceedsWarn, droppedDiscount, indexStatus, indexMin, indexMax, indexAverage, indexGapPercent,
+                indexAllowedPercent, indexCapRent, indexAboveCap, indexRateId, indexSource, indexCheckedOn,
+                indexUnitResult, noticeDeadline, noticePassed, annualBase, annualNew, annualChange);
+    }
 
     /** The shape before the rental index: every index field null. */
     public RenewalPreviewDTO(BigDecimal baseRent, BigDecimal newRent, BigDecimal changePercent, List<Line> copiedLines,
                              List<LeaseLineDTO> skippedOneOffLines, BigDecimal warnPercent, boolean exceedsWarn,
                              BigDecimal droppedDiscount) {
         this(baseRent, newRent, changePercent, copiedLines, skippedOneOffLines, warnPercent, exceedsWarn,
-                droppedDiscount, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                droppedDiscount, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
     }
 
     /** One copied line as the successor will carry it. */

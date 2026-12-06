@@ -585,6 +585,27 @@ public class LeaseRenewalService {
     @Transactional(readOnly = true)
     public com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO preview(UUID leaseId, RenewLeaseRequest r) {
         RenewalPlan plan = planFor(leaseId, r);
+        com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO dto = previewOf(plan);
+        // PR #509: an extension (or a rent priced for another term) is compared on annual rents, as the
+        // renewal approval form and the contract's "Annual rent revised" note state it.
+        if (plan.baseRent() == null || plan.newRent() == null) return dto;
+        Lease predecessor = leaseRepository.findByIdScopedToTenant(leaseId).orElse(null);
+        if (predecessor == null || predecessor.getStartDate() == null || predecessor.getEndDate() == null) return dto;
+        List<LeaseLine> predecessorLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(predecessor.getId());
+        long newDays = java.time.temporal.ChronoUnit.DAYS.between(r.startDate(), r.endDate()) + 1;
+        long oldDays = com.datagami.rentaxis.core.service.LeaseService.rentWindowDays(predecessor,
+                com.datagami.rentaxis.core.service.LeaseService.contractRentLine(predecessor, predecessorLines));
+        boolean differ = com.datagami.rentaxis.core.service.ContractPackService.isExtension(r.startDate(), r.endDate())
+                || !com.datagami.rentaxis.core.service.ContractGenerationService.isYear(newDays)
+                || !com.datagami.rentaxis.core.service.ContractGenerationService.isYear(oldDays);
+        if (!differ) return dto;
+        BigDecimal from = com.datagami.rentaxis.core.service.ContractGenerationService.annualRent(predecessor, predecessorLines);
+        BigDecimal to = com.datagami.rentaxis.core.service.ContractGenerationService.annualise(plan.newRent(), newDays);
+        BigDecimal pct = com.datagami.rentaxis.core.service.ContractPackService.increasePercent(from, to);
+        return pct == null ? dto : dto.withAnnual(from, to, pct);
+    }
+
+    private com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO previewOf(RenewalPlan plan) {
         List<com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO.Line> lines = new ArrayList<>();
         for (int i = 0; i < plan.lines().size(); i++) {
             LeaseLineInput in = plan.lines().get(i);

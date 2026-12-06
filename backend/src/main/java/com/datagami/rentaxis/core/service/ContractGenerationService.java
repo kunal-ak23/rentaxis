@@ -745,7 +745,7 @@ public class ContractGenerationService {
      * is stated per year over the lease's own dates. The contract pack's forms read
      * the same figure, so every page of the pack agrees.
      */
-    static BigDecimal annualRent(Lease lease, List<LeaseLine> lines) {
+    public static BigDecimal annualRent(Lease lease, List<LeaseLine> lines) {
         BigDecimal rent = BigDecimal.ZERO;
         for (LeaseLine l : lines) {
             if (l.getChargeType() != null && l.getChargeType().getBehaviour() == ChargeBehaviour.RENT) {
@@ -760,7 +760,7 @@ public class ContractGenerationService {
     }
 
     /** {@code amount} over {@code days} stated per year; a window of 360–370 days is a year already. */
-    static BigDecimal annualise(BigDecimal amount, long days) {
+    public static BigDecimal annualise(BigDecimal amount, long days) {
         if (days > 0 && (days < 360 || days > 370)) {
             return amount.multiply(BigDecimal.valueOf(365)).divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
         }
@@ -1118,20 +1118,85 @@ public class ContractGenerationService {
         return sb.toString();
     }
 
-    /** Spec §4a: "Rent revised from 85,000.00 to 91,800.00 (+8.00%)", EN and AR. */
+    /**
+     * Spec §4a: "Rent revised from 85,000.00 to 91,800.00 (+8.00%)", EN and AR. When the
+     * two contracts' rents cover terms of different lengths (an extension) the note
+     * compares their annual rents instead: see {@link #renewalRevision}.
+     */
     private void appendRenewalRow(StringBuilder sb, Lease lease, List<LeaseLine> lines) {
-        if (lease.getRenewalPreviousRent() == null) return;
-        LeaseLine rent = com.datagami.rentaxis.core.service.LeaseService.contractRentLine(lease, lines);
-        if (rent == null) return;
-        BigDecimal pct = lease.getRenewalChangePercent() == null ? BigDecimal.ZERO : lease.getRenewalChangePercent();
-        String signed = (pct.signum() >= 0 ? "+" : "") + pct.setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
-        // Net to net (PR #358 R1 P2-3): the previous rent is what the renter paid.
-        BigDecimal now = rent.getGrossAmount().subtract(nz(rent.getDiscountAmount()));
+        Lease previous = null;
+        List<LeaseLine> previousLines = List.of();
+        if (lease.getRenewalPreviousRent() != null && lease.getRenewedFromLeaseId() != null) {
+            // The contract this one renews, in this contract's organisation only.
+            previous = leaseRepository.findById(lease.getRenewedFromLeaseId())
+                    .filter(p -> java.util.Objects.equals(p.getTenantId(), lease.getTenantId())).orElse(null);
+            if (previous != null) previousLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(previous.getId());
+        }
+        RenewalRevision r = renewalRevision(lease, lines, previous, previousLines);
+        if (r == null) return;
+        String signed = (r.percent().signum() >= 0 ? "+" : "") + r.percent().setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
         appendNoteRow(sb,
-                "Rent revised from AED " + formatAmount(lease.getRenewalPreviousRent()) + " to AED "
-                        + formatAmount(now) + " (" + signed + ")",
-                "تم تعديل الإيجار من " + formatAmount(lease.getRenewalPreviousRent()) + " درهم إلى "
-                        + formatAmount(now) + " درهم (" + signed + ")");
+                (r.annual() ? "Annual rent revised from AED " : "Rent revised from AED ") + formatAmount(r.from())
+                        + " to AED " + formatAmount(r.to()) + " (" + signed + ")",
+                (r.annual() ? "تم تعديل الإيجار السنوي من " : "تم تعديل الإيجار من ") + formatAmount(r.from())
+                        + " درهم إلى " + formatAmount(r.to()) + " درهم (" + signed + ")");
+    }
+
+    /**
+     * The renewal's rent change as the contract and the General tab state it.
+     *
+     * @param annual  the figures are annual rents: the two rents cover terms of different
+     *                lengths, so their term amounts are not comparable
+     * @param from    the previous rent (term or annual)
+     * @param to      the new rent (term or annual)
+     * @param percent the change from {@code from} to {@code to}
+     */
+    public record RenewalRevision(boolean annual, BigDecimal from, BigDecimal to, BigDecimal percent) {
+    }
+
+    /**
+     * Spec §4a's "rent revised" figures for a renewal; null for any other contract.
+     *
+     * <p>When both rents cover a year, the stored change, net to net (PR #358 R1 P2-3): the
+     * previous rent is what the renter paid. When either does not — an extension shorter
+     * than 12 whole months ({@link ContractPackService#isExtension}), or a previous rent
+     * priced for another term — a term amount is not comparable with the other contract's,
+     * and 85,000 for a year becoming 45,000 for six months is not a 47% cut. The note then
+     * compares the two annual rents, {@link #annualRent} on both sides, the same figures and
+     * change the renewal approval form prints.</p>
+     *
+     * @param previous      the contract renewed, or null when it cannot be read (the stored change is used)
+     * @param previousLines its lines
+     */
+    public static RenewalRevision renewalRevision(Lease lease, List<LeaseLine> lines,
+                                                  Lease previous, List<LeaseLine> previousLines) {
+        if (lease.getRenewalPreviousRent() == null) return null;
+        LeaseLine rent = LeaseService.contractRentLine(lease, lines);
+        if (rent == null) return null;
+        if (previous != null && termsDiffer(lease, rent, previous, previousLines)) {
+            BigDecimal from = annualRent(previous, previousLines);
+            BigDecimal to = annualRent(lease, lines);
+            BigDecimal pct = ContractPackService.increasePercent(from, to);
+            if (pct != null) return new RenewalRevision(true, from, to, pct);
+        }
+        BigDecimal pct = lease.getRenewalChangePercent() == null ? BigDecimal.ZERO : lease.getRenewalChangePercent();
+        BigDecimal now = rent.getGrossAmount().subtract(nz(rent.getDiscountAmount()));
+        return new RenewalRevision(false, lease.getRenewalPreviousRent(), now, pct);
+    }
+
+    /** Whether the renewal's rent and the previous contract's cover terms that are not both a year. */
+    private static boolean termsDiffer(Lease lease, LeaseLine rent, Lease previous, List<LeaseLine> previousLines) {
+        if (lease.getStartDate() == null || lease.getEndDate() == null
+                || previous.getStartDate() == null || previous.getEndDate() == null) return false;
+        if (ContractPackService.isExtension(lease.getStartDate(), lease.getEndDate())) return true;
+        LeaseLine previousRent = LeaseService.contractRentLine(previous, previousLines);
+        return !isYear(LeaseService.rentWindowDays(lease, rent))
+                || !isYear(LeaseService.rentWindowDays(previous, previousRent));
+    }
+
+    /** A rent window {@link #annualise} leaves as it is: 360–370 days. */
+    public static boolean isYear(long days) {
+        return days >= 360 && days <= 370;
     }
 
     private com.datagami.rentaxis.domain.repository.LeaseRentFreePeriodRepository rentFreePeriods;

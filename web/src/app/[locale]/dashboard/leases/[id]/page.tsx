@@ -946,7 +946,19 @@ export default function LeaseDetailPage() {
                                         contract's own registration beside it when they differ. */}
                                     <Detail label={t("ejariNumber")} value={lease.currentEjari || lease.ejariNumber || "—"} />
                                     {/* Spec §4a: the rent change this renewal made. */}
-                                    {lease.renewalPreviousRent != null && (
+                                    {/* PR #509: an extension compares annual rents, as the contract and the approval form do. */}
+                                    {lease.renewalPreviousRent != null && lease.renewalAnnual && lease.renewalAnnualFrom != null
+                                        && lease.renewalAnnualTo != null && lease.renewalAnnualPercent != null && (
+                                        <p className="text-[11px] text-muted text-end tabular-nums" data-testid="lease-renewal-revised" data-annual="true">
+                                            {tRenewal.rich("revisedAnnual", {
+                                                n: (chunks: React.ReactNode) => <bdi dir="ltr">{chunks}</bdi>,
+                                                from: fmtAmount(lease.renewalAnnualFrom),
+                                                to: fmtAmount(lease.renewalAnnualTo),
+                                                change: `${lease.renewalAnnualPercent >= 0 ? "+" : ""}${Number(lease.renewalAnnualPercent).toFixed(2)}%`,
+                                            })}
+                                        </p>
+                                    )}
+                                    {lease.renewalPreviousRent != null && !lease.renewalAnnual && (
                                         <p className="text-[11px] text-muted text-end tabular-nums" data-testid="lease-renewal-revised">
                                             {tRenewal.rich("revised", {
                                                 n: (chunks: React.ReactNode) => <bdi dir="ltr">{chunks}</bdi>,

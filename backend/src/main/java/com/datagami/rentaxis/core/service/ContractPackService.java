@@ -351,7 +351,7 @@ public class ContractPackService {
     }
 
     /** {@code (to − from) ÷ from} as a percentage to two places; null without a base. */
-    static BigDecimal increasePercent(BigDecimal from, BigDecimal to) {
+    public static BigDecimal increasePercent(BigDecimal from, BigDecimal to) {
         if (from == null || to == null || from.signum() == 0) return null;
         return to.subtract(from).multiply(BigDecimal.valueOf(100)).divide(from, 2, RoundingMode.HALF_UP);
     }
@@ -642,7 +642,7 @@ public class ContractPackService {
      * other term is a year when it runs 360 days or more — the tolerance within which
      * the annual rent is not restated — so 2 Jan – 31 Dec is a year, not an extension.
      */
-    static boolean isExtension(LocalDate start, LocalDate end) {
+    public static boolean isExtension(LocalDate start, LocalDate end) {
         if (start == null || end == null) return false;
         Integer months = LeaseRenewalService.wholeMonthTerm(start, end);
         if (months != null) return months < 12;

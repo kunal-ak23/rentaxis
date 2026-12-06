@@ -164,8 +164,8 @@ async function uiLogin(page: Page, email: string, password: string) {
     await pause(page);
 }
 
-/** Leases list → search → open the contract's row → Documents tab. */
-async function openContract(page: Page, search: string, rowText: RegExp) {
+/** Leases list → search → open the contract's row → (General tab check) → Documents tab. */
+async function openContract(page: Page, search: string, rowText: RegExp, onGeneral?: (page: Page) => Promise<void>) {
     await page.goto('/en/dashboard/leases');
     const box = page.getByTestId('lease-search');
     await expect(box).toBeVisible();
@@ -176,6 +176,7 @@ async function openContract(page: Page, search: string, rowText: RegExp) {
     await row.click();
     await expect(page.getByTestId('lease-tab-documents')).toBeVisible({ timeout: 60_000 });
     await pause(page);
+    if (onGeneral) await onGeneral(page);
     await page.getByTestId('lease-tab-documents').click();
     await pause(page);
 }
@@ -294,7 +295,15 @@ test('01 admin downloads the contract pack for a NEW and a RENEWAL contract', as
         [newIdx('Contract Type :'), newIdx('NEW LEASE RENT APPROVAL FORM'), newIdx('LEASE CONTRACT PREPARATION CHECKLIST')]);
 
     // ── RENEWAL: A-101, six-month extension ──
-    await openContract(page, 'Ahmed', /Ahmed Hassan[\s\S]*Active|Active[\s\S]*Ahmed Hassan/);
+    // The General tab states the extension's rent change between annual rents, never -47%.
+    await openContract(page, 'Ahmed', /Ahmed Hassan[\s\S]*Active|Active[\s\S]*Ahmed Hassan/, async p => {
+        const note = p.getByTestId('lease-renewal-revised');
+        await note.scrollIntoViewIfNeeded();
+        await expect(note).toHaveText('Annual rent revised from 85,000.00 to 90,745.86 (+6.76%)');
+        await expect(note).not.toContainText('-');
+        await note.hover();
+        await pause(p, 2000);
+    });
     const r = await downloadPack(page);
     const renName = `contract-pack-${fx.renewal.contractNumber}.pdf`;
     expect(r.disposition).toContain(`filename="${renName}"`);
@@ -308,6 +317,8 @@ test('01 admin downloads the contract pack for a NEW and a RENEWAL contract', as
     expect(rall).toContain('TENANT LEASE RENEWAL APPROVAL FORM');
     expect(rall).not.toContain('NEW LEASE RENT APPROVAL FORM');
     expect(norm(pageWith(rp, 'Contract Type :'))).toContain('Contract Type : RENEWAL');
+    expect(norm(rall)).toContain('Annual rent revised from AED 85,000.00 to AED 90,745.86 (+6.76%)');
+    expect(rall, 'no negative rent change anywhere in the pack').not.toMatch(/\(-\d[\d.,]*%\)|-47/);
     const ren = pageWith(rp, 'TENANT LEASE RENEWAL APPROVAL FORM');
     const proposed = Math.round((45000 * 365 / 181) * 100) / 100;               // 90,745.86
     const increase = Math.round(((proposed - 85000) / 85000) * 10000) / 100;     // 6.76
@@ -365,6 +376,11 @@ async function renterContract(page: Page, who: { email: string; password: string
     const agreement = pageWith(pages, 'Contract Type :');
     expect(norm(agreement)).toContain(`Contract Type : ${kind}`);
     expect(norm(agreement)).toContain('Unit Type : 2 Bedrooms + Hall');
+    if (kind === 'RENEWAL') {
+        // The six-month extension's rent change, between annual rents (the approval form's figures).
+        expect(norm(agreement)).toContain('Annual rent revised from AED 85,000.00 to AED 90,745.86 (+6.76%)');
+        expect(pages.join('\n'), 'no negative rent change').not.toMatch(/\(-\d[\d.,]*%\)|-47/);
+    }
     // The renter's copy is the contract only: none of the internal forms.
     expect(pages.join('\n')).not.toContain('APPROVAL FORM');
     expect(pages.join('\n')).not.toContain('PREPARATION CHECKLIST');

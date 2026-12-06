@@ -2,6 +2,8 @@ package com.datagami.rentaxis.core.service;
 
 import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
+import com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO;
+import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.core.service.ledger.PropertyAccountService;
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
 import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
@@ -223,10 +225,10 @@ class ContractPackIT extends AbstractPostgresIT {
 
     // ---- the renewal pack --------------------------------------------------
 
-    /** 2027 at 60,000 on four cheques (one bounced); renewed for 2028 at 63,000 on six; index says 65,000 average, cap 63,000. */
     /** Whether the next renewalScene carries the previous deposit forward (default: no). */
     private boolean carryDeposit;
 
+    /** 2027 at 60,000 on four cheques (one bounced); renewed for 2028 at 63,000 on six; index says 65,000 average, cap 63,000. */
     private Lease renewalScene() {
         return renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
                 LocalDate.of(2028, 12, 31), "63000", true);
@@ -393,6 +395,66 @@ class ContractPackIT extends AbstractPostgresIT {
         Lease predecessor = leaseRepo.findById(renewed.getRenewedFromLeaseId()).orElseThrow();
         String first = inTx(predecessor, l -> contracts.renderContractHtml(l, "T-0"));
         assertThat(first).contains("Contract Type :</span>&#160;<b>NEW</b>");
+    }
+
+    // ---- the "rent revised" note (contract, General tab, renew dialog) -------------
+
+    /**
+     * Coordinator, PR #509: an extension's contract said "Rent revised from AED
+     * 60,000.00 to AED 31,500.00 (-47.50%)" — a year's rent against six months'. It
+     * compares the two annual rents now, the renewal form's figures exactly.
+     */
+    @Test
+    void anExtensionsRentRevisedNoteComparesAnnualRents() {
+        Lease lease = renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
+                LocalDate.of(2028, 6, 30), "31500", false);
+        String html = inTx(lease, l -> contracts.renderContractHtml(l, "T-3"));
+        String form = inTx(lease, l -> packs.approvalHtml(l, "T-3"));
+
+        assertThat(html).contains("Annual rent revised from AED 60,000.00 to AED 63,173.08 (+5.29%)")
+                .contains("تم تعديل الإيجار السنوي من 60,000.00 درهم إلى 63,173.08 درهم (+5.29%)")
+                .doesNotContain("Rent revised from AED").doesNotContain("-47");
+        assertThat(cell(form, "Current Annual Rent (AED)")).isEqualTo("60,000.00");
+        assertThat(cell(form, "Proposed Annual Rent (AED)")).isEqualTo("63,173.08");
+        assertThat(cell(form, "Rent Increase")).isEqualTo("+5.29%");
+
+        // The General tab reads the same figures off the contract's DTO.
+        LeaseDTO dto = inTx(lease, l -> leaseService.getLeaseById(l.getId()));
+        assertThat(dto.getRenewalAnnual()).isTrue();
+        assertThat(dto.getRenewalAnnualFrom()).isEqualByComparingTo("60000.00");
+        assertThat(dto.getRenewalAnnualTo()).isEqualByComparingTo("63173.08");
+        assertThat(dto.getRenewalAnnualPercent()).isEqualByComparingTo("5.29");
+
+        // And the renew dialog's preview of the same six months.
+        RenewalPreviewDTO preview = inTx(lease, l -> renewal.preview(l.getRenewedFromLeaseId(),
+                new RenewLeaseRequest(LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1), LocalDate.of(2028, 6, 30),
+                        null, false, new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null,
+                        new BigDecimal("31500")), null, null)));
+        assertThat(preview.annualBaseRent()).isEqualByComparingTo("60000.00");
+        assertThat(preview.annualNewRent()).isEqualByComparingTo("63173.08");
+        assertThat(preview.annualChangePercent()).isEqualByComparingTo("5.29");
+    }
+
+    /** A full-year renewal of a full-year contract prints exactly what it printed before PR #509. */
+    @Test
+    void aFullYearRenewalsRentRevisedNoteIsUnchanged() {
+        Lease lease = renewalScene();
+        String html = inTx(lease, l -> contracts.renderContractHtml(l, "T-4"));
+
+        assertThat(html).contains("Rent revised from AED 60,000.00 to AED 63,000.00 (+5.00%)")
+                .contains("تم تعديل الإيجار من 60,000.00 درهم إلى 63,000.00 درهم (+5.00%)")
+                .doesNotContain("Annual rent revised").doesNotContain("تم تعديل الإيجار السنوي");
+        LeaseDTO dto = inTx(lease, l -> leaseService.getLeaseById(l.getId()));
+        assertThat(dto.getRenewalAnnual()).isNull();
+        assertThat(dto.getRenewalPreviousRent()).isEqualByComparingTo("60000");
+        assertThat(dto.getRenewalChangePercent()).isEqualByComparingTo("5");
+
+        RenewalPreviewDTO preview = inTx(lease, l -> renewal.preview(l.getRenewedFromLeaseId(),
+                new RenewLeaseRequest(LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1), LocalDate.of(2028, 12, 31),
+                        null, false, new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null,
+                        new BigDecimal("63000")), null, null)));
+        assertThat(preview.annualChangePercent()).isNull();
+        assertThat(preview.changePercent()).isEqualByComparingTo("5");
     }
 
     @Test
