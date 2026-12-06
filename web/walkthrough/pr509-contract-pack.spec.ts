@@ -154,10 +154,19 @@ test.beforeAll(async () => {
     // carrying the deposit forward a second time. Left a draft.
     let chain = leases.find(l => l.renewedFromLeaseId === renewal!.id);
     if (!chain) {
-        chain = await api<Lease>(s, 'POST', `/api/v1/leases/${renewal.id}/renew`, {
-            contractDate: '2026-12-06', startDate: '2027-07-01', endDate: '2027-12-31', carryDepositForward: true,
-            rentChange: { mode: 'AMOUNT', newRentAmount: 46000 },
-        });
+        // The extension was posted a moment ago; work after its post can still hold the row
+        // (NOWAIT), which the API answers "Please try again". So it does, briefly.
+        for (let attempt = 1; !chain; attempt++) {
+            try {
+                chain = await api<Lease>(s, 'POST', `/api/v1/leases/${renewal.id}/renew`, {
+                    contractDate: '2026-12-06', startDate: '2027-07-01', endDate: '2027-12-31', carryDepositForward: true,
+                    rentChange: { mode: 'AMOUNT', newRentAmount: 46000 },
+                });
+            } catch (e) {
+                if (attempt >= 15 || !String(e).includes('Please try again')) throw e;
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        }
     }
     expect(chain.status).toBe('DRAFT');
 
