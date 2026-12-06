@@ -7,6 +7,8 @@ import { hasRole, type UserRole } from "@/lib/rbac";
 import { formatCurrency, formatDate } from "@/lib/format";
 
 /** "7,510.27": the figure the server puts in a blocker's {amount} argument, without the currency. */
+/** A typed reason is quoted mid-sentence; close it before the next sentence unless it already ends a sentence. */
+const endStop = (reason: string | null | undefined) => (reason && !/[.!?؟。]\s*$/.test(reason) ? "." : "");
 const plainAmount = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { saveResponse } from "@/lib/download";
@@ -171,7 +173,7 @@ export default function NocPanel({ leaseId, userRole, userId }: {
     );
 
     const revokeBox = (r: NocRequest) => revoking ? (
-        <div className="space-y-2" data-testid="noc-revoke-form">
+        <div className="w-full space-y-2" data-testid="noc-revoke-form">
             <label className="block text-[11px] font-medium text-muted" htmlFor="noc-revoke-reason">{t("revokeReason")}</label>
             <textarea id="noc-revoke-reason" value={revokeReason} onChange={e => setRevokeReason(e.target.value)} rows={2}
                 className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground" />
@@ -200,21 +202,23 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                     {t("issuedOn", { number: current.nocNumber ?? "", date: when(current.issuedOn) })}
                 </p>
                 {trail(current)}
-                <button type="button" data-testid="noc-download" disabled={busy}
-                    onClick={async () => {
-                        setError(null);
-                        try {
-                            const res = await fetch(nocApi.certificateUrl(current.id));
-                            if (!res.ok) throw new Error(String(res.status));
-                            await saveResponse(res, `${(current.nocNumber ?? "NOC").replace(/[^A-Za-z0-9-]/g, "-")}.pdf`);
-                        } catch {
-                            setError(t("actionFailed"));
-                        }
-                    }}
-                    className={`${button} bg-primary text-white`}>
-                    <Download size={14} /> {t("download")}
-                </button>
-                {canRevoke && revokeBox(current)}
+                <div className="flex flex-wrap items-start gap-2">
+                    <button type="button" data-testid="noc-download" disabled={busy}
+                        onClick={async () => {
+                            setError(null);
+                            try {
+                                const res = await fetch(nocApi.certificateUrl(current.id));
+                                if (!res.ok) throw new Error(String(res.status));
+                                await saveResponse(res, `${(current.nocNumber ?? "NOC").replace(/[^A-Za-z0-9-]/g, "-")}.pdf`);
+                            } catch {
+                                setError(t("actionFailed"));
+                            }
+                        }}
+                        className={`${button} bg-primary text-white`}>
+                        <Download size={14} /> {t("download")}
+                    </button>
+                    {canRevoke && revokeBox(current)}
+                </div>
             </div>
         );
     } else if (current) {
@@ -265,14 +269,14 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                 {lastClosed?.status === "REJECTED" && (
                     <p className="text-xs text-muted" data-testid="noc-last-rejected">
                         {t("rejectedNote", { name: name(lastClosed.rejectedByName), date: when(lastClosed.rejectedAt),
-                            reason: lastClosed.rejectionReason ?? "" })}
+                            reason: lastClosed.rejectionReason ?? "" })}{endStop(lastClosed.rejectionReason)}
                         {" "}{t("requestAgain")}
                     </p>
                 )}
                 {lastClosed?.status === "REVOKED" && (
                     <p className="text-xs text-muted" data-testid="noc-last-revoked">
                         {t("revokedNote", { number: lastClosed.nocNumber ?? "", name: name(lastClosed.revokedByName ?? null),
-                            date: when(lastClosed.revokedAt ?? null), reason: lastClosed.revocationReason ?? "" })}
+                            date: when(lastClosed.revokedAt ?? null), reason: lastClosed.revocationReason ?? "" })}{endStop(lastClosed.revocationReason)}
                         {" "}{t("requestAgain")}
                     </p>
                 )}

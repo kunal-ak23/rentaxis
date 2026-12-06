@@ -154,8 +154,8 @@ async function recorded(browser: Browser, takeName: string): Promise<Take> {
             await context.close();
             if (!video) return;
             const raw = await video.path();
-            if (keep) fs.renameSync(raw, path.join(TAKES_DIR, `${takeName}.webm`));
-            else fs.rmSync(raw, { force: true });
+            // A failed flow's take is kept only for diagnosis, named so it can never pass for proof.
+            fs.renameSync(raw, path.join(TAKES_DIR, keep ? `${takeName}.webm` : `${takeName}-FAILED.webm`));
         },
     };
 }
