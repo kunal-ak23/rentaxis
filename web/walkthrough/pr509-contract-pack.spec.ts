@@ -258,6 +258,9 @@ test('01 admin downloads the contract pack for a NEW and a RENEWAL contract', as
 
     // ── NEW: A-201, first letting ──
     await openContract(page, 'TEST-Layla', /TEST-Layla/);
+    // The Attachments tab's "Contract No." heading carries the number.
+    await expect(page.getByTestId('lease-documents-contract-heading'))
+        .toHaveText(new RegExp(`Contract No\\.\\s*${fx.newLease.contractNumber}$`, 'i'));
     const n = await downloadPack(page);
     const newName = `contract-pack-${fx.newLease.contractNumber}.pdf`;
     expect(n.disposition).toContain(`filename="${newName}"`);
@@ -304,6 +307,8 @@ test('01 admin downloads the contract pack for a NEW and a RENEWAL contract', as
         await note.hover();
         await pause(p, 2000);
     });
+    await expect(page.getByTestId('lease-documents-contract-heading'))
+        .toHaveText(new RegExp(`Contract No\\.\\s*${fx.renewal.contractNumber}$`, 'i'));
     const r = await downloadPack(page);
     const renName = `contract-pack-${fx.renewal.contractNumber}.pdf`;
     expect(r.disposition).toContain(`filename="${renName}"`);

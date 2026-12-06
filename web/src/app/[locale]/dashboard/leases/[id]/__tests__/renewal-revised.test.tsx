@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../../../messages/en.json";
@@ -125,5 +125,22 @@ describe("contract General tab — rent revised", () => {
         const note = await screen.findByTestId("lease-renewal-revised");
         expect(note).toHaveTextContent("Rent revised from 60,000.00 to 63,000.00 (+5.00%)");
         expect(note.textContent).not.toContain("Annual");
+    });
+});
+
+/** PR #509 add-on: the "Contract No." headings carry the number, as the header badge does; a draft shows the label. */
+describe("contract headings — the contract number", () => {
+    it("follows the label on the General card and the Attachments header", async () => {
+        onLease("ACTIVE", { displayContractNumber: "TCO-26/15" });
+        renderPage();
+        expect(await screen.findByRole("heading", { name: "Contract No. TCO-26/15" })).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("lease-tab-documents"));
+        expect(await screen.findByTestId("lease-documents-contract-heading")).toHaveTextContent("Contract No.TCO-26/15");
+    });
+
+    it("is the label alone on a draft with no number", async () => {
+        onLease("DRAFT", { displayContractNumber: null, postingJournalId: null, postedAt: null });
+        renderPage();
+        expect(await screen.findByRole("heading", { name: "Contract No." })).toBeInTheDocument();
     });
 });
