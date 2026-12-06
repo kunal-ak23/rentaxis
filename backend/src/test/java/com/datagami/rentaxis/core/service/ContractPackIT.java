@@ -77,6 +77,8 @@ class ContractPackIT extends AbstractPostgresIT {
     private static final LocalDate Y1_END = LocalDate.of(2027, 12, 31);
 
     private LeaseTestFixtures fixtures;
+    /** The unit's previous contract in {@link #newLeaseScene}. */
+    private UUID previousId;
 
     @BeforeEach
     void setUp() {
@@ -101,17 +103,22 @@ class ContractPackIT extends AbstractPostgresIT {
     /**
      * Unit 101 (1 bed) was let at 60,000 for 2027 and has stood empty since. The new
      * contract lets it from 15 Jan 2028 at 66,000. In the building: 102 (1 bed) at
-     * 70,000 a year, 103 (1 bed) at 40,000 for six months (80,662.98 a year), 104
-     * (2 bed) at 90,000; 105 (1 bed) and 106 (2 bed) empty.
+     * 70,000 a year (plus a 5,000 step from July, which is not its contract rent), 103
+     * (1 bed) at 40,000 for six months (80,662.98 a year), 104 (2 bed) at 90,000; 105
+     * (1 bed) and 106 (2 bed) empty.
      */
     private Lease newLeaseScene() {
         Unit u101 = fixtures.unit();
         UUID previous = fixtures.postedLease(u101, fixtures.renter(), LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
                 List.of(line("RENT", "60000")), 4, null).lease().getId();
         jdbc.update("update leases set status = 'EXPIRED' where id = ?", previous);
+        previousId = previous;
         jdbc.update("update units set status = 'VACANT' where id = ?", u101.getId());
 
-        postedOn(unit("102", UnitType.BHK1), "70000", Y1_START, Y1_END);
+        fixtures.postedLease(unit("102", UnitType.BHK1), fixtures.createRenter("Synthetic Renter 102"),
+                LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "70000"),
+                        LeaseTestFixtures.linePeriod("RENT", "5000", LocalDate.of(2027, 7, 1), Y1_END)), 4, null);
         postedOn(unit("103", UnitType.BHK1), "40000", Y1_START, LocalDate.of(2027, 6, 30));
         postedOn(unit("104", UnitType.BHK2), "90000", Y1_START, Y1_END);
         unit("105", UnitType.BHK1);
@@ -147,6 +154,18 @@ class ContractPackIT extends AbstractPostgresIT {
         assertThat(prev.daysVacant()).isEqualTo(14L);
     }
 
+    /** Review r1 #3: the outgoing tenant on notice on this very unit is not a comparable of it. */
+    @Test
+    void theOutgoingTenantOnTheSameUnitIsNotAComparable() {
+        Lease lease = newLeaseScene();
+        jdbc.update("update leases set status = 'NOTICE_GIVEN' where id = ?", previousId);
+
+        ContractPackService.BuildingStats stats = inTx(lease, packs::buildingStats);
+        assertThat(stats.comparables()).isEqualTo(2);
+        assertThat(stats.averageRent()).isEqualByComparingTo("75331.49");
+        assertThat(stats.minRent()).isEqualByComparingTo("70000.00");
+    }
+
     @Test
     void theNewLeaseSheetIsFilledFromTheContractAndTheBuilding() {
         Lease lease = newLeaseScene();
@@ -180,7 +199,7 @@ class ContractPackIT extends AbstractPostgresIT {
                 .contains("Annual Rent: AED <b>66,000.00</b>")
                 .contains("Security Deposit: AED <b>5,000.00</b>")
                 .contains("Administration Fee: AED <b>1,050.00</b>")
-                .contains("Previous Rent: AED <b></b>")
+                .contains("Previous Annual Rent: AED <b></b>")
                 // four rent instalments by cheque, plus the fee and the deposit
                 .contains("Rent Received: <b>6</b> Cheques")
                 .contains("<span class=\"cb on\">X</span>4")
@@ -206,33 +225,52 @@ class ContractPackIT extends AbstractPostgresIT {
 
     /** 2027 at 60,000 on four cheques (one bounced); renewed for 2028 at 63,000 on six; index says 65,000 average, cap 63,000. */
     private Lease renewalScene() {
-        UUID previous = fixtures.postedLease(LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
-                List.of(line("RENT", "60000"), line("ADMIN_FEE", "500"), line("SECURITY_DEPOSIT", "4000")),
+        return renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
+                LocalDate.of(2028, 12, 31), "63000", true);
+    }
+
+    /**
+     * A contract on unit 101 for {@code prevStart..prevEnd} (60,000 rent line, admin
+     * fee 500, deposit 4,000, four cheques, the first bounced), renewed in AMOUNT mode
+     * at {@code newRent} for {@code newStart..newEnd} on six cheques; unit 102 (1 bed)
+     * let at 70,000 for the building figures.
+     */
+    private Lease renewalScene(LocalDate prevStart, LocalDate prevEnd, LocalDate renewedOn, LocalDate newStart,
+                               LocalDate newEnd, String newRent, boolean indexCheck) {
+        return renewalScene(prevStart, prevEnd, "60000", renewedOn, newStart, newEnd, newRent, indexCheck);
+    }
+
+    private Lease renewalScene(LocalDate prevStart, LocalDate prevEnd, String prevRent, LocalDate renewedOn,
+                               LocalDate newStart, LocalDate newEnd, String newRent, boolean indexCheck) {
+        UUID previous = fixtures.postedLease(LocalDate.of(2026, 12, 10), prevStart, prevEnd,
+                List.of(line("RENT", prevRent), line("ADMIN_FEE", "500"), line("SECURITY_DEPOSIT", "4000")),
                 4, null).lease().getId();
         jdbc.update("update cheques set status = 'BOUNCED', bounced_at = ? where lease_id = ? and seq_no ="
                 + " (select min(seq_no) from cheques where lease_id = ?)", LocalDate.of(2027, 3, 1), previous, previous);
+        postedOn(unit("102", UnitType.BHK1), "70000", Y1_START, Y1_END);
 
-        UUID successor = renewal.renew(previous, new RenewLeaseRequest(LocalDate.of(2027, 11, 20),
-                LocalDate.of(2028, 1, 1), LocalDate.of(2028, 12, 31), null, false,
-                new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null, new BigDecimal("63000")),
+        UUID successor = renewal.renew(previous, new RenewLeaseRequest(renewedOn, newStart, newEnd, null, false,
+                new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null, new BigDecimal(newRent)),
                 null, null)).getId();
-        fixtures.generateGrid(successor, 6, LocalDate.of(2028, 1, 1));
+        fixtures.generateGrid(successor, 6, newStart);
 
-        RenewalIndexCheck c = new RenewalIndexCheck();
-        c.setTenantId(fixtures.tenantId());
-        c.setLeaseId(previous);
-        c.setSuccessorLeaseId(successor);
-        c.setRateSource("RERA");
-        c.setRateCheckedOn(LocalDate.of(2027, 11, 1));
-        c.setBaseRent(new BigDecimal("60000"));
-        c.setAverage(new BigDecimal("65000"));
-        c.setGapPercent(new BigDecimal("-7.6923"));
-        c.setAllowedPercent(5);
-        c.setCapRent(new BigDecimal("63000"));
-        c.setNewRent(new BigDecimal("63000"));
-        c.setAboveCap(false);
-        c.setDecidedAt(Instant.now());
-        indexChecks.save(c);
+        if (indexCheck) {
+            RenewalIndexCheck c = new RenewalIndexCheck();
+            c.setTenantId(fixtures.tenantId());
+            c.setLeaseId(previous);
+            c.setSuccessorLeaseId(successor);
+            c.setRateSource("RERA");
+            c.setRateCheckedOn(LocalDate.of(2027, 11, 1));
+            c.setBaseRent(new BigDecimal("60000"));
+            c.setAverage(new BigDecimal("65000"));
+            c.setGapPercent(new BigDecimal("-7.6923"));
+            c.setAllowedPercent(5);
+            c.setCapRent(new BigDecimal("63000"));
+            c.setNewRent(new BigDecimal("63000"));
+            c.setAboveCap(false);
+            c.setDecidedAt(Instant.now());
+            indexChecks.save(c);
+        }
         return leaseRepo.findById(successor).orElseThrow();
     }
 
@@ -261,6 +299,49 @@ class ContractPackIT extends AbstractPostgresIT {
         // Notice sent / days served are not held: blank.
         assertThat(cell(html, "Date of renewal notice sent to tenant")).isEqualTo("&#160;");
         assertThat(cell(html, "Tenant relationship period")).contains("01 Jan 2027");
+        // Review r1 #3: the tenant's own (predecessor) contract is not a comparable; unit 102 is.
+        assertThat(cell(html, "Average rent for same unit type")).startsWith("70,000.00").contains("(1)");
+        assertThat(cell(html, "Minimum rent for same unit type")).isEqualTo("70,000.00");
+    }
+
+    /**
+     * Review r1 #1: a year at 60,000 renewed for six months at 31,500 is 63,173.08 a
+     * year — an increase of 5.29%, not the −47.50% of headline against headline.
+     */
+    @Test
+    void anExtensionStatesItsIncreaseFromTheAnnualRents() throws Exception {
+        Lease lease = renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
+                LocalDate.of(2028, 6, 30), "31500", false);
+        String html = inTx(lease, l -> packs.approvalHtml(l, "79"));
+
+        assertThat(cell(html, "Current Annual Rent (AED)")).isEqualTo("60,000.00");
+        assertThat(cell(html, "Proposed Annual Rent (AED)")).isEqualTo("63,173.08");
+        assertThat(cell(html, "Rent Increase")).isEqualTo("+5.29%");
+        assertThat(cell(html, "Is it extension of the Contract (&lt;12 months)"))
+                .contains("<span class=\"cb on\">X</span>Yes");
+        assertThat(cell(html, "Extension Period")).isEqualTo("6 months (01 Jan 2028 – 30 Jun 2028)");
+        assertThat(cell(html, "Extension Rent (AED)")).isEqualTo("31,500.00");
+        assertThat(cell(html, "Extension rent increment")).isEqualTo("+5.29%");
+        savePdf(packs.pack(lease.getId()).pdf(), "pack-sample-renewal.pdf");
+    }
+
+    /**
+     * Review r1 #2: six months at 30,000 is 60,497.24 a year; the checklist's previous
+     * rent and the renewal form's current annual rent are that one figure (the stored
+     * renewal base is the 30,000 headline).
+     */
+    @Test
+    void thePreviousRentIsTheSameAnnualFigureOnBothForms() {
+        Lease lease = renewalScene(Y1_START, LocalDate.of(2027, 6, 30), "30000", LocalDate.of(2027, 6, 1),
+                LocalDate.of(2027, 7, 1), LocalDate.of(2028, 6, 30), "63000", false);
+        String form = inTx(lease, l -> packs.approvalHtml(l, "80"));
+        String checklist = inTx(lease, l -> packs.checklistHtml(l, "80"));
+
+        assertThat(cell(form, "Current Annual Rent (AED)")).isEqualTo("60,497.24");
+        assertThat(checklist).contains("Previous Annual Rent: AED <b>60,497.24</b>");
+        assertThat(cell(form, "Rent Increase")).isEqualTo("+4.14%");
+        assertThat(cell(form, "Is it extension of the Contract (&lt;12 months)"))
+                .contains("<span class=\"cb on\">X</span>No");
     }
 
     @Test
@@ -269,7 +350,7 @@ class ContractPackIT extends AbstractPostgresIT {
         String html = inTx(lease, l -> packs.checklistHtml(l, "78"));
 
         assertThat(html).contains("<span class=\"cb\">&#160;</span>New").contains("<span class=\"cb on\">X</span>Renewal")
-                .contains("Previous Rent: AED <b>60,000.00</b>")
+                .contains("Previous Annual Rent: AED <b>60,000.00</b>")
                 .contains("RERA Rent: AED <b>65,000.00</b>")
                 .contains("<b>5% / AED 3,000.00</b>")
                 .contains("<span class=\"cb on\">X</span>6");
@@ -286,7 +367,6 @@ class ContractPackIT extends AbstractPostgresIT {
                 "TENANT LEASE RENEWAL APPROVAL FORM", "LEASE CONTRACT PREPARATION CHECKLIST");
         assertThat(text).doesNotContain("NEW LEASE RENT APPROVAL FORM");
         assertEachFormIsOnePage(lease, pdf);
-        savePdf(pdf, "pack-sample-renewal.pdf");
     }
 
     // ---- the contract itself ------------------------------------------------
@@ -313,6 +393,18 @@ class ContractPackIT extends AbstractPostgresIT {
         // Ends 31 Dec, next starts 1 Jan: not a day empty.
         assertThat(ContractPackService.daysVacant(LocalDate.of(2027, 12, 31), LocalDate.of(2028, 1, 1))).isZero();
         assertThat(ContractPackService.daysVacant(LocalDate.of(2027, 12, 31), LocalDate.of(2028, 3, 1))).isEqualTo(60L);
+    }
+
+    /** Review r1 #5: an extension is a term shorter than 12 months from its start; 2 Jan – 31 Dec is a year. */
+    @Test
+    void anExtensionIsATermShorterThanTwelveMonths() {
+        assertThat(ContractPackService.isExtension(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31))).isFalse();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2027, 1, 2), LocalDate.of(2027, 12, 31))).isFalse();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2027, 1, 2), LocalDate.of(2028, 1, 1))).isFalse();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2028, 2, 29), LocalDate.of(2029, 2, 28))).isFalse();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 11, 30))).isTrue();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2028, 1, 1), LocalDate.of(2028, 6, 30))).isTrue();
+        assertThat(ContractPackService.isExtension(LocalDate.of(2027, 1, 15), LocalDate.of(2027, 12, 20))).isTrue();
     }
 
     // ---- tenant isolation --------------------------------------------------

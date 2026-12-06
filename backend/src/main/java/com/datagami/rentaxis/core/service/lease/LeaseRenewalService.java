@@ -769,8 +769,8 @@ public class LeaseRenewalService {
         return anniversary.getDayOfMonth() < start.getDayOfMonth() ? anniversary : anniversary.minusDays(1);
     }
 
-    /** The whole months {@code start..end} runs by {@link #termEnd}'s convention, or null. */
-    static Integer wholeMonthTerm(LocalDate start, LocalDate end) {
+    /** The whole months {@code start..end} runs by {@link #termEnd}'s convention, or null. Public for the contract pack. */
+    public static Integer wholeMonthTerm(LocalDate start, LocalDate end) {
         if (start == null || end == null || end.isBefore(start)) return null;
         long m = java.time.temporal.ChronoUnit.MONTHS.between(start, end.plusDays(1));
         for (long c = m; c <= m + 1; c++) {

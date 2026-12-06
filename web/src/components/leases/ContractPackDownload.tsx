@@ -12,6 +12,14 @@ import { Files, Loader2 } from "lucide-react";
  * paper, so only the organisation's admins are offered it; the renter's contract
  * downloads are unchanged.
  */
+/** The file name the server gives the pack (`contract-pack-<number>.pdf`), if any. */
+export function packFileName(disposition: string | null): string | null {
+    const m = disposition?.match(/filename="?([^";]+)"?/i);
+    const name = m?.[1]?.trim();
+    // Only a plain file name: never a path.
+    return name && /^[\w.-]+$/.test(name) ? name : null;
+}
+
 export function ContractPackDownload({ leaseId }: { leaseId: string }) {
     const t = useTranslations("ContractDocuments");
     const [busy, setBusy] = useState(false);
@@ -29,7 +37,7 @@ export function ContractPackDownload({ leaseId }: { leaseId: string }) {
             const href = URL.createObjectURL(await res.blob());
             const a = document.createElement("a");
             a.href = href;
-            a.download = `contract-pack-${leaseId.slice(0, 8)}.pdf`;
+            a.download = packFileName(res.headers.get("Content-Disposition")) ?? `contract-pack-${leaseId.slice(0, 8)}.pdf`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);

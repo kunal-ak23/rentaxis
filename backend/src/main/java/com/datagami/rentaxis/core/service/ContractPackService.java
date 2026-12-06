@@ -3,6 +3,7 @@ package com.datagami.rentaxis.core.service;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.service.lease.LeaseClosureService;
+import com.datagami.rentaxis.core.service.lease.LeaseRenewalService;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.LandlordOrg;
@@ -242,8 +243,11 @@ public class ContractPackService {
     /**
      * The building's figures for the approval forms. "The building" is the unit's
      * building, or — for a property whose units name none — the property's units
-     * without one. Rents are the live contracts on units of the same type (this
-     * contract excluded), each annualised over its own term.
+     * without one. Rents are the live contracts on other units of the same type —
+     * never a contract on this contract's own unit (a renewal's predecessor, or an
+     * outgoing tenant on notice, would be the unit comparing with itself) — each the
+     * contract's own rent line per year, as {@link ContractGenerationService#annualRent}
+     * states the offered rent, so the average and the offer compare like for like.
      */
     record BuildingStats(BigDecimal averageRent, BigDecimal maxRent, BigDecimal minRent, int comparables,
                          int vacantAll, int vacantSameType) {
@@ -263,13 +267,24 @@ public class ContractPackService {
         }
         List<BigDecimal> rents = new ArrayList<>();
         if (!byId.isEmpty()) {
+            List<Lease> comparables = new ArrayList<>();
             for (Lease other : leases.findPackLeasesOnUnits(lease.getTenantId(), byId.keySet())) {
-                if (other.getId().equals(lease.getId()) || !LIVE.contains(other.getStatus())) continue;
+                if (!LIVE.contains(other.getStatus())) continue;
+                if (other.getUnit().getId().equals(unit.getId())) continue;
                 Unit u = byId.get(other.getUnit().getId());
                 if (u == null || u.getType() != unit.getType()) continue;
                 if (other.getStartDate() == null || other.getEndDate() == null) continue;
-                long days = ChronoUnit.DAYS.between(other.getStartDate(), other.getEndDate()) + 1;
-                rents.add(ContractGenerationService.annualise(nz(other.getRentAmount()), days));
+                comparables.add(other);
+            }
+            if (!comparables.isEmpty()) {
+                // One read for every comparable's lines; the ids come from the tenant-scoped query above.
+                Map<UUID, List<LeaseLine>> linesByLease = new HashMap<>();
+                for (LeaseLine l : lines.findByLeaseIdsOrderBySeqNo(comparables.stream().map(Lease::getId).toList())) {
+                    linesByLease.computeIfAbsent(l.getLease().getId(), k -> new ArrayList<>()).add(l);
+                }
+                for (Lease other : comparables) {
+                    rents.add(ContractGenerationService.annualRent(other, linesByLease.getOrDefault(other.getId(), List.of())));
+                }
             }
         }
         if (rents.isEmpty()) return new BuildingStats(null, null, null, 0, vacantAll, vacantSameType);
@@ -442,14 +457,17 @@ public class ContractPackService {
         v.put("PROPOSED_FEE", money(t.adminFee()));
         v.put("PROPOSED_ADDITIONAL_PARKING", money(t.additionalParkingFee()));
         v.put("RERA_REFERENCE", check.map(c -> money(c.getAverage())).orElse(""));
-        BigDecimal increase = rentIncrease(lease, was.map(Terms::annualRent).orElse(null), t.annualRent());
+        // From the two annual rents printed beside it, so the form never contradicts itself.
+        BigDecimal increase = increasePercent(was.map(Terms::annualRent).orElse(null), t.annualRent());
         v.put("RENT_INCREASE", percent(increase));
 
-        long months = lease.getStartDate() == null || lease.getEndDate() == null ? 12
+        boolean extension = isExtension(lease.getStartDate(), lease.getEndDate());
+        Integer wholeMonths = LeaseRenewalService.wholeMonthTerm(lease.getStartDate(), lease.getEndDate());
+        long months = wholeMonths != null ? wholeMonths : lease.getStartDate() == null || lease.getEndDate() == null ? 12
                 : Period.between(lease.getStartDate(), lease.getEndDate().plusDays(1)).toTotalMonths();
-        boolean extension = months < 12;
         v.put("EXTENSION", extension ? checked("Yes") + " " + box("No") : box("Yes") + " " + checked("No"));
-        v.put("EXTENSION_PERIOD", extension ? months + (months == 1 ? " month" : " months") : "");
+        v.put("EXTENSION_PERIOD", extension ? months + (months == 1 ? " month" : " months")
+                + " (" + date(lease.getStartDate()) + " – " + date(lease.getEndDate()) + ")" : "");
         v.put("EXTENSION_RENT", extension ? money(t.contractRent()) : "");
         v.put("EXTENSION_INCREMENT", extension ? percent(increase) : "");
 
@@ -495,9 +513,9 @@ public class ContractPackService {
         v.put("ANNUAL_RENT", money(t.annualRent()));
 
         Optional<Terms> was = predecessor(lease).map(this::terms);
-        BigDecimal previousRent = !renewal ? null
-                : lease.getRenewalPreviousRent() != null ? lease.getRenewalPreviousRent()
-                : was.map(Terms::annualRent).orElse(null);
+        // The previous contract's annual rent, the figure the renewal form prints as its
+        // current annual rent: one previous rent per pack.
+        BigDecimal previousRent = !renewal ? null : was.map(Terms::annualRent).orElse(null);
         v.put("PREVIOUS_RENT", previousRent == null ? "" : money(previousRent));
         Optional<RenewalIndexCheck> check = indexCheck(lease);
         v.put("RERA_RENT", check.map(c -> money(c.getAverage())).orElse(""));
@@ -613,11 +631,18 @@ public class ContractPackService {
         return closure.receivableBalanceIfKnown(previous);
     }
 
-    /** The renewal's own percentage when it recorded one, else computed from the two annual rents. */
-    static BigDecimal rentIncrease(Lease lease, BigDecimal previousAnnual, BigDecimal newAnnual) {
-        if (lease.getRenewalChangePercent() != null) return lease.getRenewalChangePercent().setScale(2, RoundingMode.HALF_UP);
-        BigDecimal base = lease.getRenewalPreviousRent() != null ? lease.getRenewalPreviousRent() : previousAnnual;
-        return increasePercent(base, newAnnual);
+    /**
+     * Whether a renewal's term is an extension (the form's "&lt;12 months"): shorter
+     * than a 12-month term from its start. A whole-month term is counted in months by
+     * the renewals' own convention ({@link LeaseRenewalService#wholeMonthTerm}); any
+     * other term is a year when it runs 360 days or more — the tolerance within which
+     * the annual rent is not restated — so 2 Jan – 31 Dec is a year, not an extension.
+     */
+    static boolean isExtension(LocalDate start, LocalDate end) {
+        if (start == null || end == null) return false;
+        Integer months = LeaseRenewalService.wholeMonthTerm(start, end);
+        if (months != null) return months < 12;
+        return ChronoUnit.DAYS.between(start, end) + 1 < 360;
     }
 
     /** "2 years 3 months (since 01 Jan 2024)". */
