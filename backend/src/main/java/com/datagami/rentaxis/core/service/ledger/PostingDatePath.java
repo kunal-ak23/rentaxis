@@ -77,6 +77,7 @@ public enum PostingDatePath {
     PENALTY_CHARGE(DateClass.PLANNED, "A penalty charge", null,
             "PenaltyAssessmentService#approve", "PenaltyAssessmentService#creditPart"),
     PENALTY_REVERSAL(DateClass.PLANNED, "A penalty reversal", null, "PenaltyAssessmentService#reverse"),
+    CREDIT_NOTE(DateClass.PLANNED, "A credit note", null, "TenantCreditNoteService#post"),
     BAD_DEBT_REVERSAL(DateClass.PLANNED, "A write-off reversal", null, "BadDebtService#reverse"),
     LEASE_ADDENDUM(DateClass.PLANNED, "An addendum", null,
             "LeasePostingService#postTco", "LeaseReductionService#reduce", "LeaseChequeRegistrar#post",

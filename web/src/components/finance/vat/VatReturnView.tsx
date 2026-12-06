@@ -24,7 +24,7 @@ export default function VatReturnView({ data, locale }: { data: VatReturn; local
     const drill = async (code: string) => {
         setOpen({ code, docs: null });
         try {
-            setOpen({ code, docs: await vatReturnsApi.documents(data.periodStart, code) });
+            setOpen({ code, docs: await vatReturnsApi.documents({ from: data.periodStart, to: data.periodEnd }, code) });
         } catch {
             setOpen({ code, docs: [] });
         }

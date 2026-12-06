@@ -32,6 +32,8 @@ import static com.datagami.rentaxis.core.service.ledger.PostingRequest.Dimension
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.Line;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.cr;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.dr;
+import com.datagami.rentaxis.core.service.creditnote.TenantCreditNoteService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * The read/write face of the journal for the API. Writing still goes through
@@ -45,7 +47,7 @@ public class JournalService {
     /** Break-it round 1 (money) F4: the one-year window on manual dates, on the app clock. */
     private com.datagami.rentaxis.core.service.ledger.ManualPostingDates manualDates = com.datagami.rentaxis.core.service.ledger.ManualPostingDates.system();
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setManualPostingDates(com.datagami.rentaxis.core.service.ledger.ManualPostingDates manualDates) {
         this.manualDates = manualDates;
     }
@@ -180,9 +182,27 @@ public class JournalService {
             manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.JOURNAL_REVERSAL, date);
         }
         bankLock.assertOpenForEntry(id, date);
+        // A tenant credit note is reversible only while its contract is still open:
+        // checked (under the lease's row lock) before anything is written.
+        if (entry.getDocType() == JournalDocType.SCN && creditNotes != null) {
+            creditNotes.requireReversible(entry);
+        }
         // PostingService owns the rest of the immutability rule: an entry that is
         // already REVERSED, and a reversal entry itself, are refused there.
-        return toDto(posting.reverse(id, date, req.reason()), true);
+        JournalEntry mirror = posting.reverse(id, date, req.reason());
+        // A tenant credit note handed VAT back on a tax credit note; its reversal declares it again.
+        if (entry.getDocType() == JournalDocType.SCN && creditNotes != null) {
+            creditNotes.afterReversal(entry, mirror);
+        }
+        return toDto(mirror, true);
+    }
+
+    /** The tenant credit note's VAT follow-up on reversal. Setter-injected: hand-built instances need no new argument. */
+    private TenantCreditNoteService creditNotes;
+
+    @Autowired(required = false)
+    public void setCreditNotes(TenantCreditNoteService creditNotes) {
+        this.creditNotes = creditNotes;
     }
 
     private static void requireManual(JournalEntry e) {

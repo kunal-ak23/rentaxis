@@ -13,7 +13,7 @@ describe("buildAccountingNav", () => {
     it("groups a tenant admin's pages under the accountant's headings, in his order", () => {
         const groups = buildAccountingNav("TENANT_ADMIN", { booksLive: false });
         expect(groups.map(g => [g.id, g.items.map(i => i.id)])).toEqual([
-            ["receivable", ["cash-receipt", "cheque-registers", "debit-note", "penalties",
+            ["receivable", ["cash-receipt", "cheque-registers", "debit-note", "tenant-credit-note", "penalties",
                 "tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger"]],
             ["payable", ["purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques",
                 "opening-items", "aging", "advances-paid"]],
@@ -52,9 +52,12 @@ describe("buildAccountingNav", () => {
             "general-ledger": `${F}/general-ledger`,
             "trial-balance": `${F}/trial-balance`,
         });
-        // The supplier credit note is named as such; a tenant credit note, petty cash and multi-invoice booking are not built yet.
+        // The supplier credit note is named as such, and so is the tenant credit note (#511);
+        // petty cash and multi-invoice booking are not built yet.
         expect(byId.get("credit-note")!.label).toEqual({ ns: "AccountingNav", key: "supplierCreditNote" });
-        expect([...byId.keys()].filter(id => /petty|multi|tenant-credit/.test(id))).toEqual([]);
+        expect(byId.get("tenant-credit-note")!.label).toEqual({ ns: "AccountingNav", key: "tenantCreditNote" });
+        expect(byId.get("tenant-credit-note")!.href).toBe(`${F}/vouchers/tenant-credit-note`);
+        expect([...byId.keys()].filter(id => /petty|multi/.test(id))).toEqual([]);
     });
 
     it("keeps every page the Accounting menu linked before the regrouping", () => {

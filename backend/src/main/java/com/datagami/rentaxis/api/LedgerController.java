@@ -23,6 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import com.datagami.rentaxis.core.service.report.generalledger.GeneralLedgerDumpService;
+import com.datagami.rentaxis.core.util.AttachmentNames;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
+import java.io.IOException;
+import java.nio.file.Files;
 
 /** Read-only ledger reporting (spec §6). The write side is PostingService alone. */
 @RestController
@@ -32,14 +38,17 @@ public class LedgerController {
 
     private final LedgerQueryService service;
     private final GeneralLedgerReportService generalLedgerReport;
+    private final GeneralLedgerDumpService generalLedgerDump;
     private final ReportLabels labels;
     private final ReportCaps caps;
     private final UserRepository users;
 
     public LedgerController(LedgerQueryService service, GeneralLedgerReportService generalLedgerReport,
+                            GeneralLedgerDumpService generalLedgerDump,
                             ReportLabels labels, ReportCaps caps, UserRepository users) {
         this.service = service;
         this.generalLedgerReport = generalLedgerReport;
+        this.generalLedgerDump = generalLedgerDump;
         this.labels = labels;
         this.caps = caps;
         this.users = users;
@@ -87,6 +96,35 @@ public class LedgerController {
                 f, lang, callerName());
         return ReportFiles.response(GeneralLedgerGrid.file(r, f, labels, caps.maxRows(f), hide == null ? List.of() : hide),
                 f, GeneralLedgerGrid.filename(r, f));
+    }
+
+    /**
+     * "Export all accounts": every journal line from {@code from} to {@code to} (on
+     * {@code propertyIds}, else every property) as CSV or xlsx with no row cap
+     * ({@code GeneralLedgerDumpService}). The whole file is built in a temp file first and
+     * sent with its Content-Length, so a failure is an ordinary error status and never a
+     * 200 with a short file. The temp file is deleted once sent.
+     */
+    @GetMapping("/ledger/all.{format:xlsx|csv}")
+    public void generalLedgerDump(
+            @PathVariable String format,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) List<UUID> propertyIds,
+            @RequestParam(defaultValue = "en") String lang,
+            HttpServletResponse response) throws IOException {
+        ExportFormat f = ExportFormat.of(format);
+        GeneralLedgerDumpService.Plan plan =
+                generalLedgerDump.plan(from, to, propertyIds, lang);
+        GeneralLedgerDumpService.Built built = generalLedgerDump.build(plan, f);
+        try {
+            response.setContentType(f.mediaType().toString());
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, AttachmentNames.attachment(plan.filename(f)));
+            response.setContentLengthLong(built.size());
+            Files.copy(built.file(), response.getOutputStream());
+        } finally {
+            Files.deleteIfExists(built.file());
+        }
     }
 
     @GetMapping("/ledger/account/{accountId}")

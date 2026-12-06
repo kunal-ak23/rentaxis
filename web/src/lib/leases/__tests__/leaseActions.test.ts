@@ -73,7 +73,7 @@ describe("lease actions", () => {
 
     it("adds no legacy action where the old header did not show it", () => {
         const extra: string[] = [];
-        const NEW: LeaseActionId[] = ["edit", "recordPayment", "assignment", "writeOff", "journalVoucher"];
+        const NEW: LeaseActionId[] = ["edit", "recordPayment", "assignment", "writeOff", "journalVoucher", "creditNote"];
         for (const { role, f } of matrix()) {
             const p = leasePermsFor(role);
             const legacy = legacyHeader(f, p);
@@ -92,6 +92,11 @@ describe("lease actions", () => {
             const a = availableLeaseActions(f, p);
             if (a.includes("edit")) expect(p.canDraft && ["DRAFT", "PENDING_SIGNATURE"].includes(f.status)).toBe(true);
             if (a.includes("recordPayment")) expect(p.canCheques && f.posted && ["ACTIVE", "NOTICE_GIVEN"].includes(f.status)).toBe(true);
+            // TenantCreditNoteController: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT; a posted, creditable contract.
+            if (a.includes("creditNote")) {
+                expect(["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT"]).toContain(role);
+                expect(f.posted && ["ACTIVE", "NOTICE_GIVEN", "ON_HOLD", "EXPIRED", "RENEWED"].includes(f.status)).toBe(true);
+            }
         }
     });
 
@@ -103,7 +108,7 @@ describe("lease actions", () => {
 
     it("never lists an action twice, and the menu order names every action once", () => {
         expect(new Set(MENU_ORDER).size).toBe(MENU_ORDER.length);
-        expect(MENU_ORDER).toHaveLength(20);
+        expect(MENU_ORDER).toHaveLength(21);
         for (const { role, f } of matrix()) {
             const { primary, menu } = splitLeaseActions(availableLeaseActions(f, leasePermsFor(role)), f.status);
             expect(new Set([...primary, ...menu]).size).toBe(primary.length + menu.length);

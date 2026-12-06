@@ -22,5 +22,6 @@ public enum JournalDocType {
     YEC,  // year-end close: income and expense into Retained Earnings (spec 2026-09-24 §3)
     TCC,  // tenancy contract credit: a mid-term reduction's credit addendum (F14-32)
     BDW,  // bad-debt write-off: Dr bad debts / Cr rent receivable (F14-38)
-    BDR   // bad debt recovered: Dr bank / Cr bad debts recovered (F14-38)
+    BDR,  // bad debt recovered: Dr bank / Cr bad debts recovered (F14-38)
+    SCN   // sales (tenant) credit note: Dr income (+ Output VAT) / Cr the contract's receivable
 }

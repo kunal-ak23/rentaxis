@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * #55: the quarterly VAT return. Tenant-wide, so finance roles only; marking a
+ * #55: the quarterly VAT return, or the same boxes over any date range. Tenant-wide, so finance roles only; marking a
  * period filed (and re-opening one) is for an organisation admin.
  */
 @RestController
@@ -46,9 +46,27 @@ public class VatReturnController {
 
     public record ReopenRequest(String reason) { }
 
+    /**
+     * The return for a VAT period ({@code periodStart}) or for any {@code from}–{@code to}
+     * (both days included; a range that is exactly a period is that period, filing state
+     * and all). The exports and the drill-down take the same parameters, so they cover the
+     * same days.
+     */
     @GetMapping
-    public VatReturnDTO get(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart) {
+    public VatReturnDTO get(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return read(periodStart, from, to);
+    }
+
+    private VatReturnDTO read(LocalDate periodStart, LocalDate from, LocalDate to) {
+        if (from != null || to != null) return service.get(from, to);
         return service.get(periodStart);
+    }
+
+    /** {@code vat-return-<from>[_<to>]}: a period keeps its old name, a free range names both ends. */
+    private static String fileBase(VatReturnDTO r) {
+        return "vat-return-" + r.periodStart() + (VatReturnService.RANGE.equals(r.status()) ? "_" + r.periodEnd() : "");
     }
 
     @GetMapping("/filings")
@@ -58,8 +76,11 @@ public class VatReturnController {
 
     @GetMapping("/documents")
     public List<VatReturnDTO.Document> documents(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam String box) {
+        if (from != null || to != null) return service.documents(from, to, box);
         return service.documents(periodStart, box);
     }
 
@@ -76,16 +97,22 @@ public class VatReturnController {
     }
 
     @GetMapping("/return.pdf")
-    public ResponseEntity<byte[]> pdf(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+    public ResponseEntity<byte[]> pdf(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+                                      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                       @RequestParam(defaultValue = "en") String lang) {
-        return file(VatReturnExport.pdf(service.get(periodStart), lang), MediaType.APPLICATION_PDF,
-                "vat-return-" + periodStart + "-" + ("ar".equals(lang) ? "ar" : "en") + ".pdf");
+        VatReturnDTO r = read(periodStart, from, to);
+        return file(VatReturnExport.pdf(r, lang), MediaType.APPLICATION_PDF,
+                fileBase(r) + "-" + ("ar".equals(lang) ? "ar" : "en") + ".pdf");
     }
 
     @GetMapping("/return.csv")
-    public ResponseEntity<byte[]> csv(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+    public ResponseEntity<byte[]> csv(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+                                      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                       @RequestParam(defaultValue = "en") String lang) {
-        return file(VatReturnExport.csv(service.get(periodStart), lang), CSV, "vat-return-" + periodStart + ".csv");
+        VatReturnDTO r = read(periodStart, from, to);
+        return file(VatReturnExport.csv(r, lang), CSV, fileBase(r) + ".csv");
     }
 
     private static ResponseEntity<byte[]> file(byte[] body, MediaType type, String name) {

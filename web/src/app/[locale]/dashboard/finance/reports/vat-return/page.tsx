@@ -13,7 +13,7 @@ import { isAbortError } from "@/lib/api/abort";
 import { ApiError } from "@/lib/api/facilities";
 import { fmtAmount } from "@/lib/api/ledger";
 import { formatDate } from "@/lib/format";
-import { lastQuarterStart, MIN_OVERRIDE_REASON, vatReturnsApi, type VatFiling, type VatReturn } from "@/lib/api/vatReturns";
+import { lastQuarterStart, MIN_OVERRIDE_REASON, quarterEnd, quarterOf, vatReturnsApi, type VatFiling, type VatRange, type VatReturn } from "@/lib/api/vatReturns";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 const input = "px-3 py-2 rounded-lg border border-border bg-background text-xs focus:ring-2 focus:ring-primary/20 focus:outline-none";
@@ -23,6 +23,11 @@ const button = "flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface text-f
  * Finance → Reports → VAT return (#55): a quarter in the FTA VAT 201 layout, the
  * documents behind each box, and marking the quarter filed — which locks VAT
  * dated in it; later corrections are dated in an open quarter.
+ *
+ * Any from/to range can be read too (the quarter picker is a shortcut that sets
+ * both). A range that is exactly a quarter is that quarter's return; any other is
+ * status RANGE: computed live, never filed. The PDF, CSV and box drill-down use
+ * the same range.
  */
 export default function VatReturnPage() {
     const t = useTranslations("VatReturn");
@@ -33,7 +38,14 @@ export default function VatReturnPage() {
     const allowed = hasPermission(userRole, "canViewVatReturn");
     const canFile = hasPermission(userRole, "canFileVatReturn");
 
-    const [periodStart, setPeriodStart] = useState(lastQuarterStart());
+    const [range, setRange] = useState<VatRange>(() => {
+        const start = lastQuarterStart();
+        return { from: start, to: quarterEnd(start) };
+    });
+    // The quarter the range is exactly, or null for a free range. Filing is per quarter.
+    const quarter = quarterOf(range);
+    const periodStart = quarter ?? range.from;
+    const rangeError = !range.from || !range.to ? t("rangeRequired") : range.from > range.to ? t("rangeOrder") : null;
     const [data, setData] = useState<VatReturn | null>(null);
     const [filings, setFilings] = useState<VatFiling[]>([]);
     const [loading, setLoading] = useState(true);
@@ -49,14 +61,16 @@ export default function VatReturnPage() {
     // Tutorial 41: a quarter picked before the previous quarter's return arrived showed that
     // older answer under the new label. Only the latest load may set the page's state.
     const beginLoad = useLatestRequest();
-    const load = useCallback(async (start: string) => {
+    const load = useCallback(async (r0: VatRange) => {
         const { signal, isCurrent } = beginLoad();
         setLoading(true);
         setLoadError(null);
         // PR #395 R1-P3: a different quarter never shows the previous one's status, check or reference while it loads.
-        setData(prev => (prev && prev.periodStart !== start ? null : prev));
+        setData(prev => (prev && (prev.periodStart !== r0.from || prev.periodEnd !== r0.to) ? null : prev));
+        const q = quarterOf(r0);
         try {
-            const [r, f] = await Promise.all([vatReturnsApi.get(start, signal), vatReturnsApi.filings(signal)]);
+            const [r, f] = await Promise.all([q ? vatReturnsApi.get(q, signal) : vatReturnsApi.getRange(r0, signal),
+                vatReturnsApi.filings(signal)]);
             if (!isCurrent()) return;
             setData(r);
             setFilings(f);
@@ -71,15 +85,17 @@ export default function VatReturnPage() {
 
     useEffect(() => {
         if (!allowed) { setLoading(false); return; }
-        load(periodStart);
-    }, [allowed, periodStart, load]);
+        // From after to (or a cleared date): nothing is asked; the range error says why.
+        if (rangeError) { beginLoad(); setData(null); setLoading(false); return; }
+        load({ from: range.from, to: range.to });
+    }, [allowed, range.from, range.to, rangeError, load, beginLoad]);
 
     // PR #395 R1-P3: what was typed for one quarter (reference, difference reason) and its error never carry to another.
     useEffect(() => {
         setReference("");
         setOverrideReason("");
         setActionError(null);
-    }, [periodStart]);
+    }, [range.from, range.to]);
 
     const act = async (fn: () => Promise<unknown>) => {
         setBusy(true);
@@ -89,14 +105,14 @@ export default function VatReturnPage() {
             setConfirm(null);
             setReopenReason("");
             setOverrideReason("");
-            await load(periodStart);
+            await load(range);
         } catch (err) {
             setActionError(err instanceof ApiError ? serverText(tCommon, err) || err.message : tCommon("loadFailed"));
             // #369 R1-P3-2: the output check moved (or failed since the page loaded) — reload the
             // return so the difference shown, and the reason field, are the server's now.
             if (codedOf(err).code?.startsWith("vat.outputCheck")) {
                 setConfirm(null);
-                await load(periodStart);
+                await load(range);
             }
         } finally {
             setBusy(false);
@@ -130,7 +146,8 @@ export default function VatReturnPage() {
         const d = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3 - 3 * i, 1);
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
     });
-    if (!quarters.includes(periodStart)) quarters.push(periodStart);
+    if (quarter && !quarters.includes(quarter)) quarters.push(quarter);
+    const exportRange: string | VatRange = quarter ?? range;
 
     return (
         <div>
@@ -144,9 +161,9 @@ export default function VatReturnPage() {
                 </div>
                 {data && (
                     <div className="flex flex-wrap items-center gap-2">
-                        <a className={button} href={vatReturnsApi.pdfUrl(periodStart, "en")} target="_blank" rel="noopener noreferrer"><FileText size={13} />{t("pdfEn")}</a>
-                        <a className={button} href={vatReturnsApi.pdfUrl(periodStart, "ar")} target="_blank" rel="noopener noreferrer"><FileText size={13} />{t("pdfAr")}</a>
-                        <a className={button} href={vatReturnsApi.csvUrl(periodStart, locale)}><Download size={13} />{t("csv")}</a>
+                        <a className={button} data-testid="vat-pdf-en" href={vatReturnsApi.pdfUrl(exportRange, "en")} target="_blank" rel="noopener noreferrer"><FileText size={13} />{t("pdfEn")}</a>
+                        <a className={button} data-testid="vat-pdf-ar" href={vatReturnsApi.pdfUrl(exportRange, "ar")} target="_blank" rel="noopener noreferrer"><FileText size={13} />{t("pdfAr")}</a>
+                        <a className={button} data-testid="vat-csv" href={vatReturnsApi.csvUrl(exportRange, locale)}><Download size={13} />{t("csv")}</a>
                     </div>
                 )}
             </div>
@@ -154,10 +171,23 @@ export default function VatReturnPage() {
             <div className="flex flex-wrap items-end gap-3 mb-5 bg-surface border border-border rounded-xl p-4">
                 <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
                     {t("quarter")}
-                    <select className={input} value={periodStart} onChange={e => setPeriodStart(e.target.value)} data-testid="vat-quarter">
+                    <select className={input} value={quarter ?? ""} data-testid="vat-quarter"
+                            onChange={e => { if (e.target.value) setRange({ from: e.target.value, to: quarterEnd(e.target.value) }); }}>
+                        {!quarter && <option value="">{t("customRange")}</option>}
                         {quarters.map(q => <option key={q} value={q}>{formatDate(q)}</option>)}
                     </select>
                 </label>
+                <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
+                    {t("from")}
+                    <input type="date" className={input} value={range.from} data-testid="vat-from"
+                           onChange={e => setRange(r => ({ ...r, from: e.target.value }))} />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
+                    {t("to")}
+                    <input type="date" className={input} value={range.to} data-testid="vat-to"
+                           onChange={e => setRange(r => ({ ...r, to: e.target.value }))} />
+                </label>
+                {rangeError && <p role="alert" className="text-xs text-error self-center" data-testid="vat-range-error">{rangeError}</p>}
                 {data && !loading && (
                     <span data-testid="vat-status"
                           className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
@@ -180,7 +210,7 @@ export default function VatReturnPage() {
                 )}
             </div>
 
-            {loadError && <LoadErrorBanner message={loadError} onRetry={() => load(periodStart)} />}
+            {loadError && <LoadErrorBanner message={loadError} onRetry={() => load(range)} />}
 
             {loading ? (
                 <div className="space-y-3 animate-pulse">{[1, 2, 3].map(i => <div key={i} className="bg-input rounded-xl h-12" />)}</div>
@@ -202,9 +232,9 @@ export default function VatReturnPage() {
                             {t("inputVatOnExempt", { amount: fmtAmount(data.inputVatOnExempt) })}
                         </p>
                     )}
-                    <p className="mt-3 text-xs text-muted">{t("lockNote")}</p>
+                    <p className="mt-3 text-xs text-muted">{data.status === "RANGE" ? t("rangeNote") : t("lockNote")}</p>
 
-                    {canFile && data.status !== "FILED" && data.reasonRequired && data.outputCheck && (
+                    {canFile && data.status !== "FILED" && data.status !== "RANGE" && data.reasonRequired && data.outputCheck && (
                         <div className="mt-5 bg-error/5 border border-error/30 rounded-xl p-4" data-testid="vat-override">
                             <p className="text-xs font-semibold text-error flex items-center gap-1">
                                 <AlertTriangle size={13} />{t("reasonTitle", { amount: fmtAmount(data.outputCheck.difference) })}
@@ -219,7 +249,7 @@ export default function VatReturnPage() {
                             </label>
                         </div>
                     )}
-                    {canFile && data.status !== "FILED" && (
+                    {canFile && data.status !== "FILED" && data.status !== "RANGE" && (
                         <div className="mt-5 flex flex-wrap items-end gap-3 bg-surface border border-border rounded-xl p-4">
                             <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
                                 {t("reference")}

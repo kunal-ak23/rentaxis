@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, X } from "lucide-react";
 import { saveResponse } from "@/lib/download";
@@ -59,7 +59,15 @@ async function failureMessage(res: Response, t: Translate): Promise<string> {
  * trigger, after a choice once the export ends, since the trigger is disabled
  * while it runs.
  */
-export function ExportMenu({ options, disabled = false }: { options: ExportOption[]; disabled?: boolean }) {
+export function ExportMenu({ options, disabled = false, label, testId = "report-export", disabledReason }: {
+    options: ExportOption[];
+    disabled?: boolean;
+    /** The trigger's text when a page has a second export menu (e.g. "Export all accounts"). */
+    label?: string;
+    testId?: string;
+    /** Why the trigger is disabled, shown as its tooltip (and read out) while it is. */
+    disabledReason?: string;
+}) {
     const t = useTranslations("Reports");
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -138,27 +146,34 @@ export function ExportMenu({ options, disabled = false }: { options: ExportOptio
         }
     }
 
+    // The reason a disabled button is disabled: a hover title for the pointer, and the
+    // button's description for a screen reader (a title on the wrapper reaches neither).
+    const reasonId = useId();
+    const reason = disabled && disabledReason ? disabledReason : undefined;
+
     return (
-        <div ref={root} className="relative inline-block">
+        <div ref={root} className="relative inline-block" title={reason}>
             <button
                 ref={trigger}
                 type="button"
                 onClick={() => setOpen(o => !o)}
                 disabled={disabled || busy}
+                aria-describedby={reason ? reasonId : undefined}
                 aria-busy={busy || undefined}
                 aria-haspopup="menu"
                 aria-expanded={open}
-                data-testid="report-export"
+                data-testid={testId}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface text-foreground border border-border text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-primary/5 transition-all focus:ring-2 focus:ring-primary/20 focus:outline-none whitespace-nowrap"
             >
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Download size={13} aria-hidden />}
-                {busy ? t("exportBusy") : t("exportMenu")}
+                {busy ? t("exportBusy") : (label ?? t("exportMenu"))}
             </button>
+            {reason && <span id={reasonId} className="sr-only">{reason}</span>}
             {open && (
                 <div
                     ref={menu}
                     role="menu"
-                    aria-label={t("exportMenu")}
+                    aria-label={label ?? t("exportMenu")}
                     onKeyDown={onMenuKeyDown}
                     className="absolute end-0 top-full mt-1 z-30 w-56 max-w-[calc(100vw-2rem)] bg-surface border border-border rounded-xl shadow-lg py-1"
                 >
