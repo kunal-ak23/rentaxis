@@ -65,10 +65,13 @@ export function quarterEnd(start: string): string {
   return iso(new Date(y, m - 1 + 3, 0));
 }
 
-/** The quarter `range` is exactly (its first day), or null for any other range. */
+/**
+ * The filing period `range` is exactly (its first day), or null for any other range:
+ * VatReturnService.isPeriod — any first of a month to three months later less a day.
+ */
 export function quarterOf(range: VatRange): string | null {
-  const [, m, d] = range.from.split("-").map(Number);
-  return d === 1 && (m - 1) % 3 === 0 && quarterEnd(range.from) === range.to ? range.from : null;
+  const [, , d] = range.from.split("-").map(Number);
+  return d === 1 && quarterEnd(range.from) === range.to ? range.from : null;
 }
 
 /** The first day of the calendar quarter before the one holding `today` (the return usually being prepared). */

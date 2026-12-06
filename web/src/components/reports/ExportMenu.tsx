@@ -59,12 +59,14 @@ async function failureMessage(res: Response, t: Translate): Promise<string> {
  * trigger, after a choice once the export ends, since the trigger is disabled
  * while it runs.
  */
-export function ExportMenu({ options, disabled = false, label, testId = "report-export" }: {
+export function ExportMenu({ options, disabled = false, label, testId = "report-export", disabledReason }: {
     options: ExportOption[];
     disabled?: boolean;
     /** The trigger's text when a page has a second export menu (e.g. "Export all accounts"). */
     label?: string;
     testId?: string;
+    /** Why the trigger is disabled, shown as its tooltip (and read out) while it is. */
+    disabledReason?: string;
 }) {
     const t = useTranslations("Reports");
     const [open, setOpen] = useState(false);
@@ -145,7 +147,7 @@ export function ExportMenu({ options, disabled = false, label, testId = "report-
     }
 
     return (
-        <div ref={root} className="relative inline-block">
+        <div ref={root} className="relative inline-block" title={disabled && disabledReason ? disabledReason : undefined}>
             <button
                 ref={trigger}
                 type="button"

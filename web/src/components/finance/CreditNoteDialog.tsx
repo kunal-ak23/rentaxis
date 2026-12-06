@@ -16,8 +16,11 @@ import { ApiError, creditNoteApi, type TenantCreditNote } from "@/lib/api/leasin
  * `POST /finance/credit-notes/lease/{id}` posts an SCN journal at once: Dr the
  * income account picked (the contract property's own or a shared one), Dr Output
  * VAT when the credit carries VAT (with a tax credit note), Cr the contract's
- * receivable. Nothing in the cheque grid moves; the tenant owes less, or keeps a
- * credit. It is reversed from the journal like any manual voucher.
+ * receivable. It lowers the tenant's balance in the ledger; registered cheques keep
+ * their amounts, and the credit is settled at move-out or against a later payment
+ * (allocation to instalments comes with receipt allocation). VAT is credited only up
+ * to the VAT already declared on the contract. It is reversed from the journal like
+ * any manual voucher, while the contract is still open.
  */
 
 const field = "w-full bg-input border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none";

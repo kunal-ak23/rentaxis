@@ -154,7 +154,9 @@ function GeneralLedger() {
         { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${base}.pdf` },
         { id: "csv", url: fileUrl("csv", locale), fallbackName: `${base}.csv` },
     ];
-    // "Export all accounts": every account over the applied range and properties, streamed with no row cap.
+    // "Export all accounts": every account over the applied range and properties, with no row cap. It reads
+    // only range and properties, so with a unit, contract or hide-reversed filter on it would not match the screen.
+    const dumpFiltered = !!(applied.unitId || applied.leaseId || applied.hideReversed);
     const dumpBase = `general-ledger-all-${applied.from ?? ""}-${applied.to ?? ""}`;
     const dumpQuery = { from: applied.from, to: applied.to, propertyIds: applied.propertyIds };
     const dumpOptions: ExportOption[] = [
@@ -219,7 +221,8 @@ function GeneralLedger() {
                     <ExportMenu options={exportOptions} disabled={ledgers.length === 0 || loading} />
                     {!vendorId && (
                         <ExportMenu options={dumpOptions} label={t("exportAll")} testId="ledger-export-all"
-                            disabled={!applied.from || !applied.to || loading} />
+                            disabled={!applied.from || !applied.to || loading || dumpFiltered}
+                            disabledReason={dumpFiltered ? t("exportAllFiltered") : undefined} />
                     )}
                 </div>
             </div>

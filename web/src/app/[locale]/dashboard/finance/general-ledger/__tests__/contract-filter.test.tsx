@@ -67,6 +67,19 @@ describe("General Ledger — contract filter", () => {
         expect(new URL(window.location.href).searchParams.has("leaseId")).toBe(false);
     });
 
+    it("disables Export all accounts while a contract filter is on, and says why", async () => {
+        query.current = `accountIds=a0&leaseId=${LEASE_ID}&from=2026-01-05&to=2027-01-31`;
+        window.history.replaceState(null, "", `/en/dashboard/finance/general-ledger?${query.current}`);
+        render(<Page />);
+        await waitFor(() => expect(general).toHaveBeenCalled());
+        const all = await screen.findByTestId("ledger-export-all");
+        expect(all).toBeDisabled();
+        expect(all.parentElement?.getAttribute("title")).toContain("Clear the unit, contract and hide-reversed filters");
+        fireEvent.click(screen.getByTestId("ledger-contract-filter-clear"));
+        await waitFor(() => expect(screen.getByTestId("ledger-export-all")).not.toBeDisabled());
+        expect(screen.getByTestId("ledger-export-all").parentElement?.getAttribute("title")).toBeNull();
+    });
+
     it("drops a malformed leaseId", async () => {
         query.current = "accountIds=a0&leaseId=not-a-uuid";
         window.history.replaceState(null, "", `/en/dashboard/finance/general-ledger?${query.current}`);

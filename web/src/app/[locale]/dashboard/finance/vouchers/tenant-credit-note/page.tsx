@@ -1,24 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { FileMinus2, Loader2, Search } from "lucide-react";
 import CreditNoteDialog from "@/components/finance/CreditNoteDialog";
 import { AccessDeniedState } from "@/components/ui/PageStates";
+import { Link } from "@/i18n/routing";
 import { leaseApi, type LeaseDetail, type TenantCreditNote } from "@/lib/api/leasing";
 import { takesCharges } from "@/lib/leases/leaseActions";
+import { isVatLease } from "@/lib/leases/leaseVat";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 const field =
     "w-full bg-input border border-border rounded-lg ps-9 pe-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const th = "text-start px-4 py-3 text-[11px] font-semibold text-muted uppercase tracking-wider whitespace-nowrap";
 const td = "px-4 py-3 text-xs text-foreground";
-
-/** LeaseVat.isVatLease: VAT on the rent, by the flag or on a rent line. */
-const isVatLease = (l: LeaseDetail) =>
-    !!l.rentVatApplicable || (l.lines ?? []).some(x => x.vatApplicable && x.behaviour === "RENT");
 
 /**
  * Accounting › Receivables › Tenant credit note: find the contract, then the

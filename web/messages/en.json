@@ -2466,6 +2466,7 @@
     "PROMOTER": "Promoter"
   },
   "Ledger": {
+    "exportAllFiltered": "Export all accounts reads the date range and properties only. Clear the unit, contract and hide-reversed filters to use it.",
     "exportAll": "Export all accounts",
     "contractFilterOn": "Showing one tenancy contract's entries only.",
     "showAllContracts": "Show all entries",
@@ -2625,7 +2626,7 @@
   },
   "Leasing": {
     "creditNote": "Credit note",
-    "creditNoteBanner": "Credit note {number} posted. The tenant's balance is reduced by the credit.",
+    "creditNoteBanner": "Credit note {number} posted. The tenant's ledger balance is lower; registered cheques keep their amounts.",
     "wizardIncludeLetUnits": "Also show units that are let or reserved today, for a contract that starts after the current one ends",
     "contractKindNew": "New",
     "contractKindRenewal": "Renewal",
@@ -3370,7 +3371,7 @@
     "notOnStatement": "This entry is not on the imported statement",
     "postAnyway": "Post anyway",
     "errors": {
-      "creditNote": {"notPosted": "This contract is not posted yet; there is nothing it owes to credit.", "notCreditable": "This contract is {status}; credit it through its settlement.", "reasonRequired": "Say why the credit note is given.", "amount": "The credit must be more than zero.", "beforeContract": "A credit note cannot be dated before the contract ({contractDate}).", "vatOnNonVatLease": "This contract carries no VAT, so its credit note cannot either."},
+      "creditNote": {"notPosted": "This contract is not posted yet; there is nothing it owes to credit.", "notCreditable": "This contract is {status}; credit it through its settlement.", "reasonRequired": "Say why the credit note is given.", "amount": "The credit must be more than zero.", "beforeContract": "A credit note cannot be dated before the contract ({contractDate}).", "vatOnNonVatLease": "This contract carries no VAT, so its credit note cannot either.", "settled": "This contract's settlement is finalised; nothing more can be credited on it.", "vatNotDeclared": "No VAT is declared on this contract yet, so none can be credited. VAT can be credited once an instalment's tax invoice exists; credit without VAT, or wait.", "vatOverDeclared": "Only {declared} of VAT is declared on this contract and not yet credited; this credit note's VAT is {vat}.", "overReceivable": "This credit ({amount} with VAT) is more than the contract has charged and not yet credited ({ceiling}).", "reverseClosed": "This credit note's contract is {status} or settled; the credit note can no longer be reversed."},
       "date": {
         "inFuture": "The date {date} is after today ({today}): this has not happened yet, so nothing was saved."
       },
@@ -5510,7 +5511,7 @@
     "total": "Total credited",
     "narration": "Reason",
     "narrationPlaceholder": "e.g. Rent concession for the lift outage, November",
-    "hint": "Posted now as a credit note: the income account above is debited (and Output VAT, with a tax credit note, when VAT applies) and the tenant's receivable credited. The tenant owes less, or keeps a credit. Reverse it from the journal.",
+    "hint": "Posted now as a credit note: the income account above is debited (and Output VAT, with a tax credit note, when VAT applies) and the tenant's receivable credited. It lowers the tenant's balance in the ledger. Registered cheques keep their amounts; the credit is settled at move-out or against a later payment. VAT can be credited only up to the VAT already declared on the contract. Reverse it from the journal.",
     "failed": "The credit note could not be posted.",
     "pageTitle": "Tenant credit note",
     "pageDesc": "Credit a tenant on a contract: a rent concession or a charge given back. Find the contract, then post the credit note.",

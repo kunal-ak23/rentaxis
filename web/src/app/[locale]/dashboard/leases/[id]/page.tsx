@@ -1499,7 +1499,8 @@ export default function LeaseDetailPage() {
                 open={creditNoteOpen}
                 leaseId={leaseId}
                 propertyId={lease.propertyId}
-                vatLease={!!lease.rentVatApplicable || totals.vat > 0}
+                // The server's rule (LeaseVat.isVatLease): VAT on the rent, by flag or on a RENT line.
+                vatLease={isVatLease(lease)}
                 onClose={() => setCreditNoteOpen(false)}
                 onPosted={cn => {
                     setCreditNoteOpen(false);

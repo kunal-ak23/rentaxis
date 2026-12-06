@@ -7,7 +7,7 @@ import en from "../../../../../../../../messages/en.json";
 const role = vi.hoisted(() => ({ value: "ACCOUNTANT" }));
 const paged = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: role.value } } }) }));
-vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
+vi.mock("@/i18n/routing", () => ({ Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/finance/CreditNoteDialog", () => ({
     default: ({ leaseId, vatLease, onPosted }: { leaseId: string; vatLease: boolean; onPosted: (cn: unknown) => void }) => (
         <button type="button" data-testid="dialog" data-lease={leaseId} data-vat={String(vatLease)}
