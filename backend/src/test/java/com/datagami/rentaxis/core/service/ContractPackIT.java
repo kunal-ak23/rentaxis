@@ -4,16 +4,24 @@ import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO;
 import com.datagami.rentaxis.api.dto.LeaseDTO;
+import com.datagami.rentaxis.core.service.ledger.AccountResolver;
+import com.datagami.rentaxis.core.service.ledger.PostingRequest;
+import com.datagami.rentaxis.core.service.ledger.PostingService;
 import com.datagami.rentaxis.core.service.ledger.PropertyAccountService;
+import com.datagami.rentaxis.core.service.lease.LeaseChequeRegistrar;
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
 import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
 import com.datagami.rentaxis.core.service.lease.LeasePostingService;
 import com.datagami.rentaxis.core.service.lease.LeaseRenewalService;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
+import com.datagami.rentaxis.domain.entity.Account;
 import com.datagami.rentaxis.domain.entity.Lease;
 import com.datagami.rentaxis.domain.entity.RenewalIndexCheck;
 import com.datagami.rentaxis.domain.entity.Renter;
 import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.AccountRole;
+import com.datagami.rentaxis.domain.entity.enums.JournalDocType;
+import com.datagami.rentaxis.domain.entity.enums.JournalSourceType;
 import com.datagami.rentaxis.domain.entity.enums.UnitType;
 import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
@@ -72,6 +80,8 @@ class ContractPackIT extends AbstractPostgresIT {
     @Autowired PropertyService propertyService;
     @Autowired PropertyAccountService propertyAccountService;
     @Autowired ChargeTypeService chargeTypeService;
+    @Autowired AccountResolver resolver;
+    @Autowired PostingService postingService;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
 
@@ -157,6 +167,23 @@ class ContractPackIT extends AbstractPostgresIT {
     }
 
     /** Review r1 #3: the outgoing tenant on notice on this very unit is not a comparable of it. */
+    /** Review r2 #4: a live contract with no RENT line says nothing about rents; it is skipped, not averaged in as 0. */
+    @Test
+    void aLiveContractWithNoRentLineIsNotAComparable() {
+        Lease lease = newLeaseScene();
+        Renter r = fixtures.createRenter("Synthetic Renter 107");
+        UUID noRent = fixtures.postedLease(unit("107", UnitType.BHK1), r, LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "50000"), line("ADMIN_FEE", "500")), 4, null).lease().getId();
+        jdbc.update("update lease_lines set charge_type_id = (select id from charge_types where tenant_id = ? and code = 'ADMIN_FEE')"
+                + " where lease_id = ? and charge_type_id = (select id from charge_types where tenant_id = ? and code = 'RENT')",
+                fixtures.tenantId(), noRent, fixtures.tenantId());
+
+        ContractPackService.BuildingStats stats = inTx(lease, packs::buildingStats);
+        assertThat(stats.comparables()).isEqualTo(2);
+        assertThat(stats.averageRent()).isEqualByComparingTo("75331.49");
+        assertThat(stats.minRent()).isEqualByComparingTo("70000.00");
+    }
+
     @Test
     void theOutgoingTenantOnTheSameUnitIsNotAComparable() {
         Lease lease = newLeaseScene();
@@ -331,6 +358,23 @@ class ContractPackIT extends AbstractPostgresIT {
     }
 
     /**
+     * Review r2 #3: the RERA cap is annualised by the rental index's rule, so the offered rent
+     * beside it is too. 1 Jan – 29 Dec 2028 is 364 days: a year by the pack's 360–370-day
+     * rule (62,800.00), but 62,972.53 by the index's (365 ÷ 364), which is what the check measured.
+     */
+    @Test
+    void theReraRowStatesTheOfferedRentAsTheIndexAnnualisesIt() {
+        Lease lease = renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
+                LocalDate.of(2028, 12, 29), "62800", true);
+        String html = inTx(lease, l -> packs.approvalHtml(l, "83"));
+
+        assertThat(html).contains("<td class=\"k\">RERA approved rent Vs. Actual Rent</td><td>63,000.00</td>"
+                + "<td>62,972.53</td><td>-27.47 (-0.04%)</td>");
+        // The rest of the form keeps the pack's annual rent.
+        assertThat(cell(html, "Proposed Annual Rent (AED)")).isEqualTo("62,800.00");
+    }
+
+    /**
      * Review r1 #2: six months at 30,000 is 60,497.24 a year; the checklist's previous
      * rent and the renewal form's current annual rent are that one figure (the stored
      * renewal base is the 30,000 headline).
@@ -368,6 +412,87 @@ class ContractPackIT extends AbstractPostgresIT {
         String html = inTx(lease, l -> packs.checklistHtml(l, "79"));
 
         assertThat(html).contains("Security Deposit: AED <b>4,000.00 (carried forward)</b>");
+    }
+
+    /**
+     * Review r2 #1: A (deposit 4,000) renewed as B carrying it, B renewed as C carrying it.
+     * Neither B nor C has a DEPOSIT line, so reading C's predecessor's lines gave 0.00. The
+     * deposit is what the ledger holds: on B while C is a draft, on C once C has posted
+     * (the carry JV moved it there). A super admin (no tenant in context) reads the same.
+     */
+    @Test
+    void aRenewalOfARenewalPrintsTheDepositHeld() {
+        carryDeposit = true;
+        Lease b = renewalScene();
+        posting.post(b.getId());
+        UUID c = renewal.renew(b.getId(), new RenewLeaseRequest(LocalDate.of(2027, 11, 25),
+                LocalDate.of(2029, 1, 1), LocalDate.of(2029, 12, 31), null, true)).getId();
+        fixtures.generateGrid(c, 4, LocalDate.of(2029, 1, 1));
+        Lease cLease = leaseRepo.findById(c).orElseThrow();
+
+        assertHolds(cLease, "4,000.00");
+        posting.post(c);
+        assertHolds(cLease, "4,000.00");
+
+        UUID tenant = TenantContextHolder.getTenantId();
+        TenantContextHolder.clear();
+        try {
+            assertThat(this.<String>inTx(cLease, l -> packs.checklistHtml(l, "81")))
+                    .contains("Security Deposit: AED <b>4,000.00 (carried forward)</b>");
+            assertThat(TenantContextHolder.getTenantId()).as("the tenant context is restored").isNull();
+        } finally {
+            TenantContextHolder.setTenantId(tenant);
+        }
+    }
+
+    /** Review r2 #1: 1,500 of A's 4,000 forfeited before the renewal posts; 2,500 is what is carried. */
+    @Test
+    void aPartlyForfeitedDepositPrintsWhatIsLeft() {
+        carryDeposit = true;
+        Lease b = renewalScene();
+        UUID a = b.getRenewedFromLeaseId();
+        Account deposit = tx.execute(s -> resolver.resolve(AccountRole.SECURITY_DEPOSIT, fixtures.property().getId()));
+        Account bank = tx.execute(s -> resolver.resolve(AccountRole.BANK, fixtures.property().getId()));
+        tx.executeWithoutResult(s -> {
+            PostingRequest.Dimensions dims = LeaseChequeRegistrar.dimensions(leaseRepo.findById(a).orElseThrow(), null);
+            postingService.post(PostingRequest.ofPairs(JournalDocType.JV, LocalDate.of(2027, 6, 15),
+                    "Part of the deposit forfeited", dims, JournalSourceType.LEASE, a, null,
+                    List.of(PostingRequest.pair(
+                            PostingRequest.dr(deposit.getId(), new BigDecimal("1500")).withDims(dims),
+                            PostingRequest.cr(bank.getId(), new BigDecimal("1500")).withDims(dims)))));
+        });
+
+        assertHolds(b, "2,500.00");
+        posting.post(b.getId());
+        assertHolds(b, "2,500.00");
+    }
+
+    /**
+     * Review r2 #2: a unit transfer's successor always carries the deposit
+     * ({@code LeaseService.createTransferDraft}) and is not a renewal; it printed 0.00.
+     * Drafted here in the transfer's shape: on another unit, transferred from A, carrying,
+     * with no DEPOSIT line.
+     */
+    @Test
+    void aTransfersChecklistPrintsTheDepositCarriedFromTheOldUnit() {
+        UUID a = fixtures.postedLease(LocalDate.of(2026, 12, 10), Y1_START, Y1_END,
+                List.of(line("RENT", "60000"), line("SECURITY_DEPOSIT", "4000")), 4, null).lease().getId();
+        UUID b = fixtures.draftLease(unit("201", UnitType.BHK1), fixtures.renter(), LocalDate.of(2027, 5, 1),
+                LocalDate.of(2027, 6, 1), LocalDate.of(2028, 5, 31), List.of(line("RENT", "62000")));
+        jdbc.update("update leases set transferred_from_lease_id = ?, carry_deposit_forward = true where id = ?", a, b);
+        Lease lease = leaseRepo.findById(b).orElseThrow();
+
+        String html = inTx(lease, l -> packs.checklistHtml(l, "82"));
+        assertThat(html).contains("<span class=\"cb on\">X</span>New")
+                .contains("Security Deposit: AED <b>4,000.00 (carried forward)</b>");
+    }
+
+    /** The renewal form's current deposit and the checklist's deposit, both the held figure. */
+    private void assertHolds(Lease lease, String amount) {
+        String checklist = inTx(lease, l -> packs.checklistHtml(l, "81"));
+        assertThat(checklist)
+                .contains("Security Deposit: AED <b>" + amount + " (carried forward)</b>");
+        assertThat(cell(inTx(lease, l -> packs.approvalHtml(l, "81")), "Security Deposit (AED)")).isEqualTo(amount);
     }
 
     @Test
@@ -413,7 +538,7 @@ class ContractPackIT extends AbstractPostgresIT {
 
         assertThat(html).contains("Annual rent revised from AED 60,000.00 to AED 63,173.08 (+5.29%)")
                 .contains("تم تعديل الإيجار السنوي من 60,000.00 درهم إلى 63,173.08 درهم (+5.29%)")
-                .doesNotContain("Rent revised from AED").doesNotContain("-47");
+                .doesNotContain("Rent revised from AED").doesNotContain("(-47");
         assertThat(cell(form, "Current Annual Rent (AED)")).isEqualTo("60,000.00");
         assertThat(cell(form, "Proposed Annual Rent (AED)")).isEqualTo("63,173.08");
         assertThat(cell(form, "Rent Increase")).isEqualTo("+5.29%");

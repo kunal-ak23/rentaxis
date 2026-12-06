@@ -3,7 +3,9 @@ package com.datagami.rentaxis.core.service;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.service.lease.LeaseClosureService;
+import com.datagami.rentaxis.core.service.lease.LeaseDepositLedger;
 import com.datagami.rentaxis.core.service.lease.LeaseRenewalService;
+import com.datagami.rentaxis.core.service.rentalindex.RentalIndexMath;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.LandlordOrg;
@@ -67,6 +69,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * The contract pack (client, 5 Dec 2026): one PDF holding the contract as the
@@ -113,6 +116,7 @@ public class ContractPackService {
     private final LeaseAccessPolicy access;
 
     private LeaseClosureService closure;
+    private LeaseDepositLedger depositLedger;
 
     public ContractPackService(LeaseRepository leases, LeaseLineRepository lines, ChequeRepository cheques,
                                UnitRepository units, LandlordOrgRepository orgs, OrgSettingsRepository orgSettings,
@@ -140,6 +144,12 @@ public class ContractPackService {
     @Autowired(required = false)
     public void setClosure(LeaseClosureService closure) {
         this.closure = closure;
+    }
+
+    /** The deposit actually held, from the ledger; absent in narrow tests, where the nominal line prints. */
+    @Autowired(required = false)
+    public void setDepositLedger(LeaseDepositLedger depositLedger) {
+        this.depositLedger = depositLedger;
     }
 
     /** The pack's bytes and the name it downloads under. */
@@ -283,7 +293,10 @@ public class ContractPackService {
                     linesByLease.computeIfAbsent(l.getLease().getId(), k -> new ArrayList<>()).add(l);
                 }
                 for (Lease other : comparables) {
-                    rents.add(ContractGenerationService.annualRent(other, linesByLease.getOrDefault(other.getId(), List.of())));
+                    BigDecimal annual = ContractGenerationService.annualRent(other, linesByLease.getOrDefault(other.getId(), List.of()));
+                    // A contract with no rent line says nothing about the building's rents; averaged in as
+                    // 0 it would drag the average and the minimum down.
+                    if (annual.signum() > 0) rents.add(annual);
                 }
             }
         }
@@ -371,6 +384,40 @@ public class ContractPackService {
                 .filter(p -> lease.getTenantId().equals(p.getTenantId()));
     }
 
+    /**
+     * The deposit a contract that follows another (a renewal or a unit transfer) holds from it,
+     * read from the ledger rather than from any contract's DEPOSIT line: a carried-forward
+     * renewal has no DEPOSIT line of its own, so a renewal of a renewal would read 0, and a
+     * deposit partly forfeited or refunded would print in full. Until the contract posts the
+     * money is still on the contract it follows; the carry {@code JV} moves it at posting, so
+     * a posted contract that carried its deposit holds it itself.
+     *
+     * <p>Read as the contract's own organisation: the ledger's reads depend on the tenant
+     * filter, which a super admin's request has off, and without a tenant the ledger
+     * refuses rather than answer "nothing held".</p>
+     */
+    Optional<BigDecimal> depositHeld(Lease lease) {
+        if (depositLedger == null || lease.predecessorId() == null) return Optional.empty();
+        return asTenantOf(lease, () -> {
+            Lease holder = lease.getPostedAt() != null && lease.isCarryDepositForward() ? lease
+                    : leases.findByIdScopedToTenant(lease.predecessorId()).orElse(null);
+            return holder == null ? Optional.<BigDecimal>empty() : Optional.of(depositLedger.depositHeld(holder));
+        });
+    }
+
+    /** {@code read} with the tenant context set to the contract's organisation, restored afterwards. */
+    private static <T> T asTenantOf(Lease lease, Supplier<T> read) {
+        UUID previous = TenantContextHolder.getTenantId();
+        if (lease.getTenantId().equals(previous)) return read.get();
+        TenantContextHolder.setTenantId(lease.getTenantId());
+        try {
+            return read.get();
+        } finally {
+            if (previous == null) TenantContextHolder.clear();
+            else TenantContextHolder.setTenantId(previous);
+        }
+    }
+
     /** The earliest start of any signed contract of this renter with the organisation, this one included. */
     LocalDate relationshipSince(Lease lease) {
         LocalDate first = lease.getStartDate();
@@ -438,7 +485,10 @@ public class ContractPackService {
         v.put("CURRENT_RENT", was.map(w -> money(w.annualRent())).orElse(""));
         v.put("CURRENT_CHEQUES", was.map(w -> String.valueOf(w.rentCheques())).orElse(""));
         v.put("CURRENT_ADMIN_FEE", was.map(w -> money(w.adminFee())).orElse(""));
-        v.put("CURRENT_DEPOSIT", was.map(w -> money(w.deposit())).orElse(""));
+        // What the tenancy being renewed holds as deposit, from the ledger (a renewal of a
+        // carried-forward renewal has no DEPOSIT line to read).
+        Optional<BigDecimal> held = depositHeld(lease);
+        v.put("CURRENT_DEPOSIT", held.isPresent() ? money(held.get()) : was.map(w -> money(w.deposit())).orElse(""));
         int bays = parkingSpots.findActiveAttachedTo(lease.getTenantId(), List.of(lease.getUnit().getId())).size();
         v.put("PARKING_ALLOCATION", bays == 0 ? "None" : bays + (bays == 1 ? " bay" : " bays"));
         v.put("CURRENT_ADDITIONAL_PARKING", was.map(w -> money(w.additionalParkingFee())).orElse(""));
@@ -482,9 +532,14 @@ public class ContractPackService {
                 + ", Pool: " + (fac.get("POOL").isEmpty() ? "—" : fac.get("POOL"));
         v.put("GYM_POOL", fac.get("GYM").isEmpty() && fac.get("POOL").isEmpty() ? "" : gymPool);
 
+        // The cap is annualised by the rental index's own rule (RentalIndexMath), so the offered rent
+        // beside it is too: by the pack's 360–370-day year a 2 Jan – 31 Dec renewal would read a
+        // fraction over a cap the index check recorded as met.
+        BigDecimal indexRent = lease.getStartDate() == null || lease.getEndDate() == null ? t.annualRent()
+                : RentalIndexMath.annualise(t.contractRent(), lease.getStartDate(), lease.getEndDate());
         v.put("DEV_RERA_STANDARD", check.map(c -> money(c.getCapRent())).orElse(""));
-        v.put("DEV_RERA_PROPOSED", money(t.annualRent()));
-        v.put("DEV_RERA_DEVIATION", check.map(c -> deviation(c.getCapRent(), t.annualRent())).orElse(""));
+        v.put("DEV_RERA_PROPOSED", money(indexRent));
+        v.put("DEV_RERA_DEVIATION", check.map(c -> deviation(c.getCapRent(), indexRent)).orElse(""));
         v.put("DEV_CHEQUES_STANDARD", was.map(w -> String.valueOf(w.rentCheques())).orElse(""));
         v.put("DEV_CHEQUES_PROPOSED", String.valueOf(t.rentCheques()));
         v.put("DEV_FEE_PROPOSED", money(t.adminFee()));
@@ -521,10 +576,11 @@ public class ContractPackService {
         v.put("RERA_RENT", check.map(c -> money(c.getAverage())).orElse(""));
         v.put("RERA_INCREASE", check.map(c -> c.getAllowedPercent() + "% / AED "
                 + money(nz(c.getCapRent()).subtract(nz(c.getBaseRent())))).orElse(""));
-        // A renewal that carries the deposit forward charges none of its own: the deposit
-        // it holds is the previous contract's, moved across when it posts.
-        BigDecimal carried = renewal && lease.isCarryDepositForward() && t.deposit().signum() == 0
-                ? was.map(Terms::deposit).orElse(null) : null;
+        // A contract that carries the deposit forward (a renewal, or a unit transfer, which
+        // always does) charges none of its own: the deposit it holds is the one held on the
+        // contract it follows, moved across when it posts — what is actually held, not a line.
+        BigDecimal carried = lease.predecessorId() != null && lease.isCarryDepositForward() && t.deposit().signum() == 0
+                ? depositHeld(lease).orElse(null) : null;
         v.put("DEPOSIT", carried == null ? money(t.deposit()) : money(carried) + " (carried forward)");
         v.put("ADMIN_FEE", money(t.adminFee()));
         v.put("PARKING_FEE", money(t.parkingFee()));

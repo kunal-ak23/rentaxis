@@ -590,19 +590,38 @@ public class LeaseRenewalService {
         // renewal approval form and the contract's "Annual rent revised" note state it.
         if (plan.baseRent() == null || plan.newRent() == null) return dto;
         Lease predecessor = leaseRepository.findByIdScopedToTenant(leaseId).orElse(null);
-        if (predecessor == null || predecessor.getStartDate() == null || predecessor.getEndDate() == null) return dto;
-        List<LeaseLine> predecessorLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(predecessor.getId());
-        long newDays = java.time.temporal.ChronoUnit.DAYS.between(r.startDate(), r.endDate()) + 1;
+        if (predecessor == null) return dto;
+        AnnualChange annual = annualChange(predecessor,
+                leaseLineRepository.findByLease_IdOrderBySeqNoAsc(predecessor.getId()), plan.newRent(),
+                r.startDate(), r.endDate());
+        return annual == null ? dto : dto.withAnnual(annual.from(), annual.to(), annual.percent());
+    }
+
+    /** A rent change stated on annual rents: the predecessor's and the successor's, each per year. */
+    record AnnualChange(BigDecimal from, BigDecimal to, BigDecimal percent) {
+    }
+
+    /**
+     * PR #509: the change from the predecessor's rent to {@code newRent} on annual rents, when the
+     * two terms are not both a year (an extension, or a rent priced for another term); null when they
+     * are, so a full-year renewal keeps its headline-to-headline change. The figures are the ones the
+     * renewal approval form and the contract's "Annual rent revised" note print.
+     */
+    static AnnualChange annualChange(Lease predecessor, List<LeaseLine> predecessorLines, BigDecimal newRent,
+                                     LocalDate start, LocalDate end) {
+        if (newRent == null || start == null || end == null
+                || predecessor.getStartDate() == null || predecessor.getEndDate() == null) return null;
+        long newDays = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
         long oldDays = com.datagami.rentaxis.core.service.LeaseService.rentWindowDays(predecessor,
                 com.datagami.rentaxis.core.service.LeaseService.contractRentLine(predecessor, predecessorLines));
-        boolean differ = com.datagami.rentaxis.core.service.ContractPackService.isExtension(r.startDate(), r.endDate())
+        boolean differ = com.datagami.rentaxis.core.service.ContractPackService.isExtension(start, end)
                 || !com.datagami.rentaxis.core.service.ContractGenerationService.isYear(newDays)
                 || !com.datagami.rentaxis.core.service.ContractGenerationService.isYear(oldDays);
-        if (!differ) return dto;
+        if (!differ) return null;
         BigDecimal from = com.datagami.rentaxis.core.service.ContractGenerationService.annualRent(predecessor, predecessorLines);
-        BigDecimal to = com.datagami.rentaxis.core.service.ContractGenerationService.annualise(plan.newRent(), newDays);
+        BigDecimal to = com.datagami.rentaxis.core.service.ContractGenerationService.annualise(newRent, newDays);
         BigDecimal pct = com.datagami.rentaxis.core.service.ContractPackService.increasePercent(from, to);
-        return pct == null ? dto : dto.withAnnual(from, to, pct);
+        return pct == null ? null : new AnnualChange(from, to, pct);
     }
 
     private com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO previewOf(RenewalPlan plan) {
@@ -671,6 +690,7 @@ public class LeaseRenewalService {
         BigDecimal dropped = BigDecimal.ZERO;
         BigDecimal newRent = null;
         BigDecimal percent = null;
+        List<LeaseLine> predecessorLines = null;
         if (r.lines() != null) {
             lines = new ArrayList<>(r.lines());
             sources = List.of();
@@ -680,7 +700,7 @@ public class LeaseRenewalService {
             lines = new ArrayList<>(copied.lines());
             sources = copied.sources();
             skipped = copied.skippedOneOff();
-            List<LeaseLine> predecessorLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(predecessor.getId());
+            predecessorLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(predecessor.getId());
             LeaseLine contractRent = LeaseService.contractRentLine(predecessor, predecessorLines);
             int rentIndex = contractRent == null ? -1 : sources.indexOf(contractRent);
             if (rentIndex >= 0) {
@@ -755,7 +775,15 @@ public class LeaseRenewalService {
         }
         BigDecimal warn = warnPercentFor(predecessor);
         boolean changed = mode != RenewLeaseRequest.RentChange.Mode.NONE;
-        boolean exceeds = warn != null && percent != null && percent.compareTo(warn) > 0;
+        // PR #509 R2: the notice threshold is a yearly increase. When the terms are not both a year (an
+        // extension, or a rent priced for another term) the headline change compares a term's rent with a
+        // year's, so the warning is measured on the annual rents instead, as the approval form prints them.
+        BigDecimal warnBasis = percent;
+        if (warn != null && percent != null) {
+            AnnualChange annual = annualChange(predecessor, predecessorLines, newRent, r.startDate(), r.endDate());
+            if (annual != null) warnBasis = annual.percent();
+        }
+        boolean exceeds = warn != null && warnBasis != null && warnBasis.compareTo(warn) > 0;
         // Spec 2026-11-25 §14.2: the same base as above, with the term it was priced for; the explicit-lines and
         // extra-charge paths are measured too, so no shape of request escapes the cap.
         List<LeaseLineInput> drafted = List.copyOf(lines);

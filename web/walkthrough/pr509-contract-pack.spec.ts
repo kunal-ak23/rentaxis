@@ -12,6 +12,8 @@ import path from 'node:path';
  *   02 A Property Manager is not offered the pack, and the API refuses it.
  *   03 A renter's contract from the portal states NEW and the unit type.
  *   04 A renewed renter's contract from the portal states RENEWAL and the unit type.
+ *   05 The renewal of that renewal (a draft) prints the deposit actually held: the
+ *      22,000 carried twice, though neither renewal has a deposit line of its own.
  *
  * Runs against the local recording stack seeded by tutorials/recording-stack.sh
  * (WT_SEED_MANIFEST). Logins come from that gitignored manifest; the one login
@@ -65,7 +67,7 @@ type Fx = {
     manager: { email: string; password: string };
     ahmed: { email: string; password: string };
     newRenter: { email: string; password: string; name: string };
-    newLease: Lease; renewal: Lease;
+    newLease: Lease; renewal: Lease; chain: Lease;
 };
 let fx: Fx;
 
@@ -148,8 +150,19 @@ test.beforeAll(async () => {
     expect(renewal.status).toBe('ACTIVE');
     expect(renewal.contractNumber).toBeTruthy();
 
+    // RENEWAL OF A RENEWAL: the extension renewed again for Jul–Dec 2027 at 46,000,
+    // carrying the deposit forward a second time. Left a draft.
+    let chain = leases.find(l => l.renewedFromLeaseId === renewal!.id);
+    if (!chain) {
+        chain = await api<Lease>(s, 'POST', `/api/v1/leases/${renewal.id}/renew`, {
+            contractDate: '2026-12-06', startDate: '2027-07-01', endDate: '2027-12-31', carryDepositForward: true,
+            rentChange: { mode: 'AMOUNT', newRentAmount: 46000 },
+        });
+    }
+    expect(chain.status).toBe('DRAFT');
+
     fs.mkdirSync(TAKES, { recursive: true });
-    fx = { admin, manager, ahmed, newRenter, newLease, renewal };
+    fx = { admin, manager, ahmed, newRenter, newLease, renewal, chain };
 });
 
 const pause = (page: Page, ms = 900) => page.waitForTimeout(ms);
@@ -398,4 +411,33 @@ test('03 renter portal: a first letting\'s contract states NEW and the unit type
 
 test('04 renter portal: a renewed contract states RENEWAL and the unit type', async ({ page }) => {
     await renterContract(page, fx.ahmed, fx.renewal.id, 'RENEWAL', 'renter portal contract (renewal)');
+});
+
+test('05 a renewal of a renewal prints the deposit actually held', async ({ page }) => {
+    await uiLogin(page, fx.admin.email, fx.admin.password);
+    await openContract(page, 'Ahmed', /Ahmed Hassan[\s\S]*Draft|Draft[\s\S]*Ahmed Hassan/i);
+    // A draft has no contract number yet: the heading is the label alone.
+    await expect(page.getByTestId('lease-documents-contract-heading')).toHaveText(/^\s*Contract No\.\s*$/i);
+    const c = await downloadPack(page);
+    expect(c.disposition).toContain('filename="contract-pack-DRAFT.pdf"');
+    const file = path.join(TAKES, 'contract-pack-renewal-of-renewal-DRAFT.pdf');
+    await c.download.saveAs(file);
+    await pause(page);
+
+    const pages = pdfPages(file);
+    const all = pages.join('\n');
+    expect(norm(pageWith(pages, 'Contract Type :'))).toContain('Contract Type : RENEWAL');
+    // Six months after six months: both stated per year (46,000 for 184 days = 91,250.00).
+    expect(norm(all)).toContain('Annual rent revised from AED 90,745.86 to AED 91,250.00 (+0.56%)');
+    expect(all, 'no negative rent change anywhere in the pack').not.toMatch(/\(-\d[\d.,]*%\)/);
+    const ren = pageWith(pages, 'TENANT LEASE RENEWAL APPROVAL FORM');
+    expect(rowOf(ren, 'Current Annual Rent (AED)')).toContain('90,745.86');
+    // The extension has no deposit line (it carried Ahmed's), so a line read gave 0.00; the ledger holds 22,000.
+    expect(rowOf(ren, 'Security Deposit (AED)')).toContain('22,000.00');
+    const list = pageWith(pages, 'LEASE CONTRACT PREPARATION CHECKLIST');
+    expect(rowOf(list, 'Security Deposit: AED')).toContain('22,000.00 (carried forward)');
+    expect(all).not.toMatch(/Security Deposit: AED 0\.00/);
+    const idx = (marker: string) => pages.findIndex(p => p.includes(marker)) + 1;
+    await showPdf(page, file, 'renewal of a renewal (draft) contract pack',
+        [idx('TENANT LEASE RENEWAL APPROVAL FORM'), idx('LEASE CONTRACT PREPARATION CHECKLIST')]);
 });

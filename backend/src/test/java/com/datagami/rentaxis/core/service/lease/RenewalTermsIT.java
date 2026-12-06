@@ -237,6 +237,41 @@ class RenewalTermsIT extends AbstractPostgresIT {
     }
 
     /**
+     * PR #509 R2 #5: the notice threshold is a yearly increase, so when the term length
+     * changes it is measured on annual rents. Base 80,000 a year; threshold 5%.
+     * Six months (183 days) at 43,000 is 85,765.03 a year, +7.21%: it warns, though the
+     * headline reads −46.25%. Fifteen months (458 days) at 100,000 is 79,694.32 a year,
+     * −0.38%: it does not, though the headline reads +25%. The stored change stays headline.
+     */
+    @Test
+    void theNoticeIsMeasuredOnAnnualRentsWhenTheTermLengthChanges() {
+        UUID first = ahmed();
+        RentCollectionSettingsDTO settings = new RentCollectionSettingsDTO();
+        settings.setRenewalIncreaseWarnPercent(new BigDecimal("5"));
+        rentSettings.saveSettings(fixtures.property().getId(), settings);
+
+        RenewalPreviewDTO sixMonths = renewal.preview(first, new RenewLeaseRequest(R_CONTRACT, R_START,
+                LocalDate.of(2028, 4, 1), null, false, amount("43000"), null, null));
+        assertThat(sixMonths.changePercent()).isEqualByComparingTo("-46.25");
+        assertThat(sixMonths.annualChangePercent()).isEqualByComparingTo("7.21");
+        assertThat(sixMonths.exceedsWarn()).isTrue();
+
+        RenewalPreviewDTO fifteenMonths = renewal.preview(first, new RenewLeaseRequest(R_CONTRACT, R_START,
+                LocalDate.of(2029, 1, 1), null, false, amount("100000"), null, null));
+        assertThat(fifteenMonths.changePercent()).isEqualByComparingTo("25");
+        assertThat(fifteenMonths.annualChangePercent()).isEqualByComparingTo("-0.38");
+        assertThat(fifteenMonths.exceedsWarn()).isFalse();
+
+        // A full year is unchanged: headline to headline (+7.5% warns, +4% does not).
+        assertThat(renewal.preview(first, request(amount("86000"), null, null)).exceedsWarn()).isTrue();
+        assertThat(renewal.preview(first, request(amount("83200"), null, null)).exceedsWarn()).isFalse();
+    }
+
+    private static RentChange amount(String a) {
+        return new RentChange(RentChange.Mode.AMOUNT, null, new BigDecimal(a));
+    }
+
+    /**
      * PR #358 R1 P2-3: "no change" keeps what the renter pays. The headline becomes
      * 80,000 with no discount, the preview names the 5,000 discount that does not
      * renew, and nothing reads as an increase.
