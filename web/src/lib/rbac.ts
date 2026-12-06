@@ -212,6 +212,15 @@ export const PERMISSIONS = {
     // LeaseController#getSettlementStatement and #getSettlement
     // (LeaseController.java:309-316) — both SA/TA/ACCOUNTANT/PM.
     canViewSettlement: ['SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER'] as UserRole[],
+    // Contract file handover (client item B1): leasing submits a posted contract's paper
+    // file to accounts. Mirrors ContractHandoverController's LEASING constant on
+    // POST /leases/{id}/handover/submit, scoped to a manager's own buildings in the service.
+    canSubmitContractHandover: ['SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER'] as UserRole[],
+    // Accounts verify the file, mark its cheques sent to the bank, file it, or return it one
+    // stage with a note. Mirrors ContractHandoverController's ACCOUNTS constant on
+    // /handover/verify, /cheques-sent, /file and /return. Reading the panel and the list is
+    // canViewLeases (the controller's STAFF constant, the same four roles).
+    canProcessContractHandover: ['SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT'] as UserRole[],
     // Saving the settlement's lines and finalising it. Mirrors
     // LeaseController#saveSettlementDraft and #finalizeSettlement
     // (LeaseController.java:333-334, :360-361) — SA/TA/ACCOUNTANT, PM removed:

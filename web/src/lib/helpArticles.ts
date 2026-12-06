@@ -489,10 +489,22 @@ A contract has four tabs:
 
 - **General** — the contract and tenant details, the Particulars and any rent-free periods
 - **Cheques** — the cheque grid, then Penalties, Journal Vouchers, Revenue recognition and, when the contract charges VAT, Vat — each a section you can open or close
-- **Attachments** — the contract document, supporting documents, and Addenda & Ejari
+- **Attachments** — the contract document, the contract file's handover, supporting documents, and Addenda & Ejari
 - **Activities** — Notes and Maintenance
 
 A link to one of the old tabs (for example "?tab=journals") opens the tab that holds it now, with that section open.
+
+### Contract File: Leasing to Accounts
+
+Once a contract is posted, its paper file travels from leasing to accounts. The **Contract file: leasing to accounts** section on the Attachments tab shows where it is: **With leasing**, **Submitted to accounts**, **Verified by accounts**, **Cheques sent to bank**, then **Filed**.
+
+- Leasing ticks its checklist (signed contract, cheques collected, tenant documents) and presses **Submit to accounts**
+- Accounts tick theirs at each later step; to verify, they check the ledger and the documents, and compare the cheques in the file with the count the section shows from the contract's schedule
+- Accounts can send the file back one stage, with a note saying why (for example, a missing document)
+- Every move is listed with who made it and when
+- Contracts posted before contract files were tracked show as **Filed**, with the line **Filed before handover tracking**; only contracts posted since then start with leasing
+
+**Contract files**, in the Leasing menu, lists every posted contract by where its file is, starting with those still with leasing. Tenants never see it, and it posts nothing to the books.
 `);
 
 registerArticle('leases--payment-schedules', `---
