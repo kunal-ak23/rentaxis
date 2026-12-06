@@ -182,6 +182,11 @@ public class JournalService {
             manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.JOURNAL_REVERSAL, date);
         }
         bankLock.assertOpenForEntry(id, date);
+        // A tenant credit note is reversible only while its contract is still open:
+        // checked (under the lease's row lock) before anything is written.
+        if (entry.getDocType() == JournalDocType.SCN && creditNotes != null) {
+            creditNotes.requireReversible(entry);
+        }
         // PostingService owns the rest of the immutability rule: an entry that is
         // already REVERSED, and a reversal entry itself, are refused there.
         JournalEntry mirror = posting.reverse(id, date, req.reason());

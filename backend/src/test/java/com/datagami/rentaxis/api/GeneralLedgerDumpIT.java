@@ -202,6 +202,8 @@ class GeneralLedgerDumpIT extends AbstractPostgresIT {
         ResponseEntity<byte[]> res = get(accountant, "/api/v1/finance/ledger/all.csv?from=" + FROM + "&to=" + TO);
         assertThat(res.getStatusCode().value()).isEqualTo(200);
         assertThat(res.getHeaders().getFirst("Content-Disposition")).contains("general-ledger-all-" + FROM + "-" + TO + ".csv");
+        // The whole file was built before it was sent: its length is declared.
+        assertThat(res.getHeaders().getContentLength()).isEqualTo(res.getBody().length);
         List<String> rows = lines(res.getBody());
         assertThat(rows.get(0)).startsWith("Account Code,Account Name,Doc Date,Doc No,Particular,Debit,Credit,Balance,Dr/Cr,Unit,Tower,Tenant,Narration");
         List<String> body = rows.subList(1, rows.size());
@@ -255,6 +257,76 @@ class GeneralLedgerDumpIT extends AbstractPostgresIT {
                     assertThat(r.get(2)).isEqualTo("12-09-2026");
                 });
         assertThat(sheet.toString()).doesNotContain("Sample Tower A").doesNotContain("A-101");
+    }
+
+    /** The rows of an account whose name contains {@code name}, split on commas (no field here holds one). */
+    private static List<String[]> rowsOf(List<String> body, String name) {
+        return body.stream().map(l -> l.split(",", -1)).filter(c -> c[1].contains(name)).toList();
+    }
+
+    @Test
+    void anAccountWithOnlyAnOpeningBalanceIsListedSoTheClosingsAddUp() {
+        TenantContextHolder.setTenantId(tenantId);
+        try {
+            Property c = http.property("Sample Tower C");
+            tco(new Dimensions(c.getId(), unit(c, "C-1"), null, null, null), LocalDate.of(2026, 8, 20), "250",
+                    "Contract C August");
+        } finally {
+            TenantContextHolder.clear();
+        }
+        List<String> rows = lines(get(accountant, "/api/v1/finance/ledger/all.csv?from=" + FROM + "&to=" + TO).getBody());
+        List<String> body = rows.subList(1, rows.size());
+        // Tower C's receivable and advance rent moved only in August: one row each, the balance brought forward.
+        List<String[]> c = rowsOf(body, "Sample Tower C");
+        assertThat(c).hasSize(2).allSatisfy(r -> assertThat(r[4]).isEqualTo("Balance brought forward"));
+        assertThat(c).anySatisfy(r -> {
+            assertThat(r[1]).startsWith("Advance Rent");
+            assertThat(r[7]).isEqualTo("-250.00");
+            assertThat(r[8]).isEqualTo("Cr");
+        });
+        assertThat(c).anySatisfy(r -> {
+            assertThat(r[1]).startsWith("Rent Receivable");
+            assertThat(r[7]).isEqualTo("250.00");
+            assertThat(r[8]).isEqualTo("Dr");
+        });
+        // Every account's closing balance (its last row) adds up to zero, as a trial balance does.
+        java.util.Map<String, BigDecimal> closing = new java.util.LinkedHashMap<>();
+        for (String l : body) {
+            String[] r = l.split(",", -1);
+            closing.put(r[0] + "|" + r[1], new BigDecimal(r[7]));
+        }
+        assertThat(closing.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void thePropertyFilterReadsTheAccountsPropertyWhenTheLineHasNone() {
+        UUID advanceA;
+        UUID receivable;
+        TenantContextHolder.setTenantId(tenantId);
+        try {
+            advanceA = resolver.resolve(AccountRole.ADVANCE_RENT, p1).getId();
+            receivable = resolver.resolve(AccountRole.RENT_RECEIVABLE, p1).getId();
+        } finally {
+            TenantContextHolder.clear();
+        }
+        // A September line with no property on tower A's own advance-rent account (as an import can leave one).
+        UUID entry = UUID.randomUUID();
+        jdbc.update("""
+                insert into journal_entries (id, tenant_id, entry_number, doc_type, entry_date, narration,
+                                             source_type, status, posted_at, created_at)
+                values (?, ?, 'NOPROP-1', 'JV', date '2026-09-15', 'NO-PROPERTY-LINE', 'MANUAL', 'POSTED', now(), now())
+                """, entry, tenantId);
+        jdbc.update("""
+                insert into journal_lines (id, tenant_id, journal_entry_id, line_no, account_id, debit, credit, narration)
+                values (gen_random_uuid(), ?, ?, 1, ?, 70, 0, 'NO-PROPERTY-LINE'),
+                       (gen_random_uuid(), ?, ?, 2, ?, 0, 70, 'NO-PROPERTY-LINE')
+                """, tenantId, entry, advanceA, tenantId, entry, receivable);
+        List<String> towerA = lines(get(accountant, "/api/v1/finance/ledger/all.csv?from=" + FROM + "&to=" + TO
+                + "&propertyIds=" + p1).getBody());
+        assertThat(rowsOf(towerA, "Sample Tower A")).anyMatch(r -> String.join(",", r).contains("NO-PROPERTY-LINE"));
+        List<String> towerB = lines(get(accountant, "/api/v1/finance/ledger/all.csv?from=" + FROM + "&to=" + TO
+                + "&propertyIds=" + p2).getBody());
+        assertThat(towerB).noneMatch(l -> l.contains("NO-PROPERTY-LINE"));
     }
 
     @Test

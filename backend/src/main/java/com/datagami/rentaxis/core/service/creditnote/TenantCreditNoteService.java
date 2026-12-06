@@ -7,6 +7,7 @@ import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.service.lease.LeaseChequeRegistrar;
 import com.datagami.rentaxis.core.service.lease.LeaseVat;
+import com.datagami.rentaxis.core.service.ledger.AccountResolver;
 import com.datagami.rentaxis.core.service.ledger.IncomeLeafRule;
 import com.datagami.rentaxis.core.service.ledger.ManualPostingDates;
 import com.datagami.rentaxis.core.service.ledger.PostingDatePath;
@@ -23,14 +24,19 @@ import com.datagami.rentaxis.domain.entity.enums.AccountRole;
 import com.datagami.rentaxis.domain.entity.enums.JournalDocType;
 import com.datagami.rentaxis.domain.entity.enums.JournalSourceType;
 import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
+import com.datagami.rentaxis.domain.entity.enums.SettlementStatus;
 import com.datagami.rentaxis.domain.entity.enums.VatTaxPointKind;
 import com.datagami.rentaxis.domain.entity.enums.VatTaxPointStatus;
 import com.datagami.rentaxis.domain.repository.AccountRepository;
 import com.datagami.rentaxis.domain.repository.LeaseLineRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.LeaseSettlementRepository;
 import com.datagami.rentaxis.domain.repository.TaxInvoiceRepository;
 import com.datagami.rentaxis.domain.repository.VatTaxPointRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,10 +70,24 @@ import java.util.UUID;
  * {@code CHARGE} point). Only a contract that carries VAT (its rent does) may credit
  * VAT back.</p>
  *
- * <p><b>Receivable.</b> Nothing in the cheque register moves: the tenant's receivable
- * goes down by the total, so what they still owe is lower, or, when every instalment
- * is paid, the credit stays on their account for a later charge or the settlement to
- * use (the credit addendum's CREDIT excess does the same).</p>
+ * <p><b>VAT cap.</b> The VAT credited never exceeds the VAT already declared on the
+ * contract and not yet credited: the sum of its POSTED tax points (instalments,
+ * contract, charges, and earlier credit notes as negative points, their reversals as
+ * positive ones). Deferred or PLANNED VAT is never touched, so on an INSTALMENT
+ * contract VAT can be credited once an instalment's tax invoice exists.</p>
+ *
+ * <p><b>Amount ceiling.</b> The credit (gross) never exceeds what the contract charged
+ * on its receivable (contract postings, reductions, charges and journal vouchers, net)
+ * less earlier credit notes still standing.</p>
+ *
+ * <p><b>Receivable.</b> The credit lowers the tenant's balance in the ledger. Registered
+ * cheques keep their amounts; the credit is settled at move-out or against a later
+ * payment. Allocation to instalments comes with receipt allocation.</p>
+ *
+ * <p><b>Locking.</b> Posting takes the lease row's pessimistic lock, the one settlement
+ * finalise takes, so a credit note and a finalise serialise; a FINALIZED settlement
+ * refuses the credit note. That lock is also what stops a double submit from
+ * passing the ceilings twice (there is no request-id mechanism for vouchers).</p>
  *
  * <p><b>Reversal.</b> The journal's source type is {@code MANUAL}, so the journal
  * screen's ordinary Reverse undoes it ({@code JournalService#reverse}); that path calls
@@ -92,13 +112,17 @@ public class TenantCreditNoteService {
     private final PostingService posting;
     private final VatTaxPointService vatTaxPoints;
     private final LeaseAccessPolicy leaseAccessPolicy;
+    private final LeaseSettlementRepository settlements;
+    private final AccountResolver resolver;
+    private final NamedParameterJdbcTemplate jdbc;
 
     private ManualPostingDates manualDates = ManualPostingDates.system();
 
     public TenantCreditNoteService(LeaseRepository leases, LeaseLineRepository leaseLines, AccountRepository accounts,
                                    VatTaxPointRepository points, TaxInvoiceRepository taxInvoices,
                                    PostingService posting, VatTaxPointService vatTaxPoints,
-                                   LeaseAccessPolicy leaseAccessPolicy) {
+                                   LeaseAccessPolicy leaseAccessPolicy, LeaseSettlementRepository settlements,
+                                   AccountResolver resolver, NamedParameterJdbcTemplate jdbc) {
         this.leases = leases;
         this.leaseLines = leaseLines;
         this.accounts = accounts;
@@ -107,6 +131,9 @@ public class TenantCreditNoteService {
         this.posting = posting;
         this.vatTaxPoints = vatTaxPoints;
         this.leaseAccessPolicy = leaseAccessPolicy;
+        this.settlements = settlements;
+        this.resolver = resolver;
+        this.jdbc = jdbc;
     }
 
     @Autowired(required = false)
@@ -117,8 +144,7 @@ public class TenantCreditNoteService {
     /** Posts the credit note and, when it carries VAT, its tax credit note. */
     @Transactional
     public TenantCreditNoteDTO post(UUID leaseId, TenantCreditNoteRequest r) {
-        Lease lease = leases.findById(leaseId).orElseThrow(() -> new NotFoundException("Lease not found"));
-        requireOwnTenant(lease.getTenantId(), "Lease not found");
+        Lease lease = lockLease(leaseId);
         leaseAccessPolicy.requireManageable(lease);
         if (lease.getPostingJournalId() == null) {
             throw new BusinessRuleViolationException("This contract is not posted yet; there is nothing it owes to credit.",
@@ -128,6 +154,10 @@ public class TenantCreditNoteService {
             throw new BusinessRuleViolationException("This contract is " + lease.getStatus()
                     + "; credit it through its settlement.", "creditNote.notCreditable",
                     Map.of("status", lease.getStatus().name()));
+        }
+        if (settled(lease.getId())) {
+            throw new BusinessRuleViolationException("This contract's settlement is finalised; nothing more can be credited on it.",
+                    "creditNote.settled", Map.of());
         }
         String narration = r.narration() == null ? "" : r.narration().trim();
         if (narration.isEmpty()) {
@@ -159,6 +189,8 @@ public class TenantCreditNoteService {
         }
         boolean vatable = r.vatable() != null ? r.vatable() : vatLease;
         BigDecimal vat = vatable ? LeaseVat.vatOfNet(net) : BigDecimal.ZERO.setScale(2);
+        if (vat.signum() > 0) requireDeclaredVat(lease, vat);
+        requireWithinReceivable(lease, propertyId, net.add(vat));
 
         List<PostingRequest.Pair> pairs = new ArrayList<>();
         pairs.add(PostingRequest.pair(
@@ -200,6 +232,93 @@ public class TenantCreditNoteService {
                 .orElseThrow(() -> new IllegalStateException("Lease " + original.getLeaseId() + " of a credit note is gone"));
         vatTaxPoints.recordChargeVat(lease, mirror.getEntryDate(), mirror.getId(),
                 credited.getTaxableAmount().negate(), credited.getVatAmount().negate());
+    }
+
+    /**
+     * Before the journal screen reverses a credit note: its contract must still be open.
+     * A TERMINATED or CLOSED contract, or one whose settlement is FINALIZED, has settled
+     * its balance; putting the credit back would reopen it. Takes the lease row lock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireReversible(JournalEntry original) {
+        if (original.getDocType() != JournalDocType.SCN || original.getLeaseId() == null) return;
+        Lease lease = lockLease(original.getLeaseId());
+        if (lease.getStatus() == LeaseStatus.TERMINATED || lease.getStatus() == LeaseStatus.CLOSED || settled(lease.getId())) {
+            throw new BusinessRuleViolationException("This credit note's contract is " + lease.getStatus()
+                    + (settled(lease.getId()) ? " and settled" : "") + "; the credit note can no longer be reversed.",
+                    "creditNote.reverseClosed", Map.of("status", lease.getStatus().name()));
+        }
+    }
+
+    /**
+     * The VAT declared on the contract and not yet credited: every POSTED tax point's VAT
+     * (credit notes are negative points, their reversals positive). Deferred and PLANNED
+     * VAT are not counted: VAT not yet declared cannot be handed back.
+     */
+    BigDecimal declaredVat(UUID leaseId) {
+        return points.findByLeaseIdAndStatusOrderByTaxPointDateAsc(leaseId, VatTaxPointStatus.POSTED).stream()
+                .map(VatTaxPoint::getVatAmount).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void requireDeclaredVat(Lease lease, BigDecimal vat) {
+        BigDecimal declared = declaredVat(lease.getId());
+        if (declared.signum() <= 0) {
+            throw new BusinessRuleViolationException("No VAT is declared on this contract yet, so none can be credited. "
+                    + "VAT can be credited once an instalment's tax invoice exists; credit without VAT, or wait.",
+                    "creditNote.vatNotDeclared", Map.of());
+        }
+        if (vat.compareTo(declared) > 0) {
+            throw new BusinessRuleViolationException("Only " + declared.toPlainString() + " of VAT is declared on this contract "
+                    + "and not yet credited; this credit note's VAT is " + vat.toPlainString() + ".",
+                    "creditNote.vatOverDeclared", Map.of("declared", declared.toPlainString(), "vat", vat.toPlainString()));
+        }
+    }
+
+    /**
+     * What the contract charged on its receivable, less credit notes still standing: the
+     * net of its receivable lines on contract postings (TCO), reductions (TCC), charges
+     * (PEN) and journal vouchers (JV), plus the (negative) SCN lines; reversed entries and
+     * reversal mirrors left out.
+     */
+    BigDecimal creditable(Lease lease, UUID propertyId) {
+        UUID receivable = lease.getReceivableAccountId() != null ? lease.getReceivableAccountId()
+                : resolver.resolve(AccountRole.RENT_RECEIVABLE, propertyId).getId();
+        BigDecimal v = jdbc.queryForObject("""
+                select coalesce(sum(l.debit - l.credit), 0)
+                from journal_lines l join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
+                where l.tenant_id = :t and l.lease_id = :lease and l.account_id = :receivable
+                  and e.status = 'POSTED' and e.reversal_of_id is null
+                  and e.doc_type in ('TCO', 'TCC', 'PEN', 'JV', 'SCN')
+                """, new MapSqlParameterSource("t", lease.getTenantId()).addValue("lease", lease.getId())
+                .addValue("receivable", receivable), BigDecimal.class);
+        return (v == null ? BigDecimal.ZERO : v).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void requireWithinReceivable(Lease lease, UUID propertyId, BigDecimal gross) {
+        BigDecimal ceiling = creditable(lease, propertyId);
+        if (gross.compareTo(ceiling) > 0) {
+            throw new BusinessRuleViolationException("This credit (" + gross.toPlainString() + " with VAT) is more than the contract "
+                    + "has charged and not yet credited (" + ceiling.max(BigDecimal.ZERO).toPlainString() + ").",
+                    "creditNote.overReceivable",
+                    Map.of("amount", gross.toPlainString(), "ceiling", ceiling.max(BigDecimal.ZERO).toPlainString()));
+        }
+    }
+
+    private boolean settled(UUID leaseId) {
+        return settlements.findByLeaseId(leaseId).map(s -> s.getStatus() == SettlementStatus.FINALIZED).orElse(false);
+    }
+
+    /** The lease under its row lock: the one {@code SettlementService.finalizeSettlement} takes, so the two serialise. */
+    private Lease lockLease(UUID leaseId) {
+        Lease lease;
+        try {
+            lease = leases.findByIdForUpdate(leaseId).orElseThrow(() -> new NotFoundException("Lease not found"));
+        } catch (PessimisticLockingFailureException e) {
+            throw new BusinessRuleViolationException("This contract is being updated by another request. Please try again.");
+        }
+        requireOwnTenant(lease.getTenantId(), "Lease not found");
+        return lease;
     }
 
     private TaxInvoice documentOf(UUID leaseId, UUID journalId) {

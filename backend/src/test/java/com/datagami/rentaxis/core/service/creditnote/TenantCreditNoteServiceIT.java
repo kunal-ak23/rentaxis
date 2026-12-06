@@ -87,6 +87,8 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
     @Autowired TaxInvoiceRepository taxInvoices;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.domain.repository.LeaseRepository leaseRepo;
+    @Autowired com.datagami.rentaxis.core.service.vat.VatTaxPointService vatTaxPoints;
 
     private LeaseTestFixtures fixtures;
 
@@ -118,6 +120,28 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
 
     private UUID vatLease() {
         return fixtures.postedLease(CONTRACT_DATE, START, END, List.of(vatLine("RENT", "51000")), 4, null).lease().getId();
+    }
+
+    /** 51,000 + 2,550 VAT on CONTRACT timing: the posting itself declares the whole VAT (a POSTED CONTRACT point). */
+    private UUID contractVatLease() {
+        UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END, List.of(vatLine("RENT", "51000")));
+        jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
+        fixtures.generateGrid(leaseId, 4, START);
+        posting.post(leaseId);
+        return leaseId;
+    }
+
+    /** Posts the tax points due by the credit date: the first instalment's (12,750 + 637.50 VAT). */
+    private void declareFirstInstalment() {
+        vatTaxPoints.runTo(CREDIT_DATE, false);
+    }
+
+    private BigDecimal declared(UUID leaseId) {
+        return tx.execute(s -> service.declaredVat(leaseId));
+    }
+
+    private static String code(Throwable e) {
+        return ((BusinessRuleViolationException) e).getCode();
     }
 
     private Account leaf(AccountRole role) {
@@ -197,8 +221,119 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void onAnInstalmentContractVatNotYetDeclaredCannotBeCredited() {
+        UUID leaseId = vatLease();
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+        long before = journalRows();
+
+        assertThatThrownBy(() -> service.post(leaseId, request(income, "1000", null, "Rent charged twice for October")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("once an instalment's tax invoice exists")
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatNotDeclared"));
+        assertThat(journalRows()).isEqualTo(before);
+        // Without VAT it goes through.
+        assertThat(service.post(leaseId, request(income, "1000", false, "Goodwill")).vat()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void afterAnInstalmentIsDeclaredVatIsCreditedUpToThatInstalmentsVat() {
+        UUID leaseId = vatLease();
+        assertThat(declared(leaseId)).isEqualByComparingTo("0");
+        declareFirstInstalment();
+        // The first instalment's VAT (per-day rent, so not exactly a quarter of 2,550).
+        BigDecimal first = declared(leaseId);
+        assertThat(first).isGreaterThan(new BigDecimal("600")).isLessThan(new BigDecimal("700"));
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+
+        service.post(leaseId, request(income, "1000", null, "Goodwill"));               // 50 of VAT
+        BigDecimal left = first.subtract(new BigDecimal("50"));
+        assertThat(declared(leaseId)).isEqualByComparingTo(left);
+        BigDecimal exact = left.multiply(new BigDecimal("20"));                          // its VAT is exactly what is left
+        assertThatThrownBy(() -> service.post(leaseId, request(income, exact.add(new BigDecimal("20")).toPlainString(), null, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatOverDeclared"))
+                .hasMessageContaining(left.toPlainString());
+        assertThat(service.post(leaseId, request(income, exact.toPlainString(), null, "Goodwill")).vat()).isEqualByComparingTo(left);
+        assertThat(declared(leaseId)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void onAContractTimingContractTheVatIsCappedAtTheContractsVat() {
+        UUID leaseId = contractVatLease();
+        assertThat(declared(leaseId)).isEqualByComparingTo("2550.00");
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+        long before = journalRows();
+
+        assertThatThrownBy(() -> service.post(leaseId, request(income, "52000", null, "Goodwill")))   // 2,600 of VAT
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatOverDeclared"));
+        assertThat(journalRows()).isEqualTo(before);
+        assertThat(service.post(leaseId, request(income, "1000", null, "Goodwill")).vat()).isEqualByComparingTo("50");
+    }
+
+    @Test
+    void theCreditCannotExceedWhatTheContractChargedLessEarlierCredits() {
+        UUID leaseId = plainLease();                       // 51,000 charged on the receivable
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+        BigDecimal ceiling = tx.execute(s -> service.creditable(leaseRepo.findById(leaseId).orElseThrow(), fixtures.property().getId()));
+        assertThat(ceiling).isEqualByComparingTo("51000.00");
+
+        TenantCreditNoteDTO big = service.post(leaseId, request(income, "50000", null, "Goodwill"));
+        assertThatThrownBy(() -> service.post(leaseId, request(income, "1001", null, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.overReceivable"))
+                .hasMessageContaining("1000.00");
+        // A reversed credit note no longer counts.
+        journals.reverse(big.journalId(), new ReverseRequest(REVERSE_DATE, "Wrong amount"));
+        assertThat(service.post(leaseId, request(income, "51000", null, "Goodwill")).total()).isEqualByComparingTo("51000");
+    }
+
+    @Test
+    void aFinalisedSettlementOrATerminatedContractRefusesTheCreditNote() {
+        UUID settledLease = plainLease();
+        jdbc.update("update leases set status = 'EXPIRED' where id = ?", settledLease);
+        jdbc.update("insert into lease_settlements (id, tenant_id, lease_id, status) values (?, ?, ?, 'FINALIZED')",
+                UUID.randomUUID(), fixtures.tenantId(), settledLease);
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+        UUID terminated = fixtures.postedLease(fixtures.createUnit(fixtures.property(), "T-1"), fixtures.renter(), CONTRACT_DATE, START, END,
+                List.of(line("RENT", "51000")), 4, null).lease().getId();
+        jdbc.update("update leases set status = 'TERMINATED' where id = ?", terminated);
+        long before = journalRows();
+        assertThatThrownBy(() -> service.post(settledLease, request(income, "100", null, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.settled"));
+
+        assertThatThrownBy(() -> service.post(terminated, request(income, "100", null, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.notCreditable"));
+        assertThat(journalRows()).isEqualTo(before);
+    }
+
+    @Test
+    void aCreditNoteCannotBeReversedOnceItsContractIsClosedOrSettled() {
+        UUID leaseId = plainLease();
+        TenantCreditNoteDTO cn = service.post(leaseId, request(leaf(AccountRole.RENTAL_INCOME), "300", null, "Goodwill"));
+        jdbc.update("update leases set status = 'CLOSED' where id = ?", leaseId);
+        long before = journalRows();
+        assertThatThrownBy(() -> journals.reverse(cn.journalId(), new ReverseRequest(REVERSE_DATE, "Undo")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.reverseClosed"));
+
+        // Still EXPIRED, but its settlement is finalised: the same.
+        jdbc.update("update leases set status = 'EXPIRED' where id = ?", leaseId);
+        jdbc.update("insert into lease_settlements (id, tenant_id, lease_id, status) values (?, ?, ?, 'FINALIZED')",
+                UUID.randomUUID(), fixtures.tenantId(), leaseId);
+        assertThatThrownBy(() -> journals.reverse(cn.journalId(), new ReverseRequest(REVERSE_DATE, "Undo")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.reverseClosed"));
+        assertThat(journalRows()).isEqualTo(before);
+        assertThat(entry(cn.journalId()).getStatus()).isEqualTo(JournalStatus.POSTED);
+    }
+
+    @Test
     void withVatItReversesOutputVatWithATaxCreditNote() {
         UUID leaseId = vatLease();
+        declareFirstInstalment();
         Account income = leaf(AccountRole.RENTAL_INCOME);
         Account receivable = leaf(AccountRole.RENT_RECEIVABLE);
         Account outputVat = leaf(AccountRole.OUTPUT_VAT);
@@ -249,6 +384,7 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
     @Test
     void theStandardReverseUndoesItAndDeclaresTheVatAgain() {
         UUID leaseId = vatLease();
+        declareFirstInstalment();
         Account income = leaf(AccountRole.RENTAL_INCOME);
         Account receivable = leaf(AccountRole.RENT_RECEIVABLE);
         Account outputVat = leaf(AccountRole.OUTPUT_VAT);

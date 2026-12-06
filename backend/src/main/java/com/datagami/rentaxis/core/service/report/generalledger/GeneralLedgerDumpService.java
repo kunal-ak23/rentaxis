@@ -23,10 +23,13 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -48,16 +51,24 @@ import java.util.UUID;
  * <p><b>Streaming.</b> One account at a time, in the screen's account order
  * ({@link GeneralLedgerReportService#byCode}); each account's lines are read through a
  * forward-only cursor ({@link #FETCH_SIZE} rows a round trip, inside the read-only
- * transaction, which is what makes the PostgreSQL driver use one) and written straight to
- * the response: a CSV line at a time, or an SXSSF workbook that keeps
- * {@link #ROW_WINDOW} rows in memory and the rest in a temp file. Nothing holds the whole
- * ledger.</p>
+ * transaction, which is what makes the PostgreSQL driver use one) and written to a temp
+ * file: a CSV line at a time, or an SXSSF workbook that keeps {@link #ROW_WINDOW} rows in
+ * memory and the rest in its own temp file. Nothing holds the whole ledger.</p>
+ *
+ * <p><b>Never a short file.</b> {@link #build} finishes the whole file inside the
+ * transaction before the controller sends a byte; the controller then sends it with its
+ * Content-Length and deletes it. A failure while building is an ordinary error status,
+ * never a 200 with a truncated body.</p>
  *
  * <p><b>Columns</b> are the General Ledger file's, flattened: the account (code, name)
  * that the file prints as a band leads each row, then Doc Date, Doc No, Particular,
  * Debit, Credit, Balance (running per account from its balance brought forward, with
  * Dr/Cr), Unit, Tower, Tenant and Narration. Each account opens with its balance
- * brought forward.</p>
+ * brought forward; an account with an opening balance but no line in the range is listed
+ * with that row alone, so the file's closing balances add up to a trial balance.</p>
+ *
+ * <p><b>Property filter</b> as the screen and the P&amp;L drill-down read it: a line belongs
+ * to {@code coalesce(line property, account property)}.</p>
  *
  * <p><b>Scope.</b> Finance roles (the controller's {@code @PreAuthorize}); every query is
  * bound to the caller's {@code tenant_id}; a property id from another organisation, or
@@ -127,9 +138,34 @@ public class GeneralLedgerDumpService {
         return new Plan(t, from, to, props, ReportLabels.lang(lang));
     }
 
-    /** Writes the whole ledger of {@code plan} to {@code out}; returns the journal lines written. */
+    /** A finished export: the temp file (the caller sends and deletes it), its size, and the journal lines in it. */
+    public record Built(Path file, long size, long lines) {
+    }
+
+    /**
+     * Builds the whole file of {@code plan} in a temp file, inside one read-only snapshot.
+     * On any failure the temp file is deleted and the error propagates: nothing is sent.
+     */
     @Transactional(readOnly = true, timeout = 900, isolation = Isolation.REPEATABLE_READ)
-    public long write(Plan plan, ExportFormat format, OutputStream out) throws IOException {
+    public Built build(Plan plan, ExportFormat format) throws IOException {
+        if (format == ExportFormat.PDF) {
+            throw new BusinessRuleViolationException("All accounts export as Excel or CSV", "ledger.dumpFormat", Map.of());
+        }
+        Path file = Files.createTempFile("gl-dump-", "." + format.ext());
+        try {
+            long lines;
+            try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file), 64 * 1024)) {
+                lines = write(plan, format, out);
+            }
+            return new Built(file, Files.size(file), lines);
+        } catch (IOException | RuntimeException | Error e) {
+            Files.deleteIfExists(file);
+            throw e;
+        }
+    }
+
+    /** Writes the whole ledger of {@code plan} to {@code out}; returns the journal lines written. */
+    long write(Plan plan, ExportFormat format, OutputStream out) throws IOException {
         if (!Objects.equals(plan.tenantId(), Search.requireTenant())) {
             throw new NotFoundException("Property not found");
         }
@@ -162,7 +198,7 @@ public class GeneralLedgerDumpService {
     /** Feeds every line of the plan to {@code sink}, account by account; returns the journal lines fed. */
     private long feed(Plan plan, ReportLabels.Bound l, LineSink sink) throws IOException {
         boolean ar = "ar".equals(plan.lang());
-        List<AccountRef> accounts = accountsWithLines(plan);
+        List<AccountRef> accounts = accountsToList(plan);
         Map<UUID, BigDecimal> openings = openings(plan);
         long written = 0;
         for (AccountRef a : accounts) {
@@ -189,7 +225,7 @@ public class GeneralLedgerDumpService {
                 count[0]++;
                 });
             } catch (UncheckedIOException e) {
-                throw e.getCause();   // the client went away mid-download
+                throw e.getCause();   // the temp file could not be written
             }
             written += count[0];
         }
@@ -197,18 +233,23 @@ public class GeneralLedgerDumpService {
     }
 
     /**
-     * Every account with a line in the range (on the properties), in the screen's order.
-     * {@code l.tenant_id = :t} is the tenant guard of this query and of {@link #LINES_SQL}.
+     * Every account with a line in the range, or a non-zero balance brought forward, on the
+     * properties, in the screen's order. {@code a.tenant_id = :t} / {@code l.tenant_id = :t}
+     * are the tenant guards of this query, as in {@link #LINES_SQL}.
      */
-    private List<AccountRef> accountsWithLines(Plan plan) {
+    private List<AccountRef> accountsToList(Plan plan) {
         List<AccountRef> out = jdbc.query("""
                 select a.id, a.code, a.name, a.name_ar
                 from accounts a
                 where a.tenant_id = :t
-                  and exists (select 1 from journal_lines l join journal_entries e on e.id = l.journal_entry_id
-                              where l.tenant_id = :t and l.account_id = a.id
-                                and e.entry_date between :from and :to
-                                and (:allProperties or l.property_id in (:props)))
+                  and (exists (select 1 from journal_lines l join journal_entries e on e.id = l.journal_entry_id
+                               where l.tenant_id = :t and l.account_id = a.id
+                                 and e.entry_date between :from and :to
+                                 and (:allProperties or coalesce(l.property_id, a.property_id) in (:props)))
+                       or (select coalesce(sum(l.debit), 0) - coalesce(sum(l.credit), 0)
+                           from journal_lines l join journal_entries e on e.id = l.journal_entry_id
+                           where l.tenant_id = :t and l.account_id = a.id and e.entry_date < :from
+                             and (:allProperties or coalesce(l.property_id, a.property_id) in (:props))) <> 0)
                 """, params(plan), (rs, n) -> new AccountRef(rs.getObject("id", UUID.class), rs.getString("code"),
                 rs.getString("name"), rs.getString("name_ar")));
         return out.stream()
@@ -223,8 +264,9 @@ public class GeneralLedgerDumpService {
         jdbc.query("""
                 select l.account_id, coalesce(sum(l.debit), 0) - coalesce(sum(l.credit), 0) as balance
                 from journal_lines l join journal_entries e on e.id = l.journal_entry_id
+                     join accounts a on a.id = l.account_id
                 where l.tenant_id = :t and e.entry_date < :from
-                  and (:allProperties or l.property_id in (:props))
+                  and (:allProperties or coalesce(l.property_id, a.property_id) in (:props))
                 group by l.account_id
                 """, params(plan), rs -> {
             out.put(rs.getObject("account_id", UUID.class), nz(rs.getBigDecimal("balance")));
@@ -248,13 +290,14 @@ public class GeneralLedgerDumpService {
                    r.name_en as renter_en, r.name_ar as renter_ar
             from journal_lines l
             join journal_entries e on e.id = l.journal_entry_id
+            join accounts la on la.id = l.account_id
             left join accounts ca on ca.id = l.contra_account_id
             left join units u on u.id = l.unit_id
             left join properties p on p.id = l.property_id
             left join renters r on r.id = l.renter_id
             where l.tenant_id = :t and l.account_id = :account
               and e.entry_date between :from and :to
-              and (:allProperties or l.property_id in (:props))
+              and (:allProperties or coalesce(l.property_id, la.property_id) in (:props))
             order by e.entry_date, e.created_at, e.entry_number, l.line_no
             """;
 

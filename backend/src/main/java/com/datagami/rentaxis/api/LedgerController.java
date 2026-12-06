@@ -28,6 +28,7 @@ import com.datagami.rentaxis.core.util.AttachmentNames;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import java.io.IOException;
+import java.nio.file.Files;
 
 /** Read-only ledger reporting (spec §6). The write side is PostingService alone. */
 @RestController
@@ -99,9 +100,10 @@ public class LedgerController {
 
     /**
      * "Export all accounts": every journal line from {@code from} to {@code to} (on
-     * {@code propertyIds}, else every property) as CSV or xlsx, streamed with no row cap
-     * ({@code GeneralLedgerDumpService}). The range and properties are checked before the
-     * first byte, so a bad request is an ordinary error, not a broken file.
+     * {@code propertyIds}, else every property) as CSV or xlsx with no row cap
+     * ({@code GeneralLedgerDumpService}). The whole file is built in a temp file first and
+     * sent with its Content-Length, so a failure is an ordinary error status and never a
+     * 200 with a short file. The temp file is deleted once sent.
      */
     @GetMapping("/ledger/all.{format:xlsx|csv}")
     public void generalLedgerDump(
@@ -114,10 +116,15 @@ public class LedgerController {
         ExportFormat f = ExportFormat.of(format);
         GeneralLedgerDumpService.Plan plan =
                 generalLedgerDump.plan(from, to, propertyIds, lang);
-        response.setContentType(f.mediaType().toString());
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
-                AttachmentNames.attachment(plan.filename(f)));
-        generalLedgerDump.write(plan, f, response.getOutputStream());
+        GeneralLedgerDumpService.Built built = generalLedgerDump.build(plan, f);
+        try {
+            response.setContentType(f.mediaType().toString());
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, AttachmentNames.attachment(plan.filename(f)));
+            response.setContentLengthLong(built.size());
+            Files.copy(built.file(), response.getOutputStream());
+        } finally {
+            Files.deleteIfExists(built.file());
+        }
     }
 
     @GetMapping("/ledger/account/{accountId}")
