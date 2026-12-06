@@ -546,6 +546,21 @@ public class ContractGenerationService {
         return leaseDocumentRepository.saveAndFlush(doc);
     }
 
+    /**
+     * A revoked NOC's certificate: retyped {@code NOC_REVOKED}, so the renter's documents
+     * list and download no longer serve it while the landlord keeps it on file.
+     */
+    @Transactional
+    public void markNocRevoked(UUID documentId, UUID leaseId) {
+        leaseDocumentRepository.findById(documentId)
+                .filter(d -> d.getLease() != null && leaseId.equals(d.getLease().getId()))
+                .filter(d -> d.getType() == DocumentType.NOC)
+                .ifPresent(d -> {
+                    d.setType(DocumentType.NOC_REVOKED);
+                    leaseDocumentRepository.save(d);
+                });
+    }
+
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -1592,8 +1607,11 @@ public class ContractGenerationService {
         var window = leaseAccessPolicy.renterWindow(lease);
 
         List<LeaseDocument> all = leaseDocumentRepository.findByLeaseId(leaseId);
+        boolean renter = leaseAccessPolicy.callerIsRenter();
         return all.stream()
                 .filter(d -> visibleInWindow(window, effectiveDate(d, all)))
+                // A revoked NOC stays on the landlord's file; the renter no longer holds it.
+                .filter(d -> !(renter && d.getType() == DocumentType.NOC_REVOKED))
                 // The executed copy first (it is what "the contract" means once issued), then the signed one.
                 .sorted(Comparator.comparingInt((LeaseDocument d) -> d.getType() == DocumentType.EXECUTED_COPY ? 0
                         : d.getType() == DocumentType.CONTRACT ? 1 : 2))
@@ -1609,6 +1627,9 @@ public class ContractGenerationService {
         // The download takes a document id directly, so guarding the list alone
         // would leave it reachable.
         leaseAccessPolicy.requireReadable(doc.getLease());
+        if (doc.getType() == DocumentType.NOC_REVOKED && leaseAccessPolicy.callerIsRenter()) {
+            throw new NotFoundException("Document not found");
+        }
         leaseAccessPolicy.requireInRenterWindow(doc.getLease(),
                 effectiveDate(doc, leaseDocumentRepository.findByLeaseId(doc.getLease().getId())));
 
@@ -1899,6 +1920,7 @@ public class ContractGenerationService {
                     || doc.getLease().getStatus() == LeaseStatus.PENDING_SIGNATURE) ? "Contract" : "Signed contract";
             case EXECUTED_COPY -> "Executed copy";
             case NOC -> "No objection certificate";
+            case NOC_REVOKED -> "No objection certificate (revoked)";
             default -> doc.getType().name();
         });
         return dto;

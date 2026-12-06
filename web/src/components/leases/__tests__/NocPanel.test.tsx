@@ -187,6 +187,51 @@ describe("NOC panel", () => {
         expect(screen.getByTestId("noc-download")).toBeInTheDocument();
     });
 
+    it("an admin revokes an issued NOC with a reason; a property manager cannot", async () => {
+        const approved = request({ status: "APPROVED", nocNumber: "NOC-27/4", issuedOn: "2027-02-22",
+            checkedBy: "checker", approvedBy: "approver", documentId: "doc-1" });
+        eligibility = { ...eligibility, current: approved };
+        const asManager = renderIt("PROPERTY_MANAGER");
+        await screen.findByTestId("noc-issued");
+        expect(screen.queryByTestId("noc-revoke")).toBeNull();
+        asManager.unmount();
+
+        renderIt("TENANT_ADMIN", "admin");
+        fireEvent.click(await screen.findByTestId("noc-revoke"));
+        const confirm = screen.getByTestId("noc-revoke-confirm") as HTMLButtonElement;
+        expect(confirm.disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText(en.Noc.revokeReason), { target: { value: "Wrong move-out date" } });
+        fireEvent.click(confirm);
+        await waitFor(() => expect(posts).toEqual([{ url: "/api/proxy/v1/noc-requests/n1/revoke",
+            body: { note: "Wrong move-out date" } }]));
+    });
+
+    it("shows the revoked NOC and offers a new request", async () => {
+        history = [request({ status: "REVOKED", nocNumber: "NOC-27/4", revokedByName: "Amal",
+            revokedAt: "2027-03-01T08:00:00Z", revocationReason: "Wrong move-out date" })];
+        renderIt("PROPERTY_MANAGER");
+        const note = await screen.findByTestId("noc-last-revoked");
+        expect(note).toHaveTextContent("NOC-27/4 was revoked by Amal");
+        expect(note).toHaveTextContent("Wrong move-out date");
+        expect(screen.getByTestId("noc-request")).toBeInTheDocument();
+    });
+
+    it("names the tenant's other contracts that owe, in Arabic too", async () => {
+        const other: NocBlocker = { code: "OTHER_CONTRACTS", message: "1 other contract of this tenant owes money: GLA/13 · Unit 102 (balance AED 7,510.27)",
+            amount: 7510.27, args: { count: 1, amount: "7,510.27", detail: "" },
+            items: [{ id: "l2", reference: "GLA/13 · Unit 102", date: null, amount: null, mode: null, status: "TERMINATED",
+                description: "balance cannot be checked (receivable not mapped)" }] };
+        eligibility = { ...eligibility, eligible: false, blockers: [other] };
+        const enView = renderIt("TENANT_ADMIN");
+        const li = await screen.findByTestId("noc-blocker-OTHER_CONTRACTS");
+        expect(li).toHaveTextContent("1 other contract of this tenant owes money");
+        expect(li).toHaveTextContent("GLA/13 · Unit 102");
+        expect(li).not.toHaveTextContent("null");
+        enView.unmount();
+        renderIt("TENANT_ADMIN", "x", "ar");
+        expect(await screen.findByTestId("noc-blocker-OTHER_CONTRACTS")).toHaveTextContent("عقد آخر لهذا المستأجر");
+    });
+
     it("shows the last rejection with its reason before a new request", async () => {
         history = [request({ status: "REJECTED", rejectedByName: "Chen", rejectedAt: "2027-02-21T08:00:00Z",
             rejectionReason: "Keys not returned", rejectedStage: "REQUESTED" })];

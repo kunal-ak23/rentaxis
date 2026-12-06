@@ -39,6 +39,8 @@ export default function NocPanel({ leaseId, userRole, userId }: {
     const [form, setForm] = useState<{ reason: NocReason; moveOutDate: string; notes: string } | null>(null);
     const [rejecting, setRejecting] = useState(false);
     const [rejectReason, setRejectReason] = useState("");
+    const [revoking, setRevoking] = useState(false);
+    const [revokeReason, setRevokeReason] = useState("");
 
     const load = useCallback(async () => {
         try {
@@ -63,6 +65,8 @@ export default function NocPanel({ leaseId, userRole, userId }: {
             setForm(null);
             setRejecting(false);
             setRejectReason("");
+            setRevoking(false);
+            setRevokeReason("");
         } catch (e) {
             const blockers = blockersOf(e);
             if (blockers.length > 0) {
@@ -88,7 +92,9 @@ export default function NocPanel({ leaseId, userRole, userId }: {
     const canRequest = hasRole(userRole, [...NOC_ROLES.request]);
     const canCheck = hasRole(userRole, [...NOC_ROLES.check]);
     const canApprove = hasRole(userRole, [...NOC_ROLES.approve]);
-    const lastRejected = !current ? history.find(h => h.status === "REJECTED") ?? null : null;
+    const canRevoke = hasRole(userRole, [...NOC_ROLES.revoke]);
+    // The newest request that ended without a NOC standing: rejected, or issued and revoked.
+    const lastClosed = !current ? history.find(h => h.status === "REJECTED" || h.status === "REVOKED") ?? null : null;
     const name = (n: string | null) => n ?? t("someone");
     const when = (iso: string | null) => fmtIsoDate(iso, locale);
 
@@ -107,7 +113,8 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                             {b.items.map(i => (
                                 <li key={i.id}>
                                     <bdi dir="ltr">
-                                        {[i.reference, i.date ? formatDate(i.date) : null, formatCurrency(i.amount)]
+                                        {[i.reference, i.date ? formatDate(i.date) : null,
+                                            i.amount != null ? formatCurrency(i.amount) : null]
                                             .filter(Boolean).join(" · ")}
                                     </bdi>
                                 </li>
@@ -149,6 +156,27 @@ export default function NocPanel({ leaseId, userRole, userId }: {
         </button>
     );
 
+    const revokeBox = (r: NocRequest) => revoking ? (
+        <div className="space-y-2" data-testid="noc-revoke-form">
+            <label className="block text-[11px] font-medium text-muted" htmlFor="noc-revoke-reason">{t("revokeReason")}</label>
+            <textarea id="noc-revoke-reason" value={revokeReason} onChange={e => setRevokeReason(e.target.value)} rows={2}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground" />
+            <p className="text-[11px] text-muted">{t("revokeHint")}</p>
+            <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy || !revokeReason.trim()} data-testid="noc-revoke-confirm"
+                    onClick={() => run(() => nocApi.revoke(r.id, revokeReason.trim()))}
+                    className={`${button} bg-error text-white`}>{t("confirmRevoke")}</button>
+                <button type="button" onClick={() => { setRevoking(false); setRevokeReason(""); }}
+                    className={`${button} border border-border text-foreground`}>{t("cancel")}</button>
+            </div>
+        </div>
+    ) : (
+        <button type="button" disabled={busy} data-testid="noc-revoke" onClick={() => setRevoking(true)}
+            className={`${button} border border-error text-error`}>
+            <XCircle size={14} /> {t("revoke")}
+        </button>
+    );
+
     let body: React.ReactNode;
     if (current?.status === "APPROVED") {
         body = (
@@ -172,6 +200,7 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                     className={`${button} bg-primary text-white`}>
                     <Download size={14} /> {t("download")}
                 </button>
+                {canRevoke && revokeBox(current)}
             </div>
         );
     } else if (current) {
@@ -219,10 +248,17 @@ export default function NocPanel({ leaseId, userRole, userId }: {
         const credit = state.receivableBalance != null && state.receivableBalance < 0 ? -state.receivableBalance : null;
         body = (
             <div className="space-y-3">
-                {lastRejected && (
+                {lastClosed?.status === "REJECTED" && (
                     <p className="text-xs text-muted" data-testid="noc-last-rejected">
-                        {t("rejectedNote", { name: name(lastRejected.rejectedByName), date: when(lastRejected.rejectedAt),
-                            reason: lastRejected.rejectionReason ?? "" })}
+                        {t("rejectedNote", { name: name(lastClosed.rejectedByName), date: when(lastClosed.rejectedAt),
+                            reason: lastClosed.rejectionReason ?? "" })}
+                        {" "}{t("requestAgain")}
+                    </p>
+                )}
+                {lastClosed?.status === "REVOKED" && (
+                    <p className="text-xs text-muted" data-testid="noc-last-revoked">
+                        {t("revokedNote", { number: lastClosed.nocNumber ?? "", name: name(lastClosed.revokedByName ?? null),
+                            date: when(lastClosed.revokedAt ?? null), reason: lastClosed.revocationReason ?? "" })}
                         {" "}{t("requestAgain")}
                     </p>
                 )}

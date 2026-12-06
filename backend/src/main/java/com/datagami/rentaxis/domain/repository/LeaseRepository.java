@@ -358,6 +358,17 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
     List<Lease> findByRenterId(UUID renterId);
 
     /**
+     * The renter's other contracts in one organisation (the NOC gate's renter-wide check).
+     * The organisation is named explicitly as well as filtered: a renter row belongs to one
+     * organisation, and another organisation's contracts must never count.
+     */
+    @Query("select l from Lease l where l.renter.id = :renterId and l.tenantId = :tenantId and l.id <> :leaseId "
+            + "and l.status not in :excluded order by l.startDate asc")
+    List<Lease> findOtherLeasesOfRenter(@Param("renterId") UUID renterId, @Param("tenantId") UUID tenantId,
+                                        @Param("leaseId") UUID leaseId,
+                                        @Param("excluded") Collection<LeaseStatus> excluded);
+
+    /**
      * Leases with their unit and property already loaded — one query for a page of
      * rows that each need to say which building they belong to.
      *

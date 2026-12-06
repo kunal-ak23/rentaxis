@@ -5901,6 +5901,7 @@
   },
   "ContractDocuments": {
     "noc": "No objection certificate",
+    "nocRevoked": "No objection certificate (revoked)",
       "saveSigned": "Save signed contract",
       "saveSignedHint": "No copy of this contract was saved when it was signed. Save it now so later changes to the contract never alter it.",
       "saveFailed": "The contract could not be saved. Try again.",
@@ -6632,8 +6633,8 @@
   "Noc": {
     "title": "No objection certificate (NOC)",
     "listTitle": "NOC requests",
-    "listSubtitle": "Requests for a no objection certificate: checked, then approved by a different person. A NOC is issued only when nothing is owed on the contract and no cheque is pending.",
-    "eligible": "Nothing is owed on this contract and no cheque is pending. A NOC can be requested.",
+    "listSubtitle": "Requests for a no objection certificate: checked, then approved by a different person. A NOC is issued only after the move-out settlement, when nothing is owed and no cheque is pending.",
+    "eligible": "The move-out is settled, nothing is owed on this contract or the tenant's other contracts, and no cheque is pending. A NOC can be requested.",
     "blockedTitle": "A NOC cannot be issued yet",
     "blockedIntro": "Clear these first (as of today):",
     "creditNote": "The landlord owes the tenant {amount}; a refund does not block the NOC.",
@@ -6651,6 +6652,11 @@
     "reject": "Reject",
     "rejectReason": "Reason for rejecting (required)",
     "confirmReject": "Reject request",
+    "revoke": "Revoke NOC",
+    "revokeReason": "Reason for revoking (required)",
+    "revokeHint": "The NOC number stays used and the tenant no longer sees the certificate. A new NOC can then be requested.",
+    "confirmRevoke": "Revoke NOC",
+    "revokedNote": "{number} was revoked by {name} on {date}: {reason}",
     "download": "Download NOC",
     "refresh": "Check again",
     "loadFailed": "The NOC status could not be loaded.",
@@ -6684,7 +6690,8 @@
       "REQUESTED": "Requested",
       "CHECKED": "Checked",
       "APPROVED": "Issued",
-      "REJECTED": "Rejected"
+      "REJECTED": "Rejected",
+      "REVOKED": "Revoked"
     },
     "reasons": {
       "NORMAL_VACATING": "Normal vacating",
@@ -6701,7 +6708,13 @@
       "BOUNCED_CHEQUES": "{count, plural, one {# bounced cheque not replaced} other {# bounced cheques not replaced}}",
       "INSTRUMENTS_HELD": "AED {amount} is still held as post-dated receivable on the contract",
       "CHARGES_PROPOSED": "{count, plural, one {# charge} other {# charges}} awaiting approval (AED {amount})",
-      "SETTLEMENT_DRAFT": "Settlement not finalised: deductions AED {amount} still to be charged"
+      "SETTLEMENT_DRAFT": "Settlement not finalised: deductions AED {amount} still to be charged",
+      "NOT_SETTLED": "The move-out settlement has not been finalised.",
+      "DEPOSIT_HELD": "AED {amount} of deposit is still on the contract's books after the settlement.",
+      "NOT_MOVED_OUT": "The move-out date {date} has not been reached.",
+      "RENEWED": "The contract was renewed and the tenant stays on under the new contract. A NOC is issued on the contract the tenant moves out from.",
+      "OTHER_CONTRACTS": "{count, plural, one {# other contract of this tenant owes money} other {# other contracts of this tenant owe money}}",
+      "INSTRUMENTS_UNKNOWN": "The property's post-dated cheque receivable account is not set up, so the cheques still held cannot be checked."
     },
     "errors": {
       "checkerIsRequester": "You requested this NOC, so someone else must check it.",
@@ -6709,7 +6722,7 @@
       "approverIsRequester": "You requested this NOC, so someone else must approve it.",
       "alreadyOpen": "This contract already has a NOC request in progress.",
       "alreadyIssued": "A NOC has already been issued for this contract.",
-      "reasonRequired": "Give a reason for rejecting the request.",
+      "reasonRequired": "Give a reason.",
       "wrongState": "This request has moved on. Refresh to see where it stands.",
       "blocked": "The NOC cannot be issued: something is owed or a cheque is pending."
     }

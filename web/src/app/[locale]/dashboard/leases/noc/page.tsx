@@ -20,6 +20,7 @@ const STATUS_TONE: Record<NocStatus, string> = {
     CHECKED: "bg-primary/10 text-primary",
     APPROVED: "bg-success/10 text-success",
     REJECTED: "bg-error/10 text-error",
+    REVOKED: "bg-error/10 text-error",
 };
 
 /**

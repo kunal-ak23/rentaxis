@@ -92,6 +92,13 @@ public class NocController {
         return service.reject(id, body == null ? null : body.note());
     }
 
+    /** Withdraw an issued NOC: the organisation's admins, with a reason. The number stays used. */
+    @PostMapping("/noc-requests/{id}/revoke")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public NocRequestDTO revoke(@PathVariable UUID id, @Valid @RequestBody NocDecisionRequest body) {
+        return service.revoke(id, body == null ? null : body.note());
+    }
+
     @GetMapping("/noc-requests/{id}/certificate")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
     public ResponseEntity<byte[]> certificate(@PathVariable UUID id) {

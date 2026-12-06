@@ -2,13 +2,13 @@ import { apiGet, apiSend, qs } from "@/lib/api/ledger";
 import { ApiError } from "@/lib/api/facilities";
 
 /** No Objection Certificates (NocController): request → check → approve, behind the balance gate. */
-export type NocStatus = "REQUESTED" | "CHECKED" | "APPROVED" | "REJECTED";
+export type NocStatus = "REQUESTED" | "CHECKED" | "APPROVED" | "REJECTED" | "REVOKED";
 export type NocReason = "NORMAL_VACATING" | "TERMINATION" | "OVERSTAY";
 export const NOC_REASONS: NocReason[] = ["NORMAL_VACATING", "TERMINATION", "OVERSTAY"];
-export const NOC_STATUSES: NocStatus[] = ["REQUESTED", "CHECKED", "APPROVED", "REJECTED"];
+export const NOC_STATUSES: NocStatus[] = ["REQUESTED", "CHECKED", "APPROVED", "REJECTED", "REVOKED"];
 
 export type NocPendingItem = {
-  id: string; reference: string | null; date: string | null; amount: number;
+  id: string; reference: string | null; date: string | null; amount: number | null;
   mode: string | null; status: string | null; description: string | null;
 };
 /** One reason the NOC cannot be issued yet; `message` is the server's English sentence. */
@@ -26,6 +26,7 @@ export type NocRequest = {
   rejectedBy: string | null; rejectedByName: string | null; rejectedAt: string | null;
   rejectedStage: NocStatus | null; rejectionReason: string | null;
   nocNumber: string | null; issuedOn: string | null; documentId: string | null;
+  revokedBy?: string | null; revokedByName?: string | null; revokedAt?: string | null; revocationReason?: string | null;
 };
 export type NocEligibility = {
   leaseId: string; eligible: boolean; blockers: NocBlocker[]; receivableBalance: number | null;
@@ -43,6 +44,7 @@ export const nocApi = {
   check: (id: string, note?: string | null) => apiSend<NocRequest>("POST", `/noc-requests/${id}/check`, { note: note ?? null }),
   approve: (id: string) => apiSend<NocRequest>("POST", `/noc-requests/${id}/approve`),
   reject: (id: string, note: string) => apiSend<NocRequest>("POST", `/noc-requests/${id}/reject`, { note }),
+  revoke: (id: string, note: string) => apiSend<NocRequest>("POST", `/noc-requests/${id}/revoke`, { note }),
   certificateUrl: (id: string) => `/api/proxy/v1/noc-requests/${id}/certificate`,
 };
 
@@ -73,4 +75,5 @@ export const NOC_ROLES = {
   request: ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT", "PROPERTY_MANAGER"],
   check: ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT"],
   approve: ["SUPER_ADMIN", "TENANT_ADMIN"],
+  revoke: ["SUPER_ADMIN", "TENANT_ADMIN"],
 } as const;

@@ -16,5 +16,6 @@ public record NocRequestDTO(UUID id, UUID leaseId, String contractNumber, String
                             UUID approvedBy, String approvedByName, Instant approvedAt,
                             UUID rejectedBy, String rejectedByName, Instant rejectedAt, NocStatus rejectedStage,
                             String rejectionReason,
-                            String nocNumber, LocalDate issuedOn, UUID documentId) {
+                            String nocNumber, LocalDate issuedOn, UUID documentId,
+                            UUID revokedBy, String revokedByName, Instant revokedAt, String revocationReason) {
 }

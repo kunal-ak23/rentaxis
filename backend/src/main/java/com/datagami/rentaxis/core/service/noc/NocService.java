@@ -26,6 +26,9 @@ import com.datagami.rentaxis.domain.entity.enums.NocStatus;
 import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
 import com.datagami.rentaxis.domain.repository.NocRequestRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -66,6 +69,11 @@ import java.util.UUID;
  *   <li><b>Approval issues the certificate</b>: the next {@code NOC-yy/n} number of the
  *       organisation, the PDF from the template, stored as a lease document of type
  *       {@code NOC}. All in one transaction, so a failure leaves nothing issued.</li>
+ *   <li><b>Revocation</b> withdraws an issued NOC (an admin, with a reason). The number stays
+ *       used; the stored certificate becomes a {@code NOC_REVOKED} document, which the
+ *       renter no longer sees; the contract may ask again.</li>
+ *   <li><b>Locks</b>: every step on an existing request locks and re-reads the request row,
+ *       then the contract's row, and only then reads the status it acts on.</li>
  * </ul>
  *
  * <p>Every read is {@code @Transactional(readOnly = true)}: the tenant filter is only on
@@ -96,6 +104,9 @@ public class NocService {
     private final LandlordOrgRepository orgs;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+
+    @PersistenceContext
+    private EntityManager em;
 
     public NocService(NocRequestRepository requests, LeaseRepository leases, LeaseAccessPolicy access,
                       NocEligibilityService gate, EntryNumberService numbers, NocCertificatePdfService certificates,
@@ -302,6 +313,35 @@ public class NocService {
         return dto(requests.saveAndFlush(request));
     }
 
+    /**
+     * Withdraw an issued NOC: the organisation's admins, with a reason. The number is
+     * never reissued; the certificate stays on file as {@code NOC_REVOKED} (out of the
+     * renter's documents); the contract may ask for a NOC again.
+     */
+    @Transactional
+    public NocRequestDTO revoke(UUID id, String reason) {
+        UUID user = requireUser();
+        requireRole(APPROVE_ROLES, "revoke");
+        String why = trimToNull(reason);
+        if (why == null) {
+            throw new BusinessRuleViolationException("Give a reason for revoking the NOC.",
+                    "noc.reasonRequired", Map.of());
+        }
+        NocRequest request = lockedRequest(id);
+        requireStatus(request, NocStatus.APPROVED, "revoked");
+        request.setStatus(NocStatus.REVOKED);
+        request.setRevokedBy(user);
+        request.setRevokedByName(nameOf(user));
+        request.setRevokedAt(Instant.now(clock));
+        request.setRevocationReason(why);
+        if (request.getDocumentId() != null) {
+            documents.markNocRevoked(request.getDocumentId(), request.getLease().getId());
+        }
+        NocRequest saved = requests.saveAndFlush(request);
+        log.info("NOC {} revoked for lease {} by {}", saved.getNocNumber(), saved.getLease().getId(), user);
+        return dto(saved);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void requireClear(Lease lease, String step) {
@@ -324,21 +364,31 @@ public class NocService {
         if (!access.canRead(lease)) throw notFound();
     }
 
-    /** The contract under its row lock, re-read: the gate and the step are one decision. */
+    /**
+     * The contract under its row lock, re-read: the gate and the step are one decision.
+     * The refresh matters when the session already holds the lease: a locking query
+     * hands back the cached copy, not the row it just locked.
+     */
     private Lease lockedLease(UUID leaseId) {
         Lease lease = leases.findByIdForUpdate(leaseId).orElseThrow(() -> new NotFoundException("Lease not found"));
+        em.refresh(lease);
         if (!tenantId().equals(lease.getTenantId())) throw new NotFoundException("Lease not found");
         return lease;
     }
 
-    /** Lease first, then the request (the order every step takes), both locked. */
+    /**
+     * The request row locked and re-read, then its contract's row (the order every step on
+     * an existing request takes). Scoped to the organisation before anything is locked.
+     * The caller checks the status only after this returns, so two people acting at once
+     * cannot both see REQUESTED.
+     */
     private NocRequest lockedRequest(UUID id) {
         UUID tenant = tenantId();
-        NocRequest peek = requests.findScoped(id, tenant).orElseThrow(NocService::notFound);
-        Lease lease = lockedLease(peek.getLease().getId());
+        NocRequest request = requests.findScoped(id, tenant).orElseThrow(NocService::notFound);
+        em.refresh(request, LockModeType.PESSIMISTIC_WRITE);
+        if (!tenant.equals(request.getTenantId())) throw notFound();
+        Lease lease = lockedLease(request.getLease().getId());
         if (!access.canManage(lease)) throw notFound();
-        NocRequest request = requests.findScopedForUpdate(id, tenant).orElseThrow(NocService::notFound);
-        request.setLease(lease);
         return request;
     }
 
@@ -417,6 +467,7 @@ public class NocService {
                 n.getCheckedBy(), n.getCheckedByName(), n.getCheckedAt(), n.getCheckNote(),
                 n.getApprovedBy(), n.getApprovedByName(), n.getApprovedAt(),
                 n.getRejectedBy(), n.getRejectedByName(), n.getRejectedAt(), n.getRejectedStage(),
-                n.getRejectionReason(), n.getNocNumber(), n.getIssuedOn(), n.getDocumentId());
+                n.getRejectionReason(), n.getNocNumber(), n.getIssuedOn(), n.getDocumentId(),
+                n.getRevokedBy(), n.getRevokedByName(), n.getRevokedAt(), n.getRevocationReason());
     }
 }

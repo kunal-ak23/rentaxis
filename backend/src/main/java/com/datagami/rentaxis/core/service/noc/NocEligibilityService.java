@@ -2,7 +2,10 @@ package com.datagami.rentaxis.core.service.noc;
 
 import com.datagami.rentaxis.api.dto.noc.NocBlockerDTO;
 import com.datagami.rentaxis.api.dto.noc.NocPendingItemDTO;
+import com.datagami.rentaxis.core.service.LeaseService;
+import com.datagami.rentaxis.core.service.ledger.ManualPostingDates;
 import com.datagami.rentaxis.core.service.lease.LeaseClosureService;
+import com.datagami.rentaxis.core.service.lease.LeaseDepositLedger;
 import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.Lease;
 import com.datagami.rentaxis.domain.entity.LeaseSettlement;
@@ -17,9 +20,11 @@ import com.datagami.rentaxis.domain.entity.enums.PenaltyAssessmentStatus;
 import com.datagami.rentaxis.domain.entity.enums.PenaltyReason;
 import com.datagami.rentaxis.domain.entity.enums.SettlementStatus;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
+import com.datagami.rentaxis.domain.repository.LeaseRepository;
 import com.datagami.rentaxis.domain.repository.LeaseSettlementDeductionRepository;
 import com.datagami.rentaxis.domain.repository.LeaseSettlementRepository;
 import com.datagami.rentaxis.domain.repository.PenaltyAssessmentRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,8 +71,17 @@ import java.util.stream.Collectors;
  *       still held on paper the register cannot name.</li>
  *   <li><b>Charges proposed</b> but not yet approved or waived: a fine or a holdover's
  *       use-and-occupation charge is decided before the landlord certifies "no dues".</li>
- *   <li>A <b>settlement still in draft</b> with deductions on it: those charges are not
- *       booked until it is finalised.</li>
+ *   <li><b>The move-out settlement</b> (owner default, 7 Dec 2026, review of PR #507): a NOC
+ *       is the end of a tenancy, so the contract must have a <b>FINALIZED</b> settlement and
+ *       no deposit left on its books (what {@link LeaseClosureService} calls settled), and
+ *       its move-out date must be on or before the business day. A settlement still in
+ *       draft with deductions names them; a <b>RENEWED</b> contract is refused with its own
+ *       reason, the tenant staying on under the successor. Switch:
+ *       {@code app.noc.require-final-settlement}.</li>
+ *   <li><b>The renter's other contracts</b> in this organisation (same default): any with
+ *       rent receivable above zero or a bounced cheque not replaced. Post-dated cheques
+ *       on another live contract do not block: leaving one unit and keeping another is
+ *       normal. Switch: {@code app.noc.check-other-contracts}.</li>
  * </ol>
  *
  * <p>Every read joins the caller's transaction; the public method is read-only for a
@@ -91,15 +105,30 @@ public class NocEligibilityService {
     private final PenaltyAssessmentRepository charges;
     private final LeaseSettlementRepository settlements;
     private final LeaseSettlementDeductionRepository settlementLines;
+    private final LeaseDepositLedger depositLedger;
+    private final LeaseRepository leases;
+    private final ManualPostingDates businessDay;
+    /** Rule (6): a NOC only after a finalised move-out settlement. On unless the client relaxes it. */
+    private final boolean requireFinalSettlement;
+    /** Rule (7): the renter's other contracts in the organisation. On unless the client relaxes it. */
+    private final boolean checkOtherContracts;
 
     public NocEligibilityService(LeaseClosureService closure, ChequeRepository cheques,
                                  PenaltyAssessmentRepository charges, LeaseSettlementRepository settlements,
-                                 LeaseSettlementDeductionRepository settlementLines) {
+                                 LeaseSettlementDeductionRepository settlementLines, LeaseDepositLedger depositLedger,
+                                 LeaseRepository leases, ManualPostingDates businessDay,
+                                 @Value("${app.noc.require-final-settlement:true}") boolean requireFinalSettlement,
+                                 @Value("${app.noc.check-other-contracts:true}") boolean checkOtherContracts) {
         this.closure = closure;
         this.cheques = cheques;
         this.charges = charges;
         this.settlements = settlements;
         this.settlementLines = settlementLines;
+        this.depositLedger = depositLedger;
+        this.leases = leases;
+        this.businessDay = businessDay;
+        this.requireFinalSettlement = requireFinalSettlement;
+        this.checkOtherContracts = checkOtherContracts;
     }
 
     /** The gate's answer: every blocker, and the receivable it read (null when unmapped). */
@@ -153,7 +182,7 @@ public class NocEligibilityService {
         for (Cheque c : register) {
             if (PENDING.contains(c.getStatus())) {
                 (c.getMode() == ChequeMode.PDC ? pendingCheques : pendingPayments).add(c);
-            } else if (c.getStatus() == ChequeStatus.BOUNCED && !closure.settlementAbsorbed(lease.getId(), c)) {
+            } else if (isUnreplacedBounce(lease, c)) {
                 bounced.add(c);
             }
         }
@@ -173,8 +202,13 @@ public class NocEligibilityService {
         // (3) Paper held with nothing on the register to show for it.
         boolean anyPending = !pendingCheques.isEmpty() || !pendingPayments.isEmpty();
         if (!anyPending && receivable != null) { // unmapped books: BALANCE_UNKNOWN already blocks
-            BigDecimal held = money(closure.instrumentBalance(lease));
-            if (held.signum() > 0) {
+            Optional<BigDecimal> heldIfKnown = closure.instrumentBalanceIfKnown(lease);
+            BigDecimal held = heldIfKnown.map(NocEligibilityService::money).orElse(null);
+            if (held == null) {
+                blockers.add(blocker("INSTRUMENTS_UNKNOWN",
+                        "The property's post-dated cheque receivable account is not mapped, so the cheques "
+                                + "still held cannot be checked", null, Map.of(), List.of()));
+            } else if (held.signum() > 0) {
                 blockers.add(blocker("INSTRUMENTS_HELD", "AED " + fmt(held)
                                 + " is still held as post-dated receivable on the contract",
                         held, Map.of("amount", fmt(held)), List.of()));
@@ -200,20 +234,134 @@ public class NocEligibilityService {
                     total, Map.of("count", proposed.size(), "amount", fmt(total)), items));
         }
 
-        // (5) A settlement drawn up but not finalised.
-        Optional<LeaseSettlement> settlement = settlements.findByLeaseId(lease.getId());
-        if (settlement.isPresent() && settlement.get().getStatus() != SettlementStatus.FINALIZED) {
-            BigDecimal net = BigDecimal.ZERO;
-            for (LeaseSettlementDeduction line : settlementLines.findBySettlementIdOrderByCreatedAtAsc(settlement.get().getId())) {
-                BigDecimal amount = money(line.getAmount());
-                net = line.getType() == LineItemType.ADDITION ? net.subtract(amount) : net.add(amount);
-            }
-            if (net.signum() > 0) {
-                blockers.add(blocker("SETTLEMENT_DRAFT", "Settlement not finalised: deductions AED " + fmt(net)
-                        + " still to be charged", net, Map.of("amount", fmt(net)), List.of()));
-            }
+        // (5) and (6) The move-out settlement.
+        settlementBlocker(lease).ifPresent(blockers::add);
+        if (requireFinalSettlement) {
+            moveOutBlocker(lease).ifPresent(blockers::add);
+        }
+
+        // (7) The renter's other contracts in this organisation.
+        if (checkOtherContracts) {
+            otherContractsBlocker(lease).ifPresent(blockers::add);
         }
         return new Result(List.copyOf(blockers), receivable);
+    }
+
+    /**
+     * The settlement rule. A draft with deductions names them (always: those charges are
+     * not booked yet). With {@link #requireFinalSettlement}: a renewed contract is refused
+     * on its own, an unfinalised one waits for its settlement, and a finalised one that
+     * still holds deposit is not settled either.
+     */
+    private Optional<NocBlockerDTO> settlementBlocker(Lease lease) {
+        if (requireFinalSettlement && lease.getStatus() == LeaseStatus.RENEWED) {
+            return Optional.of(blocker("RENEWED", "The contract was renewed and the tenant stays on under the "
+                    + "new contract; a NOC is issued on the contract the tenant moves out from", null, Map.of(), List.of()));
+        }
+        Optional<LeaseSettlement> settlement = settlements.findByLeaseId(lease.getId());
+        boolean finalised = settlement.isPresent() && settlement.get().getStatus() == SettlementStatus.FINALIZED;
+        if (!finalised) {
+            BigDecimal net = BigDecimal.ZERO;
+            if (settlement.isPresent()) {
+                for (LeaseSettlementDeduction line : settlementLines.findBySettlementIdOrderByCreatedAtAsc(settlement.get().getId())) {
+                    BigDecimal amount = money(line.getAmount());
+                    net = line.getType() == LineItemType.ADDITION ? net.subtract(amount) : net.add(amount);
+                }
+            }
+            if (net.signum() > 0) {
+                return Optional.of(blocker("SETTLEMENT_DRAFT", "Settlement not finalised: deductions AED " + fmt(net)
+                        + " still to be charged", net, Map.of("amount", fmt(net)), List.of()));
+            }
+            if (requireFinalSettlement) {
+                return Optional.of(blocker("NOT_SETTLED", "The move-out settlement has not been finalised",
+                        null, Map.of(), List.of()));
+            }
+            return Optional.empty();
+        }
+        if (requireFinalSettlement) {
+            BigDecimal deposit = money(depositLedger.depositHeld(lease));
+            if (deposit.signum() != 0) {
+                return Optional.of(blocker("DEPOSIT_HELD", "AED " + fmt(deposit)
+                                + " of deposit is still on the contract's books after the settlement",
+                        deposit, Map.of("amount", fmt(deposit)), List.of()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The day the tenant left: the termination date, a holdover's move-out, else the contract end. */
+    LocalDate moveOutDate(Lease lease) {
+        if (lease.getTerminatedOn() != null) return lease.getTerminatedOn();
+        Optional<LocalDate> vacated = holdoverCharge(lease).map(PenaltyAssessment::getIncidentDate);
+        return vacated.orElse(lease.getEndDate());
+    }
+
+    private Optional<NocBlockerDTO> moveOutBlocker(Lease lease) {
+        LocalDate moveOut = moveOutDate(lease);
+        if (moveOut != null && businessDay.isAfterToday(moveOut)) {
+            return Optional.of(blocker("NOT_MOVED_OUT", "The move-out date " + DMY.format(moveOut)
+                    + " has not been reached", null, Map.of("date", DMY.format(moveOut)), List.of()));
+        }
+        return Optional.empty();
+    }
+
+    /** Never counted: a contract not yet signed owes nothing. */
+    private static final Set<LeaseStatus> NOT_LIVE_YET = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE);
+
+    /**
+     * The renter's other contracts here that owe: rent receivable above zero, or a bounced
+     * cheque not replaced. Pending post-dated cheques on them do not count. A contract whose
+     * receivable account is unmapped is named too: its balance cannot be vouched for.
+     */
+    private Optional<NocBlockerDTO> otherContractsBlocker(Lease lease) {
+        if (lease.getRenter() == null) return Optional.empty();
+        List<Lease> others = leases.findOtherLeasesOfRenter(lease.getRenter().getId(), lease.getTenantId(),
+                lease.getId(), NOT_LIVE_YET);
+        List<NocPendingItemDTO> items = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (Lease other : others) {
+            if (!lease.getTenantId().equals(other.getTenantId())) continue; // belt and braces: never another organisation
+            Optional<BigDecimal> known = closure.receivableBalanceIfKnown(other);
+            BigDecimal owed = known.map(NocEligibilityService::money).orElse(null);
+            long bounces = cheques.findByLease_IdOrderBySeqNoAsc(other.getId()).stream()
+                    .filter(c -> isUnreplacedBounce(other, c)).count();
+            List<String> why = new ArrayList<>();
+            if (owed == null) why.add("balance cannot be checked (receivable not mapped)");
+            else if (owed.signum() > 0) why.add("balance AED " + fmt(owed));
+            if (bounces > 0) why.add(bounces == 1 ? "1 bounced cheque not replaced" : bounces + " bounced cheques not replaced");
+            if (why.isEmpty()) continue;
+            BigDecimal amount = owed != null && owed.signum() > 0 ? owed : null;
+            if (amount != null) total = total.add(amount);
+            items.add(new NocPendingItemDTO(other.getId(), contractLabel(other), null, amount, null,
+                    other.getStatus().name(), String.join("; ", why)));
+        }
+        if (items.isEmpty()) return Optional.empty();
+        String lead = items.size() == 1 ? "1 other contract of this tenant owes money"
+                : items.size() + " other contracts of this tenant owe money";
+        String detail = items.stream().map(i -> i.reference() + " (" + i.description() + ")")
+                .collect(Collectors.joining(", "));
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("count", items.size());
+        args.put("amount", fmt(total));
+        args.put("detail", detail);
+        return Optional.of(blocker("OTHER_CONTRACTS", lead + ": " + detail, money(total), args, items));
+    }
+
+    /** "GLA/12 · Unit 102": the contract number the screens show, and the unit. */
+    private static String contractLabel(Lease lease) {
+        var unit = lease.getUnit();
+        var property = unit != null ? unit.getProperty() : null;
+        String number = LeaseService.displayContractNumber(property != null ? property.getCode() : null,
+                lease.getContractNumber());
+        if (number == null) number = lease.getExternalContractRef();
+        String unitLabel = unit != null && unit.getUnitNumber() != null ? "Unit " + unit.getUnitNumber() : null;
+        if (number == null) return unitLabel != null ? unitLabel : "Contract";
+        return unitLabel == null ? number : number + " · " + unitLabel;
+    }
+
+    /** A bounce still the renter's to make good: not replaced or returned, and not absorbed by a finalised settlement. */
+    private boolean isUnreplacedBounce(Lease lease, Cheque c) {
+        return c.getStatus() == ChequeStatus.BOUNCED && !closure.settlementAbsorbed(lease.getId(), c);
     }
 
     /**
