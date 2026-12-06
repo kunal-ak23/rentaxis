@@ -1,0 +1,56 @@
+# Review of PR #507 (7 Dec 2026): an issued NOC can be revoked.
+#
+#   - status gains REVOKED (TENANT_ADMIN or SUPER_ADMIN, with a reason; who and when kept in
+#     revoked_by / revoked_by_name / revoked_at / revocation_reason). Changeset 201 is not
+#     edited: the CHECK is dropped and recreated here.
+#   - ux_noc_requests_live_per_lease is recreated with the same predicate, written out so
+#     it is plain that REVOKED is not covered: a revoked NOC frees the contract to ask again.
+#   - ux_noc_requests_number is untouched: a revoked NOC keeps its number, never reissued.
+#   - version: optimistic locking on top of the row lock each step takes.
+databaseChangeLog:
+  - changeSet:
+      id: 206-noc-revoke
+      author: claude
+      changes:
+        - addColumn:
+            tableName: noc_requests
+            columns:
+              - column: { name: revoked_by, type: uuid }
+              - column: { name: revoked_by_name, type: varchar(255) }
+              - column: { name: revoked_at, type: timestamptz }
+              - column: { name: revocation_reason, type: text }
+              - column: { name: version, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
+        - sql:
+            sql: ALTER TABLE noc_requests DROP CONSTRAINT ck_noc_requests_status
+        - sql:
+            sql: >-
+              ALTER TABLE noc_requests ADD CONSTRAINT ck_noc_requests_status
+              CHECK (status IN ('REQUESTED', 'CHECKED', 'APPROVED', 'REJECTED', 'REVOKED'))
+        - sql:
+            sql: DROP INDEX ux_noc_requests_live_per_lease
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_noc_requests_live_per_lease ON noc_requests (lease_id)
+              WHERE status IN ('REQUESTED', 'CHECKED', 'APPROVED')
+      # Rollback with revoked NOCs on the books: the restored CHECK has no REVOKED, so each
+      # one becomes REJECTED at the APPROVED stage first, its revoker, time and reason copied
+      # into the rejection columns while the revoke columns still exist (they are dropped
+      # last). Its number stays on the row, so the series never reissues it.
+      rollback:
+        - sql:
+            sql: ALTER TABLE noc_requests DROP CONSTRAINT ck_noc_requests_status
+        - sql:
+            sql: >-
+              UPDATE noc_requests SET status = 'REJECTED', rejected_stage = 'APPROVED',
+              rejected_by = revoked_by, rejected_by_name = revoked_by_name, rejected_at = revoked_at,
+              rejection_reason = 'Revoked: ' || coalesce(revocation_reason, '')
+              WHERE status = 'REVOKED'
+        - sql:
+            sql: >-
+              ALTER TABLE noc_requests ADD CONSTRAINT ck_noc_requests_status
+              CHECK (status IN ('REQUESTED', 'CHECKED', 'APPROVED', 'REJECTED'))
+        - dropColumn: { tableName: noc_requests, columnName: version }
+        - dropColumn: { tableName: noc_requests, columnName: revocation_reason }
+        - dropColumn: { tableName: noc_requests, columnName: revoked_at }
+        - dropColumn: { tableName: noc_requests, columnName: revoked_by_name }
+        - dropColumn: { tableName: noc_requests, columnName: revoked_by }

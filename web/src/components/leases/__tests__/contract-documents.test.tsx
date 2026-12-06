@@ -48,6 +48,18 @@ describe("contract documents", () => {
         expect(screen.queryByTestId("issue-executed-copy")).toBeNull();
     });
 
+    it("lists an issued NOC with the contract's documents", async () => {
+        docs = [...docs, { id: "d4", type: "NOC", createdAt: "2027-02-22T08:00:00Z" }];
+        renderIt(false);
+        expect(await screen.findByTestId("contract-doc-NOC")).toHaveTextContent(en.ContractDocuments.noc);
+    });
+
+    it("lists a revoked NOC under its own label", async () => {
+        docs = [...docs, { id: "d5", type: "NOC_REVOKED", createdAt: "2027-03-01T08:00:00Z" }];
+        renderIt(false);
+        expect(await screen.findByTestId("contract-doc-NOC_REVOKED")).toHaveTextContent(en.ContractDocuments.nocRevoked);
+    });
+
     it("an admin issues a missing executed copy and sees it listed", async () => {
         renderIt(true);
         fireEvent.click(await screen.findByTestId("issue-executed-copy"));
