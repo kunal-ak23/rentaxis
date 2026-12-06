@@ -269,9 +269,9 @@ public class TenantCreditNoteService {
                     "creditNote.vatNotDeclared", Map.of());
         }
         if (vat.compareTo(declared) > 0) {
-            throw new BusinessRuleViolationException("Only " + declared.toPlainString() + " of VAT is declared on this contract "
-                    + "and not yet credited; this credit note's VAT is " + vat.toPlainString() + ".",
-                    "creditNote.vatOverDeclared", Map.of("declared", declared.toPlainString(), "vat", vat.toPlainString()));
+            throw new BusinessRuleViolationException("Only " + money(declared) + " of VAT is declared on this contract "
+                    + "and not yet credited; this credit note's VAT is " + money(vat) + ".",
+                    "creditNote.vatOverDeclared", Map.of("declared", money(declared), "vat", money(vat)));
         }
     }
 
@@ -298,10 +298,10 @@ public class TenantCreditNoteService {
     private void requireWithinReceivable(Lease lease, UUID propertyId, BigDecimal gross) {
         BigDecimal ceiling = creditable(lease, propertyId);
         if (gross.compareTo(ceiling) > 0) {
-            throw new BusinessRuleViolationException("This credit (" + gross.toPlainString() + " with VAT) is more than the contract "
-                    + "has charged and not yet credited (" + ceiling.max(BigDecimal.ZERO).toPlainString() + ").",
+            throw new BusinessRuleViolationException("This credit (" + money(gross) + " with VAT) is more than the contract "
+                    + "has charged and not yet credited (" + money(ceiling.max(BigDecimal.ZERO)) + ").",
                     "creditNote.overReceivable",
-                    Map.of("amount", gross.toPlainString(), "ceiling", ceiling.max(BigDecimal.ZERO).toPlainString()));
+                    Map.of("amount", money(gross), "ceiling", money(ceiling.max(BigDecimal.ZERO))));
         }
     }
 
@@ -310,6 +310,11 @@ public class TenantCreditNoteService {
     }
 
     /** The lease under its row lock: the one {@code SettlementService.finalizeSettlement} takes, so the two serialise. */
+    /** "1,200.00": how the register's own refusals print money (SettlementService.formatMoney). */
+    private static String money(BigDecimal value) {
+        return String.format(java.util.Locale.ROOT, "%,.2f", value.setScale(2, java.math.RoundingMode.HALF_UP));
+    }
+
     private Lease lockLease(UUID leaseId) {
         Lease lease;
         try {

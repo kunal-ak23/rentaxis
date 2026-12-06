@@ -266,7 +266,11 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> service.post(leaseId, request(income, "52000", null, "Goodwill")))   // 2,600 of VAT
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatOverDeclared"));
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatOverDeclared"))
+                // Money as the register prints it, in the message and in the arguments the screen renders.
+                .hasMessageContaining("Only 2,550.00 of VAT")
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getArgs())
+                        .containsEntry("declared", "2,550.00").containsEntry("vat", "2,600.00"));
         assertThat(journalRows()).isEqualTo(before);
         assertThat(service.post(leaseId, request(income, "1000", null, "Goodwill")).vat()).isEqualByComparingTo("50");
     }
@@ -282,7 +286,7 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> service.post(leaseId, request(income, "1001", null, "Goodwill")))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.overReceivable"))
-                .hasMessageContaining("1000.00");
+                .hasMessageContaining("(1,000.00)");
         // A reversed credit note no longer counts.
         journals.reverse(big.journalId(), new ReverseRequest(REVERSE_DATE, "Wrong amount"));
         assertThat(service.post(leaseId, request(income, "51000", null, "Goodwill")).total()).isEqualByComparingTo("51000");
