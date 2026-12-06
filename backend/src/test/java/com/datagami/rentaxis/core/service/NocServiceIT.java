@@ -468,6 +468,8 @@ class NocServiceIT extends AbstractPostgresIT {
         assertThat(b.message()).startsWith("1 other contract of this tenant owes money: ")
                 .contains("Unit 102").contains("balance AED 7,510.27");
         assertThat(b.items()).extracting(i -> i.id()).containsExactly(other);
+        assertThat(b.items().get(0).bounced()).isZero();
+        assertThat(b.items().get(0).balanceUnknown()).isFalse();
         assertThat(b.amount()).isEqualByComparingTo("7510.27");
     }
 
@@ -479,6 +481,9 @@ class NocServiceIT extends AbstractPostgresIT {
         NocEligibilityDTO e = eligibility(leaseId);
         assertThat(codes(e)).containsExactly("OTHER_CONTRACTS");
         assertThat(e.blockers().get(0).message()).contains("1 bounced cheque not replaced");
+        // The screen says why in its own language: the item carries the count, not only the English sentence.
+        assertThat(e.blockers().get(0).items()).singleElement()
+                .satisfies(i -> assertThat(i.bounced()).isEqualTo(1));
 
         // The same renter row, but the contract now belongs to another organisation: it never counts.
         UUID otherOrg = TestIdentities.org(orgRepo);
