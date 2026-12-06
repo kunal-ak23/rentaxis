@@ -14,6 +14,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -100,6 +101,24 @@ public class NocRequest extends BaseTenantEntity {
 
     @Column(name = "rejection_reason", columnDefinition = "text")
     private String rejectionReason;
+
+    /** Revocation of an issued NOC (changeset 206): who, when and why. */
+    @Column(name = "revoked_by")
+    private UUID revokedBy;
+
+    @Column(name = "revoked_by_name")
+    private String revokedByName;
+
+    @Column(name = "revoked_at")
+    private Instant revokedAt;
+
+    @Column(name = "revocation_reason", columnDefinition = "text")
+    private String revocationReason;
+
+    /** Optimistic guard on top of the row lock every step takes (changeset 206). */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     @Column(name = "noc_number", length = 40)
     private String nocNumber;

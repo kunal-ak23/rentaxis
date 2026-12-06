@@ -2,11 +2,9 @@ package com.datagami.rentaxis.domain.repository;
 
 import com.datagami.rentaxis.domain.entity.NocRequest;
 import com.datagami.rentaxis.domain.entity.enums.NocStatus;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,10 +22,6 @@ public interface NocRequestRepository extends JpaRepository<NocRequest, UUID> {
 
     @Query("select n from NocRequest n where n.id = :id and n.tenantId = :tenantId")
     Optional<NocRequest> findScoped(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
-
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select n from NocRequest n where n.id = :id and n.tenantId = :tenantId")
-    Optional<NocRequest> findScopedForUpdate(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
 
     @Query("select n from NocRequest n where n.lease.id = :leaseId and n.tenantId = :tenantId order by n.requestedAt desc")
     List<NocRequest> findByLease(@Param("leaseId") UUID leaseId, @Param("tenantId") UUID tenantId);

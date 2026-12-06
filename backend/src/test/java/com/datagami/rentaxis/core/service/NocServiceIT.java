@@ -56,6 +56,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -107,6 +110,10 @@ class NocServiceIT extends AbstractPostgresIT {
     @Autowired RenterRepository renterRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager txManager;
+    @Autowired ContractGenerationService contractDocuments;
+    @Autowired com.datagami.rentaxis.domain.repository.NocRequestRepository nocRepo;
     @Autowired com.datagami.rentaxis.domain.repository.UserPropertyAssignmentRepository assignments;
 
     private LeaseTestFixtures fixtures;
@@ -185,7 +192,10 @@ class NocServiceIT extends AbstractPostgresIT {
 
     /** Terminated on 15 Feb with every uncleared cheque handed back, January included: the tenant owes 7,510.27. */
     private UUID terminatedReturningJanuary() {
-        UUID leaseId = postedContract();
+        return terminatedReturningJanuary(postedContract());
+    }
+
+    private UUID terminatedReturningJanuary(UUID leaseId) {
         fixtures.asTenantAdmin();
         recognition.runTo(RECOGNISED_TO, false);
         termination.terminate(leaseId, new TerminateLeaseRequest(T, List.of(
@@ -195,11 +205,40 @@ class NocServiceIT extends AbstractPostgresIT {
         return leaseId;
     }
 
-    /** A contract that is clear: terminated, the January cheque cleared, the landlord owing a credit and the deposit. */
-    private UUID clearContract() {
+    /** Terminated, the January cheque cleared, nothing owed: the landlord owes a credit and the deposit. Not settled yet. */
+    private UUID vacatedNotSettled() {
         UUID leaseId = terminatedKeepingJanuary(postedContract());
         clear(chequeOn(leaseId, RENT_2));
         return leaseId;
+    }
+
+    /**
+     * A contract that is clear and settled: vacated on 15 Feb, the January cheque cleared and
+     * the move-out settlement finalised, refunding the credit and the deposit.
+     */
+    private UUID clearContract() {
+        return finalised(vacatedNotSettled());
+    }
+
+    /** The move-out settlement, with no deductions, finalised on 20 Feb (a refund paid from the bank). */
+    private UUID finalised(UUID leaseId) {
+        fixtures.asTenantAdmin();
+        settlement.saveDraft(leaseId, new SaveSettlementDTO(), null);
+        UUID bank = tx.execute(s -> resolver.resolve(AccountRole.BANK, fixtures.property().getId()).getId());
+        settlement.finalizeSettlement(leaseId, new FinalizeSettlementRequest(SETTLED_ON, bank, true), null);
+        return leaseId;
+    }
+
+    /** A second contract for the same renter, on unit 102, posted with its own cheque numbers. */
+    private UUID secondContractOfSameRenter() {
+        Unit second = fixtures.createUnit(fixtures.property(), "102");
+        return postedContract(second, fixtures.renter(), "2000");
+    }
+
+    private void bounce(Cheque cheque) {
+        fixtures.asTenantAdmin();
+        chequeService.deposit(cheque.getId(), ChequeActionRequest.on(cheque.getChequeDate()));
+        chequeService.bounce(cheque.getId(), ChequeActionRequest.on(cheque.getChequeDate().plusDays(3)));
     }
 
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate, String amount) {
@@ -267,7 +306,7 @@ class NocServiceIT extends AbstractPostgresIT {
 
         NocEligibilityDTO e = eligibility(leaseId);
         assertThat(e.eligible()).isFalse();
-        assertThat(codes(e)).containsExactly("BALANCE_OUTSTANDING");
+        assertThat(codes(e)).containsExactly("BALANCE_OUTSTANDING", "NOT_SETTLED");
         assertThat(e.blockers().get(0).message()).isEqualTo("Balance AED 7,510.27 outstanding");
         assertThat(e.blockers().get(0).amount()).isEqualByComparingTo("7510.27");
         assertThat(e.suggestedReason()).isEqualTo(NocReason.TERMINATION);
@@ -301,7 +340,7 @@ class NocServiceIT extends AbstractPostgresIT {
     void aPendingChequeBlocksEvenWithNothingOwedAndClearingItReleasesTheNoc() {
         UUID leaseId = postedContract();
         NocEligibilityDTO live = eligibility(leaseId);
-        assertThat(codes(live)).containsExactly("PENDING_CHEQUES");
+        assertThat(codes(live)).containsExactly("PENDING_CHEQUES", "NOT_SETTLED");
         assertThat(live.blockers().get(0).message()).isEqualTo("3 cheques pending: #100042 (02/01/2027) AED 12,750.00, "
                 + "#100043 (02/04/2027) AED 12,750.00, #100044 (02/07/2027) AED 12,750.00");
         assertThat(live.blockers().get(0).items()).hasSize(3);
@@ -311,34 +350,35 @@ class NocServiceIT extends AbstractPostgresIT {
         terminatedKeepingJanuary(leaseId);
         assertThat(receivable(leaseId)).as("the landlord owes: −5,239.73").isNegative();
         NocEligibilityDTO kept = eligibility(leaseId);
-        assertThat(codes(kept)).as("a credit balance does not block; the pending PDC does").containsExactly("PENDING_CHEQUES");
+        assertThat(codes(kept)).as("a credit balance does not block; the pending PDC does")
+                .containsExactly("PENDING_CHEQUES", "NOT_SETTLED");
         assertThat(kept.blockers().get(0).message()).isEqualTo("1 cheque pending: #100042 (02/01/2027) AED 12,750.00");
         as(maker, UserRole.PROPERTY_MANAGER);
         assertThatThrownBy(() -> noc.request(leaseId, null)).isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("1 cheque pending: #100042");
 
         clear(chequeOn(leaseId, RENT_2));
+        assertThat(codes(eligibility(leaseId))).as("nothing owed, but the move-out is not settled yet")
+                .containsExactly("NOT_SETTLED");
+        assertThat(eligibility(leaseId).receivableBalance()).as("a credit, the landlord's to refund").isNegative();
+        finalised(leaseId);
         NocEligibilityDTO clear = eligibility(leaseId);
-        assertThat(clear.eligible()).as("termination case: future PDCs returned, nothing owed").isTrue();
-        assertThat(clear.receivableBalance()).as("a credit, the landlord's to refund").isNegative();
+        assertThat(clear.eligible()).as("termination case: future PDCs returned, nothing owed, settled").isTrue();
     }
 
     @Test
     void aBouncedChequeBlocksAndTheBalanceItLeavesIsNamed() {
         UUID leaseId = terminatedKeepingJanuary(postedContract());
-        Cheque january = chequeOn(leaseId, RENT_2);
-        fixtures.asTenantAdmin();
-        chequeService.deposit(january.getId(), ChequeActionRequest.on(RENT_2));
-        chequeService.bounce(january.getId(), ChequeActionRequest.on(RENT_2.plusDays(3)));
+        bounce(chequeOn(leaseId, RENT_2));
 
         NocEligibilityDTO e = eligibility(leaseId);
-        assertThat(codes(e)).containsExactly("BALANCE_OUTSTANDING", "BOUNCED_CHEQUES");
+        assertThat(codes(e)).containsExactly("BALANCE_OUTSTANDING", "BOUNCED_CHEQUES", "NOT_SETTLED");
         assertThat(e.blockers().get(1).message()).isEqualTo("1 bounced cheque not replaced: #100042 (02/01/2027) AED 12,750.00");
     }
 
     @Test
     void aDraftSettlementWithDeductionsBlocksUntilFinalisedAndCollected() {
-        UUID leaseId = clearContract();
+        UUID leaseId = vacatedNotSettled();
         fixtures.asTenantAdmin();
         SaveSettlementDTO draft = new SaveSettlementDTO();
         SaveSettlementDTO.DeductionItemDTO damage = new SaveSettlementDTO.DeductionItemDTO();
@@ -367,8 +407,99 @@ class NocServiceIT extends AbstractPostgresIT {
         });
 
         NocEligibilityDTO e = eligibility(leaseId);
-        assertThat(codes(e)).as("every cheque cleared, but the tenant is still in").containsExactly("HOLDING_OVER");
+        assertThat(codes(e)).as("every cheque cleared, but the tenant is still in")
+                .containsExactly("HOLDING_OVER", "NOT_SETTLED");
         assertThat(e.suggestedReason()).isEqualTo(NocReason.OVERSTAY);
+    }
+
+    // ------------------------------------------------------------------ the move-out settlement (review r1, fix 1)
+
+    @Test
+    void aRunningContractPaidUpEarlyHasNoNocUntilItsMoveOutIsSettled() {
+        UUID leaseId = postedContract();
+        clear(chequeOn(leaseId, RENT_2));
+        clear(chequeOn(leaseId, RENT_3));
+        clear(chequeOn(leaseId, RENT_4));
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).as("every cheque cleared months early: the tenancy is still running")
+                .containsExactly("NOT_SETTLED");
+        assertThat(e.blockers().get(0).message()).isEqualTo("The move-out settlement has not been finalised");
+        as(maker, UserRole.PROPERTY_MANAGER);
+        assertThatThrownBy(() -> noc.request(leaseId, null)).isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("The move-out settlement has not been finalised");
+    }
+
+    @Test
+    void aMoveOutDateStillAheadBlocksEvenWhenSettled() {
+        UUID leaseId = clearContract();
+        assertThat(eligibility(leaseId).eligible()).isTrue();
+        LocalDate ahead = LaterBusinessDayConfig.TODAY.plusDays(10);
+        jdbc.update("update leases set terminated_on = ? where id = ?", ahead, leaseId);
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).containsExactly("NOT_MOVED_OUT");
+        assertThat(e.blockers().get(0).message()).contains("has not been reached");
+    }
+
+    @Test
+    void aRenewedContractIsRefusedOnItsOwn() {
+        UUID leaseId = postedContract();
+        clear(chequeOn(leaseId, RENT_2));
+        clear(chequeOn(leaseId, RENT_3));
+        clear(chequeOn(leaseId, RENT_4));
+        jdbc.update("update leases set status = 'RENEWED' where id = ?", leaseId);
+        assertThat(codes(eligibility(leaseId))).as("the tenant stays on under the successor").containsExactly("RENEWED");
+    }
+
+    // ------------------------------------------------------------------ the renter's other contracts (fix 2)
+
+    @Test
+    void anotherContractOfTheRenterOwingRentBlocksButItsFuturePdcsDoNot() {
+        UUID leaseId = clearContract();
+        UUID other = secondContractOfSameRenter();
+        assertThat(eligibility(leaseId).eligible())
+                .as("the other contract is live with three post-dated cheques: keeping a unit is normal").isTrue();
+
+        // The other contract is terminated with its January cheque handed back: it owes 7,510.27.
+        UUID otherTerminated = terminatedReturningJanuary(other);
+        assertThat(receivable(otherTerminated)).isEqualByComparingTo("7510.27");
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).containsExactly("OTHER_CONTRACTS");
+        NocBlockerDTO b = e.blockers().get(0);
+        assertThat(b.message()).startsWith("1 other contract of this tenant owes money: ")
+                .contains("Unit 102").contains("balance AED 7,510.27");
+        assertThat(b.items()).extracting(i -> i.id()).containsExactly(other);
+        assertThat(b.amount()).isEqualByComparingTo("7510.27");
+    }
+
+    @Test
+    void anotherContractWithABouncedChequeBlocksAndAnotherOrganisationNeverCounts() {
+        UUID leaseId = clearContract();
+        UUID other = secondContractOfSameRenter();
+        bounce(chequeOn(other, RENT_2));
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).containsExactly("OTHER_CONTRACTS");
+        assertThat(e.blockers().get(0).message()).contains("1 bounced cheque not replaced");
+
+        // The same renter row, but the contract now belongs to another organisation: it never counts.
+        UUID otherOrg = TestIdentities.org(orgRepo);
+        jdbc.update("update leases set tenant_id = ? where id = ?", otherOrg, other);
+        assertThat(eligibility(leaseId).eligible()).isTrue();
+    }
+
+    // ------------------------------------------------------------------ unmapped PDC receivable (fix 5)
+
+    @Test
+    void anUnmappedPdcReceivableIsABlockerNotAFailure() {
+        UUID leaseId = clearContract();
+        jdbc.update("delete from property_account_mappings where property_id = ? and role = 'PDC_RECEIVABLE'",
+                fixtures.property().getId());
+        jdbc.update("delete from tenant_default_account_mappings where tenant_id = ? and role = 'PDC_RECEIVABLE'",
+                fixtures.tenantId());
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).containsExactly("INSTRUMENTS_UNKNOWN");
+        as(maker, UserRole.PROPERTY_MANAGER);
+        assertThatThrownBy(() -> noc.request(leaseId, null)).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.blocked"));
     }
 
     // ------------------------------------------------------------------ maker-checker
@@ -423,22 +554,15 @@ class NocServiceIT extends AbstractPostgresIT {
     @Test
     void approvalAsksTheGateAgainAndRefusesWhenSomethingIsOwedSinceTheCheck() {
         UUID leaseId = clearContract();
+        UUID other = secondContractOfSameRenter();
         NocRequestDTO r = checked(leaseId);
 
-        // Between check and approval the accountant records damage on the settlement.
-        fixtures.asTenantAdmin();
-        SaveSettlementDTO draft = new SaveSettlementDTO();
-        SaveSettlementDTO.DeductionItemDTO damage = new SaveSettlementDTO.DeductionItemDTO();
-        damage.setType(LineItemType.DEDUCTION);
-        damage.setCategory(DeductionCategory.PROPERTY_DAMAGE);
-        damage.setDescription("damage");
-        damage.setAmount(new BigDecimal("2500"));
-        draft.setDeductions(List.of(damage));
-        settlement.saveDraft(leaseId, draft, null);
+        // Between check and approval a cheque on the renter's other contract bounces.
+        bounce(chequeOn(other, RENT_2));
 
         as(approver, UserRole.TENANT_ADMIN);
         assertThatThrownBy(() -> noc.approve(r.id())).isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("The NOC cannot be approved: Settlement not finalised: deductions AED 2,500.00")
+                .hasMessageContaining("The NOC cannot be approved: 1 other contract of this tenant owes money")
                 .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.blocked"));
         NocRequestDTO still = noc.get(r.id());
         assertThat(still.status()).as("nothing issued").isEqualTo(NocStatus.CHECKED);
@@ -449,18 +573,10 @@ class NocServiceIT extends AbstractPostgresIT {
 
     @Test
     void theCheckAsksTheGateToo() {
-        UUID leaseId = terminatedKeepingJanuary(postedContract());
-        clear(chequeOn(leaseId, RENT_2));
+        UUID leaseId = clearContract();
+        UUID other = secondContractOfSameRenter();
         NocRequestDTO r = requested(leaseId);
-        fixtures.asTenantAdmin();
-        SaveSettlementDTO draft = new SaveSettlementDTO();
-        SaveSettlementDTO.DeductionItemDTO damage = new SaveSettlementDTO.DeductionItemDTO();
-        damage.setType(LineItemType.DEDUCTION);
-        damage.setCategory(DeductionCategory.CLEANING);
-        damage.setDescription("cleaning");
-        damage.setAmount(new BigDecimal("300"));
-        draft.setDeductions(List.of(damage));
-        settlement.saveDraft(leaseId, draft, null);
+        bounce(chequeOn(other, RENT_2));
         as(checker, UserRole.ACCOUNTANT);
         assertThatThrownBy(() -> noc.check(r.id(), null)).isInstanceOf(BusinessRuleViolationException.class)
                 .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.blocked"));
@@ -494,6 +610,85 @@ class NocServiceIT extends AbstractPostgresIT {
         as(approver, UserRole.TENANT_ADMIN);
         assertThat(noc.reject(again.id(), "Inspection pending").rejectedStage()).isEqualTo(NocStatus.CHECKED);
         assertThat(noc.forLease(leaseId)).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ revoke (fix 3)
+
+    @Test
+    void anAdminRevokesAnIssuedNocWithAReasonAndTheContractMayAskAgain() {
+        UUID leaseId = clearContract();
+        UUID renterUser = TestIdentities.user(userRepo, UserRole.RENTER, fixtures.tenantId());
+        jdbc.update("update renters set user_id = ? where id = ?", renterUser, fixtures.renter().getId());
+        NocRequestDTO issued = issued(leaseId);
+        as(renterUser, UserRole.RENTER);
+        assertThat(contractDocuments.getDocuments(leaseId)).extracting(d -> d.getType()).contains(DocumentType.NOC);
+
+        as(checker, UserRole.ACCOUNTANT);
+        assertThatThrownBy(() -> noc.revoke(issued.id(), "wrong unit")).isInstanceOf(AccessDeniedException.class);
+        as(approver, UserRole.TENANT_ADMIN);
+        assertThatThrownBy(() -> noc.revoke(issued.id(), " ")).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.reasonRequired"));
+
+        NocRequestDTO revoked = noc.revoke(issued.id(), "Issued on the wrong move-out date");
+        assertThat(revoked.status()).isEqualTo(NocStatus.REVOKED);
+        assertThat(revoked.revokedBy()).isEqualTo(approver);
+        assertThat(revoked.revokedAt()).isNotNull();
+        assertThat(revoked.revocationReason()).isEqualTo("Issued on the wrong move-out date");
+        assertThat(revoked.nocNumber()).as("the number stays with the revoked NOC").isEqualTo(issued.nocNumber());
+        assertThat(tx.execute(s -> documentRepo.findById(issued.documentId()).orElseThrow()).getType())
+                .isEqualTo(DocumentType.NOC_REVOKED);
+        assertThatThrownBy(() -> noc.revoke(issued.id(), "again")).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.wrongState"));
+        assertThatThrownBy(() -> noc.certificate(issued.id())).isInstanceOf(NotFoundException.class);
+
+        // The renter no longer holds it; the landlord keeps it on file.
+        as(renterUser, UserRole.RENTER);
+        assertThat(contractDocuments.getDocuments(leaseId)).extracting(d -> d.getType())
+                .doesNotContain(DocumentType.NOC, DocumentType.NOC_REVOKED);
+        assertThatThrownBy(() -> contractDocuments.getDocumentContent(issued.documentId()))
+                .isInstanceOf(NotFoundException.class);
+        as(approver, UserRole.TENANT_ADMIN);
+        assertThat(contractDocuments.getDocuments(leaseId)).extracting(d -> d.getType()).contains(DocumentType.NOC_REVOKED);
+
+        // A new request is possible, and the new NOC takes the next number.
+        NocRequestDTO again = issued(leaseId);
+        assertThat(again.status()).isEqualTo(NocStatus.APPROVED);
+        assertThat(again.nocNumber()).isNotEqualTo(issued.nocNumber());
+        String yy = String.format("%02d", Year.now().getValue() % 100);
+        assertThat(again.nocNumber()).isEqualTo("NOC-" + yy + "/2");
+    }
+
+    // ------------------------------------------------------------------ the row lock re-reads (fix 4)
+
+    @Test
+    void aStepReadsTheRequestAsLockedNotAsTheSessionLastSawIt() {
+        UUID leaseId = clearContract();
+        NocRequestDTO r = requested(leaseId);
+        TransactionTemplate outer = new TransactionTemplate(txManager);
+        TransactionTemplate inner = new TransactionTemplate(txManager);
+        inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        as(checker, UserRole.ACCOUNTANT);
+        Throwable thrown = outer.execute(status -> {
+            // The session reads the request while it is REQUESTED ...
+            assertThat(nocRepo.findScoped(r.id(), fixtures.tenantId()).orElseThrow().getStatus())
+                    .isEqualTo(NocStatus.REQUESTED);
+            // ... and someone else rejects it and commits.
+            inner.executeWithoutResult(s -> jdbc.update(
+                    "update noc_requests set status = 'REJECTED', rejection_reason = 'keys', version = version + 1 "
+                            + "where id = ?", r.id()));
+            try {
+                noc.check(r.id(), "looks fine");
+                return null;
+            } catch (RuntimeException e) {
+                status.setRollbackOnly();
+                return e;
+            }
+        });
+        assertThat(thrown).as("the check sees the committed REJECTED, not the session's REQUESTED")
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.wrongState"));
+        NocStatus after = tx.execute(s -> nocRepo.findById(r.id()).orElseThrow().getStatus());
+        assertThat(after).isEqualTo(NocStatus.REJECTED);
     }
 
     // ------------------------------------------------------------------ organisation boundary
@@ -546,6 +741,7 @@ class NocServiceIT extends AbstractPostgresIT {
         Renter other = fixtures.createRenter("Second Renter");
         UUID secondLease = terminatedKeepingJanuary(postedContract(second, other, "2000"));
         clear(chequeOn(secondLease, RENT_2));
+        finalised(secondLease);
 
         NocRequestDTO a = issued(first);
         NocRequestDTO b = issued(secondLease);
