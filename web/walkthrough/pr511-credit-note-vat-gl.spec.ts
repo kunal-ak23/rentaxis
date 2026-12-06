@@ -261,15 +261,6 @@ async function fillCreditNote(page: Page, o: { amount: string; narration: string
     await beat(page, 700);
 }
 
-async function openSidebar(page: Page, testId: string) {
-    const link = page.getByTestId(testId).first();
-    if (!(await link.isVisible().catch(() => false))) {
-        // The accounting links sit in a collapsed group: open the Accounting section first.
-        await page.getByRole('link', { name: /^Accounting$/ }).first().click().catch(() => undefined);
-    }
-    await link.click();
-}
-
 /**
  * What a downloaded file holds, laid over the page for a few seconds so the take shows the
  * result and not only a click. The lines are read from the downloaded file itself.
@@ -346,7 +337,19 @@ test('02 credit note from the Accounting menu, with VAT, on a declared contract'
     const { page } = take;
     try {
         await signIn(page);
-        await openSidebar(page, 'sidebar-tenant-credit-note');
+        // #508's Accounting menu: Accounts Receivable, Tenant credit note right after Debit note.
+        await page.getByTestId('rail-accounting').click();
+        await expect(page).toHaveURL(/\/dashboard\/finance\//);
+        const panel = page.getByTestId('nav-panel');
+        const toggle = panel.getByTestId('panel-group-toggle-receivable');
+        await expect(toggle).toHaveText('Accounts Receivable');
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        const receivable = panel.getByTestId('panel-group-items-receivable');
+        const labels = (await receivable.locator('a').allTextContents()).map(x => x.trim());
+        expect(labels.indexOf('Tenant credit note'), 'Tenant credit note follows Debit note').toBe(labels.indexOf('Debit note') + 1);
+        await beat(page);
+        await receivable.getByTestId('sidebar-tenant-credit-note').click();
         await expect(page.getByTestId('credit-note-search')).toBeVisible();
         await beat(page);
         await page.getByTestId('credit-note-search').pressSequentially('TEST-VAT', { delay: 70 });
@@ -359,7 +362,7 @@ test('02 credit note from the Accounting menu, with VAT, on a declared contract'
         await expect(page.getByTestId('credit-note-vat')).toBeEnabled();
         await expect(page.getByTestId('credit-note-vat')).toHaveValue('yes');
         await fillCreditNote(page, { amount: '1000', narration: 'Rent reduction agreed for January repairs' });
-        await expect(page.getByTestId('credit-note-total')).toHaveText('1050.00');
+        await expect(page.getByTestId('credit-note-total')).toHaveText('1,050.00');
         await page.getByTestId('credit-note-confirm').click();
         const posted = page.getByTestId('credit-note-posted');
         await expect(posted).toContainText(/Credit note SCN\S* posted on/);
@@ -395,13 +398,17 @@ test('03 refusals: VAT over declared, over the contract, settled contract', asyn
         await beat(page, 2500);
         await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
 
-        // More than the contract charged: Fatima's contract charged 78,000 (deposit and rent) on its receivable.
+        // More than the contract charged: Fatima's contract charged 78,000 on its receivable,
+        // 16,000 of it the deposit the settlement refunds, so 62,000 is creditable.
         await openContract(page, manifest.leases.fatima);
         await openCreditNoteFromContract(page);
         await fillCreditNote(page, { amount: '200000', narration: 'More than the contract charged' });
+        // The total is grouped like the register.
+        await expect(page.getByTestId('credit-note-total')).toHaveText('200,000.00');
         await page.getByTestId('credit-note-confirm').click();
         await expect(error).toContainText('is more than the contract has charged and not yet credited');
         await expect(error).toContainText('200,000.00');
+        await expect(error).toContainText('(62,000.00)');
         await beat(page, 2500);
         await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
 
