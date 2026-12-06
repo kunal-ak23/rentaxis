@@ -521,7 +521,11 @@ public class ContractPackService {
         v.put("RERA_RENT", check.map(c -> money(c.getAverage())).orElse(""));
         v.put("RERA_INCREASE", check.map(c -> c.getAllowedPercent() + "% / AED "
                 + money(nz(c.getCapRent()).subtract(nz(c.getBaseRent())))).orElse(""));
-        v.put("DEPOSIT", money(t.deposit()));
+        // A renewal that carries the deposit forward charges none of its own: the deposit
+        // it holds is the previous contract's, moved across when it posts.
+        BigDecimal carried = renewal && lease.isCarryDepositForward() && t.deposit().signum() == 0
+                ? was.map(Terms::deposit).orElse(null) : null;
+        v.put("DEPOSIT", carried == null ? money(t.deposit()) : money(carried) + " (carried forward)");
         v.put("ADMIN_FEE", money(t.adminFee()));
         v.put("PARKING_FEE", money(t.parkingFee()));
         v.put("ADDITIONAL_PARKING_FEE", money(t.additionalParkingFee()));

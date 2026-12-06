@@ -224,6 +224,9 @@ class ContractPackIT extends AbstractPostgresIT {
     // ---- the renewal pack --------------------------------------------------
 
     /** 2027 at 60,000 on four cheques (one bounced); renewed for 2028 at 63,000 on six; index says 65,000 average, cap 63,000. */
+    /** Whether the next renewalScene carries the previous deposit forward (default: no). */
+    private boolean carryDeposit;
+
     private Lease renewalScene() {
         return renewalScene(Y1_START, Y1_END, LocalDate.of(2027, 11, 20), LocalDate.of(2028, 1, 1),
                 LocalDate.of(2028, 12, 31), "63000", true);
@@ -249,7 +252,7 @@ class ContractPackIT extends AbstractPostgresIT {
                 + " (select min(seq_no) from cheques where lease_id = ?)", LocalDate.of(2027, 3, 1), previous, previous);
         postedOn(unit("102", UnitType.BHK1), "70000", Y1_START, Y1_END);
 
-        UUID successor = renewal.renew(previous, new RenewLeaseRequest(renewedOn, newStart, newEnd, null, false,
+        UUID successor = renewal.renew(previous, new RenewLeaseRequest(renewedOn, newStart, newEnd, null, carryDeposit,
                 new RenewLeaseRequest.RentChange(RenewLeaseRequest.RentChange.Mode.AMOUNT, null, new BigDecimal(newRent)),
                 null, null)).getId();
         fixtures.generateGrid(successor, 6, newStart);
@@ -354,6 +357,15 @@ class ContractPackIT extends AbstractPostgresIT {
                 .contains("RERA Rent: AED <b>65,000.00</b>")
                 .contains("<b>5% / AED 3,000.00</b>")
                 .contains("<span class=\"cb on\">X</span>6");
+    }
+
+    @Test
+    void aCarriedDepositIsTheDepositTheRenewalHolds() {
+        carryDeposit = true;
+        Lease lease = renewalScene();
+        String html = inTx(lease, l -> packs.checklistHtml(l, "79"));
+
+        assertThat(html).contains("Security Deposit: AED <b>4,000.00 (carried forward)</b>");
     }
 
     @Test
