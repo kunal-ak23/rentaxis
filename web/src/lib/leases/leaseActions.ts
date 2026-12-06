@@ -16,6 +16,10 @@ const DRAFTING: LeaseStatus[] = ["DRAFT", "PENDING_SIGNATURE"];
 const LIVE: LeaseStatus[] = ["ACTIVE", "NOTICE_GIVEN"];
 const RENEWABLE: LeaseStatus[] = ["ACTIVE", "ON_HOLD", "EXPIRED", "NOTICE_GIVEN"];
 const PENALTY_CHARGEABLE: LeaseStatus[] = ["ACTIVE", "NOTICE_GIVEN", "ON_HOLD", "EXPIRED", "RENEWED"];
+/** A contract in one of these statuses takes a penalty or a journal voucher (debit note) charge. */
+export function takesCharges(status: LeaseStatus | null | undefined): boolean {
+    return status != null && PENALTY_CHARGEABLE.includes(status);
+}
 const HAS_SETTLEMENT: LeaseStatus[] = ["TERMINATED", "EXPIRED", "RENEWED", "CLOSED"];
 
 /**

@@ -5,7 +5,8 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 
 const api = vi.hoisted(() => ({ toDeposit: vi.fn(), list: vi.fn(), returned: vi.fn(), bounced: vi.fn(), postDated: vi.fn(), penalties: vi.fn() }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("receive=1&leaseId=l1") }));
+const query = vi.hoisted(() => ({ current: "receive=1&leaseId=l1" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(query.current) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: "TENANT_ADMIN" } } }) }));
 vi.mock("@/i18n/routing", () => ({ Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/cheques/ReceiveCashDialog", () => ({ default: ({ open }: { open: boolean }) => (open ? <div data-testid="cash-dialog-open" /> : null) }));
@@ -31,7 +32,7 @@ import ChequeRegisterPanel from "../ChequeRegisterPanel";
 
 const wrap = (ui: React.ReactNode) => render(<NextIntlClientProvider locale="en" messages={en}>{ui}</NextIntlClientProvider>);
 beforeEach(() => { global.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => [] })) as unknown as typeof fetch; });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); query.current = "receive=1&leaseId=l1"; });
 
 describe("embedded collection panels", () => {
     it("drop the page h1 for an h2 and hide their own property picker when the hub passes one", async () => {
@@ -90,5 +91,21 @@ describe("embedded collection panels", () => {
     it("open the cash receipt straight away for ?receive=1", async () => {
         wrap(<ChequeRegisterPanel embedded />);
         expect(await screen.findByTestId("cash-dialog-open")).toBeInTheDocument();
+    });
+
+    it("open the cash receipt when ?receive=1 arrives on the tab already open, then take it out of the address", async () => {
+        query.current = "tab=all";
+        window.history.replaceState(null, "", "/en/dashboard/collections?tab=all");
+        const ui = () => <NextIntlClientProvider locale="en" messages={en}><ChequeRegisterPanel embedded /></NextIntlClientProvider>;
+        const { rerender } = render(ui());
+        await waitFor(() => expect(api.list).toHaveBeenCalled());
+        expect(screen.queryByTestId("cash-dialog-open")).toBeNull();
+
+        // The Accounting menu's Cash receipt link, followed from this very tab.
+        query.current = "tab=all&receive=1";
+        window.history.replaceState(null, "", "/en/dashboard/collections?tab=all&receive=1");
+        rerender(ui());
+        expect(await screen.findByTestId("cash-dialog-open")).toBeInTheDocument();
+        await waitFor(() => expect(window.location.search).toBe("?tab=all"));
     });
 });

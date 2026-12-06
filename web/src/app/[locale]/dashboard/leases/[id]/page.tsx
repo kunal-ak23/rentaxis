@@ -24,6 +24,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import ActionsMenu from "@/components/ui/ActionsMenu";
 import SideDrawer from "@/components/ui/SideDrawer";
 import { availableLeaseActions, canGenerateContract as canGenerateContractFor, hasSettlement, leasePermsFor, splitLeaseActions, type LeaseActionId } from "@/lib/leases/leaseActions";
+import { isVatLease } from "@/lib/leases/leaseVat";
 import { resolveLeaseTab, type LeaseSectionId, type LeaseTab } from "@/lib/nav/routeMap";
 import LeaseSection from "@/components/leases/LeaseSection";
 import LeaseMetadataEditor from "../LeaseMetadataEditor";
@@ -1478,8 +1479,8 @@ export default function LeaseDetailPage() {
                 open={voucherOpen}
                 leaseId={leaseId}
                 propertyId={lease.propertyId}
-                // LeaseVat.isVatLease: VAT on the rent, by flag or on a rent line.
-                vatLease={!!lease.rentVatApplicable || totals.vat > 0}
+                // LeaseVat.isVatLease: VAT on the rent, by flag or on a rent line (shared with Accounting › Debit note).
+                vatLease={isVatLease(lease)}
                 onClose={() => setVoucherOpen(false)}
                 onPosted={() => {
                     setVoucherOpen(false);

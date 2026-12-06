@@ -1,0 +1,263 @@
+"use client";
+
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { useLocale, useTranslations } from "next-intl";
+import { Filter, Loader2 } from "lucide-react";
+import { ColumnPicker, useHiddenColumns } from "@/components/reports/ColumnPicker";
+import { ExportMenu, type ExportOption } from "@/components/reports/ExportMenu";
+import { GroupedReportTable } from "@/components/reports/GroupedReportTable";
+import { ReportShell, type ReportState } from "@/components/reports/ReportShell";
+import { useReportQuery } from "@/components/reports/useReportQuery";
+import { useNameLookup } from "@/components/finance/useNameLookup";
+import { ApiError } from "@/lib/api/facilities";
+import { summaryReportsApi, type ReportGrid, type SummaryQuery, type SummaryReportKey } from "@/lib/api/reports";
+import { businessTodayIso } from "@/lib/businessDate";
+import { hasPermission, type Permission, type UserRole } from "@/lib/rbac";
+import { fmtReportDate } from "@/lib/reports/format";
+
+/** Group and row numbers print with Latin digits in both languages, like the amounts. */
+const COUNT = new Intl.NumberFormat("en-US");
+
+const field = "bg-surface text-foreground border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
+const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
+
+type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid";
+type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid";
+type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors";
+
+interface ReportConfig {
+    title: TitleKey;
+    desc: DescKey;
+    permission: Permission;
+    /** `asOf`: a balance on a day; `period`: a from–to range. */
+    dates: "asOf" | "period";
+    property: boolean;
+    onlyWithBalance: boolean;
+    /** The columns a viewer may hide (mirrors the sheet's `hideable` in ReceivablesReportService). */
+    hideable: readonly string[];
+    /** What the page counter counts: rows of a flat report, or its groups. */
+    count: CountKey;
+}
+
+/** Each summary report's screen (backend: ReceivablesReportController). */
+export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
+    "tenant-outstanding": { title: "tenantOutstanding", desc: "descTenantOutstanding", permission: "canAccessFinance", dates: "asOf",
+        property: true, onlyWithBalance: true, hideable: ["contracts", "units", "overdue", "oldestOverdue"], count: "sumRows" },
+    "ar-ageing": { title: "arAgeing", desc: "descArAgeing", permission: "canAccessFinance", dates: "asOf",
+        property: true, onlyWithBalance: false, hideable: ["unit", "netDue", "pastDue"], count: "sumTenants" },
+    "unit-receivables": { title: "unitReceivables", desc: "descUnitReceivables", permission: "canAccessFinance", dates: "asOf",
+        property: true, onlyWithBalance: false, hideable: ["contract"], count: "sumBuildings" },
+    "cheque-bounces": { title: "chequeBounces", desc: "descChequeBounces", permission: "canAccessFinance", dates: "period",
+        property: true, onlyWithBalance: false, hideable: ["bank", "chequeDate", "reason", "replacement"], count: "sumRows" },
+    "advances-paid": { title: "advancesPaid", desc: "descAdvancesPaid", permission: "canManagePayables", dates: "asOf",
+        property: false, onlyWithBalance: false, hideable: ["method", "reference"], count: "sumVendors" },
+};
+
+/** The first day of the month `iso` falls in. */
+function monthStart(iso: string): string {
+    return `${iso.slice(0, 8)}01`;
+}
+
+/** The filter the URL names, with the report's defaults (today; this month) for what it leaves out. */
+export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "dates">, today = businessTodayIso()): SummaryQuery {
+    const q: SummaryQuery = {};
+    if (cfg.dates === "asOf") {
+        q.asOf = sp.get("asOf") || today;
+    } else {
+        q.from = sp.get("from") || monthStart(today);
+        q.to = sp.get("to") || today;
+    }
+    const propertyId = sp.get("propertyId");
+    if (propertyId) q.propertyId = propertyId;
+    if (sp.get("onlyWithBalance") === "true") q.onlyWithBalance = true;
+    return q;
+}
+
+/** The URL keys of one applied filter, the first page included (page 0 stays out of the URL). */
+function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> {
+    return {
+        asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
+        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, page: undefined,
+    };
+}
+
+/** Writes the page number into the address bar, leaving every other key alone (`null` state: see `useReportQuery`). */
+function writePage(page: number) {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (page > 0) url.searchParams.set("page", String(page));
+    else url.searchParams.delete("page");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
+
+/** A grid with no band and no row: nothing matched (the REPORT TOTAL alone is still there). */
+const isEmpty = (grid: ReportGrid) => !grid.items.some(i => i.type === "row" || i.type === "band");
+
+type Result = { key: string; grid: ReportGrid | null; error: string | null };
+
+/**
+ * One of the accountant's summary reports (Tenant Outstanding, AR Ageing, Unit-wise
+ * Receivables, Cheque Bounce, Advance Paid) on the shared report grid: the filter bar
+ * (a day or a period, the building, "only with a balance"), the table a page at a time
+ * with its totals from the server, columns the viewer may hide (remembered in this
+ * browser and left out of the files), and Excel, PDF (English or Arabic) and CSV of
+ * the whole report. It loads at once on today's figures.
+ */
+export default function SummaryReportPage({ report }: { report: SummaryReportKey }) {
+    return (
+        <Suspense
+            fallback={
+                <div className="flex items-center justify-center h-64">
+                    <Loader2 size={24} className="animate-spin text-muted" />
+                </div>
+            }
+        >
+            <SummaryReport report={report} />
+        </Suspense>
+    );
+}
+
+function SummaryReport({ report }: { report: SummaryReportKey }) {
+    const cfg = SUMMARY_REPORTS[report];
+    const t = useTranslations("Reports");
+    const tLedger = useTranslations("Ledger");
+    const tCommon = useTranslations("Common");
+    const locale = useLocale();
+    const { data: session } = useSession();
+    const userRole = session?.user?.role as UserRole | undefined;
+    const allowed = hasPermission(userRole, cfg.permission);
+    const properties = useNameLookup("properties");
+
+    const { draft, setDraft, applied, apply } = useReportQuery(sp => readSummaryQuery(sp, cfg), writeSummaryQuery);
+    const [hidden, setHidden] = useHiddenColumns(`summaryReport.${report}.hiddenColumns`, cfg.hideable);
+    const searchParams = useSearchParams();
+    const [page, setPage] = useState(() => Math.max(0, Number(searchParams?.get("page") ?? 0) || 0));
+    // Bumped by Apply and Retry, so re-running the same filter fetches again.
+    const [run, setRun] = useState(0);
+    const [result, setResult] = useState<Result | null>(null);
+
+    const key = allowed ? JSON.stringify([report, applied, page, locale, run]) : null;
+
+    useEffect(() => {
+        if (!key) return;
+        const ctrl = new AbortController();
+        summaryReportsApi.get(report, applied, page, locale, ctrl.signal).then(
+            grid => { if (!ctrl.signal.aborted) setResult({ key, grid, error: null }); },
+            (err: unknown) => {
+                if (ctrl.signal.aborted) return;
+                setResult({ key, grid: null, error: err instanceof ApiError ? err.message : tCommon("loadFailed") });
+            },
+        );
+        return () => ctrl.abort();
+        // `applied`, `page` and `locale` only ever change together with `key`, so this runs once per request.
+    }, [key, report, applied, page, locale, tCommon]);
+
+    const current = key && result?.key === key ? result : null;
+    const grid = current?.grid ?? null;
+    const state: ReportState = !current ? "loading" : current.error !== null ? "error" : grid && isEmpty(grid) ? "empty" : "ready";
+
+    const onApply = () => {
+        apply();
+        setPage(0);
+        setRun(r => r + 1);
+    };
+    const onPage = (next: number) => {
+        setPage(next);
+        writePage(next);
+    };
+
+    const fileUrl = (format: "xlsx" | "pdf" | "csv", lang: string) =>
+        summaryReportsApi.fileUrl(report, format, applied, lang, hidden);
+    const exportOptions: ExportOption[] = [
+        { id: "xlsx", url: fileUrl("xlsx", locale), fallbackName: `${report}.xlsx` },
+        { id: "pdfEn", url: fileUrl("pdf", "en"), fallbackName: `${report}.pdf` },
+        { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${report}.pdf` },
+        { id: "csv", url: fileUrl("csv", locale), fallbackName: `${report}.csv` },
+    ];
+
+    const countLabel = grid && grid.page.totalGroups > 0
+        ? t(cfg.count, {
+            from: COUNT.format(grid.page.firstGroup + 1),
+            to: COUNT.format(grid.page.lastGroup + 1),
+            total: COUNT.format(grid.page.totalGroups),
+        })
+        : undefined;
+
+    const period = cfg.dates === "asOf"
+        ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
+        : (applied.from && applied.to ? tLedger("periodLabel", { from: fmtReportDate(applied.from), to: fmtReportDate(applied.to) }) : undefined);
+
+    return (
+        <ReportShell
+            title={t(cfg.title)}
+            description={t(cfg.desc)}
+            period={period}
+            // While the session loads the bar shows; access is refused only once the role is known.
+            allowed={!userRole || allowed}
+            filterBar={
+                <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
+                    <div className="flex flex-wrap items-end gap-4">
+                        {cfg.dates === "asOf" ? (
+                            <div>
+                                <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
+                                <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}
+                                    onChange={ev => setDraft({ ...draft, asOf: ev.target.value })} />
+                            </div>
+                        ) : (
+                            <>
+                                <div>
+                                    <label className={label} htmlFor="sr-from">{t("returnedFrom")}</label>
+                                    <input id="sr-from" type="date" className={field} value={draft.from ?? ""}
+                                        onChange={ev => setDraft({ ...draft, from: ev.target.value })} />
+                                </div>
+                                <div>
+                                    <label className={label} htmlFor="sr-to">{tLedger("to")}</label>
+                                    <input id="sr-to" type="date" className={field} value={draft.to ?? ""}
+                                        onChange={ev => setDraft({ ...draft, to: ev.target.value })} />
+                                </div>
+                            </>
+                        )}
+                        {cfg.property && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-property">{tLedger("propertyFilter")}</label>
+                                <select id="sr-property" className={`${field} w-full sm:w-auto sm:min-w-[12rem]`}
+                                    value={draft.propertyId ?? ""}
+                                    onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined })}>
+                                    <option value="">{tLedger("selectProperty")}</option>
+                                    {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                </select>
+                            </div>
+                        )}
+                        {cfg.onlyWithBalance && (
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
+                                <input type="checkbox" className="accent-primary" checked={!!draft.onlyWithBalance}
+                                    onChange={ev => setDraft({ ...draft, onlyWithBalance: ev.target.checked })} />
+                                {t("tlOnlyWithBalance")}
+                            </label>
+                        )}
+                        <button type="button" onClick={onApply} data-testid="summary-apply"
+                            className="ms-auto flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold cursor-pointer focus:ring-2 focus:ring-primary/20 focus:outline-none">
+                            <Filter size={13} aria-hidden />
+                            {tLedger("apply")}
+                        </button>
+                    </div>
+                </div>
+            }
+            exportMenu={
+                <div className="flex items-center gap-2">
+                    {grid && <ColumnPicker columns={grid.columns} hideable={cfg.hideable} hidden={hidden} onChange={setHidden} />}
+                    <ExportMenu options={exportOptions} disabled={!grid} />
+                </div>
+            }
+            state={state}
+            idleMessage=""
+            error={current?.error}
+            onRetry={() => setRun(r => r + 1)}
+            truncated={grid?.page.truncated ? { shown: grid.page.pageRows, total: grid.page.totalRows } : null}
+        >
+            {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hidden} />}
+        </ReportShell>
+    );
+}

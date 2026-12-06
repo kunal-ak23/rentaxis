@@ -35,7 +35,7 @@ class SupplierStatementPdfRendererTest {
                 LocalDate.of(2026, 8, 20), LocalDate.of(2026, 8, 20), LocalDate.of(2026, 9, 19), 11, "D1_30",
                 new BigDecimal("2100.00"), new BigDecimal("600.00"), new BigDecimal("1500.00"), "PART_PAID", null);
         AdvanceDTO advance = new AdvanceDTO(UUID.randomUUID(), UUID.randomUUID(), "Gulf AC", "BPV-26/60", LocalDate.of(2026, 9, 25),
-                "TRANSFER", "TRF-9", new BigDecimal("500.00"), BigDecimal.ZERO, new BigDecimal("500.00"));
+                "TRANSFER", "TRF-9", new BigDecimal("500.00"), BigDecimal.ZERO, new BigDecimal("500.00"), "BPV");
         return new SupplierStatementPdfRenderer.Statement("Gulf AC Services LLC", "الخليج لخدمات التكييف", "100123456700003",
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), ledger, List.of(item), List.of(advance),
                 Instant.parse("2026-09-30T08:00:00Z"), "Kunal");
