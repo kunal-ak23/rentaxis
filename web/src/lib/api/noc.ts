@@ -8,10 +8,13 @@ export const NOC_REASONS: NocReason[] = ["NORMAL_VACATING", "TERMINATION", "OVER
 export const NOC_STATUSES: NocStatus[] = ["REQUESTED", "CHECKED", "APPROVED", "REJECTED", "REVOKED"];
 
 export type NocPendingItem = {
-  id: string; reference: string | null; date: string | null; amount: number | null;
+  /** Null only on the redacted OTHER_CONTRACTS item. */
+  id: string | null; reference: string | null; date: string | null; amount: number | null;
   mode: string | null; status: string | null; description: string | null;
   /** OTHER_CONTRACTS only: that contract's unreplaced bounces, and whether its balance could not be read. */
   bounced?: number | null; balanceUnknown?: boolean | null;
+  /** OTHER_CONTRACTS only: set on the one item standing for contracts the caller may not read (no id, unit or amount). */
+  redactedCount?: number | null;
 };
 /** One reason the NOC cannot be issued yet; `message` is the server's English sentence. */
 export type NocBlocker = {

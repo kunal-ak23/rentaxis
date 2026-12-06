@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -11,8 +12,8 @@ import * as path from 'node:path';
  * Runs against the LOCAL recording stack (Next on 3005, backend on 8085) and
  * provisions ONE disposable organisation of its own through the API: a tenant
  * admin, a second tenant admin, an accountant and a property manager assigned to
- * the one building, five fictional renters (TEST-…, @example.invalid) and six
- * contracts, each set up so the gate has one story to tell:
+ * the first building only, six fictional renters (TEST-…, @example.invalid) and
+ * eight contracts, each set up so the gate has one story to tell:
  *
  *   L1 (renter A)  vacated at the end of last month, settled and finalised: eligible.
  *   L2 (renter B)  vacated the same day, settlement NOT finalised: NOT_SETTLED.
@@ -21,6 +22,10 @@ import * as path from 'node:path';
  *   L4 (renter D)  still running, every cheque so far cleared: NOT_SETTLED and
  *                  NOT_MOVED_OUT (its move-out date, the end date, is ahead).
  *   L5 (renter E)  renewed into a successor contract: RENEWED.
+ *   L6a (renter F) vacated and finalised, but renter F's other contract L6b, in a
+ *                  second building the manager is NOT assigned to, has an unreplaced
+ *                  bounce: the manager is blocked and told only "1 other contract in
+ *                  a building you do not manage owes money"; the admin sees L6b named.
  *
  * Every date is derived from the wall clock: each term starts on the first of the
  * month ten months ago, so its first four quarterly cheques are all in the past.
@@ -30,6 +35,14 @@ const BACKEND = process.env.WT_BACKEND_URL || 'http://localhost:8085';
 const BASE_URL = process.env.WT_BASE_URL || 'http://localhost:3005';
 const TAKES_DIR = path.join(__dirname, 'takes', 'pr507-noc');
 const SUFFIX = Math.random().toString(36).slice(2, 7);
+/**
+ * The stack's super admin, from the environment only (never a literal in this public file):
+ * WT_SUPERADMIN_EMAIL / WT_SUPERADMIN_PASSWORD, as `tutorials/recording-stack.sh seed` uses them.
+ */
+const SUPERADMIN_EMAIL = process.env.WT_SUPERADMIN_EMAIL || '';
+const SUPERADMIN_PASSWORD = process.env.WT_SUPERADMIN_PASSWORD || '';
+/** One throwaway password for the run's own users, random each run and never written anywhere. */
+const RUN_PASSWORD = `${randomBytes(12).toString('base64url')}Aa9!`;
 
 // ── dates ───────────────────────────────────────────────────────────────────
 
@@ -120,7 +133,7 @@ type Fixtures = {
     admin2: Cred;
     accountant: Cred;
     manager: Cred;
-    leases: Record<'L1' | 'L2' | 'L3a' | 'L3b' | 'L4' | 'L5', { id: string; unitNumber: string }>;
+    leases: Record<'L1' | 'L2' | 'L3a' | 'L3b' | 'L4' | 'L5' | 'L6a' | 'L6b', { id: string; unitNumber: string }>;
 };
 
 let fx: Fixtures;
@@ -289,17 +302,18 @@ const codes = async (leaseId: string) => (await eligibility(leaseId)).blockers.m
 
 test.describe.configure({ mode: 'serial' });
 
-test('00 provision an organisation, four staff and five contracts with a story each', async () => {
+test('00 provision an organisation, four staff and eight contracts with a story each', async () => {
+    expect(SUPERADMIN_EMAIL && SUPERADMIN_PASSWORD, 'set WT_SUPERADMIN_EMAIL and WT_SUPERADMIN_PASSWORD').toBeTruthy();
     const su = await api<{ id: string; role: string }>(null, 'POST', '/api/auth/login', {
-        email: 'admin@rentaxis.com',
-        password: 'admin123',
+        email: SUPERADMIN_EMAIL,
+        password: SUPERADMIN_PASSWORD,
     });
     const superAdmin: Actor = { id: su.id, role: su.role, tenantId: null };
     const tenant = await api<{ id: string }>(superAdmin, 'POST', '/api/admin/tenants', {
         name: `WALKTHROUGH-NOC ${today()} ${SUFFIX}`,
     });
     const scoped: Actor = { ...superAdmin, tenantId: tenant.id };
-    const password = `Walk!${SUFFIX}9`;
+    const password = RUN_PASSWORD;
     const make = async (role: string, slug: string, name: string): Promise<Cred> => {
         const email = `noc-${slug}-${SUFFIX}@example.invalid`;
         const user = await api<{ id: string }>(scoped, 'POST', '/api/admin/users', {
@@ -326,26 +340,40 @@ test('00 provision an organisation, four staff and five contracts with a story e
     const bankId = mappings.find(m => m.role === 'BANK')?.accountId;
     expect(bankId, 'the building has a bank account').toBeTruthy();
 
+    // A second building the manager is not assigned to.
+    const tower = await adminApi<{ id: string }>('POST', '/api/v1/properties', {
+        nameEn: `TEST NOC Tower ${SUFFIX}`,
+        nameAr: `TEST NOC Tower ${SUFFIX}`,
+        address: '2 Walkthrough Street, Dubai',
+        emirate: 'DUBAI',
+        type: 'RESIDENTIAL',
+    });
+
     const [rA, rB, rC, rD, rE] = [await renter('A'), await renter('B'), await renter('C'), await renter('D'), await renter('E')];
+    const rF = await renter('F');
     const L1 = await postedLease(property.id, rA.id);
     const L2 = await postedLease(property.id, rB.id);
     const L3a = await postedLease(property.id, rC.id);
     const L3b = await postedLease(property.id, rC.id);
     const L4 = await postedLease(property.id, rD.id);
     const L5 = await postedLease(property.id, rE.id);
+    const L6a = await postedLease(property.id, rF.id);
+    const L6b = await postedLease(tower.id, rF.id);
 
-    // L3b: its latest cheque bounces and is not replaced.
-    const l3bCheques = (await chequesOf(L3b.id)).filter(c => c.chequeDate && c.chequeDate <= today());
-    const bounced = l3bCheques.sort((a, b) => (a.chequeDate! < b.chequeDate! ? 1 : -1))[0];
-    for (const l of [L1, L2, L3a, L4, L5]) await clearPastCheques(l.id);
-    await clearPastCheques(L3b.id, bounced.id);
-    await adminApi('PUT', `/api/v1/cheques/${bounced.id}/deposit`, { date: bounced.chequeDate });
-    await adminApi('PUT', `/api/v1/cheques/${bounced.id}/bounce`, { date: bounced.chequeDate, failureReason: 'BOUNCE' });
+    // L3b and L6b: the latest cheque bounces and is not replaced.
+    for (const l of [L1, L2, L3a, L4, L5, L6a]) await clearPastCheques(l.id);
+    for (const l of [L3b, L6b]) {
+        const past = (await chequesOf(l.id)).filter(c => c.chequeDate && c.chequeDate <= today());
+        const bounced = past.sort((a, b) => (a.chequeDate! < b.chequeDate! ? 1 : -1))[0];
+        await clearPastCheques(l.id, bounced.id);
+        await adminApi('PUT', `/api/v1/cheques/${bounced.id}/deposit`, { date: bounced.chequeDate });
+        await adminApi('PUT', `/api/v1/cheques/${bounced.id}/bounce`, { date: bounced.chequeDate, failureReason: 'BOUNCE' });
+    }
 
     // Month-end recognition through the move-out, then the move-outs.
     await adminApi('POST', `/api/v1/finance/recognition/run?to=${MOVE_OUT}&preview=false`);
-    for (const l of [L1, L2, L3a]) await terminate(l.id);
-    for (const l of [L1, L3a]) await finalise(l.id, bankId!);
+    for (const l of [L1, L2, L3a, L6a]) await terminate(l.id);
+    for (const l of [L1, L3a, L6a]) await finalise(l.id, bankId!);
 
     // L5: renewed into a successor that goes on the books.
     const successor = await adminApi<{ id: string }>('POST', `/api/v1/leases/${L5.id}/renew`, {
@@ -358,7 +386,7 @@ test('00 provision an organisation, four staff and five contracts with a story e
     await adminApi('POST', `/api/v1/leases/${successor.id}/cheques/numbers`, { startingNumber: '900000' });
     await adminApi('POST', `/api/v1/leases/${successor.id}/post`);
 
-    fx = { tenantId: tenant.id, admin, admin2, accountant, manager, leases: { L1, L2, L3a, L3b, L4, L5 } };
+    fx = { tenantId: tenant.id, admin, admin2, accountant, manager, leases: { L1, L2, L3a, L3b, L4, L5, L6a, L6b } };
 
     // The gate, read through the API, before any screen is recorded.
     expect(await eligibility(L1.id)).toMatchObject({ eligible: true });
@@ -366,6 +394,16 @@ test('00 provision an organisation, four staff and five contracts with a story e
     expect(await codes(L3a.id)).toEqual(['OTHER_CONTRACTS']);
     expect(await codes(L4.id)).toEqual(['NOT_MOVED_OUT', 'NOT_SETTLED']);
     expect(await codes(L5.id)).toContain('RENEWED');
+    expect(await codes(L6a.id)).toEqual(['OTHER_CONTRACTS']);
+
+    // As the manager, the request is refused, and the refusal never names the other building's contract.
+    const managerActor: Actor = { id: manager.id, role: 'PROPERTY_MANAGER', tenantId: tenant.id };
+    const refused = await rawApi(managerActor, 'POST', `/api/v1/leases/${L6a.id}/noc`, { notes: 'TEST walkthrough' });
+    expect(refused.status).toBe(400);
+    const refusal = JSON.stringify(refused.body);
+    expect(refusal).toContain('in a building you do not manage');
+    expect(refusal).not.toContain(L6b.id);
+    expect(refusal).not.toContain(L6b.unitNumber);
 });
 
 // ── 01 ──────────────────────────────────────────────────────────────────────
@@ -420,8 +458,8 @@ test('01 lifecycle: the manager requests, the accountant checks, the admin appro
 
 // ── 02 ──────────────────────────────────────────────────────────────────────
 
-test('02 the gate refuses and says why: not settled, not moved out, the other contract, renewed', async ({ browser }) => {
-    const { L2, L3a, L3b, L4, L5 } = fx.leases;
+test('02 the gate refuses and says why: not settled, not moved out, the other contract, renewed, another building', async ({ browser }) => {
+    const { L2, L3a, L3b, L4, L5, L6a, L6b } = fx.leases;
     await flow(browser, '02-gate-refusals', async page => {
         await signIn(page, fx.admin);
 
@@ -450,6 +488,23 @@ test('02 the gate refuses and says why: not settled, not moved out, the other co
         await expect(panel.getByTestId('noc-blocker-RENEWED')).toContainText('The contract was renewed');
         await expect(panel.getByTestId('noc-request')).toHaveCount(0);
         await pause(page, 1800);
+
+        // Renter F's other contract is in a building the manager does not manage: blocked, but not named.
+        panel = await openNocPanel(page, L6a.id);
+        let elsewhere = panel.getByTestId('noc-blocker-OTHER_CONTRACTS');
+        await expect(elsewhere.getByTestId('noc-other-contract')).toContainText(`Unit ${L6b.unitNumber}`);
+        await pause(page, 1500);
+
+        await signIn(page, fx.manager);
+        panel = await openNocPanel(page, L6a.id);
+        elsewhere = panel.getByTestId('noc-blocker-OTHER_CONTRACTS');
+        await expect(elsewhere).toContainText('1 other contract of this tenant owes money');
+        await expect(elsewhere.getByTestId('noc-other-elsewhere')).toHaveText(
+            '1 other contract in a building you do not manage owes money');
+        await expect(elsewhere.getByTestId('noc-other-contract')).toHaveCount(0);
+        await expect(elsewhere).not.toContainText(L6b.unitNumber);
+        await expect(panel.getByTestId('noc-request')).toHaveCount(0);
+        await pause(page, 2200);
     });
 });
 

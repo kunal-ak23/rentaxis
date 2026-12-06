@@ -19,6 +19,10 @@ import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
 import com.datagami.rentaxis.core.service.lease.LeaseClosureService;
 import com.datagami.rentaxis.core.service.lease.LeasePostingService;
 import com.datagami.rentaxis.core.service.lease.LeaseTerminationService;
+import com.datagami.rentaxis.core.service.lease.LeaseTransferService;
+import com.datagami.rentaxis.api.dto.LeaseDTO;
+import com.datagami.rentaxis.api.dto.lease.TransferLeaseRequest;
+import com.datagami.rentaxis.api.dto.noc.NocPendingItemDTO;
 import com.datagami.rentaxis.core.service.ledger.AccountResolver;
 import com.datagami.rentaxis.core.service.ledger.PropertyAccountService;
 import com.datagami.rentaxis.core.service.noc.NocService;
@@ -91,6 +95,7 @@ class NocServiceIT extends AbstractPostgresIT {
     @Autowired NocService noc;
     @Autowired SettlementService settlement;
     @Autowired LeaseTerminationService termination;
+    @Autowired LeaseTransferService transfers;
     @Autowired RecognitionService recognition;
     @Autowired ChequeService chequeService;
     @Autowired ChequeGenerationService chequeGeneration;
@@ -489,6 +494,101 @@ class NocServiceIT extends AbstractPostgresIT {
         UUID otherOrg = TestIdentities.org(orgRepo);
         jdbc.update("update leases set tenant_id = ? where id = ?", otherOrg, other);
         assertThat(eligibility(leaseId).eligible()).isTrue();
+    }
+
+    // ------------------------------------------------------------------ property scope (review r2, item 1)
+
+    @Test
+    void anotherContractInABuildingTheManagerDoesNotManageBlocksButIsNotNamed() {
+        UUID leaseId = clearContract();
+        // The same renter rents in a second building, which the requesting manager is not assigned to.
+        Unit elsewhere = tx.execute(s -> fixtures.createUnit(fixtures.createProperty("ELSE"), "E-9"));
+        UUID other = postedContract(elsewhere, fixtures.renter(), "3000");
+        UUID owing = terminatedReturningJanuary(other);
+        assertThat(receivable(owing)).isEqualByComparingTo("7510.27");
+
+        // The manager: still blocked, told only that a contract in another building owes.
+        NocEligibilityDTO e = eligibility(leaseId);
+        assertThat(codes(e)).containsExactly("OTHER_CONTRACTS");
+        NocBlockerDTO b = e.blockers().get(0);
+        assertThat(b.message()).isEqualTo("1 other contract of this tenant owes money: "
+                + "1 other contract in a building you do not manage owes money");
+        assertThat(b.amount()).as("no figure from a building they cannot read").isZero();
+        assertThat(b.args()).containsEntry("count", 1).containsEntry("amount", "0.00");
+        assertThat(b.items()).singleElement().satisfies(i -> {
+            assertThat(i.id()).isNull();
+            assertThat(i.reference()).isNull();
+            assertThat(i.amount()).isNull();
+            assertThat(i.status()).isNull();
+            assertThat(i.bounced()).isNull();
+            assertThat(i.balanceUnknown()).isNull();
+            assertThat(i.redactedCount()).isEqualTo(1);
+        });
+        assertThat(String.valueOf(b)).doesNotContain(other.toString()).doesNotContain("E-9")
+                .doesNotContain("7,510.27").doesNotContain("7510.27");
+
+        // The request's refusal carries the same redacted blocker, in its message and in its args.
+        as(maker, UserRole.PROPERTY_MANAGER);
+        assertThatThrownBy(() -> noc.request(leaseId, null)).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> {
+                    assertThat(blockedCode(ex)).isEqualTo("noc.blocked");
+                    assertThat(ex.getMessage()).contains("in a building you do not manage")
+                            .doesNotContain("E-9").doesNotContain("7,510.27");
+                    String args = String.valueOf(((BusinessRuleViolationException) ex).getArgs());
+                    assertThat(args).doesNotContain(other.toString()).doesNotContain("E-9").doesNotContain("7510.27");
+                });
+
+        // An accountant reads every building: the same contract, named in full.
+        as(checker, UserRole.ACCOUNTANT);
+        NocBlockerDTO full = noc.eligibility(leaseId).blockers().get(0);
+        assertThat(full.items()).singleElement().satisfies(i -> {
+            assertThat(i.id()).isEqualTo(other);
+            assertThat(i.reference()).contains("Unit E-9");
+            assertThat(i.amount()).isEqualByComparingTo("7510.27");
+            assertThat(i.redactedCount()).isNull();
+        });
+        assertThat(full.amount()).isEqualByComparingTo("7510.27");
+    }
+
+    @Test
+    void aManagerSeesTheContractsInTheirBuildingAndOnlyACountForTheRest() {
+        UUID leaseId = clearContract();
+        UUID mine = secondContractOfSameRenter();
+        bounce(chequeOn(mine, RENT_2));
+        Unit elsewhere = tx.execute(s -> fixtures.createUnit(fixtures.createProperty("ELSE"), "E-9"));
+        UUID theirs = postedContract(elsewhere, fixtures.renter(), "3000");
+        bounce(chequeOn(theirs, RENT_2));
+
+        NocBlockerDTO b = eligibility(leaseId).blockers().get(0);
+        assertThat(b.message()).startsWith("2 other contracts of this tenant owe money: ")
+                .contains("Unit 102").contains("1 other contract in a building you do not manage owes money")
+                .doesNotContain("E-9");
+        assertThat(b.items()).extracting(NocPendingItemDTO::id).containsExactly(mine, null);
+        assertThat(b.items().get(1).redactedCount()).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ closed by a unit transfer (review r2, item 2)
+
+    @Test
+    void aContractClosedByAUnitTransferCountsAsSettledButTheNewContractStillCounts() {
+        UUID a = postedContract();
+        clear(chequeOn(a, RENT_2));
+        fixtures.asTenantAdmin();
+        recognition.runTo(RECOGNISED_TO, false);
+        Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "102"));
+        LeaseDTO b = transfers.draft(a, new TransferLeaseRequest(T, target.getId(), null, null, null, null), posting);
+        posting.post(b.getId());
+        com.datagami.rentaxis.domain.entity.enums.LeaseStatus closed =
+                tx.execute(s -> leaseRepo.findById(a).orElseThrow().getStatus());
+        assertThat(closed).as("closed as settled by transfer").isEqualTo(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.CLOSED);
+        assertThat(jdbc.queryForObject("select count(*) from lease_settlements where lease_id = ?", Integer.class, a))
+                .as("a transfer writes no settlement").isZero();
+
+        assertThat(codes(eligibility(a))).as("its balance, cheques and deposit moved to the new contract").isEmpty();
+
+        // The money now sits on the new contract, and the renter-wide rule still reads it.
+        bounce(chequeOn(b.getId(), RENT_3));
+        assertThat(codes(eligibility(a))).containsExactly("OTHER_CONTRACTS");
     }
 
     // ------------------------------------------------------------------ unmapped PDC receivable (fix 5)

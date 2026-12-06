@@ -32,9 +32,19 @@ databaseChangeLog:
             sql: >-
               CREATE UNIQUE INDEX ux_noc_requests_live_per_lease ON noc_requests (lease_id)
               WHERE status IN ('REQUESTED', 'CHECKED', 'APPROVED')
+      # Rollback with revoked NOCs on the books: the restored CHECK has no REVOKED, so each
+      # one becomes REJECTED at the APPROVED stage first, its revoker, time and reason copied
+      # into the rejection columns while the revoke columns still exist (they are dropped
+      # last). Its number stays on the row, so the series never reissues it.
       rollback:
         - sql:
             sql: ALTER TABLE noc_requests DROP CONSTRAINT ck_noc_requests_status
+        - sql:
+            sql: >-
+              UPDATE noc_requests SET status = 'REJECTED', rejected_stage = 'APPROVED',
+              rejected_by = revoked_by, rejected_by_name = revoked_by_name, rejected_at = revoked_at,
+              rejection_reason = 'Revoked: ' || coalesce(revocation_reason, '')
+              WHERE status = 'REVOKED'
         - sql:
             sql: >-
               ALTER TABLE noc_requests ADD CONSTRAINT ck_noc_requests_status

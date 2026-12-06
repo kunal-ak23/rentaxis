@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.dto.noc.NocBlockerDTO;
 import com.datagami.rentaxis.api.dto.noc.NocPendingItemDTO;
 import com.datagami.rentaxis.core.service.LeaseService;
 import com.datagami.rentaxis.core.service.ledger.ManualPostingDates;
+import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.service.lease.LeaseClosureService;
 import com.datagami.rentaxis.core.service.lease.LeaseDepositLedger;
 import com.datagami.rentaxis.domain.entity.Cheque;
@@ -108,6 +109,7 @@ public class NocEligibilityService {
     private final LeaseDepositLedger depositLedger;
     private final LeaseRepository leases;
     private final ManualPostingDates businessDay;
+    private final LeaseAccessPolicy access;
     /** Rule (6): a NOC only after a finalised move-out settlement. On unless the client relaxes it. */
     private final boolean requireFinalSettlement;
     /** Rule (7): the renter's other contracts in the organisation. On unless the client relaxes it. */
@@ -116,7 +118,7 @@ public class NocEligibilityService {
     public NocEligibilityService(LeaseClosureService closure, ChequeRepository cheques,
                                  PenaltyAssessmentRepository charges, LeaseSettlementRepository settlements,
                                  LeaseSettlementDeductionRepository settlementLines, LeaseDepositLedger depositLedger,
-                                 LeaseRepository leases, ManualPostingDates businessDay,
+                                 LeaseRepository leases, ManualPostingDates businessDay, LeaseAccessPolicy access,
                                  @Value("${app.noc.require-final-settlement:true}") boolean requireFinalSettlement,
                                  @Value("${app.noc.check-other-contracts:true}") boolean checkOtherContracts) {
         this.closure = closure;
@@ -127,6 +129,7 @@ public class NocEligibilityService {
         this.depositLedger = depositLedger;
         this.leases = leases;
         this.businessDay = businessDay;
+        this.access = access;
         this.requireFinalSettlement = requireFinalSettlement;
         this.checkOtherContracts = checkOtherContracts;
     }
@@ -260,6 +263,11 @@ public class NocEligibilityService {
         }
         Optional<LeaseSettlement> settlement = settlements.findByLeaseId(lease.getId());
         boolean finalised = settlement.isPresent() && settlement.get().getStatus() == SettlementStatus.FINALIZED;
+        // A unit transfer closes the contract with no settlement row: its balance, cheques and
+        // deposit moved to the new contract, which rule (7) still checks. Treated as settled.
+        if (!finalised && settlement.isEmpty() && closedByTransfer(lease)) {
+            return Optional.empty();
+        }
         if (!finalised) {
             BigDecimal net = BigDecimal.ZERO;
             if (settlement.isPresent()) {
@@ -305,6 +313,17 @@ public class NocEligibilityService {
         return Optional.empty();
     }
 
+    /**
+     * Closed by a unit transfer ({@link LeaseClosureService#closeSettledByTransfer}): CLOSED, and a
+     * contract that carries {@code transferredFromLeaseId} pointing here. That close is only made
+     * when nothing is left on the contract, deposit included.
+     */
+    private boolean closedByTransfer(Lease lease) {
+        return lease.getStatus() == LeaseStatus.CLOSED
+                && leases.findByTransferredFromLeaseId(lease.getId()).stream()
+                        .anyMatch(s -> lease.getTenantId().equals(s.getTenantId()) && !UNSIGNED.contains(s.getStatus()));
+    }
+
     /** Never counted: a contract not yet signed owes nothing. */
     private static final Set<LeaseStatus> NOT_LIVE_YET = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE);
 
@@ -312,6 +331,10 @@ public class NocEligibilityService {
      * The renter's other contracts here that owe: rent receivable above zero, or a bounced
      * cheque not replaced. Pending post-dated cheques on them do not count. A contract whose
      * receivable account is unmapped is named too: its balance cannot be vouched for.
+     *
+     * <p>Property scope: a caller who may not read one of those contracts (a property manager
+     * off its building) still gets the blocker, but that contract is folded into one redacted
+     * item, with no id, number, unit or amount, and stays out of the message and the total.</p>
      */
     private Optional<NocBlockerDTO> otherContractsBlocker(Lease lease) {
         if (lease.getRenter() == null) return Optional.empty();
@@ -319,6 +342,7 @@ public class NocEligibilityService {
                 lease.getId(), NOT_LIVE_YET);
         List<NocPendingItemDTO> items = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
+        int elsewhere = 0;
         for (Lease other : others) {
             if (!lease.getTenantId().equals(other.getTenantId())) continue; // belt and braces: never another organisation
             Optional<BigDecimal> known = closure.receivableBalanceIfKnown(other);
@@ -330,18 +354,30 @@ public class NocEligibilityService {
             else if (owed.signum() > 0) why.add("balance AED " + fmt(owed));
             if (bounces > 0) why.add(bounces == 1 ? "1 bounced cheque not replaced" : bounces + " bounced cheques not replaced");
             if (why.isEmpty()) continue;
+            if (!access.canRead(other)) {
+                elsewhere++;
+                continue;
+            }
             BigDecimal amount = owed != null && owed.signum() > 0 ? owed : null;
             if (amount != null) total = total.add(amount);
             items.add(new NocPendingItemDTO(other.getId(), contractLabel(other), null, amount, null,
                     other.getStatus().name(), String.join("; ", why), (int) bounces, owed == null));
         }
-        if (items.isEmpty()) return Optional.empty();
-        String lead = items.size() == 1 ? "1 other contract of this tenant owes money"
-                : items.size() + " other contracts of this tenant owe money";
-        String detail = items.stream().map(i -> i.reference() + " (" + i.description() + ")")
-                .collect(Collectors.joining(", "));
+        if (items.isEmpty() && elsewhere == 0) return Optional.empty();
+        int count = items.size() + elsewhere;
+        String lead = count == 1 ? "1 other contract of this tenant owes money"
+                : count + " other contracts of this tenant owe money";
+        List<String> parts = new ArrayList<>(items.stream()
+                .map(i -> i.reference() + " (" + i.description() + ")").toList());
+        if (elsewhere > 0) {
+            String hidden = elsewhere == 1 ? "1 other contract in a building you do not manage owes money"
+                    : elsewhere + " other contracts in buildings you do not manage owe money";
+            parts.add(hidden);
+            items.add(NocPendingItemDTO.redacted(elsewhere, hidden));
+        }
+        String detail = String.join(", ", parts);
         Map<String, Object> args = new LinkedHashMap<>();
-        args.put("count", items.size());
+        args.put("count", count);
         args.put("amount", fmt(total));
         args.put("detail", detail);
         return Optional.of(blocker("OTHER_CONTRACTS", lead + ": " + detail, money(total), args, items));

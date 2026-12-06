@@ -237,6 +237,26 @@ describe("NOC panel", () => {
         expect(screen.getAllByTestId("noc-other-contract")[0]).toHaveTextContent("شيك مرتجع");
     });
 
+    it("a manager sees a contract in a building they do not manage only as a count, in Arabic too", async () => {
+        const other: NocBlocker = { code: "OTHER_CONTRACTS",
+            message: "2 other contracts of this tenant owe money: GLA/13 · Unit 102 (1 bounced cheque not replaced), 1 other contract in a building you do not manage owes money",
+            amount: 0, args: { count: 2, amount: "0.00", detail: "" },
+            items: [{ id: "l2", reference: "GLA/13 · Unit 102", date: null, amount: null, mode: null, status: "ACTIVE",
+                description: "1 bounced cheque not replaced", bounced: 1, balanceUnknown: false },
+                { id: null, reference: null, date: null, amount: null, mode: null, status: null,
+                description: "1 other contract in a building you do not manage owes money", redactedCount: 1 }] };
+        eligibility = { ...eligibility, eligible: false, blockers: [other] };
+        const enView = renderIt("PROPERTY_MANAGER");
+        const li = await screen.findByTestId("noc-blocker-OTHER_CONTRACTS");
+        expect(li).toHaveTextContent("2 other contracts of this tenant owe money");
+        expect(screen.getAllByTestId("noc-other-contract")).toHaveLength(1);
+        expect(screen.getByTestId("noc-other-elsewhere")).toHaveTextContent(/^1 other contract in a building you do not manage owes money$/);
+        expect(li).not.toHaveTextContent("null");
+        enView.unmount();
+        renderIt("PROPERTY_MANAGER", "x", "ar");
+        expect(await screen.findByTestId("noc-other-elsewhere")).toHaveTextContent("عقد آخر في مبنى لا تديره عليه مبالغ مستحقة");
+    });
+
     it("shows the last rejection with its reason before a new request", async () => {
         history = [request({ status: "REJECTED", rejectedByName: "Chen", rejectedAt: "2027-02-21T08:00:00Z",
             rejectionReason: "Keys not returned", rejectedStage: "REQUESTED" })];

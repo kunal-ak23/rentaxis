@@ -6702,6 +6702,7 @@
     "revoke": "Revoke NOC",
     "revokeReason": "Reason for revoking (required)",
     "revokeHint": "The NOC number stays used and the tenant no longer sees the certificate. A new NOC can then be requested.",
+    "otherElsewhere": "{count, plural, one {# other contract in a building you do not manage owes money} other {# other contracts in buildings you do not manage owe money}}",
     "otherBalanceUnknown": "balance cannot be checked (rent receivable account not set up)",
     "confirmRevoke": "Revoke NOC",
     "revokedNote": "{number} was revoked by {name} on {date}: {reason}",

@@ -116,8 +116,11 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                     {b.items.length > 0 && (
                         <ul className="mt-1 space-y-0.5 ps-4 text-muted">
                             {b.items.map(i => (
-                                <li key={i.id}>
-                                    {b.code === "OTHER_CONTRACTS" ? (
+                                <li key={i.id ?? `redacted-${b.code}`}>
+                                    {b.code === "OTHER_CONTRACTS" && i.redactedCount ? (
+                                        // Contracts in buildings the caller does not manage: how many, nothing more.
+                                        <span data-testid="noc-other-elsewhere">{t("otherElsewhere", { count: i.redactedCount })}</span>
+                                    ) : b.code === "OTHER_CONTRACTS" ? (
                                         // Another contract of the renter: name it, then say why it blocks.
                                         <span data-testid="noc-other-contract">
                                             <bdi dir="ltr">{i.reference}</bdi>{": "}

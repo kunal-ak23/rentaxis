@@ -208,6 +208,12 @@ app:
     # Falls back to the public app URL (set on prod) so renewal-email CTAs are absolute,
     # not localhost. Local dev (no NEXT_PUBLIC_API_URL) still resolves to localhost:3000.
     portal-base-url: ${APP_RENEWAL_PORTAL_BASE_URL:${NEXT_PUBLIC_API_URL:http://localhost:3000}}
+  # NOC gate rules awaiting the client's confirmation; each flips with its env var and a restart.
+  noc:
+    # A NOC only after a finalised move-out settlement, no deposit held, the move-out date reached, not renewed.
+    require-final-settlement: ${APP_NOC_REQUIRE_FINAL_SETTLEMENT:true}
+    # The renter's other contracts in the organisation block while they owe rent or hold an unreplaced bounce.
+    check-other-contracts: ${APP_NOC_CHECK_OTHER_CONTRACTS:true}
 
 management:
   endpoints:
