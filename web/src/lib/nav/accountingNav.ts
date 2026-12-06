@@ -39,6 +39,8 @@ const GROUPS: { id: AccountingGroupId; key: string; items: ItemDef[] }[] = [
         item("cash-receipt", `${collectionsHref("all")}&receive=1`, "AccountingNav", "cashReceipt", "sidebar-cash-receipt", "canManageCheques", true),
         item("cheque-registers", collectionsHref("all"), "AccountingNav", "pdcReceipt", "sidebar-cheques-register", "canManageCheques", true),
         item("debit-note", `${F}/vouchers/debit-note`, "AccountingNav", "debitNote", "sidebar-debit-note", "canManageVouchers"),
+        // A credit to a tenant on a contract (TenantCreditNoteController: the voucher roles).
+        item("tenant-credit-note", `${F}/vouchers/tenant-credit-note`, "AccountingNav", "tenantCreditNote", "sidebar-tenant-credit-note", "canManageVouchers"),
         item("penalties", collectionsHref("penalties"), "AccountingNav", "penalties", "sidebar-penalties", "canProposePenalties", true),
         // Reports, in the accountant's order
         catalogNavItem("tenant-outstanding"),

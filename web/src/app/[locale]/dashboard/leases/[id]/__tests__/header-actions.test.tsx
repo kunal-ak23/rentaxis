@@ -117,7 +117,7 @@ describe("contract header", () => {
         await screen.findByTestId("lease-actions");
         expect(primaryIds()).toEqual(["lease-record-payment", "lease-renew"]);
         expect(menuIds()).toEqual(["lease-extend", "lease-amend", "lease-add-charge", "lease-transfer",
-            "lease-assignment", "lease-reduce", "lease-raise-penalty", "lease-journal-voucher", "lease-give-notice", "lease-terminate", "lease-write-off", "lease-download-contract", "lease-ledger"]);
+            "lease-assignment", "lease-reduce", "lease-raise-penalty", "lease-journal-voucher", "lease-credit-note", "lease-give-notice", "lease-terminate", "lease-write-off", "lease-download-contract", "lease-ledger"]);
         // QA-25: Record payment opens the cash receipt on the contract instead of leaving it.
         expect(screen.getByTestId("lease-record-payment")).not.toHaveAttribute("href");
         expect(screen.getByTestId("lease-more-actions-menu")).not.toBeVisible();

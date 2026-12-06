@@ -15,6 +15,8 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/collections?tab=overdue": "/dashboard/finance/cheques",
     // Journal Entries › Credit Note: the page was already one click away on Vouchers (same canManageVouchers gate).
     "/dashboard/finance/vouchers/credit-note": "/dashboard/finance/vouchers",
+    // Receivables › Tenant credit note: a voucher page under the same canManageVouchers gate as Vouchers.
+    "/dashboard/finance/vouchers/tenant-credit-note": "/dashboard/finance/vouchers",
     // SUPER_ADMIN keeps /superadmin/users too; Settings › Users & staff embeds that same component.
     "/dashboard/settings?section=users": "/superadmin/users",
     // Promoter API keys: a super-admin-only page beside Users, behind the same gate as Organisations (canManageTenants).

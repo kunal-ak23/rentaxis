@@ -3,20 +3,25 @@ import { hasPermission, type UserRole } from "../rbac";
 
 export type LeaseActionId =
     | "edit" | "post" | "recordPayment" | "renew" | "settlement" | "extend" | "amend" | "addCharge" | "transfer"
-    | "assignment" | "reduce" | "raisePenalty" | "journalVoucher" | "giveNotice" | "terminate" | "writeOff" | "downloadContract" | "ledger" | "delete"
+    | "assignment" | "reduce" | "raisePenalty" | "journalVoucher" | "creditNote" | "giveNotice" | "terminate" | "writeOff" | "downloadContract" | "ledger" | "delete"
     | "holdoverVacate";
 export interface LeaseActionFacts { status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean }
 export interface LeasePerms {
     canDraft: boolean; canPost: boolean; canRenew: boolean; canExtend: boolean; canCheques: boolean;
     canRaisePenalty: boolean; canGiveNotice: boolean; canPreviewTermination: boolean; canViewSettlement: boolean; canSeeBadDebts: boolean;
     canViewLeases: boolean;
+    /** The tenant credit note (TenantCreditNoteController): the voucher roles. */
+    canCreditNote: boolean;
 }
 
 const DRAFTING: LeaseStatus[] = ["DRAFT", "PENDING_SIGNATURE"];
 const LIVE: LeaseStatus[] = ["ACTIVE", "NOTICE_GIVEN"];
 const RENEWABLE: LeaseStatus[] = ["ACTIVE", "ON_HOLD", "EXPIRED", "NOTICE_GIVEN"];
 const PENALTY_CHARGEABLE: LeaseStatus[] = ["ACTIVE", "NOTICE_GIVEN", "ON_HOLD", "EXPIRED", "RENEWED"];
-/** A contract in one of these statuses takes a penalty or a journal voucher (debit note) charge. */
+/**
+ * A contract in one of these statuses takes a penalty or a journal voucher (debit note) charge,
+ * and a tenant credit note (TenantCreditNoteService.CREDITABLE is the same set).
+ */
 export function takesCharges(status: LeaseStatus | null | undefined): boolean {
     return status != null && PENALTY_CHARGEABLE.includes(status);
 }
@@ -64,6 +69,7 @@ export function leasePermsFor(role: UserRole | undefined): LeasePerms {
         canSeeBadDebts: hasPermission(role, "canAccessFinance"),
         // The roles GET /leases/{id}/contract serves (less the renter, who has the portal).
         canViewLeases: hasPermission(role, "canViewLeases"),
+        canCreditNote: hasPermission(role, "canManageVouchers"),
     };
 }
 
@@ -96,6 +102,8 @@ export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): Lease
         raisePenalty: PENALTY_CHARGEABLE.includes(f.status) && p.canRaisePenalty,
         // A one-off charge as a JV (extra parking, a key): finance, on a posted contract still chargeable.
         journalVoucher: f.posted && PENALTY_CHARGEABLE.includes(f.status) && p.canRaisePenalty,
+        // A credit to the tenant (Dr income [+ Output VAT] / Cr receivable): finance, on a posted contract still creditable.
+        creditNote: f.posted && takesCharges(f.status) && p.canCreditNote,
         giveNotice: f.status === "ACTIVE" && p.canGiveNotice,
         terminate: live && p.canPreviewTermination,
         // BadDebtService refuses a contract still in drafting (break-it R4).
@@ -120,7 +128,7 @@ export const PRIMARY_BY_STATUS: Record<LeaseStatus, LeaseActionId[]> = {
 
 /** Spec §5 order, then the actions that are primary in some other status — every LeaseActionId exactly once. */
 export const MENU_ORDER: LeaseActionId[] = [
-    "extend", "amend", "addCharge", "transfer", "assignment", "reduce", "raisePenalty", "journalVoucher", "giveNotice", "terminate",
+    "extend", "amend", "addCharge", "transfer", "assignment", "reduce", "raisePenalty", "journalVoucher", "creditNote", "giveNotice", "terminate",
     "writeOff", "downloadContract", "ledger", "post", "renew", "holdoverVacate", "settlement", "recordPayment", "edit", "delete",
 ];
 

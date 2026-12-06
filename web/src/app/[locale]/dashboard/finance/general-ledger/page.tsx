@@ -154,6 +154,13 @@ function GeneralLedger() {
         { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${base}.pdf` },
         { id: "csv", url: fileUrl("csv", locale), fallbackName: `${base}.csv` },
     ];
+    // "Export all accounts": every account over the applied range and properties, streamed with no row cap.
+    const dumpBase = `general-ledger-all-${applied.from ?? ""}-${applied.to ?? ""}`;
+    const dumpQuery = { from: applied.from, to: applied.to, propertyIds: applied.propertyIds };
+    const dumpOptions: ExportOption[] = [
+        { id: "xlsx", url: ledgerApi.ledger.dumpUrl("xlsx", dumpQuery, locale), fallbackName: `${dumpBase}.xlsx` },
+        { id: "csv", url: ledgerApi.ledger.dumpUrl("csv", dumpQuery, locale), fallbackName: `${dumpBase}.csv` },
+    ];
     // Accounts the server reached after its row ceiling: named in a banner, never shown as empty ledgers.
     const notLoaded = ledgers.filter(l => l.notLoaded);
     const loaded = notLoaded.length ? ledgers.filter(l => !l.notLoaded) : ledgers;
@@ -210,6 +217,10 @@ function GeneralLedger() {
                 <div className="flex items-center gap-2">
                     <ColumnPicker columns={pickerColumns} hideable={LEDGER_HIDEABLE} hidden={hidden} onChange={setHidden} />
                     <ExportMenu options={exportOptions} disabled={ledgers.length === 0 || loading} />
+                    {!vendorId && (
+                        <ExportMenu options={dumpOptions} label={t("exportAll")} testId="ledger-export-all"
+                            disabled={!applied.from || !applied.to || loading} />
+                    )}
                 </div>
             </div>
 

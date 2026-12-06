@@ -43,7 +43,7 @@ describe("VatReturnView", () => {
         expect(screen.getByTestId("vat-box-14").textContent).toContain("1,450.00");
         fireEvent.click(screen.getByTestId("vat-drill-1b"));
         expect(await screen.findByText("TI-26/1")).toBeTruthy();
-        expect(documents).toHaveBeenCalledWith("2026-04-01", "1b");
+        expect(documents).toHaveBeenCalledWith({ from: "2026-04-01", to: "2026-06-30" }, "1b");
     });
 
     it("closes the documents panel on Escape (tutorial 41)", async () => {

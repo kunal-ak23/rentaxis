@@ -2054,6 +2054,34 @@ export const chequeApi = {
   scanUrl: (id: string) => `${BASE}/cheques/${id}/image`,
 };
 
+/** A credit note to a tenant on a contract (`POST /finance/credit-notes/lease/{id}`). `vatable` omitted = the contract's VAT setting. */
+export type TenantCreditNoteInput = {
+  entryDate?: string | null;
+  accountId: string;
+  amount: number;
+  vatable?: boolean | null;
+  narration: string;
+};
+export type TenantCreditNote = {
+  journalId: string;
+  entryNumber: string;
+  entryDate: string;
+  leaseId: string;
+  accountId: string;
+  amount: number;
+  vat: number;
+  total: number;
+  narration: string;
+  taxCreditNoteId: string | null;
+  taxCreditNoteNumber: string | null;
+};
+
+export const creditNoteApi = {
+  /** Posts the SCN journal (Dr income [+ Output VAT] / Cr the receivable) and its tax credit note. Finance only. */
+  post: (leaseId: string, body: TenantCreditNoteInput) =>
+    announcingChange(send<TenantCreditNote>("POST", `/finance/credit-notes/lease/${leaseId}`, body)),
+};
+
 export const penaltyApi = {
   list: (q: PenaltyListQuery) => get<Page<PenaltyAssessment>>(`/penalties${qs(q)}`),
   propose: (body: ProposePenaltyInput) => announcingChange(send<PenaltyAssessment>("POST", "/penalties", body)),

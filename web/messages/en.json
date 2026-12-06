@@ -2466,6 +2466,7 @@
     "PROMOTER": "Promoter"
   },
   "Ledger": {
+    "exportAll": "Export all accounts",
     "contractFilterOn": "Showing one tenancy contract's entries only.",
     "showAllContracts": "Show all entries",
     "lockFirst": "This is the first period lock: nothing dated up to {to} can be posted afterwards. Tick to confirm the date is right.",
@@ -2623,6 +2624,8 @@
     "urlAccountsCapped": "This link named {count} accounts; the first {max} are shown. Pick fewer, or open the Trial Balance for the whole company."
   },
   "Leasing": {
+    "creditNote": "Credit note",
+    "creditNoteBanner": "Credit note {number} posted. The tenant's balance is reduced by the credit.",
     "wizardIncludeLetUnits": "Also show units that are let or reserved today, for a contract that starts after the current one ends",
     "contractKindNew": "New",
     "contractKindRenewal": "Renewal",
@@ -3367,6 +3370,7 @@
     "notOnStatement": "This entry is not on the imported statement",
     "postAnyway": "Post anyway",
     "errors": {
+      "creditNote": {"notPosted": "This contract is not posted yet; there is nothing it owes to credit.", "notCreditable": "This contract is {status}; credit it through its settlement.", "reasonRequired": "Say why the credit note is given.", "amount": "The credit must be more than zero.", "beforeContract": "A credit note cannot be dated before the contract ({contractDate}).", "vatOnNonVatLease": "This contract carries no VAT, so its credit note cannot either."},
       "date": {
         "inFuture": "The date {date} is after today ({today}): this has not happened yet, so nothing was saved."
       },
@@ -3395,8 +3399,8 @@
       "parking": {"attachHasBookings": "This bay has an approved or pending booking for today or later, so its attachment cannot be changed. Cancel or release those bookings first.", "attachUnitOutsideBay": "That unit is not in this bay's property or towers. Choose a unit the bay serves.", "visitorHasBookings": "This bay has an approved or pending booking for today or later, so it cannot become a visitor bay. Cancel or release those bookings first.", "attachVisitor": "A visitor bay cannot be attached to a unit. Untick Visitor first.", "visitorAttached": "This bay is attached to a unit, so it cannot be a visitor bay. Detach it first."},
       "ticket": {"rechargeLive": "This bill backs a live recharge to the renter. Cancel the recharge first (waive it, or reverse it if approved); nothing was changed.", "rechargeExceedsBill": "Only {remaining} of this ticket's bills ({bills}) is left to recharge. Nothing was recharged.", "billNotLinkable": "Only a posted purchase invoice not linked to another ticket can be linked.", "noLease": "This ticket's unit has no live lease to recharge.", "rechargeAmount": "Enter the amount to recharge."},
       "badDebt": {"depositRefundOwed": "The settlement still owes the tenant a refund of {amount}. Apply the deposit against the balance first.", "itemNotOpen": "Instalment {row} is {status}; only an unpaid or bounced item can be written off.", "vatNotDeclared": "Instalment {row} carries VAT not declared yet; post the VAT tax points through its date first.", "itemsChanged": "The items have changed since the write-off was proposed; reject it and propose again.", "nothingOpen": "This lease has nothing open to write off.", "recoveredCannotReverse": "Money was recovered on this write-off; it cannot be reversed.", "reverseBeforeWriteOff": "A reversal cannot be dated before the write-off ({date}).", "recoveryTooMuch": "Only {left} of this write-off is left to recover.", "recoveryAccount": "Choose the bank or cash account the money went into.", "wrongStatus": "This write-off is {status}.", "reasonRequired": "Give a reason.", "itemSettled": "Instalment {row} has been settled in the books (the lease's receivable no longer carries it); it cannot be written off.", "recoveryAccountProperty": "Account {account} cannot take money for this lease's property; choose one of its bank or cash accounts."},
-      "vat": { "contractInvoiceInFiledPeriod": "The VAT return for {from} – {to} is filed, and this contract's tax invoice is dated {date}, inside it. Re-open that VAT return to issue the invoice, or ask your tax adviser.","outputCheckFailed": "Output VAT per the tax invoices and credit notes does not match the Output VAT account (difference {difference}). Give a reason to file anyway.", "outputCheckChanged": "The output difference is now {difference}; review the return again before filing it.", "overrideReasonShort": "Explain the difference in at least {min} characters.", "overrideReason": "Keep the reason under 500 characters.", "periodFiled": "The VAT return for {from} – {to} is filed, so VAT dated {date} cannot change. Date the correction on or after {next}.", "periodStart": "A VAT period starts on the first day of a month.", "periodNotEnded": "A VAT period can be filed once it has ended.", "alreadyFiled": "This VAT period is already filed.", "periodOverlaps": "This VAT period overlaps one already filed.", "reopenReason": "Give a reason for re-opening the VAT return.", "notFiled": "This VAT return is not filed."},
-      "ledger": {"propertyUnbalanced": "This journal does not balance per property (out by {amount}); a journal spanning properties needs an inter-property clearing leg in each."},
+      "vat": {"customRange": "A date range that is not a whole quarter cannot be filed.", "rangeRequired": "Give both the from and the to date.", "rangeOrder": "The from date must be on or before the to date.", "rangeTooLong": "A VAT return covers at most {years} years.", "contractInvoiceInFiledPeriod": "The VAT return for {from} – {to} is filed, and this contract's tax invoice is dated {date}, inside it. Re-open that VAT return to issue the invoice, or ask your tax adviser.","outputCheckFailed": "Output VAT per the tax invoices and credit notes does not match the Output VAT account (difference {difference}). Give a reason to file anyway.", "outputCheckChanged": "The output difference is now {difference}; review the return again before filing it.", "overrideReasonShort": "Explain the difference in at least {min} characters.", "overrideReason": "Keep the reason under 500 characters.", "periodFiled": "The VAT return for {from} – {to} is filed, so VAT dated {date} cannot change. Date the correction on or after {next}.", "periodStart": "A VAT period starts on the first day of a month.", "periodNotEnded": "A VAT period can be filed once it has ended.", "alreadyFiled": "This VAT period is already filed.", "periodOverlaps": "This VAT period overlaps one already filed.", "reopenReason": "Give a reason for re-opening the VAT return.", "notFiled": "This VAT return is not filed."},
+      "ledger": {"rangeRequired": "Give the from and the to date.", "rangeOrder": "The to date must not be before the from date.", "dumpFormat": "All accounts export as Excel or CSV.", "propertyUnbalanced": "This journal does not balance per property (out by {amount}); a journal spanning properties needs an inter-property clearing leg in each."},
       "bank": {
         "statementCovers": "A statement for {bank} covering {from} to {to} is already imported. {when, select, before {An entry dated {date} is before the statement starts ({from}), so it changes the balance the statement opens with: confirm that it is not on the statement to post it.} other {An entry dated {date} is inside the statement period ({from} to {to}): record it from its statement line in Bank reconciliation, or confirm that it is not on the statement.}}"
       },
@@ -5363,6 +5367,13 @@
     "broughtForward": "Brought forward from earlier years (not yet closed)"
   },
   "VatReturn": {
+    "statusRANGE": "Date range (not a filing period)",
+    "customRange": "Custom range",
+    "from": "From",
+    "to": "To",
+    "rangeRequired": "Give both the from and the to date.",
+    "rangeOrder": "The from date must be on or before the to date.",
+    "rangeNote": "A date range that is not a whole quarter is for reading only: it cannot be filed. Pick a quarter to file.",
     "reasonTitle": "Output VAT does not tie: {amount}",
     "reasonHelp": "Tax invoices and credit notes differ from the Output VAT account by {amount}. Correct the entries without a tax document, or file with a reason (at least {min} characters) — it is kept on the return.",
     "reasonLabel": "Reason for filing with this difference (required)",
@@ -5486,7 +5497,42 @@
     "overdueScanned": "{shown} overdue found in the first {scanned} of {total} due cheques, oldest first.",
     "searchHint": "Search looks through the cheque register and opens it with the results."
   },
+  "CreditNote": {
+    "title": "Credit note",
+    "confirm": "Post credit note",
+    "cancel": "Cancel",
+    "account": "Income account to debit",
+    "amount": "Amount (before VAT)",
+    "vat": "VAT",
+    "vatNo": "No VAT",
+    "vatYes": "Output VAT 5% reversed",
+    "date": "Date",
+    "total": "Total credited",
+    "narration": "Reason",
+    "narrationPlaceholder": "e.g. Rent concession for the lift outage, November",
+    "hint": "Posted now as a credit note: the income account above is debited (and Output VAT, with a tax credit note, when VAT applies) and the tenant's receivable credited. The tenant owes less, or keeps a credit. Reverse it from the journal.",
+    "failed": "The credit note could not be posted.",
+    "pageTitle": "Tenant credit note",
+    "pageDesc": "Credit a tenant on a contract: a rent concession or a charge given back. Find the contract, then post the credit note.",
+    "notAllowed": "Only finance can post a credit note.",
+    "posted": "Credit note {number} posted on {contract}.",
+    "openJournal": "Open journal",
+    "openContract": "Open contract",
+    "searchLabel": "Search contracts",
+    "searchPlaceholder": "Contract no., unit or tenant",
+    "searchHint": "Type at least two characters to find a contract.",
+    "searchFailed": "The contracts could not be loaded. Try again.",
+    "skipped": "{count, plural, one {# contract} other {# contracts}} not shown: not posted, or closed for credit notes.",
+    "none": "No posted contract matches.",
+    "colContract": "Contract",
+    "colUnit": "Unit",
+    "colTenant": "Tenant",
+    "colProperty": "Property",
+    "colAction": "Action",
+    "raise": "Credit note"
+  },
   "AccountingNav": {
+    "tenantCreditNote": "Tenant credit note",
     "label": "Accounting sections",
     "groupReceivable": "Accounts Receivable",
     "groupPayable": "Accounts Payable",

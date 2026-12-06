@@ -13,7 +13,7 @@ describe("buildAccountingNav", () => {
     it("groups a tenant admin's pages under the accountant's headings, in his order", () => {
         const groups = buildAccountingNav("TENANT_ADMIN", { booksLive: false });
         expect(groups.map(g => [g.id, g.items.map(i => i.id)])).toEqual([
-            ["receivable", ["cash-receipt", "cheque-registers", "debit-note", "penalties",
+            ["receivable", ["cash-receipt", "cheque-registers", "debit-note", "tenant-credit-note", "penalties",
                 "tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger"]],
             ["payable", ["purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques",
                 "opening-items", "aging", "advances-paid"]],

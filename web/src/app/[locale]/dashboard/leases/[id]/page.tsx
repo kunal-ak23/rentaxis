@@ -14,7 +14,7 @@ import { Link, useRouter } from "@/i18n/routing";
 import {
     ArrowLeft, Ban, Banknote, BellRing, BookOpen, CalendarClock, Camera, CheckCircle, Download,
     DoorOpen,
-    ArrowRightLeft, CircleSlash, FileText, Gavel, Loader2, Mail, MinusCircle, Pencil, Phone, PlusCircle, RefreshCw, Save, Sparkles, Trash2, Upload, User, UserCog, Wrench, X,
+    ArrowRightLeft, CircleSlash, FileMinus2, FileText, Gavel, Loader2, Mail, MinusCircle, Pencil, Phone, PlusCircle, RefreshCw, Save, Sparkles, Trash2, Upload, User, UserCog, Wrench, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hasPermission, hasRole, type UserRole } from "@/lib/rbac";
@@ -59,6 +59,7 @@ import LeasePenaltiesTab from "@/components/leases/LeasePenaltiesTab";
 import RaisePenaltyDialog, { PENALTY_REASONS } from "@/components/penalties/RaisePenaltyDialog";
 import ReceiveCashDialog from "@/components/cheques/ReceiveCashDialog";
 import JournalVoucherDialog from "@/components/penalties/JournalVoucherDialog";
+import CreditNoteDialog from "@/components/finance/CreditNoteDialog";
 import GiveNoticeDialog from "@/components/leases/GiveNoticeDialog";
 import HoldoverVacateDialog from "@/components/leases/HoldoverVacateDialog";
 import RecognitionScheduleTab from "@/components/leases/RecognitionScheduleTab";
@@ -243,6 +244,7 @@ export default function LeaseDetailPage() {
     // QA-25: "Record payment" opens the cash receipt here, on the contract.
     const [cashReceiptOpen, setCashReceiptOpen] = useState(false);
     const [voucherOpen, setVoucherOpen] = useState(false);
+    const [creditNoteOpen, setCreditNoteOpen] = useState(false);
     const [penaltyKey, setPenaltyKey] = useState(0);
     const [noticeBusy, setNoticeBusy] = useState(false);
     const [chequeAction, setChequeAction] = useState<{ action: ChequeAction; cheque: Cheque } | null>(null);
@@ -647,6 +649,7 @@ export default function LeaseDetailPage() {
         reduce: { label: t("reduction.open"), testId: "lease-reduce", icon: MinusCircle, onSelect: () => setReduceOpen(true) },
         raisePenalty: { label: t("raisePenalty"), testId: "lease-raise-penalty", icon: Gavel, onSelect: () => setPenaltyOpen(true) },
         journalVoucher: { label: t("journalVoucher"), testId: "lease-journal-voucher", icon: BookOpen, onSelect: () => setVoucherOpen(true) },
+        creditNote: { label: t("creditNote"), testId: "lease-credit-note", icon: FileMinus2, onSelect: () => setCreditNoteOpen(true) },
         giveNotice: {
             label: t("giveNotice"), testId: "lease-give-notice", icon: BellRing,
             onSelect: () => { setNoticeError(null); setNoticeOpen(true); },
@@ -1489,6 +1492,19 @@ export default function LeaseDetailPage() {
                     setPenaltyKey(k => k + 1);
                     void loadLease();
                     selectTab("payments", "penalties");
+                }}
+            />
+
+            <CreditNoteDialog
+                open={creditNoteOpen}
+                leaseId={leaseId}
+                propertyId={lease.propertyId}
+                vatLease={!!lease.rentVatApplicable || totals.vat > 0}
+                onClose={() => setCreditNoteOpen(false)}
+                onPosted={cn => {
+                    setCreditNoteOpen(false);
+                    setBanner(t("creditNoteBanner", { number: cn.entryNumber }));
+                    void loadLease();
                 }}
             />
 

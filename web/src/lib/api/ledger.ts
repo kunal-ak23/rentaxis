@@ -402,6 +402,12 @@ export const ledgerApi = {
      */
     fileUrl: (format: "xlsx" | "pdf" | "csv", q: LedgerQuery, lang: string, hide?: string[]) =>
       `${BASE}/finance/ledger.${format}${qs({ ...q, hideReversed: q.hideReversed ? true : undefined, hide: hide?.length ? hide : undefined, lang })}`,
+    /**
+     * "Export all accounts": every account's lines in the range (and properties), streamed with no
+     * row cap. Same columns as the General Ledger plus the account code and name; xlsx or csv only.
+     */
+    dumpUrl: (format: "xlsx" | "csv", q: { from?: string; to?: string; propertyIds?: string[] }, lang: string) =>
+      `${BASE}/finance/ledger/all.${format}${qs({ from: q.from, to: q.to, propertyIds: q.propertyIds?.length ? q.propertyIds : undefined, lang })}`,
     account: (id: string, q: LedgerQuery) => apiGet<AccountLedger>(`/finance/ledger/account/${id}${qs(q)}`),
     renter: (renterId: string, q: { from?: string; to?: string }) => apiGet<AccountLedger[]>(`/finance/ledger/renter/${renterId}${qs(q)}`),
     vendor: (vendorId: string, q: { from?: string; to?: string }) => apiGet<AccountLedger>(`/finance/ledger/vendor/${vendorId}${qs(q)}`),

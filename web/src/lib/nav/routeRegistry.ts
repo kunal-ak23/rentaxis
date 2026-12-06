@@ -64,6 +64,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/receivables/tenant-outstanding`, "canAccessFinance"), r(`${F}/receivables/ageing`, "canAccessFinance"),
     r(`${F}/receivables/unit-wise`, "canAccessFinance"), r(`${F}/receivables/cheque-bounces`, "canAccessFinance"),
     r(`${F}/payables/advances`, "canManagePayables"),
+    // Tenant credit note: picks a contract and posts an SCN (TenantCreditNoteController: the voucher roles).
+    r(`${F}/vouchers/tenant-credit-note`, "canManageVouchers"),
     r(`${F}/import-batches`, "canManageImportBatches"),
     r(`${F}/opening-balances`, "canManageOpeningBalances"), r(`${F}/reconciliation`, "canManageOpeningBalances"),
     r(`${F}/recognition`, "canRunRecognition"),

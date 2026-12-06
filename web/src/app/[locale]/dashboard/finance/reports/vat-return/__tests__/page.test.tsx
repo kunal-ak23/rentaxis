@@ -4,8 +4,9 @@ import { NextIntlClientProvider } from "next-intl";
 
 import en from "../../../../../../../../messages/en.json";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), filings: vi.fn(), file: vi.fn(), reopen: vi.fn(), documents: vi.fn(),
-    pdfUrl: () => "#", csvUrl: () => "#" }));
+const api = vi.hoisted(() => ({ get: vi.fn(), getRange: vi.fn(), filings: vi.fn(), file: vi.fn(), reopen: vi.fn(), documents: vi.fn(),
+    pdfUrl: vi.fn((p: unknown, lang: string) => `pdf:${JSON.stringify(p)}:${lang}`),
+    csvUrl: vi.fn((p: unknown, lang: string) => `csv:${JSON.stringify(p)}:${lang}`) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: "TENANT_ADMIN" } } }) }));
 vi.mock("@/lib/api/vatReturns", async (orig) => {
     const real = await orig<typeof import("@/lib/api/vatReturns")>();
@@ -163,6 +164,42 @@ describe("VAT return page", () => {
         expect(reason.value).toBe("");
         expect((screen.getByTestId("vat-reference") as HTMLInputElement).value).toBe("");
         expect(screen.getByTestId("vat-status").textContent).not.toContain("Q2-REF");
+    });
+
+    it("reads a free from/to range, exports that same range, and never offers to file it", async () => {
+        api.get.mockResolvedValue(base);
+        api.filings.mockResolvedValue([]);
+        api.getRange.mockResolvedValue({ ...base, periodStart: "2026-05-01", periodEnd: "2026-05-20", status: "RANGE",
+            canFile: false, cannotFileReason: "vat.customRange" });
+        render(<NextIntlClientProvider locale="en" messages={en}><VatReturnPage /></NextIntlClientProvider>);
+        await screen.findByTestId("vat-file");
+        fireEvent.change(screen.getByTestId("vat-from"), { target: { value: "2026-05-01" } });
+        fireEvent.change(screen.getByTestId("vat-to"), { target: { value: "2026-05-20" } });
+        await waitFor(() => expect(api.getRange).toHaveBeenCalledWith({ from: "2026-05-01", to: "2026-05-20" }, expect.any(AbortSignal)));
+        expect((await screen.findByTestId("vat-status")).textContent).toContain("Date range (not a filing period)");
+        expect(screen.queryByTestId("vat-file")).toBeNull();
+        expect((screen.getByTestId("vat-quarter") as HTMLSelectElement).value).toBe("");
+        const range = JSON.stringify({ from: "2026-05-01", to: "2026-05-20" });
+        expect(screen.getByTestId("vat-csv").getAttribute("href")).toBe(`csv:${range}:en`);
+        expect(screen.getByTestId("vat-pdf-ar").getAttribute("href")).toBe(`pdf:${range}:ar`);
+        // The quarter shortcut sets both ends back to a whole quarter, which files as before.
+        fireEvent.change(screen.getByTestId("vat-quarter"), { target: { value: "2026-01-01" } });
+        expect((screen.getByTestId("vat-from") as HTMLInputElement).value).toBe("2026-01-01");
+        expect((screen.getByTestId("vat-to") as HTMLInputElement).value).toBe("2026-03-31");
+        await waitFor(() => expect(api.get).toHaveBeenLastCalledWith("2026-01-01", expect.any(AbortSignal)));
+    });
+
+    it("refuses from after to on the page and asks the server nothing", async () => {
+        api.get.mockResolvedValue(base);
+        api.filings.mockResolvedValue([]);
+        render(<NextIntlClientProvider locale="en" messages={en}><VatReturnPage /></NextIntlClientProvider>);
+        await screen.findByTestId("vat-file");
+        const calls = api.get.mock.calls.length;
+        fireEvent.change(screen.getByTestId("vat-from"), { target: { value: "2026-07-01" } });
+        expect((await screen.findByTestId("vat-range-error")).textContent).toContain("on or before");
+        expect(api.get.mock.calls.length).toBe(calls);
+        expect(api.getRange).not.toHaveBeenCalled();
+        expect(screen.queryByTestId("vat-file")).toBeNull();
     });
 
     it("passes the abort signal to its requests (PR #395 R1-P3)", async () => {

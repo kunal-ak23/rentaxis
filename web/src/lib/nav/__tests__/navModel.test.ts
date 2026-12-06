@@ -20,7 +20,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
             ["home", ["today", "unit-status"]],
             ["leasing", ["contracts", "renewal-season", "tenants", "properties", "enquiry"]],
             ["collection", ["deposit", "due", "overdue", "returned", "post-dated", "penalties", "all"]],
-            ["accounting", ["cash-receipt", "cheque-registers", "debit-note", "penalties", "tenant-outstanding", "ar-ageing",
+            ["accounting", ["cash-receipt", "cheque-registers", "debit-note", "tenant-credit-note", "penalties", "tenant-outstanding", "ar-ageing",
                 "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger",
                 "purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques", "opening-items",
                 "aging", "advances-paid", "vendors", "customers",

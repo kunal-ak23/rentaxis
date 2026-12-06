@@ -109,6 +109,7 @@ export const HELP_PAGE_MAP: Record<string, PageHelpEntry> = {
   '/dashboard/finance/receivables/unit-wise': { article: 'finance--ledgers-and-reports', videos: ['37'] },
   '/dashboard/finance/receivables/cheque-bounces': { article: 'leases--payment-schedules', videos: ['40'] },
   '/dashboard/finance/payables/advances': PAYABLES,
+  '/dashboard/finance/vouchers/tenant-credit-note': { article: 'finance--ledgers-and-reports', videos: ['18'] },
   '/dashboard/finance/payables/payment-runs': PAYABLES,
   '/dashboard/finance/payables/issued-cheques': PAYABLES,
   '/dashboard/finance/payables/aging': { ...PAYABLES, byRole: { PROPERTY_MANAGER: { article: 'finance--ledgers-and-reports' } } },

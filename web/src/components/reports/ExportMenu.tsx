@@ -59,7 +59,13 @@ async function failureMessage(res: Response, t: Translate): Promise<string> {
  * trigger, after a choice once the export ends, since the trigger is disabled
  * while it runs.
  */
-export function ExportMenu({ options, disabled = false }: { options: ExportOption[]; disabled?: boolean }) {
+export function ExportMenu({ options, disabled = false, label, testId = "report-export" }: {
+    options: ExportOption[];
+    disabled?: boolean;
+    /** The trigger's text when a page has a second export menu (e.g. "Export all accounts"). */
+    label?: string;
+    testId?: string;
+}) {
     const t = useTranslations("Reports");
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -148,17 +154,17 @@ export function ExportMenu({ options, disabled = false }: { options: ExportOptio
                 aria-busy={busy || undefined}
                 aria-haspopup="menu"
                 aria-expanded={open}
-                data-testid="report-export"
+                data-testid={testId}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface text-foreground border border-border text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-primary/5 transition-all focus:ring-2 focus:ring-primary/20 focus:outline-none whitespace-nowrap"
             >
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Download size={13} aria-hidden />}
-                {busy ? t("exportBusy") : t("exportMenu")}
+                {busy ? t("exportBusy") : (label ?? t("exportMenu"))}
             </button>
             {open && (
                 <div
                     ref={menu}
                     role="menu"
-                    aria-label={t("exportMenu")}
+                    aria-label={label ?? t("exportMenu")}
                     onKeyDown={onMenuKeyDown}
                     className="absolute end-0 top-full mt-1 z-30 w-56 max-w-[calc(100vw-2rem)] bg-surface border border-border rounded-xl shadow-lg py-1"
                 >
