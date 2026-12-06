@@ -283,7 +283,12 @@ class CutoverImportControllerIT {
         assertThat(done.get("status").asText()).isEqualTo("COMPLETED");
         assertThat(done.get("contractsCreated").asInt()).isEqualTo(2);
         assertThat(done.get("chequesCreated").asInt()).isEqualTo(3);
-        assertThat(done.get("mappingsCreated").asInt()).isEqualTo(6);
+        // The shipped template names no accounts since 2026-12-06 (B2: its six "ST1"
+        // names failed in every real chart), so the account template covers all six
+        // roles and each is reported as a warning rather than mapped from the sheet.
+        assertThat(done.get("mappingsCreated").asInt()).isZero();
+        assertThat(done.get("warnings").findValuesAsText("code"))
+                .filteredOn("import.roleFromTemplate"::equals).hasSize(6);
         assertThat(done.get("propertiesCreated").asInt()).isEqualTo(1);
         assertThat(done.get("unitsCreated").asInt()).isEqualTo(2);
         assertThat(done.get("rentersCreated").asInt()).isEqualTo(2);
