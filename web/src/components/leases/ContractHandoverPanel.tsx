@@ -14,8 +14,11 @@ import {
 /** Refusal codes with their own message; anything else shows the generic one. */
 const KNOWN_CODES = new Set([
     "HANDOVER_CHECKLIST_INCOMPLETE", "HANDOVER_RETURN_NOTE_REQUIRED", "HANDOVER_OUT_OF_ORDER",
-    "HANDOVER_NOTHING_TO_RETURN", "HANDOVER_NOT_POSTED",
+    "HANDOVER_NOTHING_TO_RETURN", "HANDOVER_NOT_POSTED", "HANDOVER_CHECKLIST_UNKNOWN_ITEM",
 ]);
+
+/** History entries no person made, each with its own translated line (ContractHandover.systemNotes). */
+const SYSTEM_NOTES = new Set(["FILED_BEFORE_TRACKING"]);
 
 /** The server's answer, or a throw: a body of another shape must not take the whole contract page down. */
 function validView(v: ContractHandover): ContractHandover {
@@ -252,19 +255,24 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
                         <p className="text-xs text-muted" data-testid="handover-no-history">{t("noHistory")}</p>
                     ) : (
                         <ul className="space-y-2" data-testid="handover-history">
-                            {[...data.history].reverse().map(e => (
+                            {[...data.history].reverse().map(e => {
+                                const system = e.systemNote && SYSTEM_NOTES.has(e.systemNote) ? e.systemNote : null;
+                                return (
                                 <li key={e.id} className={cn("border-s-2 ps-3", e.action === "RETURN" ? "border-warning" : "border-primary")}>
-                                    <p className="text-xs font-medium">
-                                        {e.action === "RETURN"
-                                            ? t("historyReturned", { stage: stageLabel(e.toStage) })
-                                            : t("historyMoved", { stage: stageLabel(e.toStage) })}
+                                    <p className="text-xs font-medium" data-testid={system ? "handover-system-note" : undefined}>
+                                        {system
+                                            ? t(`systemNotes.${system}`)
+                                            : e.action === "RETURN"
+                                                ? t("historyReturned", { stage: stageLabel(e.toStage) })
+                                                : t("historyMoved", { stage: stageLabel(e.toStage) })}
                                     </p>
                                     <p className="text-[11px] text-muted">
-                                        {e.movedByName ?? t("unknownUser")} · {fmtDateTime(e.movedAt, locale)}
+                                        {system ? fmtDateTime(e.movedAt, locale) : `${e.movedByName ?? t("unknownUser")} · ${fmtDateTime(e.movedAt, locale)}`}
                                     </p>
                                     {e.note && <p className="text-xs whitespace-pre-wrap mt-0.5">{e.note}</p>}
                                 </li>
-                            ))}
+                                );
+                            })}
                         </ul>
                     )}
                 </div>

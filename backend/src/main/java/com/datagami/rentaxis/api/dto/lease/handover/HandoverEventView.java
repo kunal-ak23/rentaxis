@@ -6,7 +6,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** One move of a contract's file: from, to, forward ({@code ADVANCE}) or back ({@code RETURN}), what was ticked, who and when. */
+/**
+ * One move of a contract's file: from, to, forward ({@code ADVANCE}) or back ({@code RETURN}), what was ticked, who and when.
+ * {@code systemNote} is a reserved key for an entry no person made ({@code FILED_BEFORE_TRACKING}: the file was marked
+ * filed when tracking went live); {@code movedBy} is then null.
+ */
 public record HandoverEventView(
         UUID id,
         HandoverStage fromStage,
@@ -16,5 +20,6 @@ public record HandoverEventView(
         List<String> checkedItems,
         UUID movedBy,
         String movedByName,
-        Instant movedAt) {
+        Instant movedAt,
+        String systemNote) {
 }

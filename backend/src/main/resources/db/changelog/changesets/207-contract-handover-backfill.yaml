@@ -1,0 +1,39 @@
+# PR #514 review, P2-1 (Kunal, 2026-12-06): contracts already posted at go-live are marked Filed,
+# so the contract-files list's default "With leasing" view starts empty and only contracts
+# posted from now on go through leasing to accounts.
+#
+#   - contract_handover_events.system_note: a reserved key for a history entry no person made.
+#     The panel shows it translated ("Filed before handover tracking" / Arabic); the database
+#     holds the key, never English text. Only FILED_BEFORE_TRACKING exists.
+#   - The backfill itself is 207-contract-handover-backfill.sql: one FILED row per posted lease
+#     that has none, and one history entry with no actor (moved_by is nullable since 202).
+#
+# The rollback removes only what the backfill wrote: handover rows whose lease carries a
+# FILED_BEFORE_TRACKING entry, then those entries, then the column. A file someone moved after
+# go-live keeps its later entries but loses its row, and reads WITH_LEASING again.
+# 202 is not edited (append-only); 201, 203, 204 and 206 belong to other PRs.
+databaseChangeLog:
+  - changeSet:
+      id: 207-contract-handover-backfill
+      author: claude
+      changes:
+        - addColumn:
+            tableName: contract_handover_events
+            columns:
+              - column: { name: system_note, type: varchar(40) }
+        - sql:
+            sql: >-
+              ALTER TABLE contract_handover_events ADD CONSTRAINT ck_contract_handover_events_system_note
+              CHECK (system_note IS NULL OR system_note IN ('FILED_BEFORE_TRACKING'))
+        - sqlFile:
+            path: 207-contract-handover-backfill.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+      rollback:
+        - sql:
+            sql: >-
+              DELETE FROM contract_handovers h WHERE EXISTS (SELECT 1 FROM contract_handover_events e
+              WHERE e.lease_id = h.lease_id AND e.system_note = 'FILED_BEFORE_TRACKING')
+        - sql:
+            sql: DELETE FROM contract_handover_events WHERE system_note = 'FILED_BEFORE_TRACKING'
+        - dropColumn: { tableName: contract_handover_events, columnName: system_note }

@@ -6,6 +6,7 @@ import com.datagami.rentaxis.api.dto.lease.handover.HandoverEventView;
 import com.datagami.rentaxis.api.dto.lease.handover.HandoverMoveRequest;
 import com.datagami.rentaxis.api.dto.lease.handover.HandoverRow;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
+import com.datagami.rentaxis.api.exception.FiguresChangedException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.LeaseService;
@@ -22,13 +23,12 @@ import com.datagami.rentaxis.domain.repository.ContractHandoverEventRepository;
 import com.datagami.rentaxis.domain.repository.ContractHandoverRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.EnumSet;
@@ -58,6 +58,10 @@ public class ContractHandoverService {
 
     /** Contracts with no file yet: a draft, or one waiting for the renter's signature. */
     private static final Set<LeaseStatus> NOT_POSTED = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE);
+
+    /** 409 code: the file moved since the caller saw it. The web reloads; it never retries. */
+    static final String MOVED = "handover.moved";
+    private static final String MOVED_MESSAGE = "Someone else moved this contract's file meanwhile. Reload to see where it is.";
 
     private final ContractHandoverRepository handovers;
     private final ContractHandoverEventRepository events;
@@ -115,6 +119,7 @@ public class ContractHandoverService {
                     "HANDOVER_OUT_OF_ORDER", Map.of("stage", current.name(), "target", target.name()));
         }
         Set<String> ticked = request.checkedItems() == null ? Set.of() : new HashSet<>(request.checkedItems());
+        requireKnownItems(current, ticked);
         List<String> missing = current.checklist().stream().filter(item -> !ticked.contains(item)).toList();
         if (!missing.isEmpty()) {
             throw new BusinessRuleViolationException(
@@ -134,6 +139,8 @@ public class ContractHandoverService {
         ContractHandover handover = handovers.lockByLease(tenantId, leaseId).orElseGet(() -> fresh(lease));
         HandoverStage current = handover.getStage();
         requireStillAt(current, request.fromStage());
+        // A return ticks nothing: any item sent with it is one this move does not have.
+        requireKnownItems(null, request.checkedItems() == null ? Set.of() : new HashSet<>(request.checkedItems()));
         HandoverStage back = current.previous();
         if (back == null) {
             throw new BusinessRuleViolationException("The file is already with leasing; there is no stage to return it to.",
@@ -167,8 +174,23 @@ public class ContractHandoverService {
 
     private static void requireStillAt(HandoverStage current, HandoverStage seen) {
         if (current != seen) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
+            throw new FiguresChangedException(MOVED,
                     "This contract's file is " + current + " now, not " + seen + ". Reload to see who moved it.");
+        }
+    }
+
+    /**
+     * Every ticked item must be one of the checklist of the stage being left ({@code stage}
+     * null: a return, which has none). An unknown key is refused, not dropped: it is a client
+     * out of step with this server, and the event must never record a tick nobody could see.
+     */
+    private static void requireKnownItems(HandoverStage stage, Set<String> ticked) {
+        List<String> known = stage == null ? List.of() : stage.checklist();
+        List<String> unknown = ticked.stream().filter(item -> !known.contains(item)).sorted().toList();
+        if (!unknown.isEmpty()) {
+            throw new BusinessRuleViolationException(
+                    "Not on this step's checklist: " + String.join(", ", unknown),
+                    "HANDOVER_CHECKLIST_UNKNOWN_ITEM", Map.of("unknown", unknown));
         }
     }
 
@@ -186,7 +208,18 @@ public class ContractHandoverService {
         Instant now = Instant.now();
         handover.setStage(to);
         handover.setUpdatedAt(now);
-        handovers.saveAndFlush(handover);
+        boolean first = handover.getId() == null;
+        try {
+            handovers.saveAndFlush(handover);
+        } catch (DataIntegrityViolationException e) {
+            // Two first moves of the same file at once: no row to lock yet, so both insert, and
+            // the loser's insert waits on the winner's and then breaks uq_contract_handovers_lease.
+            // The file has moved under this caller, exactly as a stale fromStage would say.
+            if (first && isTheFileRow(e)) {
+                throw new FiguresChangedException(MOVED, MOVED_MESSAGE);
+            }
+            throw e;
+        }
 
         ContractHandoverEvent event = new ContractHandoverEvent();
         event.setTenantId(handover.getTenantId());
@@ -202,11 +235,21 @@ public class ContractHandoverService {
         events.save(event);
     }
 
+    /** The violation is the one-row-per-lease key, and not some other constraint this flush broke. */
+    private static boolean isTheFileRow(DataIntegrityViolationException e) {
+        if (e.getCause() instanceof org.hibernate.exception.ConstraintViolationException c
+                && c.getConstraintName() != null) {
+            return "uq_contract_handovers_lease".equalsIgnoreCase(c.getConstraintName());
+        }
+        return String.valueOf(e.getMostSpecificCause().getMessage()).contains("uq_contract_handovers_lease");
+    }
+
     private ContractHandoverView view(UUID tenantId, Lease lease, ContractHandover handover) {
         HandoverStage stage = handover == null ? HandoverStage.WITH_LEASING : handover.getStage();
         List<HandoverEventView> history = events.history(tenantId, lease.getId()).stream()
                 .map(e -> new HandoverEventView(e.getId(), e.getFromStage(), e.getToStage(), e.getAction().name(),
-                        e.getNote(), e.getCheckedItems(), e.getMovedBy(), e.getMovedByName(), e.getMovedAt()))
+                        e.getNote(), e.getCheckedItems(), e.getMovedBy(), e.getMovedByName(), e.getMovedAt(),
+                        e.getSystemNote()))
                 .toList();
         return new ContractHandoverView(lease.getId(), stage, stage.team(), stage.next(), stage.checklist(),
                 stage.previous(),

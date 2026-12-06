@@ -98,7 +98,7 @@ describe("ContractHandoverPanel", () => {
 
     it("reloads and says so when someone else moved the file meanwhile", async () => {
         get.mockResolvedValueOnce(withLeasing).mockResolvedValueOnce(submitted);
-        advance.mockRejectedValue(new ApiError(409, "moved", JSON.stringify({ status: 409 })));
+        advance.mockRejectedValue(new ApiError(409, "moved", JSON.stringify({ status: 409, code: "handover.moved" })));
         render(<ContractHandoverPanel leaseId="l1" role="TENANT_ADMIN" />);
         await screen.findByTestId("handover-advance");
         for (const item of withLeasing.checklist) fireEvent.click(screen.getByTestId(`handover-check-${item}`));
@@ -108,14 +108,30 @@ describe("ContractHandoverPanel", () => {
         expect(get).toHaveBeenCalledTimes(2);
     });
 
-    it("names the server's refusal", async () => {
+    it.each([
+        ["HANDOVER_CHECKLIST_INCOMPLETE", "Tick every checklist item first."],
+        ["HANDOVER_CHECKLIST_UNKNOWN_ITEM", "That checklist item is not on this step."],
+    ])("names the server's refusal %s", async (code, text) => {
         get.mockResolvedValue(withLeasing);
-        advance.mockRejectedValue(new ApiError(400, "x", JSON.stringify({ code: "HANDOVER_CHECKLIST_INCOMPLETE" })));
+        advance.mockRejectedValue(new ApiError(400, "x", JSON.stringify({ code })));
         render(<ContractHandoverPanel leaseId="l1" role="TENANT_ADMIN" />);
         await screen.findByTestId("handover-advance");
         for (const item of withLeasing.checklist) fireEvent.click(screen.getByTestId(`handover-check-${item}`));
         fireEvent.click(screen.getByTestId("handover-advance"));
-        expect(await screen.findByTestId("handover-error")).toHaveTextContent("Tick every checklist item first.");
+        expect(await screen.findByTestId("handover-error")).toHaveTextContent(text);
+    });
+
+    it("shows a file filed before tracking with the system line and no person", async () => {
+        get.mockResolvedValue({
+            ...withLeasing, stage: "FILED", team: "ACCOUNTS", nextStage: null, checklist: [], previousStage: "CHEQUES_SENT_TO_BANK",
+            history: [{
+                id: "e0", fromStage: "WITH_LEASING", toStage: "FILED", action: "ADVANCE", note: null, checkedItems: [],
+                movedBy: null, movedByName: null, movedAt: "2026-12-07T06:00:00Z", systemNote: "FILED_BEFORE_TRACKING",
+            }],
+        });
+        render(<ContractHandoverPanel leaseId="l1" role="ACCOUNTANT" />);
+        expect(await screen.findByTestId("handover-system-note")).toHaveTextContent("Filed before handover tracking");
+        expect(screen.getByTestId("handover-history")).not.toHaveTextContent("A former user");
     });
 
     it("does not fail silently when the status cannot load", async () => {

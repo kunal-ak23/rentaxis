@@ -67,6 +67,14 @@ public class ContractHandoverEvent extends BaseTenantEntity {
     @Column(name = "moved_by_name", length = 200)
     private String movedByName;
 
+    /**
+     * Changeset 207: a reserved key for an entry no person made (today only
+     * {@code FILED_BEFORE_TRACKING}, the go-live backfill). The web translates it; null for every
+     * move someone made.
+     */
+    @Column(name = "system_note", length = 40)
+    private String systemNote;
+
     @Column(name = "moved_at", nullable = false)
     private Instant movedAt = Instant.now();
 }

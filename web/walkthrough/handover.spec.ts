@@ -7,13 +7,19 @@ import fs from 'node:fs';
  *
  *   01  a contract's file moves through every stage, each step by the role that owns it
  *       (property manager submits; the accountant verifies, sends the cheques, files);
- *   02  the contract-files list, opening on the files still with leasing;
- *   03  refusals: incomplete checklist, wrong role (UI and server), a step out of order
- *       (server, and a stale screen in the UI), and a return without a note;
+ *   02  the contract-files list, opening on the files still with leasing; a contract
+ *       posted before go-live is Filed, with the "Filed before handover tracking" line;
+ *   03  refusals: incomplete checklist, an unknown checklist item (server), wrong role
+ *       (UI and server), a step out of order (server, and a stale screen in the UI), and
+ *       a return without a note;
  *   04  the renter portal shows none of it, and the renter's API calls are refused.
  *
  * Credentials come from the seed manifest at run time (never written anywhere); the
  * accountant the seed lacks is created here with a random password held in memory.
+ *
+ * Go-live as the record script sets it up: changeset 207's backfill SQL ran over the seed
+ * (every posted contract Filed), then the main and refusal contracts' rows were cleared so
+ * they stand for contracts posted after go-live. The older one keeps its backfilled file.
  */
 
 const BACKEND = process.env.WT_BACKEND_URL || 'http://localhost:8089';
@@ -22,7 +28,7 @@ const PAUSE = Number(process.env.WT_PAUSE ?? 800);
 
 type Login = { email: string; password: string };
 type Actor = { id: string; role: string; tenantId: string; token?: string };
-type Handover = { stage: string; expectedChequeCount: number; history: { toStage: string }[] };
+type Handover = { stage: string; expectedChequeCount: number; history: { toStage: string; systemNote?: string | null }[] };
 
 // One ordered story: a failure stops the run (and the retake starts from reset tables),
 // rather than restarting the worker and re-running beforeAll against a half-moved file.
@@ -34,8 +40,8 @@ let managerName = '';
 let accountant: Login;
 const accountantName = 'TEST-Huda Accounts';
 let renter: Login;
-let leases: { main: string; refusal: string; stays: string };
-let renterNames: { main: string; refusal: string; stays: string };
+let leases: { main: string; refusal: string; older: string };
+let renterNames: { main: string; refusal: string; older: string };
 let expectedCheques = 0;
 
 function headers(actor: Actor | null): Record<string, string> {
@@ -117,15 +123,21 @@ test.beforeAll(async () => {
     });
     expect(created.status, 'accountant created').toBeLessThan(300);
 
-    // Three posted contracts in the manager's building, all still with leasing.
-    leases = { main: m.leases.ahmed, refusal: m.leases.fatima, stays: m.leases.rajesh };
-    renterNames = { main: '', refusal: '', stays: '' };
+    // Three posted contracts in the manager's building: two posted after go-live, still with
+    // leasing; the older one filed by the go-live backfill, with its one system entry.
+    leases = { main: m.leases.ahmed, refusal: m.leases.fatima, older: m.leases.rajesh };
+    renterNames = { main: '', refusal: '', older: '' };
     for (const [key, id] of Object.entries(leases) as [keyof typeof leases, string][]) {
         const lease = await api<{ status: string; propertyId: string; renterName: string }>(admin, 'GET', `/api/v1/leases/${id}`);
         expect(lease.body.propertyId, `${key} is in the managed building`).toBe(m.properties.tower);
         renterNames[key] = lease.body.renterName;
         const h = await api<Handover>(admin, 'GET', `/api/v1/leases/${id}/handover`);
         expect(h.status).toBe(200);
+        if (key === 'older') {
+            expect(h.body.stage, 'the older contract was filed at go-live (run the backfill before a retake)').toBe('FILED');
+            expect(h.body.history.map(e => e.systemNote)).toEqual(['FILED_BEFORE_TRACKING']);
+            continue;
+        }
         expect(h.body.stage, `${key}'s file starts with leasing (reset the handover tables before a retake)`).toBe('WITH_LEASING');
         if (key === 'main') expectedCheques = h.body.expectedChequeCount;
     }
@@ -202,29 +214,34 @@ test('02 the contract-files list opens on the files still with leasing', async (
     await expect(page.getByTestId('contract-files-page')).toBeVisible();
     await expect(page.getByTestId('handover-stage-WITH_LEASING')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId(`handover-row-${leases.refusal}`)).toBeVisible();
-    await expect(page.getByTestId(`handover-row-${leases.stays}`)).toBeVisible();
     await expect(page.getByTestId(`handover-row-${leases.main}`)).toHaveCount(0);
+    await expect(page.getByTestId(`handover-row-${leases.older}`), 'filed at go-live, not with leasing').toHaveCount(0);
     await page.waitForTimeout(PAUSE * 2);
 
     await page.getByTestId('handover-stage-FILED').click();
     await expect(page.getByTestId(`handover-row-${leases.main}`)).toBeVisible();
     await expect(page.getByTestId(`handover-row-${leases.main}`)).toContainText('Filed');
-    await expect(page.getByTestId(`handover-row-${leases.stays}`)).toHaveCount(0);
-    await page.waitForTimeout(PAUSE * 2);
-
-    await page.getByTestId('handover-stage-WITH_LEASING').click();
-    await page.getByTestId('handover-search').fill(renterNames.stays.split(' ')[0]);
-    await expect(page.getByTestId(`handover-row-${leases.stays}`)).toBeVisible();
+    await expect(page.getByTestId(`handover-row-${leases.older}`)).toBeVisible();
+    await expect(page.getByTestId(`handover-row-${leases.older}`)).toContainText('Filed');
     await expect(page.getByTestId(`handover-row-${leases.refusal}`)).toHaveCount(0);
     await page.waitForTimeout(PAUSE * 2);
 
-    await page.getByTestId(`handover-row-${leases.stays}`).getByRole('link').click();
-    await page.waitForURL(new RegExp(`/dashboard/leases/${leases.stays}`));
-    await expect(page.getByTestId('handover-panel')).toBeVisible();
-    await expectStage(page, 'WITH_LEASING');
-    await expect(page.getByTestId('handover-next')).toContainText('waiting for Leasing');
-    await expect(page.getByTestId('handover-check-SIGNED_CONTRACT')).toBeDisabled();
+    // Search narrows the filed list to the older contract.
+    await page.getByTestId('handover-search').fill(renterNames.older.split(' ')[0]);
+    await expect(page.getByTestId(`handover-row-${leases.older}`)).toBeVisible();
+    await expect(page.getByTestId(`handover-row-${leases.main}`)).toHaveCount(0);
     await page.waitForTimeout(PAUSE * 2);
+
+    // Its panel: Filed, with the go-live line and no person named.
+    await page.getByTestId(`handover-row-${leases.older}`).getByRole('link').click();
+    await page.waitForURL(new RegExp(`/dashboard/leases/${leases.older}`));
+    await expect(page.getByTestId('handover-panel')).toBeVisible();
+    await expectStage(page, 'FILED');
+    await expect(page.getByTestId('handover-done')).toBeVisible();
+    await expect(page.getByTestId('handover-system-note')).toHaveText('Filed before handover tracking');
+    await expect(page.getByTestId('handover-history')).not.toContainText('A former user');
+    await page.getByTestId('handover-system-note').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(PAUSE * 3);
 });
 
 test('03 refusals: incomplete checklist, wrong role, out of order, return without a note', async ({ page, context }) => {
@@ -235,6 +252,17 @@ test('03 refusals: incomplete checklist, wrong role, out of order, return withou
     await expect(page.getByTestId('handover-advance')).toBeDisabled();
     await expect(page.getByText('Tick every item to move the file on.')).toBeVisible();
     await page.waitForTimeout(PAUSE * 2);
+
+    // An item that is not on this step's checklist is refused, not dropped.
+    const unknown = await page.request.post(`/api/proxy/v1/leases/${leases.refusal}/handover/submit`, {
+        data: { fromStage: 'WITH_LEASING', checkedItems: ['SIGNED_CONTRACT', 'CHEQUES_COLLECTED', 'TENANT_DOCUMENTS', 'NOT_A_CHECKLIST_ITEM'] },
+    });
+    expect(unknown.status(), 'submitting with an unknown checklist item').toBe(400);
+    expect((await unknown.json()).code).toBe('HANDOVER_CHECKLIST_UNKNOWN_ITEM');
+    await openPanel(page, leases.refusal);
+    await expectStage(page, 'WITH_LEASING');
+    await tick(page, ['SIGNED_CONTRACT', 'CHEQUES_COLLECTED']);
+
     await tick(page, ['TENANT_DOCUMENTS']);
     await page.getByTestId('handover-advance').click();
     await expectStage(page, 'SUBMITTED_TO_ACCOUNTS');

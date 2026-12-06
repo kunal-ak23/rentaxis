@@ -91,15 +91,19 @@ public interface ContractHandoverRepository extends JpaRepository<ContractHandov
                           Pageable pageable);
 
     /**
-     * The contract's paper cheques the file should hold: its PDC rows, less those that left
-     * the schedule (cancelled, replaced by another cheque, moved to another contract).
+     * The contract's paper cheques the file should hold: its live PDC rows, by the same rule
+     * as {@code ChequeRepository.findLiveNumberedOnOtherLeases} — not a draft, and not
+     * cancelled, handed back to the tenant (termination returns every uncleared cheque),
+     * replaced by another cheque or moved to another contract.
      * Cash, transfer and online instalments are {@link #countOtherInstalments}.
      */
     @Query("""
         select count(c) from Cheque c
         where c.tenantId = :tenantId and c.lease.id = :leaseId
           and c.mode = com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC
-          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.RETURNED,
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REPLACED,
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.TRANSFERRED)
         """)
@@ -110,7 +114,9 @@ public interface ContractHandoverRepository extends JpaRepository<ContractHandov
         select count(c) from Cheque c
         where c.tenantId = :tenantId and c.lease.id = :leaseId
           and c.mode <> com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC
-          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.RETURNED,
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REPLACED,
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.TRANSFERRED)
         """)
