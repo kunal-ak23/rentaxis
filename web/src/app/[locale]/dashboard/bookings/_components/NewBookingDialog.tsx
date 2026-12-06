@@ -117,7 +117,9 @@ export function NewBookingDialog({ open, properties, defaultPropertyId, onClose,
                         .filter(a => a.active && a.bookable)
                         .map(a => ({ id: a.id, label: locale === "ar" && a.nameAr ? a.nameAr : a.nameEn }))
                     : (await fetchParkingSpots(propertyId, 0, 200)).content
-                        .filter(s => s.active && !s.attachedUnitId)
+                        // A visitor bay (changeset 198) is kept for guests: never booked for a
+                        // tenant, so it is not offered here (the server refuses it as unseen).
+                        .filter(s => s.active && !s.attachedUnitId && !s.visitor)
                         .map(s => ({ id: s.id, label: s.level ? `${s.spotNumber} (${s.level})` : s.spotNumber, feeType: s.feeType }));
                 if (!cancelled) setResources(list);
             } catch {

@@ -109,6 +109,25 @@ describe("NewBookingDialog", () => {
         });
     });
 
+    /** A visitor bay is never booked for a tenant (PR #504), so the dialog does not offer it. */
+    it("does not offer a visitor bay", async () => {
+        api.on("GET", "/v1/parking-spots", {
+            body: {
+                content: [
+                    { id: "s-1", propertyId: "p-1", spotNumber: "E-01", level: null, active: true, attachedUnitId: null, visitor: false, feeType: "FREE", feeAmount: null },
+                    { id: "s-2", propertyId: "p-1", spotNumber: "V-01", level: null, active: true, attachedUnitId: null, visitor: true, feeType: "FREE", feeAmount: null },
+                ],
+                totalElements: 2, number: 0, size: 200, totalPages: 1,
+            },
+        });
+        render(<NewBookingDialog open properties={[PROPERTY]} defaultPropertyId="p-1" onClose={vi.fn()} onCreated={vi.fn()} />);
+        await screen.findByRole("option", { name: "101" });
+        fireEvent.change(screen.getByTestId("onbehalf-unit"), { target: { value: "u-1" } });
+        fireEvent.change(screen.getByTestId("onbehalf-type"), { target: { value: "PARKING_SPOT" } });
+        await screen.findByRole("option", { name: "E-01" });
+        expect(screen.queryByRole("option", { name: "V-01" })).not.toBeInTheDocument();
+    });
+
     it("a unit with no live contract has no renter and cannot be submitted", async () => {
         render(<NewBookingDialog open properties={[PROPERTY]} defaultPropertyId="p-1" onClose={vi.fn()} onCreated={vi.fn()} />);
         await screen.findByRole("option", { name: "102" });
