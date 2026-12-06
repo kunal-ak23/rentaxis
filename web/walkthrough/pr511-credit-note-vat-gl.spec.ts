@@ -368,13 +368,13 @@ test('03 refusals: VAT over declared, over the contract, settled contract', asyn
         await beat(page, 2500);
         await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
 
-        // More than the contract charged (62,000 of rent on Fatima's contract).
+        // More than the contract charged: Fatima's contract charged 78,000 (deposit and rent) on its receivable.
         await openContract(page, manifest.leases.fatima);
         await openCreditNoteFromContract(page);
-        await fillCreditNote(page, { amount: '70000', narration: 'More than the contract charged' });
+        await fillCreditNote(page, { amount: '200000', narration: 'More than the contract charged' });
         await page.getByTestId('credit-note-confirm').click();
         await expect(error).toContainText('is more than the contract has charged and not yet credited');
-        await expect(error).toContainText('70,000.00');
+        await expect(error).toContainText('200,000.00');
         await beat(page, 2500);
         await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
 
