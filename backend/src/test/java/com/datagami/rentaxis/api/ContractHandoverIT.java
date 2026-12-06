@@ -12,7 +12,11 @@ import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Renter;
 import com.datagami.rentaxis.domain.entity.Unit;
 import com.datagami.rentaxis.domain.entity.UserPropertyAssignment;
+import com.datagami.rentaxis.domain.entity.enums.HandoverStage;
+import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
 import com.datagami.rentaxis.domain.entity.enums.UserRole;
+import com.datagami.rentaxis.domain.repository.ContractHandoverEventRepository;
+import com.datagami.rentaxis.domain.repository.ContractHandoverRepository;
 import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
 import com.datagami.rentaxis.domain.repository.RenterRepository;
 import com.datagami.rentaxis.domain.repository.UnitRepository;
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -35,12 +40,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.client.RestClient;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -72,7 +83,12 @@ class ContractHandoverIT extends AbstractPostgresIT {
     @Autowired PropertyAccountService propertyAccountService;
     @Autowired ChargeTypeService chargeTypeService;
     @Autowired UserPropertyAssignmentRepository assignmentRepo;
+    @Autowired ContractHandoverRepository handoverRepo;
+    @Autowired ContractHandoverEventRepository handoverEventRepo;
+    @Autowired DataSource dataSource;
 
+    /** The first organisation's fixtures, kept to post a contract after the go-live backfill. */
+    private LeaseTestFixtures fx;
     private UUID tenantId;
     private UUID otherTenantId;
     /** Posted, on the managed property. */
@@ -100,6 +116,7 @@ class ContractHandoverIT extends AbstractPostgresIT {
     @BeforeEach
     void setUp() {
         LeaseTestFixtures a = fixtures();
+        fx = a;
         tenantId = a.tenantId();
         lease = a.postedLease(LocalDate.of(2026, 9, 16), LocalDate.of(2026, 10, 1), LocalDate.of(2027, 9, 30),
                 List.of(line("RENT", "48000")), 4, null).lease().getId();
@@ -213,6 +230,84 @@ class ContractHandoverIT extends AbstractPostgresIT {
         assertThat(v.get("history")).isEqualTo(List.of());
         assertThat(jdbc.queryForObject("select count(*) from contract_handovers where lease_id = ?", Long.class, lease))
                 .as("reading the panel writes nothing").isZero();
+    }
+
+    @Test
+    void theExpectedChequeCountLeavesOutChequesThatAreNoLongerInTheFile() {
+        List<UUID> cheques = jdbc.queryForList(
+                "select id from cheques where lease_id = ? and mode = 'PDC' order by cheque_date, id", UUID.class, lease);
+        assertThat(cheques).hasSize(4);
+        // Handed back to the tenant (a termination returns every uncleared cheque), and a draft:
+        // neither is in the file. The rule is ChequeRepository's "live" one.
+        jdbc.update("update cheques set status = 'RETURNED' where id = ?", cheques.get(3));
+        jdbc.update("update cheques set status = 'DRAFT' where id = ?", cheques.get(2));
+        assertThat(((Number) view(lease).get("expectedChequeCount")).intValue()).isEqualTo(2);
+    }
+
+    @Test
+    void aChecklistItemThatIsNotOnTheStepIsRefusedNotIgnored() {
+        List<String> withUnknown = new java.util.ArrayList<>(LEASING_ITEMS);
+        withUnknown.add("BRIBED_THE_CLERK");
+        ResponseEntity<Map> unknown = act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", move("WITH_LEASING", withUnknown, null));
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(unknown.getBody().get("code")).isEqualTo("HANDOVER_CHECKLIST_UNKNOWN_ITEM");
+
+        // A real item, but of another step.
+        List<String> otherStep = new java.util.ArrayList<>(LEASING_ITEMS);
+        otherStep.add("LEDGER_CHECKED");
+        assertThat(act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", move("WITH_LEASING", otherStep, null))
+                .getBody().get("code")).isEqualTo("HANDOVER_CHECKLIST_UNKNOWN_ITEM");
+        assertThat(view(lease).get("stage")).isEqualTo("WITH_LEASING");
+
+        // A return has no checklist, so any item sent with it is unknown.
+        submit(lease);
+        ResponseEntity<Map> ret = act(accountant, UserRole.ACCOUNTANT, lease, "return",
+                move("SUBMITTED_TO_ACCOUNTS", VERIFY_ITEMS, "Emirates ID copy missing"));
+        assertThat(ret.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(ret.getBody().get("code")).isEqualTo("HANDOVER_CHECKLIST_UNKNOWN_ITEM");
+        assertThat(view(lease).get("stage")).isEqualTo("SUBMITTED_TO_ACCOUNTS");
+    }
+
+    /**
+     * Two first moves of one file at once: neither finds a row to lock, both insert. Held here
+     * deterministically: another transaction has inserted the file's row and not committed, the
+     * submit parks on the unique key, the other commits. The loser gets the coded 409 a stale
+     * screen gets, never the constraint's name.
+     */
+    @Test
+    void twoFirstMovesAtOnceGiveTheLoserTheMovedConflict() throws Exception {
+        try (Connection winner = dataSource.getConnection()) {
+            winner.setAutoCommit(false);
+            try (PreparedStatement insert = winner.prepareStatement(
+                    "insert into contract_handovers (id, tenant_id, lease_id, stage) values (gen_random_uuid(), ?, ?, 'SUBMITTED_TO_ACCOUNTS')")) {
+                insert.setObject(1, tenantId);
+                insert.setObject(2, lease);
+                insert.executeUpdate();
+            }
+            CompletableFuture<ResponseEntity<Map>> loser = CompletableFuture.supplyAsync(() ->
+                    act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", move("WITH_LEASING", LEASING_ITEMS, null)));
+            awaitABlockedBackend();
+            winner.commit();
+
+            ResponseEntity<Map> r = loser.get(30, TimeUnit.SECONDS);
+            assertThat(r.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(r.getBody().get("code")).isEqualTo("handover.moved");
+            assertThat(String.valueOf(r.getBody().get("message"))).doesNotContain("uq_");
+        }
+        assertThat(view(lease).get("stage")).isEqualTo("SUBMITTED_TO_ACCOUNTS");
+        assertThat(jdbc.queryForObject("select count(*) from contract_handover_events where lease_id = ?", Long.class, lease))
+                .as("the loser recorded nothing").isZero();
+    }
+
+    /** Wait until some backend is parked on a lock, rather than sleeping and hoping. */
+    private void awaitABlockedBackend() throws InterruptedException {
+        for (int i = 0; i < 300; i++) {
+            Long waiting = jdbc.queryForObject("select count(*) from pg_stat_activity"
+                    + " where datname = current_database() and wait_event_type = 'Lock'", Long.class);
+            if (waiting != null && waiting > 0) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("The submit never blocked on the uncommitted row");
     }
 
     @Test
@@ -433,5 +528,113 @@ class ContractHandoverIT extends AbstractPostgresIT {
         assertThat(((Number) page1.getBody().get("totalElements")).intValue()).isEqualTo(2);
         assertThat(leaseIds(rows(admin, UserRole.TENANT_ADMIN, tenantId, "?size=1&page=0"))).containsExactly(lease.toString());
         assertThat(leaseIds(rows(admin, UserRole.TENANT_ADMIN, tenantId, "?size=1&page=1"))).containsExactly(otherBuildingLease.toString());
+    }
+
+    /**
+     * The repository's own tenant guard, with nothing else in the way: called outside any
+     * transaction (where the Hibernate tenant filter is off) and with no tenant context, the
+     * list query and the history still return only the organisation they are asked for.
+     */
+    @Test
+    void theRepositoryQueriesBindTheirOrganisationOutsideATransaction() {
+        submit(lease);
+        assertThat(act(otherAdmin, UserRole.TENANT_ADMIN, otherTenantId, foreignLease).is2xxSuccessful()).isTrue();
+        TenantContextHolder.clear();
+
+        List<Object> listed = handoverRepo.search(tenantId, List.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE),
+                        null, false, false, List.of(UUID.randomUUID()), null, PageRequest.of(0, 200))
+                .map(row -> (Object) ((com.datagami.rentaxis.domain.entity.Lease) row[0]).getId()).getContent();
+        assertThat(listed).contains(lease, otherBuildingLease).doesNotContain(foreignLease);
+        assertThat(handoverRepo.search(tenantId, List.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE),
+                        HandoverStage.SUBMITTED_TO_ACCOUNTS, false, false, List.of(UUID.randomUUID()), null, PageRequest.of(0, 200))
+                .map(row -> (Object) ((com.datagami.rentaxis.domain.entity.Lease) row[0]).getId()).getContent())
+                .containsExactly(lease);
+
+        assertThat(handoverEventRepo.history(otherTenantId, foreignLease)).hasSize(1);
+        assertThat(handoverEventRepo.history(tenantId, foreignLease)).as("another organisation's history").isEmpty();
+        assertThat(handoverRepo.findByLease(tenantId, foreignLease)).isEmpty();
+        assertThat(handoverRepo.countFileCheques(tenantId, foreignLease)).isZero();
+    }
+
+    // ── go-live backfill (changeset 207) ─────────────────────────────────────────
+
+    /** The backfill exactly as Liquibase runs it at deploy. */
+    private void runGoLiveBackfill() throws java.io.IOException {
+        try (var in = getClass().getClassLoader()
+                .getResourceAsStream("db/changelog/changesets/207-contract-handover-backfill.sql")) {
+            assertThat(in).as("the changeset's SQL file").isNotNull();
+            jdbc.execute(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * Contracts posted before go-live are Filed, each with one history entry no person made;
+     * drafts get nothing. Covers active, expired, terminated and a PACT-migrated contract
+     * (posted_at null), in two organisations, and a rerun writes nothing more.
+     */
+    @Test
+    void contractsPostedBeforeGoLiveAreFiledWithOneSystemEntryAndDraftsAreLeftAlone() throws Exception {
+        jdbc.update("update leases set posted_at = null where id = ?", lease);          // PACT-migrated, still active
+        jdbc.update("update leases set status = 'EXPIRED' where id = ?", otherBuildingLease);
+        jdbc.update("update leases set status = 'TERMINATED' where id = ?", foreignLease);
+
+        runGoLiveBackfill();
+        runGoLiveBackfill();
+
+        for (UUID posted : List.of(lease, otherBuildingLease)) {
+            Map<?, ?> v = view(posted);
+            assertThat(v.get("stage")).as("stage of %s", posted).isEqualTo("FILED");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> history = (List<Map<String, Object>>) v.get("history");
+            assertThat(history).as("one entry, even after a rerun").hasSize(1);
+            Map<String, Object> entry = history.get(0);
+            assertThat(entry.get("systemNote")).isEqualTo("FILED_BEFORE_TRACKING");
+            assertThat(entry.get("toStage")).isEqualTo("FILED");
+            assertThat(entry.get("movedBy")).isNull();
+            assertThat(entry.get("movedByName")).isNull();
+            assertThat(entry.get("note")).as("the line is the key's translation, not text in the database").isNull();
+        }
+        ResponseEntity<Map> foreign = call(otherAdmin, UserRole.TENANT_ADMIN, otherTenantId, HttpMethod.GET, path(foreignLease, null), null);
+        assertThat(foreign.getBody().get("stage")).as("terminated, other organisation").isEqualTo("FILED");
+        assertThat(jdbc.queryForObject("select tenant_id from contract_handovers where lease_id = ?", UUID.class, foreignLease))
+                .isEqualTo(otherTenantId);
+        assertThat(jdbc.queryForObject("select tenant_id from contract_handover_events where lease_id = ?", UUID.class, foreignLease))
+                .isEqualTo(otherTenantId);
+
+        assertThat(jdbc.queryForObject("select count(*) from contract_handovers where lease_id = ?", Long.class, draftLease))
+                .as("a draft has no file").isZero();
+        assertThat(leaseIds(rows(admin, UserRole.TENANT_ADMIN, tenantId, "?stage=WITH_LEASING")))
+                .as("the default view is empty at go-live").isEmpty();
+        assertThat(leaseIds(rows(admin, UserRole.TENANT_ADMIN, tenantId, "?stage=FILED")))
+                .containsExactly(lease.toString(), otherBuildingLease.toString());
+
+        // Accounts can still send a backfilled file back, and the history keeps the system entry.
+        ResponseEntity<Map> back = act(accountant, UserRole.ACCOUNTANT, otherBuildingLease, "return",
+                move("FILED", null, "Cheque copies not in the archive box"));
+        assertThat(back.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(back.getBody().get("stage")).isEqualTo("CHEQUES_SENT_TO_BANK");
+        assertThat((List<?>) back.getBody().get("history")).hasSize(2);
+    }
+
+    /** Only contracts posted after go-live go through leasing to accounts. */
+    @Test
+    void aContractPostedAfterTheBackfillStartsWithLeasing() throws Exception {
+        runGoLiveBackfill();
+        TenantContextHolder.setTenantId(tenantId);   // setUp cleared it; posting runs as the organisation
+        fx.asTenantAdmin();
+        UUID later = fx.postedLease(fx.createUnit(fx.property(), "N-" + UUID.randomUUID().toString().substring(0, 6)),
+                fx.renter(), LocalDate.of(2026, 12, 7), LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31),
+                List.of(line("RENT", "36000")), 2, null).lease().getId();
+        TenantContextHolder.clear();
+        LeaseTestFixtures.clearAuth();
+
+        assertThat(view(lease).get("stage")).isEqualTo("FILED");
+        Map<?, ?> v = view(later);
+        assertThat(v.get("stage")).isEqualTo("WITH_LEASING");
+        assertThat(v.get("history")).isEqualTo(List.of());
+        assertThat(leaseIds(rows(admin, UserRole.TENANT_ADMIN, tenantId, "?stage=WITH_LEASING")))
+                .containsExactly(later.toString());
+        submit(later);
+        assertThat(view(later).get("stage")).isEqualTo("SUBMITTED_TO_ACCOUNTS");
     }
 }

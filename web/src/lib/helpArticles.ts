@@ -502,6 +502,7 @@ Once a contract is posted, its paper file travels from leasing to accounts. The 
 - Accounts tick theirs at each later step; to verify, they check the ledger and the documents, and compare the cheques in the file with the count the section shows from the contract's schedule
 - Accounts can send the file back one stage, with a note saying why (for example, a missing document)
 - Every move is listed with who made it and when
+- Contracts posted before contract files were tracked show as **Filed**, with the line **Filed before handover tracking**; only contracts posted since then start with leasing
 
 **Contract files**, in the Leasing menu, lists every posted contract by where its file is, starting with those still with leasing. Tenants never see it, and it posts nothing to the books.
 `);

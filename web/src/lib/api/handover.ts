@@ -29,6 +29,8 @@ export type HandoverEvent = {
     movedBy: string | null;
     movedByName: string | null;
     movedAt: string;
+    /** A reserved key for an entry no person made (FILED_BEFORE_TRACKING: filed when tracking went live); null otherwise. */
+    systemNote?: string | null;
 };
 
 export type ContractHandover = {

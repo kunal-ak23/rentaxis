@@ -411,3 +411,5 @@ databaseChangeLog:
       file: db/changelog/changesets/206-noc-revoke.yaml
   - include:
       file: db/changelog/changesets/202-contract-handover.yaml
+  - include:
+      file: db/changelog/changesets/207-contract-handover-backfill.yaml
