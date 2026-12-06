@@ -405,3 +405,5 @@ databaseChangeLog:
       file: db/changelog/changesets/199-contract-number-backfill.yaml
   - include:
       file: db/changelog/changesets/200-contract-grace-addendum.yaml
+  - include:
+      file: db/changelog/changesets/202-contract-handover.yaml

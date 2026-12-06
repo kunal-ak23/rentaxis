@@ -87,6 +87,8 @@ export const HELP_PAGE_MAP: Record<string, PageHelpEntry> = {
     byRole: { PROPERTY_MANAGER: { article: 'leases--lease-lifecycle', tour: 'lease-workflow', videos: ['12', '13'] } },
   },
   '/dashboard/leases/renewals': { article: 'leases--renewal-season', videos: ['13', '43'] },
+  // Contract files (client item B1): the contract's own lifecycle article, which covers the handover.
+  '/dashboard/leases/handover': { article: 'leases--lease-lifecycle', videos: [] },
   // One contract (and its Terminate / Settlement pages): its statuses and actions, for every role.
   '/dashboard/leases/[id]': { article: 'leases--lease-lifecycle', videos: ['12', '13', '42'] },
   '/dashboard/renters': { article: 'leases--tenants-and-portal-access', videos: ['09'] },

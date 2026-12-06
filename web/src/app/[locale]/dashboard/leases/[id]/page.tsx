@@ -30,6 +30,7 @@ import { resolveLeaseTab, type LeaseSectionId, type LeaseTab } from "@/lib/nav/r
 import LeaseSection from "@/components/leases/LeaseSection";
 import LeaseMetadataEditor from "../LeaseMetadataEditor";
 import LeaseInteractionsPanel from "@/components/leases/LeaseInteractionsPanel";
+import ContractHandoverPanel from "@/components/leases/ContractHandoverPanel";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import RentFreePeriodsCard from "@/components/leases/RentFreePeriodsCard";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
@@ -1187,6 +1188,12 @@ export default function LeaseDetailPage() {
                                 </div>
                             </div>
                         </LeaseSection>
+                        {/* Client item B1: the paper file's way from leasing to accounts, once the contract is posted. */}
+                        {canView && lease.status !== "DRAFT" && lease.status !== "PENDING_SIGNATURE" && (
+                            <LeaseSection id="handover" title={tA("sectionHandover")} defaultOpen={true} forceOpen={focus.section === "handover"} focusSeq={focus.seq}>
+                                <ContractHandoverPanel leaseId={lease.id} role={userRole} />
+                            </LeaseSection>
+                        )}
                         {canViewAttachments && (
                         <LeaseSection id="attachments" title={tA("sectionAttachments")} defaultOpen={true} forceOpen={focus.section === "attachments"} focusSeq={focus.seq}>
                             <div className="bg-surface rounded-xl border border-border">
