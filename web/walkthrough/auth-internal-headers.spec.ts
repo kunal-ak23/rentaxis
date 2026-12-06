@@ -35,6 +35,9 @@ type Manifest = {
     adminLogin: Login;
     renterLogins: { name: string; email: string; password: string }[];
     properties: Record<string, string>;
+    parkingSpotNumber: string;
+    leases: Record<string, string>;
+    leaseStatus: Record<string, string>;
 };
 
 const manifest: Manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
@@ -180,18 +183,21 @@ test('1 the website still works: admin dashboard, contracts, reports, parking; r
     await signIn(page, manifest.adminLogin, /\/dashboard/);
     await settle(page);
     await expect(page.getByRole('heading').first()).toBeVisible();
+    await expect(page.getByText(manifest.tenant.name).first()).toBeVisible();
     await expectNoErrorBanner(page);
 
-    // Contracts list, then one contract.
+    // Contracts list, then one contract: an ACTIVE seeded one, found by its renter's name.
+    const [leaseKey, leaseId] = Object.entries(manifest.leases).find(([k]) => manifest.leaseStatus[k] === 'ACTIVE')!;
+    const leaseRenter = manifest.renterLogins.find(r => r.name.toLowerCase().includes(leaseKey.toLowerCase()))!;
     await page.goto('/en/dashboard/leases');
     await settle(page);
-    const firstContract = page.locator('a[href*="/dashboard/leases/"]').filter({ hasNotText: /^$/ }).first();
-    await expect(firstContract).toBeVisible();
-    const href = await firstContract.getAttribute('href');
-    expect(href).toMatch(/\/dashboard\/leases\/[0-9a-f-]{36}/);
-    await page.goto(href!.replace(/^\/(en|ar)\//, '/en/'));
+    await expect(page.getByText(leaseRenter.name).first()).toBeVisible();
+    await expectNoErrorBanner(page);
+    // The row's "View" action sits in a menu; open the contract by its URL.
+    await page.goto(`/en/dashboard/leases/${leaseId}`);
     await settle(page);
-    await expect(page.getByText(/AED|cheque|rent/i).first()).toBeVisible();
+    await expect(page.getByText(leaseRenter.name).first()).toBeVisible();
+    await expect(page.getByText(/AED/).first()).toBeVisible();
     await expectNoErrorBanner(page);
 
     // Accounting reports: the company P&L and the balance sheet.
@@ -210,7 +216,7 @@ test('1 the website still works: admin dashboard, contracts, reports, parking; r
     await settle(page);
     await page.getByRole('button', { name: /^parking$/i }).first().click();
     await settle(page);
-    await expect(page.getByText(/bay|parking/i).first()).toBeVisible();
+    await expect(page.getByText(manifest.parkingSpotNumber, { exact: true }).first()).toBeVisible();
     await expectNoErrorBanner(page);
 
     expect(unauthorized, 'no backend 401 behind the admin pages').toEqual([]);
@@ -220,11 +226,13 @@ test('1 the website still works: admin dashboard, contracts, reports, parking; r
     const renter = manifest.renterLogins[0];
     await signIn(page, renter, /\/dashboard\/renter-portal/);
     await settle(page, 2500);
-    await expect(page.getByText(/AED|contract|lease|payment/i).first()).toBeVisible();
+    // Data, not navigation: the renter's own contract amounts.
+    await expect(page.getByText(/AED\s?[\d,]+/).first()).toBeVisible({ timeout: 30_000 });
     await expectNoErrorBanner(page);
     await page.goto('/en/dashboard/renter-portal/payments');
     await settle(page, 2500);
-    await expect(page.getByText(/AED|payment|cheque/i).first()).toBeVisible();
+    await expect(page.getByText(/AED\s?[\d,]+/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/Rent - 1st Installment/i).first()).toBeVisible();
     await expectNoErrorBanner(page);
 
     expect(unauthorized, 'no backend 401 behind any page').toEqual([]);
