@@ -55,6 +55,12 @@ const EXPECTED: Record<string, UserRole[]> = {
     canRunRecognition: ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT"],
     // RecognitionController#schedule on GET /leases/{id}/recognition
     canViewRecognitionSchedule: ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT", "PROPERTY_MANAGER"],
+
+    // ---- contract file handover (client item B1) ----
+    // ContractHandoverController.LEASING on POST /leases/{id}/handover/submit
+    canSubmitContractHandover: ["SUPER_ADMIN", "TENANT_ADMIN", "PROPERTY_MANAGER"],
+    // ContractHandoverController.ACCOUNTS on /verify, /cheques-sent, /file, /return
+    canProcessContractHandover: ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT"],
 };
 
 describe("accounting-v2 plan-2 permission roles", () => {

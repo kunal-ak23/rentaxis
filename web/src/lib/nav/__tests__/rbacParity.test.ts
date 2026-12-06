@@ -28,6 +28,8 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/leases/renewals": "/dashboard/leases",
     // Final settlement brief (4 Dec 2026): NOC requests are the contracts' NOC panels in one list, under the same gate.
     "/dashboard/leases/noc": "/dashboard/leases",
+    // Client item B1: contract files by handover stage, the same posted contracts as the list, under its gate (canViewLeases).
+    "/dashboard/leases/handover": "/dashboard/leases",
     // Premium tenant ratings (flag RENTER_RATING, staff roles): a portfolio view of the tenants the role already reads.
     "/dashboard/renter-ratings": "/dashboard/renters",
     // The Reports hub lists pages the role already had (canViewReportsHub = the union of the catalog's gates).

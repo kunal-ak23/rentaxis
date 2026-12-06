@@ -1,0 +1,80 @@
+# Client meeting 2026-11-27, item B1 "Leasing-to-accounts handover": where a posted contract's
+# paper file is between leasing and accounts.
+#
+#   - contract_handovers: the file's current stage, one row per lease, written the first time
+#     the file moves. No backfill: a posted contract with no row is WITH_LEASING (the service
+#     and the list query read a missing row that way), so every existing contract starts with
+#     leasing without this changeset touching the leases table or inventing history.
+#   - contract_handover_events: append-only history of every move (forward or returned, the
+#     ticked checklist, the note, who and when). moved_by carries no foreign key so deleting a
+#     user account neither fails on nor rewrites a file's history; moved_by_name is a snapshot.
+#
+# Both cascade with their lease (a lease row is only deleted when its whole posting is undone).
+# Nothing here is read by the renter APIs, and nothing here posts to the journal.
+# 201, 203 and 204 are reserved for other open PRs; this file is independent of them.
+databaseChangeLog:
+  - changeSet:
+      id: 202-contract-handover
+      author: claude
+      changes:
+        - createTable:
+            tableName: contract_handovers
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_contract_handovers_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: lease_id, type: uuid, constraints: { nullable: false, unique: true, uniqueConstraintName: uq_contract_handovers_lease } }
+              - column: { name: stage, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: version, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - addForeignKeyConstraint:
+            constraintName: fk_contract_handovers_lease
+            baseTableName: contract_handovers
+            baseColumnNames: lease_id
+            referencedTableName: leases
+            referencedColumnNames: id
+            onDelete: CASCADE
+        - sql:
+            sql: >-
+              ALTER TABLE contract_handovers ADD CONSTRAINT ck_contract_handovers_stage CHECK (stage IN
+              ('WITH_LEASING','SUBMITTED_TO_ACCOUNTS','VERIFIED_BY_ACCOUNTS','CHEQUES_SENT_TO_BANK','FILED'))
+        - createIndex:
+            indexName: idx_contract_handovers_tenant_stage
+            tableName: contract_handovers
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: stage }
+        - createTable:
+            tableName: contract_handover_events
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_contract_handover_events_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: lease_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: from_stage, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: to_stage, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: action, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: note, type: text }
+              - column: { name: checked_items, type: jsonb, defaultValueComputed: "'[]'::jsonb", constraints: { nullable: false } }
+              - column: { name: moved_by, type: uuid }
+              - column: { name: moved_by_name, type: varchar(200) }
+              - column: { name: moved_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - addForeignKeyConstraint:
+            constraintName: fk_contract_handover_events_lease
+            baseTableName: contract_handover_events
+            baseColumnNames: lease_id
+            referencedTableName: leases
+            referencedColumnNames: id
+            onDelete: CASCADE
+        - sql:
+            sql: >-
+              ALTER TABLE contract_handover_events ADD CONSTRAINT ck_contract_handover_events_action CHECK (action IN ('ADVANCE','RETURN'))
+        - createIndex:
+            indexName: idx_contract_handover_events_lease
+            tableName: contract_handover_events
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: lease_id }
+              - column: { name: moved_at }
+      rollback:
+        - dropTable: { tableName: contract_handover_events }
+        - dropTable: { tableName: contract_handovers }

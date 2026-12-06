@@ -1,0 +1,238 @@
+package com.datagami.rentaxis.core.service.lease;
+
+import com.datagami.rentaxis.api.CallerIdentity;
+import com.datagami.rentaxis.api.dto.lease.handover.ContractHandoverView;
+import com.datagami.rentaxis.api.dto.lease.handover.HandoverEventView;
+import com.datagami.rentaxis.api.dto.lease.handover.HandoverMoveRequest;
+import com.datagami.rentaxis.api.dto.lease.handover.HandoverRow;
+import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
+import com.datagami.rentaxis.api.exception.NotFoundException;
+import com.datagami.rentaxis.core.security.PropertyScope;
+import com.datagami.rentaxis.core.service.LeaseService;
+import com.datagami.rentaxis.core.util.Search;
+import com.datagami.rentaxis.domain.entity.ContractHandover;
+import com.datagami.rentaxis.domain.entity.ContractHandoverEvent;
+import com.datagami.rentaxis.domain.entity.Lease;
+import com.datagami.rentaxis.domain.entity.Property;
+import com.datagami.rentaxis.domain.entity.Renter;
+import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.HandoverStage;
+import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
+import com.datagami.rentaxis.domain.repository.ContractHandoverEventRepository;
+import com.datagami.rentaxis.domain.repository.ContractHandoverRepository;
+import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.UserRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Leasing-to-accounts handover of a posted contract's paper file (client meeting 2026-11-27,
+ * item B1; changeset 202).
+ *
+ * <p>The file moves through {@link HandoverStage} in order, one stage at a time; each forward
+ * move needs every checklist item of the stage it leaves ticked. Accounts can send it back one
+ * stage, with a note saying why. Every move is kept with who made it and when.</p>
+ *
+ * <p>Who may make which move is the controller's {@code @PreAuthorize} (leasing submits,
+ * accounts verify, send, file and return); this service checks that the contract is the
+ * caller's organisation's (404 otherwise), that a property manager's contract is in one of
+ * their buildings ({@link PropertyScope}, 404 otherwise), that it is posted, and the order.</p>
+ *
+ * <p>Bookkeeping only: nothing here writes to the journal, and the renter APIs never read it.</p>
+ */
+@Service
+public class ContractHandoverService {
+
+    /** Contracts with no file yet: a draft, or one waiting for the renter's signature. */
+    private static final Set<LeaseStatus> NOT_POSTED = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE);
+
+    private final ContractHandoverRepository handovers;
+    private final ContractHandoverEventRepository events;
+    private final LeaseRepository leases;
+    private final UserRepository users;
+    private final PropertyScope propertyScope;
+
+    public ContractHandoverService(ContractHandoverRepository handovers, ContractHandoverEventRepository events,
+                                   LeaseRepository leases, UserRepository users, PropertyScope propertyScope) {
+        this.handovers = handovers;
+        this.events = events;
+        this.leases = leases;
+        this.users = users;
+        this.propertyScope = propertyScope;
+    }
+
+    /** One contract's handover: stage, the next move's checklist, the expected cheque count and the history. */
+    @Transactional(readOnly = true)
+    public ContractHandoverView view(UUID leaseId) {
+        UUID tenantId = Search.requireTenant();
+        Lease lease = requireFile(tenantId, leaseId);
+        return view(tenantId, lease, handovers.findByLease(tenantId, leaseId).orElse(null));
+    }
+
+    /**
+     * The contract-files list: posted contracts by handover stage ({@code null} = every stage),
+     * narrowed to {@code propertyId} and, for a property manager, to their buildings; oldest
+     * posting first.
+     */
+    @Transactional(readOnly = true)
+    public Page<HandoverRow> list(HandoverStage stage, UUID propertyId, String q, int page, int size) {
+        UUID tenantId = Search.requireTenant();
+        Pageable pageable = Search.page(page, size, Sort.unsorted());
+        PropertyScope.Selection selection = propertyScope.requireSelection(
+                propertyId == null ? List.of() : List.of(propertyId));
+        if (selection.empty()) {
+            return Page.empty(pageable);
+        }
+        return handovers.search(tenantId, NOT_POSTED, stage, stage == HandoverStage.WITH_LEASING,
+                        !selection.unrestricted(), selection.sqlIds(), Search.like(q), pageable)
+                .map(row -> toRow((Lease) row[0], (ContractHandover) row[1]));
+    }
+
+    /** Moves the file forward to {@code target}, which must be the stage after the current one. */
+    @Transactional
+    public ContractHandoverView advance(UUID leaseId, HandoverStage target, HandoverMoveRequest request) {
+        UUID tenantId = Search.requireTenant();
+        Lease lease = requireFile(tenantId, leaseId);
+        ContractHandover handover = handovers.lockByLease(tenantId, leaseId).orElseGet(() -> fresh(lease));
+        HandoverStage current = handover.getStage();
+        requireStillAt(current, request.fromStage());
+        if (current.next() != target) {
+            throw new BusinessRuleViolationException(
+                    "The file is " + current + "; it can only move on to " + current.next() + ".",
+                    "HANDOVER_OUT_OF_ORDER", Map.of("stage", current.name(), "target", target.name()));
+        }
+        Set<String> ticked = request.checkedItems() == null ? Set.of() : new HashSet<>(request.checkedItems());
+        List<String> missing = current.checklist().stream().filter(item -> !ticked.contains(item)).toList();
+        if (!missing.isEmpty()) {
+            throw new BusinessRuleViolationException(
+                    "Tick every checklist item before moving the file on. Not ticked: " + String.join(", ", missing),
+                    "HANDOVER_CHECKLIST_INCOMPLETE", Map.of("missing", missing));
+        }
+        record(handover, current, target, ContractHandoverEvent.Action.ADVANCE, current.checklist(),
+                blankToNull(request.note()));
+        return view(tenantId, lease, handover);
+    }
+
+    /** Sends the file back one stage. The note, saying why, is required. */
+    @Transactional
+    public ContractHandoverView returnFile(UUID leaseId, HandoverMoveRequest request) {
+        UUID tenantId = Search.requireTenant();
+        Lease lease = requireFile(tenantId, leaseId);
+        ContractHandover handover = handovers.lockByLease(tenantId, leaseId).orElseGet(() -> fresh(lease));
+        HandoverStage current = handover.getStage();
+        requireStillAt(current, request.fromStage());
+        HandoverStage back = current.previous();
+        if (back == null) {
+            throw new BusinessRuleViolationException("The file is already with leasing; there is no stage to return it to.",
+                    "HANDOVER_NOTHING_TO_RETURN", Map.of("stage", current.name()));
+        }
+        String note = blankToNull(request.note());
+        if (note == null) {
+            throw new BusinessRuleViolationException("Say why the file is going back (a note is required).",
+                    "HANDOVER_RETURN_NOTE_REQUIRED", Map.of());
+        }
+        record(handover, current, back, ContractHandoverEvent.Action.RETURN, List.of(), note);
+        return view(tenantId, lease, handover);
+    }
+
+    /**
+     * The contract named by the path, if it is the caller's organisation's, a property manager
+     * may act on it, and it has been posted. 404 for the first two, so an id outside either
+     * reads as "not there".
+     */
+    private Lease requireFile(UUID tenantId, UUID leaseId) {
+        Lease lease = leases.findById(leaseId)
+                .filter(l -> tenantId.equals(l.getTenantId()))
+                .orElseThrow(() -> new NotFoundException("Contract not found"));
+        propertyScope.requireCanAccessLease(lease);
+        if (NOT_POSTED.contains(lease.getStatus())) {
+            throw new BusinessRuleViolationException("A contract has a file to hand over once it is posted.",
+                    "HANDOVER_NOT_POSTED", Map.of("status", lease.getStatus().name()));
+        }
+        return lease;
+    }
+
+    private static void requireStillAt(HandoverStage current, HandoverStage seen) {
+        if (current != seen) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This contract's file is " + current + " now, not " + seen + ". Reload to see who moved it.");
+        }
+    }
+
+    private static ContractHandover fresh(Lease lease) {
+        ContractHandover h = new ContractHandover();
+        h.setTenantId(lease.getTenantId());
+        h.setLease(lease);
+        h.setStage(HandoverStage.WITH_LEASING);
+        return h;
+    }
+
+    private void record(ContractHandover handover, HandoverStage from, HandoverStage to,
+                        ContractHandoverEvent.Action action, List<String> checked, String note) {
+        UUID mover = CallerIdentity.callerId();
+        Instant now = Instant.now();
+        handover.setStage(to);
+        handover.setUpdatedAt(now);
+        handovers.saveAndFlush(handover);
+
+        ContractHandoverEvent event = new ContractHandoverEvent();
+        event.setTenantId(handover.getTenantId());
+        event.setLeaseId(handover.getLease().getId());
+        event.setFromStage(from);
+        event.setToStage(to);
+        event.setAction(action);
+        event.setCheckedItems(List.copyOf(checked));
+        event.setNote(note);
+        event.setMovedBy(mover);
+        event.setMovedByName(users.findDisplayNameById(mover).orElse(null));
+        event.setMovedAt(now);
+        events.save(event);
+    }
+
+    private ContractHandoverView view(UUID tenantId, Lease lease, ContractHandover handover) {
+        HandoverStage stage = handover == null ? HandoverStage.WITH_LEASING : handover.getStage();
+        List<HandoverEventView> history = events.history(tenantId, lease.getId()).stream()
+                .map(e -> new HandoverEventView(e.getId(), e.getFromStage(), e.getToStage(), e.getAction().name(),
+                        e.getNote(), e.getCheckedItems(), e.getMovedBy(), e.getMovedByName(), e.getMovedAt()))
+                .toList();
+        return new ContractHandoverView(lease.getId(), stage, stage.team(), stage.next(), stage.checklist(),
+                stage.previous(),
+                handovers.countFileCheques(tenantId, lease.getId()),
+                handovers.countOtherInstalments(tenantId, lease.getId()),
+                handover == null || handover.getId() == null ? null : handover.getUpdatedAt(),
+                history);
+    }
+
+    private static HandoverRow toRow(Lease lease, ContractHandover handover) {
+        Unit unit = lease.getUnit();
+        Property property = unit.getProperty();
+        Renter renter = lease.getRenter();
+        return new HandoverRow(lease.getId(),
+                LeaseService.displayContractNumber(property.getCode(), lease.getContractNumber()),
+                lease.getStatus(),
+                renter == null ? null : renter.getNameEn(),
+                renter == null ? null : renter.getNameAr(),
+                unit.getUnitNumber(),
+                property.getId(), property.getNameEn(), property.getNameAr(),
+                lease.getStartDate(), lease.getEndDate(), lease.getPostedAt(),
+                handover == null ? HandoverStage.WITH_LEASING : handover.getStage(),
+                handover == null ? null : handover.getUpdatedAt());
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+}

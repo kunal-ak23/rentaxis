@@ -409,3 +409,5 @@ databaseChangeLog:
       file: db/changelog/changesets/201-noc-requests.yaml
   - include:
       file: db/changelog/changesets/206-noc-revoke.yaml
+  - include:
+      file: db/changelog/changesets/202-contract-handover.yaml
