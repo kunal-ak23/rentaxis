@@ -62,7 +62,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Tenant A (building GLA, unit 101): a contract of 15,600 (rent, parking, cooling) paid by five cheques of 3,120:
  * 000301 cleared 2 Oct, 000302 bounced 2 Dec and not replaced, 000303–000305 still held. Tenant B (building TWR, unit
  * 201): rent 6,000 in one cheque, bounced 2 Oct and replaced by 000499 (dated 20 Oct, still held). So on 15 Jan 2027
- * Tenant A owes 3,120 (44 days late) and holds 9,360 of PDCs; Tenant B owes nothing and holds 6,000.</p>
+ * Tenant A owes 3,120 (44 days late) and holds 9,360 of PDCs; Tenant B owes nothing on the ledger and holds 6,000, but
+ * 000499 is past its date and never banked: an instalment past due (87 days), as on the Due list.</p>
  */
 @Import(LaterBusinessDayConfig.class)
 @SpringBootTest
@@ -157,16 +158,21 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
         assertThat(a.get("pdcs")).isEqualTo("9360.00");
         assertThat(a.get("ledgerBalance")).isEqualTo("12480.00");
         assertThat(a.get("oldestOverdue")).isEqualTo("2026-12-02");
+        assertThat(a.get("pastDue")).isEqualTo("0.00");
+        assertThat(a.get("overdue")).isEqualTo("3120.00");
         assertThat(a.get("units")).startsWith("101 (GLA_");
 
         Map<String, String> b = rows.get(1);
         assertThat(b.get("netDue")).isEqualTo("0.00");
         assertThat(b.get("pdcs")).isEqualTo("6000.00");
-        assertThat(b.get("oldestOverdue")).isNull();
+        assertThat(b.get("pastDue")).isEqualTo("6000.00");
+        assertThat(b.get("overdue")).isEqualTo("6000.00");
+        assertThat(b.get("oldestOverdue")).isEqualTo("2026-10-20");
         assertThat(b.get("units")).startsWith("201 (TWR_");
 
         assertThat(total(g)).containsEntry("netDue", "3120.00").containsEntry("pdcs", "15360.00")
-                .containsEntry("ledgerBalance", "18480.00");
+                .containsEntry("ledgerBalance", "18480.00").containsEntry("pastDue", "6000.00")
+                .containsEntry("overdue", "9120.00");
     }
 
     /** Item 2's acceptance: the report's balances add up to the trial balance of the tenant receivable roles. */
@@ -243,26 +249,35 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
     @Test
     void ageingBucketsTheNetDueByContractAndTiesToTheOutstandingTotal() {
         ReportGridDTO g = json(service.ageing(filter(AS_OF, null, true), "it"));
-        assertThat(bands(g)).containsExactly("PARTY|Tenant Name : Tenant A");
+        assertThat(bands(g)).containsExactly("PARTY|Tenant Name : Tenant A", "PARTY|Tenant Name : Tenant B");
         Map<String, String> row = rows(g).get(0);
         assertThat(row).containsEntry("current", "0.00").containsEntry("d1to30", "0.00")
                 .containsEntry("d31to60", "3120.00").containsEntry("d61to90", "0.00").containsEntry("d90plus", "0.00")
-                .containsEntry("total", "3120.00");
+                .containsEntry("netDue", "3120.00").containsEntry("pastDue", "0.00").containsEntry("total", "3120.00");
         assertThat(item(g, "row").refs()).containsEntry("leaseId", lease1.toString());
+        // Tenant B: 000499 (20 Oct) never banked, 87 days past its date.
+        assertThat(rows(g).get(1)).containsEntry("d61to90", "6000.00").containsEntry("netDue", "0.00")
+                .containsEntry("pastDue", "6000.00").containsEntry("total", "6000.00");
 
-        // 103 days late by mid-March.
+        // By mid-March the bounce is 103 days late, and 000303 (2 Feb), never banked, is 41 days past its date.
         Map<String, String> march = rows(json(service.ageing(filter(D("2027-03-15"), null, true), "it"))).get(0);
-        assertThat(march).containsEntry("d90plus", "3120.00").containsEntry("d31to60", "0.00");
+        assertThat(march).containsEntry("d90plus", "3120.00").containsEntry("d31to60", "3120.00")
+                .containsEntry("netDue", "3120.00").containsEntry("pastDue", "3120.00").containsEntry("total", "6240.00");
 
         for (String day : List.of("2026-12-15", "2027-01-15", "2027-03-15")) {
             Map<String, String> ageing = total(json(service.ageing(filter(D(day), null, true), "it")));
             Map<String, String> outstanding = total(json(service.tenantOutstanding(filter(D(day), null, false), "it")));
-            assertThat(ageing.get("total")).as("ageing total on %s", day).isEqualTo(outstanding.get("netDue"));
+            assertThat(ageing.get("netDue")).as("ageing net due on %s", day).isEqualTo(outstanding.get("netDue"));
+            assertThat(ageing.get("pastDue")).as("ageing past due on %s", day).isEqualTo(outstanding.get("pastDue"));
+            assertThat(new BigDecimal(ageing.get("total"))).as("ageing total on %s", day)
+                    .isEqualByComparingTo(new BigDecimal(outstanding.get("netDue")).add(new BigDecimal(outstanding.get("pastDue"))));
             BigDecimal buckets = BigDecimal.ZERO;
             for (String k : ReceivableAgeing.BUCKETS) {
                 buckets = buckets.add(new BigDecimal(ageing.get(k)));
             }
             assertThat(buckets).as("buckets on %s", day).isEqualByComparingTo(new BigDecimal(ageing.get("total")));
+            BigDecimal late = buckets.subtract(new BigDecimal(ageing.get("current")));
+            assertThat(late).as("overdue on %s", day).isEqualByComparingTo(new BigDecimal(outstanding.get("overdue")));
         }
     }
 
@@ -271,20 +286,21 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
     @Test
     void unitWiseReceivablesGroupByBuildingAndTie() {
         ReportGridDTO g = json(service.unitReceivables(filter(AS_OF, null, true), "it"));
+        // Both buildings are named "Marina Heights <random>": their order is by name, whichever that is.
         List<String> bands = bands(g);
         assertThat(bands).hasSize(2);
-        assertThat(bands.get(0)).contains(fx.propertyName());
-        assertThat(bands.get(1)).contains(towers.getNameEn());
+        assertThat(bands).anyMatch(b -> b.contains(fx.propertyName())).anyMatch(b -> b.contains(towers.getNameEn()));
 
-        Map<String, String> u101 = rows(g).get(0);
-        assertThat(u101).containsEntry("unit", "101").containsEntry("tenant", "Tenant A")
-                .containsEntry("balance", "3120.00").containsEntry("overdue", "3120.00").containsEntry("pdcs", "9360.00");
-        Map<String, String> u201 = rows(g).get(1);
-        assertThat(u201).containsEntry("unit", "201").containsEntry("tenant", "Tenant B")
-                .containsEntry("balance", "0.00").containsEntry("overdue", "0.00").containsEntry("pdcs", "6000.00");
+        Map<String, String> u101 = rows(g).stream().filter(r -> "101".equals(r.get("unit"))).findFirst().orElseThrow();
+        assertThat(u101).containsEntry("tenant", "Tenant A").containsEntry("balance", "3120.00")
+                .containsEntry("pastDue", "0.00").containsEntry("overdue", "3120.00").containsEntry("pdcs", "9360.00");
+        Map<String, String> u201 = rows(g).stream().filter(r -> "201".equals(r.get("unit"))).findFirst().orElseThrow();
+        assertThat(u201).containsEntry("tenant", "Tenant B").containsEntry("balance", "0.00")
+                .containsEntry("pastDue", "6000.00").containsEntry("overdue", "6000.00").containsEntry("pdcs", "6000.00");
 
         Map<String, String> outstanding = total(json(service.tenantOutstanding(filter(AS_OF, null, false), "it")));
-        assertThat(total(g)).containsEntry("balance", outstanding.get("netDue")).containsEntry("pdcs", outstanding.get("pdcs"));
+        assertThat(total(g)).containsEntry("balance", outstanding.get("netDue")).containsEntry("pdcs", outstanding.get("pdcs"))
+                .containsEntry("pastDue", outstanding.get("pastDue")).containsEntry("overdue", outstanding.get("overdue"));
     }
 
     // ------------------------------------------------------------------ Cheque Bounce

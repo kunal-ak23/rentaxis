@@ -2,6 +2,7 @@ package com.datagami.rentaxis.core.service.report.receivables;
 
 import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.LeaseService;
+import com.datagami.rentaxis.domain.repository.ChequeRepository;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
@@ -40,13 +42,25 @@ public class ReceivablesQueries {
     }
 
     /**
-     * The receivable lines up to {@code asOf}, summed by renter, contract, kind and due day. {@code pdc} marks the PDC
-     * receivable; {@code due} is the cheque's own date for a line about a cheque (a bounce puts the debt back as of
-     * the cheque's date), else the entry date. {@code unitId}/{@code propertyId} are the line's own dimensions, read
-     * only for a line without a contract.
+     * The receivable lines up to {@code asOf}, summed by renter, contract, kind, due day and whether they are open
+     * items. {@code pdc} marks the PDC receivable. {@code unitId}/{@code propertyId} are the line's own dimensions,
+     * read only for a line without a contract. Every line counts in the balances, so they still add up to the trial
+     * balance; {@code item} says whether a debit may also carry part of that balance in the ageing:
+     * <ul>
+     *   <li>Both legs of a reversal whose two legs are on or before {@code asOf} are not open items (they net to
+     *       zero): a contract amendment's old TCO, a mistaken charge taken back, a registration reversed because the
+     *       cheque was replaced (the replacement's own registration takes over). Otherwise a later mirror would pull
+     *       an old debt into a recent bucket.</li>
+     *   <li>Except when a registration is reversed and nothing replaced the cheque (cancelled, returned to the
+     *       tenant, carried, written off): the instalment is owed again, so the mirror's debit stays an open item,
+     *       due on the cheque's own date. A cheque cancelled months ahead of its date is not overdue.</li>
+     * </ul>
+     * {@code due} is that cheque date for such a mirror; for another line about a cheque the earlier of the cheque's
+     * date and the entry's (a bounce puts the debt back as of the cheque's date, or the bounce day when the cheque
+     * was banked early); else the entry date.
      */
-    public record Movement(UUID renterId, UUID leaseId, boolean pdc, LocalDate due, BigDecimal debit, BigDecimal credit,
-                           UUID unitId, UUID propertyId) {}
+    public record Movement(UUID renterId, UUID leaseId, boolean pdc, LocalDate due, boolean item, BigDecimal debit,
+                           BigDecimal credit, UUID unitId, UUID propertyId) {}
 
     public List<Movement> movements(UUID tenantId, LocalDate asOf, PropertyScope.Selection selection) {
         if (selection.empty()) {
@@ -57,25 +71,71 @@ public class ReceivablesQueries {
                 .addValue("unrestricted", selection.unrestricted())
                 .addValue("propertyIds", selection.sqlIds());
         return jdbc.query("""
-                select l.renter_id, l.lease_id, (a.account_sub_type = 'PDC_RECEIVABLE') as pdc,
-                       case when c.cheque_date is not null then least(c.cheque_date, e.entry_date)
-                            else e.entry_date end as due,
-                       case when l.lease_id is null then l.unit_id end as unit_id,
-                       case when l.lease_id is null then coalesce(l.property_id, a.property_id) end as property_id,
-                       coalesce(sum(l.debit), 0) as debit, coalesce(sum(l.credit), 0) as credit
-                from journal_lines l
-                join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
-                join accounts a on a.id = l.account_id and a.tenant_id = :t
-                left join cheques c on c.id = l.cheque_id and c.tenant_id = :t
-                where l.tenant_id = :t
-                  and e.entry_date <= :asOf
-                  and a.is_group = false
-                  and a.account_sub_type in ('RECEIVABLE', 'PDC_RECEIVABLE')
-                  and (:unrestricted or coalesce(l.property_id, a.property_id) in (:propertyIds))
-                group by 1, 2, 3, 4, 5, 6
+                with lines as (
+                    select l.renter_id, l.lease_id, (a.account_sub_type = 'PDC_RECEIVABLE') as pdc,
+                           case when e.reversal_of_id is not null and c.cheque_date is not null then c.cheque_date
+                                when c.cheque_date is not null then least(c.cheque_date, e.entry_date)
+                                else e.entry_date end as due,
+                           (not exists (select 1 from journal_entries m
+                                        where m.tenant_id = :t
+                                          and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
+                                          and m.entry_date <= :asOf)
+                            or (e.reversal_of_id is not null and c.id is not null and c.replaced_by_id is null)) as item,
+                           case when l.lease_id is null then l.unit_id end as unit_id,
+                           case when l.lease_id is null then coalesce(l.property_id, a.property_id) end as property_id,
+                           l.debit, l.credit
+                    from journal_lines l
+                    join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
+                    join accounts a on a.id = l.account_id and a.tenant_id = :t
+                    left join cheques c on c.id = l.cheque_id and c.tenant_id = :t
+                    where l.tenant_id = :t
+                      and e.entry_date <= :asOf
+                      and a.is_group = false
+                      and a.account_sub_type in ('RECEIVABLE', 'PDC_RECEIVABLE')
+                      and (:unrestricted or coalesce(l.property_id, a.property_id) in (:propertyIds))
+                )
+                select renter_id, lease_id, pdc, due, item, unit_id, property_id,
+                       coalesce(sum(debit), 0) as debit, coalesce(sum(credit), 0) as credit
+                from lines
+                group by 1, 2, 3, 4, 5, 6, 7
                 """, p, (rs, i) -> new Movement(uuid(rs, "renter_id"), uuid(rs, "lease_id"), rs.getBoolean("pdc"),
-                date(rs, "due"), rs.getBigDecimal("debit"), rs.getBigDecimal("credit"), uuid(rs, "unit_id"),
-                uuid(rs, "property_id")));
+                date(rs, "due"), rs.getBoolean("item"), rs.getBigDecimal("debit"), rs.getBigDecimal("credit"),
+                uuid(rs, "unit_id"), uuid(rs, "property_id")));
+    }
+
+    /**
+     * An instalment the app's Due list counts as overdue on {@code asOf} and not yet received: a schedule row
+     * (cheque, cash, transfer, online) still registered, deposited or pending, dated on or before the day and past
+     * its contract's grace period. {@link ChequeRepository#OPEN_DUE_CTE} decides, word for word, with the as-of day
+     * as its "today"; a bounced row is left out here because the ledger's receivable already carries it. Such a row
+     * still sits in the PDC receivable (it is part of the uncleared PDCs), so these are shown beside the net due,
+     * never added to it. The row's status is today's: a report on a past day sees a row cleared since as cleared.
+     */
+    public record PastDue(UUID chequeId, UUID renterId, UUID leaseId, LocalDate due, BigDecimal amount) {}
+
+    public List<PastDue> pastDue(UUID tenantId, LocalDate asOf, PropertyScope.Selection selection) {
+        if (selection.empty()) {
+            return List.of();
+        }
+        MapSqlParameterSource p = new MapSqlParameterSource("t", tenantId)
+                .addValue("allTenants", false)
+                .addValue("tenantId", tenantId)
+                .addValue("today", asOf)
+                .addValue("propertyId", null, Types.OTHER)
+                .addValue("unrestricted", selection.unrestricted())
+                .addValue("propertyIds", selection.sqlIds());
+        return jdbc.query(ChequeRepository.OPEN_DUE_CTE + """
+                select od.id, od.renter_id, od.lease_id, od.cheque_date, od.open_amount
+                from open_due od
+                join cheques c on c.id = od.id and c.tenant_id = :t
+                where od.tenant_id = :t
+                  and od.status <> 'BOUNCED'
+                  and od.overdue
+                  and od.open_amount > 0
+                  and c.posting_date <= :today
+                order by od.cheque_date, od.id
+                """, p, (rs, i) -> new PastDue(uuid(rs, "id"), uuid(rs, "renter_id"), uuid(rs, "lease_id"),
+                date(rs, "cheque_date"), rs.getBigDecimal("open_amount")));
     }
 
     /** A renter's names. */

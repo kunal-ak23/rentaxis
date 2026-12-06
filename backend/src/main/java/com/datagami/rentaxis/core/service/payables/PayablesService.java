@@ -187,7 +187,7 @@ public class PayablesService {
     // ------------------------------------------------------------------ advances
 
     private static final String ADVANCES_SQL = """
-        select v.id, v.vendor_id, v.voucher_number, v.doc_date, v.payment_method,
+        select v.id, v.vendor_id, v.voucher_number, v.doc_type, v.doc_date, v.payment_method,
                coalesce(v.payment_reference, v.cheque_number) as reference, p.paid,
                coalesce((select sum(a.amount) from voucher_allocations a
                          where a.tenant_id = v.tenant_id and a.payment_voucher_id = v.id
@@ -214,7 +214,7 @@ public class PayablesService {
             Vendor v = names.get(vendor);
             return new AdvanceDTO(rs.getObject("id", UUID.class), vendor, v == null ? null : v.getNameEn(),
                     rs.getString("voucher_number"), rs.getDate("doc_date").toLocalDate(), rs.getString("payment_method"),
-                    rs.getString("reference"), paid, allocated, paid.subtract(allocated));
+                    rs.getString("reference"), paid, allocated, paid.subtract(allocated), rs.getString("doc_type"));
         });
     }
 
@@ -226,8 +226,8 @@ public class PayablesService {
     }
 
     /**
-     * Every vendor's posted payments with an unallocated part on {@code asOf} ({@code null}: now), oldest first: the
-     * Advance Paid report. Same rule as the aging's advances column.
+     * Every vendor's posted payments and supplier credit notes with an unallocated part on {@code asOf} ({@code null}:
+     * now), oldest first: the Advance Paid report. Same rule as the aging's advances column.
      */
     public List<AdvanceDTO> advancesAsOf(LocalDate asOf) {
         UUID t = requireTenant();

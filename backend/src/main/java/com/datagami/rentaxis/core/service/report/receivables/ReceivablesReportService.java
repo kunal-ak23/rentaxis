@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,18 +43,24 @@ import java.util.stream.Collectors;
 /**
  * The accountant's receivables reports (5 Dec 2026 list) and the Advance Paid report, read-only over the ledger:
  * <ul>
- *   <li><b>Tenant Outstanding</b>: one row per tenant: ledger balance, uncleared PDCs, net due, oldest overdue day;</li>
- *   <li><b>AR Ageing</b>: each tenant's net due by contract, in Current / 1-30 / 31-60 / 61-90 / 90+;</li>
- *   <li><b>Unit-wise Receivables</b>: by building and unit: balance, overdue, pending PDCs;</li>
+ *   <li><b>Tenant Outstanding</b>: one row per tenant: ledger balance, uncleared PDCs, net due, instalments past due,
+ *       overdue, oldest overdue day;</li>
+ *   <li><b>AR Ageing</b>: each tenant's net due and instalments past due by contract, in Current / 1-30 / 31-60 /
+ *       61-90 / 90+;</li>
+ *   <li><b>Unit-wise Receivables</b>: by building and unit: balance, instalments past due, overdue, pending PDCs;</li>
  *   <li><b>Cheque Bounce</b>: the cheques returned in a period, with their replacements;</li>
- *   <li><b>Advance Paid</b>: every vendor's payments not yet allocated to an invoice.</li>
+ *   <li><b>Advance Paid</b>: every vendor's unallocated payments and supplier credit notes.</li>
  * </ul>
  *
  * <p>The first three read the same movements ({@link ReceivablesQueries#movements}), so they tie: Σ net due of the
- * Tenant Outstanding = the AR Ageing's total = the Unit-wise balance = the trial balance of the {@code RECEIVABLE}
+ * Tenant Outstanding = the AR Ageing's net due = the Unit-wise balance = the trial balance of the {@code RECEIVABLE}
  * leaves (the {@code RENT_RECEIVABLE} role) on the day, and Σ ledger balance = that plus the {@code PDC_RECEIVABLE}
- * leaves. Every read is bound to the caller's organisation and runs in one read-only REPEATABLE READ transaction (an
- * untransacted read once leaked data across organisations); a property manager is narrowed to their buildings by
+ * leaves. The instalments past due and not received ({@link ReceivablesQueries#pastDue}: the app's Due list's rule)
+ * are still in the PDC receivable, so they are shown in their own column and never added to the net due; the
+ * ageing's total and the overdue figures count them: AR Ageing total = net due + instalments past due, and overdue =
+ * the late part of the net due + instalments past due. Every read is bound to the caller's organisation and runs in
+ * one read-only REPEATABLE READ transaction (an untransacted read once leaked data across organisations); a property
+ * manager is narrowed to their buildings by
  * {@link PropertyScope}, though the controller admits finance roles only.</p>
  */
 @Service
@@ -111,6 +118,8 @@ public class ReceivablesReportService {
             ReportColumn.money("ledgerBalance", "col.ledgerBalance", 16),
             ReportColumn.money("pdcs", "col.unclearedPdcs", 16),
             ReportColumn.money("netDue", "col.netDue", 16),
+            ReportColumn.money("pastDue", "col.pastDue", 18),
+            ReportColumn.money("overdue", "col.overdue", 16),
             ReportColumn.date("oldestOverdue", "col.oldestOverdue", 14, DAY));
 
     static final List<ReportColumn> AGEING_COLUMNS = List.of(
@@ -121,6 +130,8 @@ public class ReceivablesReportService {
             ReportColumn.money("d31to60", "col.age31to60", 14),
             ReportColumn.money("d61to90", "col.age61to90", 14),
             ReportColumn.money("d90plus", "col.age90plus", 14),
+            ReportColumn.money("netDue", "col.netDue", 16),
+            ReportColumn.money("pastDue", "col.pastDue", 18),
             ReportColumn.money("total", "col.total", 16));
 
     static final List<ReportColumn> UNIT_COLUMNS = List.of(
@@ -128,6 +139,7 @@ public class ReceivablesReportService {
             ReportColumn.text("tenant", "col.tenant", 28),
             ReportColumn.idText("contract", "col.contract", 20, "lease"),
             ReportColumn.money("balance", "col.netDue", 16),
+            ReportColumn.money("pastDue", "col.pastDue", 18),
             ReportColumn.money("overdue", "col.overdue", 16),
             ReportColumn.money("pdcs", "col.pendingPdcs", 16));
 
@@ -145,6 +157,7 @@ public class ReceivablesReportService {
 
     static final List<ReportColumn> ADVANCE_COLUMNS = List.of(
             ReportColumn.idText("voucherNo", "col.voucherNo", 16),
+            ReportColumn.text("type", "col.type", 18),
             ReportColumn.date("docDate", "col.docDate", 12, DAY),
             ReportColumn.text("method", "col.method", 14),
             ReportColumn.idText("reference", "col.reference", 18),
@@ -157,10 +170,12 @@ public class ReceivablesReportService {
     /**
      * One contract's receivable on the day (a line without a contract counts under its renter, unit and building):
      * {@code receivable} the RENT_RECEIVABLE balance (net due), {@code pdc} the PDC_RECEIVABLE balance (uncleared
-     * instruments), {@code aged} the receivable's FIFO ageing.
+     * instruments), {@code pastDue} the instalments past due and not received (part of {@code pdc}; see
+     * {@link ReceivablesQueries#pastDue}), {@code aged} the receivable's FIFO ageing plus those instalments, each from
+     * its due day (so its buckets add up to {@code receivable + pastDue}).
      */
     record Position(UUID renterId, UUID leaseId, UUID unitId, UUID propertyId, BigDecimal receivable, BigDecimal pdc,
-                    Aged aged) {
+                    BigDecimal pastDue, Aged aged) {
         BigDecimal ledger() {
             return receivable.add(pdc);
         }
@@ -171,13 +186,15 @@ public class ReceivablesReportService {
     private static final class Acc {
         BigDecimal receivable = BigDecimal.ZERO;
         BigDecimal pdc = BigDecimal.ZERO;
+        BigDecimal pastDue = BigDecimal.ZERO;
         final List<Debit> debits = new ArrayList<>();
+        final List<Debit> pastDueItems = new ArrayList<>();
     }
 
     /** The prepared run: the scope's positions and the names to print them with. */
     private record Run(UUID tenantId, LocalDate asOf, boolean ar, List<Position> positions, Map<UUID, Named> renters,
                        Map<UUID, Contract> contracts, Map<UUID, Contract> units, Map<UUID, Contract> properties,
-                       List<ReportFilter> filters, String orgName) {}
+                       Map<UUID, Contract> buildings, List<ReportFilter> filters, String orgName) {}
 
     private Run run(ArFilter f) {
         UUID t = Search.requireTenant();
@@ -206,14 +223,20 @@ public class ReceivablesReportService {
                 a.pdc = a.pdc.add(net);
             } else {
                 a.receivable = a.receivable.add(net);
-                if (nz(m.debit()).signum() > 0) {
+                if (m.item() && nz(m.debit()).signum() > 0) {
                     a.debits.add(new Debit(m.due(), m.debit()));
                 }
             }
         }
+        for (ReceivablesQueries.PastDue d : queries.pastDue(t, asOf, selection)) {
+            Acc a = byKey.computeIfAbsent(new Key(d.renterId(), d.leaseId(), null, null), x -> new Acc());
+            a.pastDue = a.pastDue.add(d.amount());
+            a.pastDueItems.add(new Debit(d.due(), d.amount()));
+        }
         List<Position> positions = new ArrayList<>(byKey.size());
         byKey.forEach((k, a) -> positions.add(new Position(k.renterId(), k.leaseId(), k.unitId(), k.propertyId(),
-                a.receivable, a.pdc, ReceivableAgeing.age(a.receivable, a.debits, asOf))));
+                a.receivable, a.pdc, a.pastDue, ReceivableAgeing.age(a.receivable, a.debits, asOf)
+                        .plus(ReceivableAgeing.ageOpenItems(a.pastDueItems, asOf)))));
 
         Set<UUID> leaseIds = positions.stream().map(Position::leaseId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<UUID, Contract> contracts = queries.contracts(t, leaseIds);
@@ -223,7 +246,11 @@ public class ReceivablesReportService {
                 .collect(Collectors.toSet());
         Map<UUID, Contract> properties = queries.properties(t, propertyIds);
         Map<UUID, Named> renters = queries.renters(t, positions.stream().map(Position::renterId).toList());
-        return new Run(t, asOf, ar, positions, renters, contracts, units, properties, filters,
+        // Each building's names, once: a contract's, else a unit's, else the building's own row.
+        Map<UUID, Contract> buildings = new HashMap<>(properties);
+        units.values().forEach(c -> { if (c.propertyId() != null) buildings.put(c.propertyId(), c); });
+        contracts.values().forEach(c -> { if (c.propertyId() != null) buildings.put(c.propertyId(), c); });
+        return new Run(t, asOf, ar, positions, renters, contracts, units, properties, buildings, filters,
                 names.orgName(t).orElse(null));
     }
 
@@ -236,7 +263,8 @@ public class ReceivablesReportService {
 
     /**
      * One row per tenant, by name ("No tenant" last): the contracts and units, the ledger balance (net due + the
-     * uncleared PDCs), the uncleared PDCs, the net due and the oldest overdue day. With {@code onlyWithBalance}, a
+     * uncleared PDCs), the uncleared PDCs, the net due, the instalments past due and not received, what is overdue
+     * (the late part of the net due + those instalments) and the oldest overdue day. With {@code onlyWithBalance}, a
      * tenant whose ledger balance and net due are both nil is left out.
      */
     public ReportSheet tenantOutstanding(ArFilter f, String generatedBy) {
@@ -251,6 +279,7 @@ public class ReceivablesReportService {
             List<Position> ps = byRenter.get(renter);
             BigDecimal receivable = ps.stream().map(Position::receivable).reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal pdc = ps.stream().map(Position::pdc).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal pastDue = ps.stream().map(Position::pastDue).reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal ledger = receivable.add(pdc);
             if (f.onlyWithBalance() && ledger.signum() == 0 && receivable.signum() == 0) {
                 continue;
@@ -276,6 +305,8 @@ public class ReceivablesReportService {
             cells.put("ledgerBalance", ledger);
             cells.put("pdcs", pdc);
             cells.put("netDue", receivable);
+            cells.put("pastDue", pastDue);
+            cells.put("overdue", aged.overdue());
             cells.put("oldestOverdue", aged.oldestOverdue());
             Map<String, UUID> refs = new LinkedHashMap<>();
             if (!NONE_ID.equals(renter)) {
@@ -284,21 +315,22 @@ public class ReceivablesReportService {
             rows.add(new ReportSheet.Row(cells, refs));
         }
         return ReportSheet.flat(TENANT_OUTSTANDING, meta(TENANT_OUTSTANDING, "tenantOutstanding.title", r, f.lang(),
-                generatedBy), OUTSTANDING_COLUMNS, Set.of("contracts", "units", "oldestOverdue"), rows);
+                generatedBy), OUTSTANDING_COLUMNS, Set.of("contracts", "units", "overdue", "oldestOverdue"), rows);
     }
 
     // ------------------------------------------------------------------ AR Ageing
 
     /**
-     * Each tenant (a PARTY band, by name) with a row per contract whose net due is not nil, aged FIFO; the tenant's Sub
-     * Total and the REPORT TOTAL, which equals the Tenant Outstanding's net due total.
+     * Each tenant (a PARTY band, by name) with a row per contract with a net due or an instalment past due: the net
+     * due aged FIFO and each instalment past due aged from its own due day; the tenant's Sub Total and the REPORT
+     * TOTAL, whose net due and instalments past due equal the Tenant Outstanding's, and whose total is their sum.
      */
     public ReportSheet ageing(ArFilter f, String generatedBy) {
         Run r = run(f);
         ReportLabels.Bound l = labels.bind(f.lang());
         Map<UUID, List<Position>> byRenter = new LinkedHashMap<>();
         for (Position p : r.positions()) {
-            if (p.receivable().signum() != 0) {
+            if (p.receivable().signum() != 0 || p.pastDue().signum() != 0) {
                 byRenter.computeIfAbsent(orNone(p.renterId()), k -> new ArrayList<>()).add(p);
             }
         }
@@ -315,7 +347,9 @@ public class ReceivablesReportService {
                 for (int i = 0; i < ReceivableAgeing.BUCKETS.size(); i++) {
                     cells.put(ReceivableAgeing.BUCKETS.get(i), p.aged().buckets().get(i));
                 }
-                cells.put("total", p.receivable());
+                cells.put("netDue", p.receivable());
+                cells.put("pastDue", p.pastDue());
+                cells.put("total", p.receivable().add(p.pastDue()));
                 Map<String, UUID> refs = new LinkedHashMap<>();
                 if (p.leaseId() != null) {
                     refs.put("leaseId", p.leaseId());
@@ -325,21 +359,22 @@ public class ReceivablesReportService {
             groups.add(new ReportSheet.Group(l.get("tenantLedger.tenantBand", renterName(renter, r, l)), rows));
         }
         return new ReportSheet(AR_AGEING, meta(AR_AGEING, "arAgeing.title", r, f.lang(), generatedBy), AGEING_COLUMNS,
-                Set.of("unit"), Band.PARTY, false, groups, "report.subTotal");
+                Set.of("unit", "netDue", "pastDue"), Band.PARTY, false, groups, "report.subTotal");
     }
 
     // ------------------------------------------------------------------ Unit-wise Receivables
 
     /**
      * By building (a GROUP band, by name; "No building" last), a row per unit and contract with something on it: the
-     * tenant, the net due, the overdue part of it and the pending PDCs, by unit number.
+     * tenant, the net due, the instalments past due and not received, what is overdue (the late part of the net due +
+     * those instalments) and the pending PDCs, by unit number.
      */
     public ReportSheet unitReceivables(ArFilter f, String generatedBy) {
         Run r = run(f);
         ReportLabels.Bound l = labels.bind(f.lang());
         Map<UUID, List<Position>> byProperty = new LinkedHashMap<>();
         for (Position p : r.positions()) {
-            if (p.receivable().signum() != 0 || p.pdc().signum() != 0) {
+            if (p.receivable().signum() != 0 || p.pdc().signum() != 0 || p.pastDue().signum() != 0) {
                 byProperty.computeIfAbsent(orNone(propertyOf(p, r)), k -> new ArrayList<>()).add(p);
             }
         }
@@ -358,7 +393,8 @@ public class ReceivablesReportService {
                 cells.put("tenant", renterName(orNone(p.renterId()), r, l));
                 cells.put("contract", contractName(p, r));
                 cells.put("balance", p.receivable());
-                cells.put("overdue", p.receivable().signum() > 0 ? p.aged().overdue() : BigDecimal.ZERO);
+                cells.put("pastDue", p.pastDue());
+                cells.put("overdue", p.aged().overdue());
                 cells.put("pdcs", p.pdc());
                 Map<String, UUID> refs = new LinkedHashMap<>();
                 if (p.leaseId() != null) {
@@ -437,6 +473,7 @@ public class ReceivablesReportService {
             for (AdvanceDTO a : advances) {
                 Map<String, Object> cells = new LinkedHashMap<>();
                 cells.put("voucherNo", a.voucherNumber());
+                cells.put("type", l.get("PCN".equals(a.docType()) ? "advancesPaid.creditNote" : "advancesPaid.payment"));
                 cells.put("docDate", a.docDate());
                 cells.put("method", a.paymentMethod() == null ? null : l.get("paymentMethod." + a.paymentMethod()));
                 cells.put("reference", a.reference());
@@ -527,9 +564,7 @@ public class ReceivablesReportService {
         if (NONE_ID.equals(id)) {
             return l.get("unitReceivables.noBuilding");
         }
-        Contract c = r.contracts().values().stream().filter(x -> id.equals(x.propertyId())).findFirst()
-                .or(() -> r.units().values().stream().filter(x -> id.equals(x.propertyId())).findFirst())
-                .orElse(r.properties().get(id));
+        Contract c = r.buildings().get(id);
         if (c == null) {
             return "";
         }

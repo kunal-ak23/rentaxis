@@ -44,9 +44,9 @@ interface ReportConfig {
 /** Each summary report's screen (backend: ReceivablesReportController). */
 export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "tenant-outstanding": { title: "tenantOutstanding", desc: "descTenantOutstanding", permission: "canAccessFinance", dates: "asOf",
-        property: true, onlyWithBalance: true, hideable: ["contracts", "units", "oldestOverdue"], count: "sumRows" },
+        property: true, onlyWithBalance: true, hideable: ["contracts", "units", "overdue", "oldestOverdue"], count: "sumRows" },
     "ar-ageing": { title: "arAgeing", desc: "descArAgeing", permission: "canAccessFinance", dates: "asOf",
-        property: true, onlyWithBalance: false, hideable: ["unit"], count: "sumTenants" },
+        property: true, onlyWithBalance: false, hideable: ["unit", "netDue", "pastDue"], count: "sumTenants" },
     "unit-receivables": { title: "unitReceivables", desc: "descUnitReceivables", permission: "canAccessFinance", dates: "asOf",
         property: true, onlyWithBalance: false, hideable: ["contract"], count: "sumBuildings" },
     "cheque-bounces": { title: "chequeBounces", desc: "descChequeBounces", permission: "canAccessFinance", dates: "period",

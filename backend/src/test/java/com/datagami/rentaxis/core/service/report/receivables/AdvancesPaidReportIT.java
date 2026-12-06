@@ -40,7 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The Advance Paid report on synthetic data: Vendor Alpha is paid 5,000 ahead and 2,000 of it is later applied to an
- * invoice; Vendor Beta is paid 1,000 ahead; Vendor Gamma's payment settles its invoice in full (no advance).
+ * invoice; Vendor Beta is paid 1,000 ahead and sends a credit note of 250 not yet set against an invoice (a credit on
+ * the vendor like an advance, as in the AP aging); Vendor Gamma's payment settles its invoice in full (no advance).
  */
 @SpringBootTest
 class AdvancesPaidReportIT extends AbstractPostgresIT {
@@ -92,6 +93,10 @@ class AdvancesPaidReportIT extends AbstractPostgresIT {
         vouchers.post(vouchers.createDraft(bpvInput(gamma, AUG_15, "800.00", "TRF-G1")).getId(),
                 List.of(new AllocationInput(gammaInvoice.getId(), null, new BigDecimal("800.00"))));
         allocations.allocate(advance.getId(), invoice.getId(), null, new BigDecimal("2000.00"), null);
+        vouchers.post(vouchers.createDraft(new VoucherService.VoucherInput(VoucherType.PCN, AUG_20, beta.getId(),
+                "CN-B1", "Credit note CN-B1", null, null, null, null, null,
+                List.of(new VoucherService.VoucherLineInput(repairs.getId(), repairs.getName(), new BigDecimal("250.00"),
+                        BigDecimal.ZERO, tower.getId(), null)))).getId(), List.of());
     }
 
     @AfterEach
@@ -105,9 +110,11 @@ class AdvancesPaidReportIT extends AbstractPostgresIT {
         assertThat(bands(g)).containsExactly("PARTY|Vendor : Vendor Alpha", "PARTY|Vendor : Vendor Beta");
         List<Map<String, String>> rows = rows(g);
         assertThat(rows.get(0)).containsEntry("paid", "5000.00").containsEntry("allocated", "2000.00")
-                .containsEntry("open", "3000.00").containsEntry("reference", "TRF-A1").containsEntry("method", "Transfer");
-        assertThat(rows.get(1)).containsEntry("open", "1000.00");
-        assertThat(total(g)).containsEntry("open", "4000.00").containsEntry("paid", "6000.00");
+                .containsEntry("open", "3000.00").containsEntry("reference", "TRF-A1").containsEntry("method", "Transfer")
+                .containsEntry("type", "Payment");
+        assertThat(rows.get(1)).containsEntry("open", "1000.00").containsEntry("type", "Payment");
+        assertThat(rows.get(2)).containsEntry("open", "250.00").containsEntry("type", "Supplier credit note");
+        assertThat(total(g)).containsEntry("open", "4250.00").containsEntry("paid", "6250.00");
 
         // Before the invoice took 2,000 of it, all 5,000 was open; before any payment, nothing.
         assertThat(rows(service.advancesPaid(AUG_15, "en", "it").json(labels, 0, 200)).get(0))

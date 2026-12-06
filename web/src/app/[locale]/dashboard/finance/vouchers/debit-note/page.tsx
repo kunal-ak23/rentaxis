@@ -9,6 +9,7 @@ import JournalVoucherDialog from "@/components/penalties/JournalVoucherDialog";
 import { AccessDeniedState } from "@/components/ui/PageStates";
 import { leaseApi, type LeaseDetail } from "@/lib/api/leasing";
 import { takesCharges } from "@/lib/leases/leaseActions";
+import { isVatLease } from "@/lib/leases/leaseVat";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 const field =
@@ -23,6 +24,9 @@ const td = "px-4 py-3 text-xs text-foreground";
  * contract's receivable, Cr the account picked), exactly as from the contract
  * page. Nothing is posted here that the contract page could not post.
  *
+ * VAT follows the contract page's rule (`isVatLease`, the backend's `LeaseVat.isVatLease`), on the
+ * contract read in full when it is picked.
+ *
  * Only contracts that take charges are offered (the contract page's own rule);
  * the others in a search are counted, never silently dropped.
  */
@@ -36,7 +40,10 @@ export default function DebitNotePage() {
     const [query, setQuery] = useState("");
     // The last search's answer, keyed by the text it answered: a stale answer is never shown.
     const [found, setFound] = useState<Found | null>(null);
+    // The contract picked, read in full (its lines decide VAT); `opening` while that read runs.
     const [lease, setLease] = useState<LeaseDetail | null>(null);
+    const [opening, setOpening] = useState<string | null>(null);
+    const [openFailed, setOpenFailed] = useState(false);
     const [posted, setPosted] = useState<{ leaseId: string; label: string } | null>(null);
 
     const q = query.trim();
@@ -74,6 +81,16 @@ export default function DebitNotePage() {
     }
     if (!hasPermission(userRole, "canManageVouchers")) return <AccessDeniedState message={t("notAllowed")} />;
 
+    const pick = (l: LeaseDetail) => {
+        setPosted(null);
+        setOpenFailed(false);
+        setOpening(l.id);
+        leaseApi.get(l.id).then(
+            full => { setOpening(null); setLease(full); },
+            () => { setOpening(null); setOpenFailed(true); },
+        );
+    };
+
     const label = (l: LeaseDetail) => [l.displayContractNumber, l.unitIdentifier, l.renterName].filter(Boolean).join(" · ");
 
     return (
@@ -107,6 +124,7 @@ export default function DebitNotePage() {
 
             {searching && <p className="text-[11px] text-muted mb-2">…</p>}
             {failed && <p role="alert" className="text-[11px] text-error mb-2">{t("searchFailed")}</p>}
+            {openFailed && <p role="alert" className="text-[11px] text-error mb-2" data-testid="debit-note-open-failed">{t("openFailed")}</p>}
             {!searching && skipped > 0 && (
                 <p className="text-[11px] text-muted mb-2" data-testid="debit-note-skipped">{t("skipped", { count: skipped })}</p>
             )}
@@ -138,10 +156,11 @@ export default function DebitNotePage() {
                                         <button
                                             type="button"
                                             data-testid={`debit-note-pick-${l.id}`}
-                                            onClick={() => { setPosted(null); setLease(l); }}
-                                            className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[11px] font-bold cursor-pointer focus:ring-2 focus:ring-primary/20 focus:outline-none"
+                                            disabled={opening !== null}
+                                            onClick={() => pick(l)}
+                                            className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[11px] font-bold cursor-pointer disabled:opacity-60 focus:ring-2 focus:ring-primary/20 focus:outline-none"
                                         >
-                                            {t("raise")}
+                                            {opening === l.id ? <Loader2 size={12} className="animate-spin" aria-hidden /> : t("raise")}
                                         </button>
                                     </td>
                                 </tr>
@@ -156,7 +175,7 @@ export default function DebitNotePage() {
                     open
                     leaseId={lease.id}
                     propertyId={lease.propertyId}
-                    vatLease={!!lease.rentVatApplicable}
+                    vatLease={isVatLease(lease)}
                     onClose={() => setLease(null)}
                     onPosted={() => {
                         setPosted({ leaseId: lease.id, label: label(lease) });

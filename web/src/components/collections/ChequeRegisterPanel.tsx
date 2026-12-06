@@ -102,7 +102,22 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
     const [replaceTarget, setReplaceTarget] = useState<Cheque | null>(null);
     // A row's own "Attach scan" (restored from the pre-v2 collect dialog's scanner).
     const [scanTarget, setScanTarget] = useState<Cheque | null>(null);
-    const [cashReceiptOpen, setCashReceiptOpen] = useState(() => searchParams?.get("receive") === "1");
+    // `?receive=1` (Accounting › Cash receipt) opens the cash receipt: on arrival, and again when the link is
+    // followed while this tab is already open (the state is adjusted during render when the parameter appears).
+    // The parameter is then taken out of the address bar, so the next click adds it afresh.
+    const receiveAsked = searchParams?.get("receive") === "1";
+    const [cashReceiptOpen, setCashReceiptOpen] = useState(receiveAsked);
+    const [receiveSeen, setReceiveSeen] = useState(receiveAsked);
+    if (receiveAsked !== receiveSeen) {
+        setReceiveSeen(receiveAsked);
+        if (receiveAsked) setCashReceiptOpen(true);
+    }
+    useEffect(() => {
+        if (!receiveAsked || typeof window === "undefined") return;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("receive");
+        window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    }, [receiveAsked]);
 
     // Batch clearing (#57): offered only while the register is filtered to
     // DEPOSITED, so every tickable row is one the server will accept. Keyed by

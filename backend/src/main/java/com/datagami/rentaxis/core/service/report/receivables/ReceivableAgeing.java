@@ -121,6 +121,26 @@ public final class ReceivableAgeing {
         return new Aged(balance, List.of(b), oldest);
     }
 
+    /**
+     * Ages items that are each open in full (instalments past due and not received), each from its own due day.
+     * The oldest overdue day is the earliest late one.
+     */
+    public static Aged ageOpenItems(List<Debit> items, LocalDate asOf) {
+        Objects.requireNonNull(asOf, "asOf");
+        BigDecimal[] b = {BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
+        BigDecimal total = BigDecimal.ZERO;
+        LocalDate oldest = null;
+        for (Debit d : items == null ? List.<Debit>of() : items) {
+            int k = bucket(ChronoUnit.DAYS.between(d.due(), asOf));
+            b[k] = b[k].add(d.amount());
+            total = total.add(d.amount());
+            if (k > 0 && (oldest == null || d.due().isBefore(oldest))) {
+                oldest = d.due();
+            }
+        }
+        return new Aged(total, List.of(b), oldest);
+    }
+
     /** The bucket index for this many days past due. */
     static int bucket(long late) {
         if (late <= 0) {
