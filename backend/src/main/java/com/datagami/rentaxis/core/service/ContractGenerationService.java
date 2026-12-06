@@ -654,10 +654,7 @@ public class ContractGenerationService {
         // empty and the page is exactly as before. The TRN rides the phone line so
         // the header keeps its height (no 12-cheque contract gains a page).
         values.put("LANDLORD_TRN", trnSuffix(org));
-        values.put("LANDLORD_LOGO_CELL", brandImage(lease.getTenantId(), org.getLogoUrl())
-                .map(src -> "<td style=\"width:70pt; text-align:left; vertical-align:middle;\">"
-                        + "<img src=\"" + escapeUserText(src) + "\" alt=\"\" style=\"max-width:70pt; max-height:40pt;\"/></td>")
-                .orElse(""));
+        values.put("LANDLORD_LOGO_CELL", landlordLogoCell(lease.getTenantId(), org));
         values.put("LANDLORD_STAMP", (withStamp
                 ? brandImage(lease.getTenantId(), org.getStampImageUrl()) : java.util.Optional.<String>empty())
                 .map(src -> "<div style=\"text-align:right;\"><img src=\"" + escapeUserText(src)
@@ -665,6 +662,7 @@ public class ContractGenerationService {
                 .orElse("&#160;"));
         values.put("CONTRACT_NUMBER", escapeUserText(contractNumberDisplay));
         values.put("AGREEMENT_DATE", formatDate(agreementDate));
+        values.put("CONTRACT_KIND", contractKind(lease));
         values.put("BUILDING_NAME", escapeUserText(property.getNameEn()));
         values.put("TENANT_NAME", escapeUserText(renter.getNameEn()));
         values.put("TENANT_EMAIL", escapeUserText(renter.getEmail()));
@@ -705,18 +703,9 @@ public class ContractGenerationService {
             else if (behaviour == com.datagami.rentaxis.domain.entity.enums.ChargeBehaviour.DEPOSIT) deposit = deposit.add(nz(l.getNetAmount()));
         }
         // Annual rent is the contract's own rent line (not addendum or extension
-        // lines), stated per year when its window is not a year. Contract value is
-        // every rent line over the term, as the client's contracts state it.
-        List<LeaseLine> lines = chargeLines(lease);
-        LeaseLine rentLine = LeaseService.contractRentLine(lease, lines);
-        // With no contract rent line the total rent covers the whole term, so it is
-        // stated per year over the lease's own dates.
-        BigDecimal annual = rentLine == null ? rent : nz(rentLine.getNetAmount());
-        long days = rentLine == null && (lease.getStartDate() == null || lease.getEndDate() == null)
-                ? 0 : LeaseService.rentWindowDays(lease, rentLine);
-        if (days > 0 && (days < 360 || days > 370)) {
-            annual = annual.multiply(BigDecimal.valueOf(365)).divide(BigDecimal.valueOf(days), 2, java.math.RoundingMode.HALF_UP);
-        }
+        // lines), stated per year when its window is not a year (annualRent). Contract
+        // value is every rent line over the term, as the client's contracts state it.
+        BigDecimal annual = annualRent(lease, chargeLines(lease));
         v.put("FORM_ANNUAL_RENT", moneyWithWords(annual));
         v.put("FORM_CONTRACT_VALUE", moneyWithWords(rent));
         v.put("FORM_DEPOSIT", deposit.signum() == 0 ? "&#160;" : formatAmount(deposit) + " AED");
@@ -747,6 +736,45 @@ public class ContractGenerationService {
                 : unit.getSizeSqft().multiply(SQFT_TO_SQM).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
         v.put("FORM_LANDLORD_EMAIL", "&#160;");
         return v;
+    }
+
+    /**
+     * The contract's annual rent as page 1 states it: the contract's own rent line
+     * (not addendum or extension lines), stated per year when its window is not a
+     * year. With no contract rent line the total rent covers the whole term, so it
+     * is stated per year over the lease's own dates. The contract pack's forms read
+     * the same figure, so every page of the pack agrees.
+     */
+    public static BigDecimal annualRent(Lease lease, List<LeaseLine> lines) {
+        BigDecimal rent = BigDecimal.ZERO;
+        for (LeaseLine l : lines) {
+            if (l.getChargeType() != null && l.getChargeType().getBehaviour() == ChargeBehaviour.RENT) {
+                rent = rent.add(nz(l.getNetAmount()));
+            }
+        }
+        LeaseLine rentLine = LeaseService.contractRentLine(lease, lines);
+        BigDecimal annual = rentLine == null ? rent : nz(rentLine.getNetAmount());
+        long days = rentLine == null && (lease.getStartDate() == null || lease.getEndDate() == null)
+                ? 0 : LeaseService.rentWindowDays(lease, rentLine);
+        return annualise(annual, days);
+    }
+
+    /** {@code amount} over {@code days} stated per year; a window of 360–370 days is a year already. */
+    public static BigDecimal annualise(BigDecimal amount, long days) {
+        if (days > 0 && (days < 360 || days > 370)) {
+            return amount.multiply(BigDecimal.valueOf(365)).divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
+        }
+        return amount;
+    }
+
+    /**
+     * Client, 5 Dec 2026: the lease agreement says whether it is a new contract or a
+     * renewal. A renewal is a contract drafted from the one it replaces
+     * ({@code renewedFromLeaseId}); anything else — a first letting, a unit transfer —
+     * is new.
+     */
+    static String contractKind(Lease lease) {
+        return lease.getRenewedFromLeaseId() != null ? "RENEWAL" : "NEW";
     }
 
     /** How a non-cheque instalment is paid, as the contract names it. */
@@ -792,14 +820,19 @@ public class ContractGenerationService {
 
     /** Residential / Commercial / Industrial, the property's use marked: a mixed project goes by the unit. */
     static String usageMarks(Property property, Unit unit) {
-        boolean commercial = property.getType() == com.datagami.rentaxis.domain.entity.enums.PropertyType.COMMERCIAL
-                || (property.getType() == com.datagami.rentaxis.domain.entity.enums.PropertyType.MIXED
-                    && (unit.getType() == com.datagami.rentaxis.domain.entity.enums.UnitType.RETAIL
-                        || unit.getType() == com.datagami.rentaxis.domain.entity.enums.UnitType.OFFICE));
+        boolean commercial = isCommercial(property, unit);
         String on = "<span class=\"tc-dot on\"></span>", off = "<span class=\"tc-dot\"></span>";
         return "<span>" + off + "Industrial / صناعي</span>"
                 + "<span>" + (commercial ? on : off) + "Commercial / تجاري</span>"
                 + "<span>" + (commercial ? off : on) + "Residential / سكني</span>";
+    }
+
+    /** A commercial letting: a commercial property, or a shop or office in a mixed one. */
+    static boolean isCommercial(Property property, Unit unit) {
+        return property.getType() == com.datagami.rentaxis.domain.entity.enums.PropertyType.COMMERCIAL
+                || (property.getType() == com.datagami.rentaxis.domain.entity.enums.PropertyType.MIXED
+                    && (unit.getType() == com.datagami.rentaxis.domain.entity.enums.UnitType.RETAIL
+                        || unit.getType() == com.datagami.rentaxis.domain.entity.enums.UnitType.OFFICE));
     }
 
     /** The unit type as a contract states it: "1 Bedroom + Hall", not BHK1. */
@@ -835,6 +868,14 @@ public class ContractGenerationService {
             case ACTIVE, NOTICE_GIVEN, RENEWED, ON_HOLD, EXPIRED -> true;
             case TERMINATED, CLOSED -> lease.getPostedAt() != null || lease.getRenterAcceptedAt() != null;
         };
+    }
+
+    /** The organisation's logo as a header cell, or nothing without one; the contract pack's forms use it too. */
+    String landlordLogoCell(UUID tenantId, LandlordOrg org) {
+        return brandImage(tenantId, org.getLogoUrl())
+                .map(src -> "<td style=\"width:70pt; text-align:left; vertical-align:middle;\">"
+                        + "<img src=\"" + escapeUserText(src) + "\" alt=\"\" style=\"max-width:70pt; max-height:40pt;\"/></td>")
+                .orElse("");
     }
 
     /** "  |  TRN: …" after the phone, "TRN: …" alone without one, or nothing. */
@@ -1077,20 +1118,85 @@ public class ContractGenerationService {
         return sb.toString();
     }
 
-    /** Spec §4a: "Rent revised from 85,000.00 to 91,800.00 (+8.00%)", EN and AR. */
+    /**
+     * Spec §4a: "Rent revised from 85,000.00 to 91,800.00 (+8.00%)", EN and AR. When the
+     * two contracts' rents cover terms of different lengths (an extension) the note
+     * compares their annual rents instead: see {@link #renewalRevision}.
+     */
     private void appendRenewalRow(StringBuilder sb, Lease lease, List<LeaseLine> lines) {
-        if (lease.getRenewalPreviousRent() == null) return;
-        LeaseLine rent = com.datagami.rentaxis.core.service.LeaseService.contractRentLine(lease, lines);
-        if (rent == null) return;
-        BigDecimal pct = lease.getRenewalChangePercent() == null ? BigDecimal.ZERO : lease.getRenewalChangePercent();
-        String signed = (pct.signum() >= 0 ? "+" : "") + pct.setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
-        // Net to net (PR #358 R1 P2-3): the previous rent is what the renter paid.
-        BigDecimal now = rent.getGrossAmount().subtract(nz(rent.getDiscountAmount()));
+        Lease previous = null;
+        List<LeaseLine> previousLines = List.of();
+        if (lease.getRenewalPreviousRent() != null && lease.getRenewedFromLeaseId() != null) {
+            // The contract this one renews, in this contract's organisation only.
+            previous = leaseRepository.findById(lease.getRenewedFromLeaseId())
+                    .filter(p -> java.util.Objects.equals(p.getTenantId(), lease.getTenantId())).orElse(null);
+            if (previous != null) previousLines = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(previous.getId());
+        }
+        RenewalRevision r = renewalRevision(lease, lines, previous, previousLines);
+        if (r == null) return;
+        String signed = (r.percent().signum() >= 0 ? "+" : "") + r.percent().setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
         appendNoteRow(sb,
-                "Rent revised from AED " + formatAmount(lease.getRenewalPreviousRent()) + " to AED "
-                        + formatAmount(now) + " (" + signed + ")",
-                "تم تعديل الإيجار من " + formatAmount(lease.getRenewalPreviousRent()) + " درهم إلى "
-                        + formatAmount(now) + " درهم (" + signed + ")");
+                (r.annual() ? "Annual rent revised from AED " : "Rent revised from AED ") + formatAmount(r.from())
+                        + " to AED " + formatAmount(r.to()) + " (" + signed + ")",
+                (r.annual() ? "تم تعديل الإيجار السنوي من " : "تم تعديل الإيجار من ") + formatAmount(r.from())
+                        + " درهم إلى " + formatAmount(r.to()) + " درهم (" + signed + ")");
+    }
+
+    /**
+     * The renewal's rent change as the contract and the General tab state it.
+     *
+     * @param annual  the figures are annual rents: the two rents cover terms of different
+     *                lengths, so their term amounts are not comparable
+     * @param from    the previous rent (term or annual)
+     * @param to      the new rent (term or annual)
+     * @param percent the change from {@code from} to {@code to}
+     */
+    public record RenewalRevision(boolean annual, BigDecimal from, BigDecimal to, BigDecimal percent) {
+    }
+
+    /**
+     * Spec §4a's "rent revised" figures for a renewal; null for any other contract.
+     *
+     * <p>When both rents cover a year, the stored change, net to net (PR #358 R1 P2-3): the
+     * previous rent is what the renter paid. When either does not — an extension shorter
+     * than 12 whole months ({@link ContractPackService#isExtension}), or a previous rent
+     * priced for another term — a term amount is not comparable with the other contract's,
+     * and 85,000 for a year becoming 45,000 for six months is not a 47% cut. The note then
+     * compares the two annual rents, {@link #annualRent} on both sides, the same figures and
+     * change the renewal approval form prints.</p>
+     *
+     * @param previous      the contract renewed, or null when it cannot be read (the stored change is used)
+     * @param previousLines its lines
+     */
+    public static RenewalRevision renewalRevision(Lease lease, List<LeaseLine> lines,
+                                                  Lease previous, List<LeaseLine> previousLines) {
+        if (lease.getRenewalPreviousRent() == null) return null;
+        LeaseLine rent = LeaseService.contractRentLine(lease, lines);
+        if (rent == null) return null;
+        if (previous != null && termsDiffer(lease, rent, previous, previousLines)) {
+            BigDecimal from = annualRent(previous, previousLines);
+            BigDecimal to = annualRent(lease, lines);
+            BigDecimal pct = ContractPackService.increasePercent(from, to);
+            if (pct != null) return new RenewalRevision(true, from, to, pct);
+        }
+        BigDecimal pct = lease.getRenewalChangePercent() == null ? BigDecimal.ZERO : lease.getRenewalChangePercent();
+        BigDecimal now = rent.getGrossAmount().subtract(nz(rent.getDiscountAmount()));
+        return new RenewalRevision(false, lease.getRenewalPreviousRent(), now, pct);
+    }
+
+    /** Whether the renewal's rent and the previous contract's cover terms that are not both a year. */
+    private static boolean termsDiffer(Lease lease, LeaseLine rent, Lease previous, List<LeaseLine> previousLines) {
+        if (lease.getStartDate() == null || lease.getEndDate() == null
+                || previous.getStartDate() == null || previous.getEndDate() == null) return false;
+        if (ContractPackService.isExtension(lease.getStartDate(), lease.getEndDate())) return true;
+        LeaseLine previousRent = LeaseService.contractRentLine(previous, previousLines);
+        return !isYear(LeaseService.rentWindowDays(lease, rent))
+                || !isYear(LeaseService.rentWindowDays(previous, previousRent));
+    }
+
+    /** A rent window {@link #annualise} leaves as it is: 360–370 days. */
+    public static boolean isYear(long days) {
+        return days >= 360 && days <= 370;
     }
 
     private com.datagami.rentaxis.domain.repository.LeaseRentFreePeriodRepository rentFreePeriods;

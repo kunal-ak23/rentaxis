@@ -179,6 +179,18 @@ describe("RenewLeaseDialog renewal terms (§4a, §4d)", () => {
             .toEqual(["80,000.00", "86,400.00", "+8.00%"]);
     });
 
+    /** PR #509: six months against a year's rent is compared on annual rents, never -47%. */
+    it("previews an extension as annual rents", async () => {
+        renewalPreview.mockResolvedValue({ baseRent: 85000, newRent: 45000, changePercent: -47.059, copiedLines: [],
+            skippedOneOffLines: [], warnPercent: null, exceedsWarn: false, droppedDiscount: 0,
+            annualBaseRent: 85000, annualNewRent: 90745.86, annualChangePercent: 6.76 });
+        renderTerms();
+        const preview = await screen.findByTestId("renew-rent-preview");
+        expect(preview).toHaveTextContent("Annual rent 85,000.00 → 90,745.86 (+6.76%)");
+        expect(preview.textContent).not.toContain("-47");
+        expect(screen.getAllByTestId("renew-rent-preview")).toHaveLength(1);
+    });
+
     it("shows the server's refusal of a percentage on a changed term", async () => {
         const { ApiError } = await import("@/lib/api/leasing");
         renewalPreview.mockRejectedValue(new ApiError(400, "The term length changed; enter the new rent amount instead of a percentage."));

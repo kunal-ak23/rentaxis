@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <title>Tenant Lease Renewal Approval Form {{CONTRACT_NUMBER}}</title>
+    <style>{{FORM_CSS}}</style>
+</head>
+<body>
+<!-- Contract pack (client, 5 Dec 2026): the renewal approval form in the client's
+     layout, pre-filled from the renewal, the contract it replaces and the building.
+     The renewal notice date and days of notice are not held, so they stay blank,
+     as do the leasing executives, the reasons and the signatures. -->
+<div class="pack-footer">Internal document, not part of the tenancy contract &#160;|&#160; Contract No. {{CONTRACT_NUMBER}} ({{CONTRACT_KIND}}) &#160;|&#160; Printed {{PRINTED}}</div>
+
+<table class="hdr"><tr>{{LOGO_CELL}}<td><div class="org-name">{{ORG_NAME}}</div><div class="org-addr">{{ORG_ADDRESS}}</div></td></tr></table>
+<div class="form-title">TENANT LEASE RENEWAL APPROVAL FORM</div>
+
+<table class="f">
+    <colgroup><col style="width:24%"/><col style="width:12%"/><col style="width:18%"/><col style="width:24%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="5">PROPERTY RENEWAL INFORMATION</td></tr>
+    <tr><td class="k">Approval Request Date</td><td class="v" colspan="2">{{REQUEST_DATE}}</td><td class="k">Assigned Leasing Executive</td><td>&#160;</td></tr>
+    <tr><td class="k" rowspan="2">Lease Renewal Period</td><td>From</td><td class="v">{{START}}</td><td class="k">Closing Leasing Executive</td><td>&#160;</td></tr>
+    <tr><td>To</td><td class="v">{{END}}</td><td colspan="2">&#160;</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:26%"/><col style="width:22%"/><col style="width:30%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="4">EXISTING TENANCY DETAILS</td></tr>
+    <tr><td class="k">Tenant Name</td><td class="v" colspan="3">{{TENANT}}</td></tr>
+    <tr><td class="k">Building Name</td><td class="v">{{BUILDING}}</td><td class="k">Unit No.</td><td class="v">{{UNIT_NO}}</td></tr>
+    <tr><td class="k">Unit Type</td><td class="v">{{UNIT_TYPE}}</td><td class="k">Unit Size (Sft)</td><td class="v">{{UNIT_SIZE}}</td></tr>
+    <tr><td class="k">Current Annual Rent (AED)</td><td>{{CURRENT_RENT}}</td><td class="k">Current No. of Cheques</td><td>{{CURRENT_CHEQUES}}</td></tr>
+    <tr><td class="k">Current Admin Fee (AED)</td><td>{{CURRENT_ADMIN_FEE}}</td><td class="k">Parking Allocation</td><td>{{PARKING_ALLOCATION}}</td></tr>
+    <tr><td class="k">Security Deposit (AED)</td><td>{{CURRENT_DEPOSIT}}</td><td class="k">Additional Parking (if any)</td><td>{{CURRENT_ADDITIONAL_PARKING}}</td></tr>
+    <tr><td class="k">Payment Status</td><td colspan="3">{{PAYMENT_STATUS}}</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:30%"/><col style="width:18%"/><col style="width:30%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="4">RENEWAL DETAILS</td></tr>
+    <tr><td class="k">Proposed Annual Rent (AED)</td><td class="v">{{PROPOSED_RENT}}</td><td class="k">RERA Rental Reference (AED)</td><td>{{RERA_REFERENCE}}</td></tr>
+    <tr><td class="k">Proposed No. of Cheques</td><td class="v">{{PROPOSED_CHEQUES}}</td><td class="k">Date of renewal notice sent to tenant</td><td>&#160;</td></tr>
+    <tr><td class="k">Proposed Professional Fee (AED)</td><td>{{PROPOSED_FEE}}</td><td class="k">Days notice served</td><td>&#160;</td></tr>
+    <tr><td class="k">Proposed Additional Parking Fee (AED)</td><td>{{PROPOSED_ADDITIONAL_PARKING}}</td><td class="k">Rent Increase</td><td class="v">{{RENT_INCREASE}}</td></tr>
+    <tr><td class="k">Is it extension of the Contract (&lt;12 months)</td><td>{{EXTENSION}}</td><td class="k">Extension Period</td><td>{{EXTENSION_PERIOD}}</td></tr>
+    <tr><td class="k">Extension Rent (AED)</td><td>{{EXTENSION_RENT}}</td><td class="k">Extension rent increment</td><td>{{EXTENSION_INCREMENT}}</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:30%"/><col style="width:18%"/><col style="width:30%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="4">BUILDING STATISTICS</td></tr>
+    <tr><td class="k">Average rent for same unit type</td><td>{{AVERAGE_RENT}}</td><td class="k">No. of Vacant units in building</td><td>{{VACANT_ALL}}</td></tr>
+    <tr><td class="k">Maximum rent for same unit type</td><td>{{MAX_RENT}}</td><td class="k">GYM, Swimming pool</td><td>{{GYM_POOL}}</td></tr>
+    <tr><td class="k">Minimum rent for same unit type</td><td>{{MIN_RENT}}</td><td colspan="2">&#160;</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:24%"/><col style="width:17%"/><col style="width:21%"/><col style="width:16%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="5">DEVIATION FROM NORMAL POLICY</td></tr>
+    <tr><th>Deviation item</th><th>Standard Terms</th><th>Proposed Terms</th><th>Deviations</th><th>Reasons for deviation</th></tr>
+    <tr><td class="k">RERA approved rent Vs. Actual Rent</td><td>{{DEV_RERA_STANDARD}}</td><td>{{DEV_RERA_PROPOSED}}</td><td>{{DEV_RERA_DEVIATION}}</td><td>&#160;</td></tr>
+    <tr><td class="k">Number of Cheques</td><td>{{DEV_CHEQUES_STANDARD}}</td><td>{{DEV_CHEQUES_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Professional Fee Waiver</td><td>&#160;</td><td>{{DEV_FEE_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Additional Parking Fee waiver</td><td>&#160;</td><td>{{DEV_PARKING_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Rent free period</td><td>&#160;</td><td>{{DEV_RENT_FREE_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Others-</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k blank">Please provide business justification for all deviations</td><td class="blank" colspan="4">&#160;</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:26%"/><col style="width:22%"/><col style="width:30%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="4">TENANT MITIGATION / RETENTION JUSTIFICATION</td></tr>
+    <tr><td class="k">Good payment track record</td><td>&#160;</td><td class="k">Maintenance Complaints</td><td>&#160;</td></tr>
+    <tr><td class="k">Tenant relationship period</td><td>{{RELATIONSHIP}}</td><td class="k">Cooperative Tenant</td><td>&#160;</td></tr>
+    <tr><td class="k">Payment track record</td><td>{{RATING}}</td><td class="k">Outstanding Balance (AED)</td><td class="v">{{OUTSTANDING}}</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:26%"/><col style="width:20%"/><col style="width:18%"/><col style="width:14%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band">APPROVAL FLOW</td><td class="band">Name</td><td class="band">Signature</td><td class="band">Date</td><td class="band">Comments (if any)</td></tr>
+    <tr class="sig"><td class="k">Prepared By – Leasing Executive</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Verified By – Leasing Manager</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Accounts review</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Final Approval – Authorized Approver</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k blank">Approver comments</td><td class="blank" colspan="4">&#160;</td></tr>
+</table>
+</body>
+</html>

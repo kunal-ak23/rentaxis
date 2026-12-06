@@ -5308,6 +5308,7 @@
     "percent": "Change in percent",
     "newRent": "New annual rent",
     "rentPreview": "Rent <n>{from}</n> → <n>{to}</n> (<n>{change}</n>)",
+    "rentPreviewAnnual": "Annual rent <n>{from}</n> → <n>{to}</n> (<n>{change}</n>)",
     "aboveNotice": "This increase is above the building's notice threshold of <n>{percent}%</n>. It is allowed; check it before posting.",
     "previewFailed": "The renewal preview could not be loaded.",
     "concessionsDoNotRenew": "A discount and rent-free periods do not carry over to the new term.",
@@ -5321,6 +5322,7 @@
     "ejari": "Ejari number",
     "ejariPlaceholder": "Leave blank if not registered yet",
     "revised": "Rent revised from <n>{from}</n> to <n>{to}</n> (<n>{change}</n>)",
+    "revisedAnnual": "Annual rent revised from <n>{from}</n> to <n>{to}</n> (<n>{change}</n>)",
     "warnPercent": "Renewal increase notice (%)",
     "warnPercentHint": "A renewal that raises the rent by more than this shows a notice. It is not a cap; leave blank for no notice.",
     "droppedDiscount": "Discount <n>{amount}</n> on the current contract does not renew"
@@ -5957,7 +5959,10 @@
       "issue": "Issue executed copy",
       "notDue": "No executed copy is due: the organisation has no stamp, or the contract is not signed yet.",
       "issueFailed": "The executed copy could not be issued. Try again.",
-      "downloadFailed": "The document could not be downloaded. Try again, or download the contract from More actions."
+      "downloadFailed": "The document could not be downloaded. Try again, or download the contract from More actions.",
+      "downloadPack": "Download all (contract pack)",
+      "downloadPackHint": "One PDF: the tenancy form, the addendum, the contract schedule, the approval form and the contract checklist.",
+      "downloadPackFailed": "The contract pack could not be downloaded. Try again."
   },
   "GuardSignIn": {
     "title": "Security guard sign-in",

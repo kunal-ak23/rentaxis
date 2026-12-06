@@ -357,7 +357,18 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
                                 </span>
                             )}
                         </div>
-                        {preview && preview.baseRent != null && preview.newRent != null && (
+                        {/* PR #509: a shorter (or longer) term than the rent being renewed is compared on annual rents. */}
+                        {preview && preview.annualBaseRent != null && preview.annualNewRent != null && preview.annualChangePercent != null && (
+                            <p className="text-xs text-foreground tabular-nums" data-testid="renew-rent-preview" data-annual="true">
+                                {tr.rich("rentPreviewAnnual", {
+                                    ...bdi,
+                                    from: fmtAmount(preview.annualBaseRent),
+                                    to: fmtAmount(preview.annualNewRent),
+                                    change: signed(preview.annualChangePercent),
+                                })}
+                            </p>
+                        )}
+                        {preview && preview.baseRent != null && preview.newRent != null && preview.annualChangePercent == null && (
                             <p className="text-xs text-foreground tabular-nums" data-testid="renew-rent-preview">
                                 {tr.rich("rentPreview", {
                                     ...bdi,

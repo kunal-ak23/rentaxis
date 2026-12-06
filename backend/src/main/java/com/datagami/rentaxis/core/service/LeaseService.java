@@ -2699,7 +2699,10 @@ public class LeaseService {
                               /* Scale #16: the renewal drafted (or posted) from each lease. */
                               java.util.Map<UUID, Lease> renewals,
                               /* Scale PR C: the soft "not renewing" mark: at, by name, note. */
-                              java.util.Map<UUID, Object[]> marks) {
+                              java.util.Map<UUID, Object[]> marks,
+                              /* PR #509: each renewal's predecessor and its lines, for the annual rent-revised note. */
+                              java.util.Map<UUID, Lease> renewedFrom,
+                              java.util.Map<UUID, List<LeaseLine>> renewedFromLines) {
     }
 
     /** Scale PR C: the authors of the "not renewing" marks on a page of rows, by name. */
@@ -2779,7 +2782,31 @@ public class LeaseService {
                 e.setValue(new Object[] {m[0], m[1], m[2] == null ? null : names.get((UUID) m[2]), m[3]});
             }
         }
-        return new MapContext(ejari, docs, credited, successors, lines, rentFree, renewals, marks);
+        // PR #509: the contracts these renewals replaced, read in this organisation only, with their lines.
+        java.util.Map<UUID, Lease> renewedFrom = new java.util.HashMap<>();
+        java.util.Map<UUID, List<LeaseLine>> renewedFromLines = new java.util.HashMap<>();
+        java.util.Map<UUID, UUID> tenantOf = new java.util.HashMap<>();
+        for (Lease l : leases) {
+            if (l.getRenewalPreviousRent() != null && l.getRenewedFromLeaseId() != null) {
+                tenantOf.put(l.getRenewedFromLeaseId(), l.getTenantId());
+            }
+        }
+        List<UUID> previousIds = new java.util.ArrayList<>(tenantOf.keySet());
+        for (int i = 0; i < previousIds.size(); i += MAP_CHUNK) {
+            List<UUID> chunk = previousIds.subList(i, Math.min(previousIds.size(), i + MAP_CHUNK));
+            for (Lease p : leaseRepository.findAllById(chunk)) {
+                if (java.util.Objects.equals(p.getTenantId(), tenantOf.get(p.getId()))) renewedFrom.put(p.getId(), p);
+            }
+        }
+        List<UUID> readIds = new java.util.ArrayList<>(renewedFrom.keySet());
+        for (int i = 0; i < readIds.size(); i += MAP_CHUNK) {
+            for (LeaseLine l : leaseLineRepository.findByLeaseIdsOrderBySeqNo(
+                    readIds.subList(i, Math.min(readIds.size(), i + MAP_CHUNK)))) {
+                renewedFromLines.computeIfAbsent(l.getLease().getId(), k -> new java.util.ArrayList<>()).add(l);
+            }
+        }
+        return new MapContext(ejari, docs, credited, successors, lines, rentFree, renewals, marks,
+                renewedFrom, renewedFromLines);
     }
 
     /** A page (or list) of leases mapped with one batch of side queries, in the order given. */
@@ -2889,6 +2916,16 @@ public class LeaseService {
                 ctx.rentFree().getOrDefault(lease.getId(), List.of())));
         dto.setRenewalPreviousRent(lease.getRenewalPreviousRent());
         dto.setRenewalChangePercent(lease.getRenewalChangePercent());
+        Lease renewedFrom = lease.getRenewedFromLeaseId() == null ? null : ctx.renewedFrom().get(lease.getRenewedFromLeaseId());
+        ContractGenerationService.RenewalRevision revision = renewedFrom == null ? null
+                : ContractGenerationService.renewalRevision(lease, lines, renewedFrom,
+                        ctx.renewedFromLines().getOrDefault(renewedFrom.getId(), List.of()));
+        if (revision != null && revision.annual()) {
+            dto.setRenewalAnnual(true);
+            dto.setRenewalAnnualFrom(revision.from());
+            dto.setRenewalAnnualTo(revision.to());
+            dto.setRenewalAnnualPercent(revision.percent());
+        }
         dto.setContractValue(contractValueOf(lines));
         return dto;
     }
