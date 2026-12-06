@@ -114,6 +114,7 @@ jobs:
           FIREBASE_WEB_APP_ID=${{ secrets.FIREBASE_WEB_APP_ID }}
           APP_AUTH_TOKEN_SECRET=${{ secrets.APP_AUTH_TOKEN_SECRET }}
           INTERNAL_PROXY_SECRET=${{ secrets.INTERNAL_PROXY_SECRET }}
+          APP_AUTH_LEGACY_HEADERS=internal
           APP_RENEWAL_TOKEN_SECRET=${{ secrets.APP_RENEWAL_TOKEN_SECRET }}
           APPLE_SIGNIN_TEAM_ID=${{ secrets.APPLE_SIGNIN_TEAM_ID }}
           APPLE_SIGNIN_KEY_ID=${{ secrets.APPLE_SIGNIN_KEY_ID }}

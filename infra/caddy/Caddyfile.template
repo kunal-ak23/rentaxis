@@ -1,45 +1,62 @@
-{$DOMAIN} {
-    # SECURITY: X-Internal-Auth is a server-to-server secret asserted only by the
-    # Next.js server (which reaches the backend via BACKEND_URL on the Docker
-    # network and never transits Caddy). Any X-Internal-Auth arriving at this
-    # edge is forged, so it is stripped on every route that proxies to the
-    # backend.
-    #
-    # X-User-Id / X-User-Role / X-User-Tenant-Id / X-Tenant-Id are deliberately
-    # NOT stripped here yet: installed mobile builds still authenticate with
-    # these legacy headers. Phase 2: once all mobile apps send Bearer tokens and
-    # the backend runs with APP_AUTH_LEGACY_HEADERS=deny, strip X-User-* and
-    # X-Tenant-Id on these backend routes too.
+# Strip every client-supplied identity header before a request reaches the
+# backend. Imported by every route block below that proxies to backend:8080.
+#
+# SECURITY: the backend's legacy X-User-* path names the caller from headers.
+# Production runs it with APP_AUTH_LEGACY_HEADERS=internal: those headers are
+# accepted only alongside X-Internal-Auth (INTERNAL_PROXY_SECRET), which only
+# the Next.js server holds. The Next.js server reaches the backend via
+# BACKEND_URL on the Docker network and never transits Caddy, so any of these
+# headers arriving at this edge is forged:
+#   - X-Internal-Auth: the server-to-server secret itself;
+#   - X-User-Id / X-User-Role / X-User-Tenant-Id / X-Tenant-Id: the legacy
+#     identity headers. Mobile apps still send them next to their
+#     "Authorization: Bearer" token, which is what the backend actually reads;
+#     an old build with no token loses them here, gets a 401 and signs in again;
+#   - X-Expected-Tenant-Id: the web's expected-organisation stamp
+#     (EXPECTED_TENANT_HEADER in web/src/lib/session/orgHeaders.ts), consumed
+#     by the Next.js proxy and never meant for the backend.
+# Authorization and X-Api-Key (partner API) are credentials the backend
+# verifies, so they pass through. Defence in depth: with the headers stripped
+# here, the backend's internal mode is the second lock, not the only one.
+(strip_identity_headers) {
+    request_header -X-Internal-Auth
+    request_header -X-User-Id
+    request_header -X-User-Role
+    request_header -X-User-Tenant-Id
+    request_header -X-Tenant-Id
+    request_header -X-Expected-Tenant-Id
+}
 
+{$DOMAIN} {
     # Backend auth endpoints (mobile apps + Next.js credentials provider)
     handle /api/auth/login {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/auth/register {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/auth/apple {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/auth/me* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/auth/set-password {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/auth/set-password/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     # Public "forgot password" (PR #408). The mobile apps call it directly; without
     # this block it fell through to NextAuth below and never reached the backend.
     handle /api/auth/forgot-password {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 
@@ -56,36 +73,36 @@
 
     # Admin endpoints (mobile apps)
     handle /api/admin/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 
     # API v1 endpoints (mobile apps + webhooks + external)
     handle /api/v1/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 
     # Webhook endpoints
     handle /api/webhooks/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 
     # Listings management + renter marketplace (mobile apps call these
     # directly; without these routes they fall through to Next.js and 404)
     handle /api/listings* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
     handle /api/marketplace/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 
     # Health check
     handle /actuator/* {
-        request_header -X-Internal-Auth
+        import strip_identity_headers
         reverse_proxy backend:8080
     }
 

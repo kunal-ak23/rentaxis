@@ -38,10 +38,48 @@ class CaddyAuthRoutingTest {
             String block = handleBlock(caddy, path);
             assertThat(block).as(path + " has its own handle block").isNotNull();
             assertThat(block).as(path + " goes to the backend").contains("reverse_proxy backend:8080");
-            assertThat(block).as(path + " drops a client-supplied internal header")
-                    .contains("request_header -X-Internal-Auth");
+            assertThat(block).as(path + " drops client-supplied identity headers")
+                    .contains("import " + STRIP_SNIPPET);
         }
         assertThat(handleBlock(caddy, "/api/auth/*")).as("everything else stays with NextAuth")
                 .contains("reverse_proxy web:3000");
+    }
+
+    private static final String STRIP_SNIPPET = "strip_identity_headers";
+
+    /**
+     * The header-trust P0: the backend's legacy path names the caller from
+     * X-User-* headers, and only the Next.js server (which never transits Caddy)
+     * may send them. Every route Caddy sends to the backend must strip them, the
+     * internal-proxy secret and the web's expected-tenant stamp, so the backend's
+     * {@code app.auth.legacy-headers=internal} is the second lock, not the only one.
+     */
+    @Test
+    void everyBackendRouteStripsTheIdentityHeaders() throws Exception {
+        String caddy = template();
+
+        Matcher snippet = Pattern.compile("\\(" + STRIP_SNIPPET + "\\) \\{([^}]*)}").matcher(caddy);
+        assertThat(snippet.find()).as("the strip snippet is defined").isTrue();
+        for (String header : new String[] {"X-Internal-Auth", "X-User-Id", "X-User-Role",
+                "X-User-Tenant-Id", "X-Tenant-Id", "X-Expected-Tenant-Id"}) {
+            assertThat(snippet.group(1)).as(header).contains("request_header -" + header + "\n");
+        }
+
+        Matcher blocks = Pattern.compile("handle ([^ {]*) ?\\{([^}]*)}").matcher(caddy);
+        int backendRoutes = 0;
+        while (blocks.find()) {
+            String body = blocks.group(2);
+            if (body.contains("reverse_proxy backend:8080")) {
+                backendRoutes++;
+                assertThat(body).as("handle " + blocks.group(1) + " strips identity headers")
+                        .contains("import " + STRIP_SNIPPET);
+                assertThat(body.indexOf("import " + STRIP_SNIPPET))
+                        .as("handle " + blocks.group(1) + " strips before proxying")
+                        .isLessThan(body.indexOf("reverse_proxy"));
+            }
+        }
+        assertThat(backendRoutes).as("backend routes found").isGreaterThanOrEqualTo(13);
+        assertThat(handleBlock(caddy, "/api/v1/*")).contains("import " + STRIP_SNIPPET);
+        assertThat(handleBlock(caddy, "/api/auth/me*")).contains("import " + STRIP_SNIPPET);
     }
 }

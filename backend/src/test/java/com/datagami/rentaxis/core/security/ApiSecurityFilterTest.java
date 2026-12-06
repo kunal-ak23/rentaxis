@@ -907,6 +907,200 @@ class ApiSecurityFilterTest {
     }
 
     // ------------------------------------------------------------------
+    // Production mode: legacy-headers=internal. The headers are the web
+    // server's alone (X-Internal-Auth); everyone else needs a Bearer.
+    // ------------------------------------------------------------------
+
+    private ApiSecurityFilter internalFilter() {
+        return new ApiSecurityFilter(enabledTokens, ALWAYS_CURRENT, db, PROXY_SECRET, "internal");
+    }
+
+    private MockHttpServletRequest legacyRequest(String path, UUID user, String role, UUID tenant) {
+        MockHttpServletRequest req = request(path);
+        req.addHeader("X-User-Id", user.toString());
+        req.addHeader("X-User-Role", role);
+        req.addHeader("X-Tenant-Id", tenant.toString());
+        req.addHeader("X-User-Tenant-Id", tenant.toString());
+        return req;
+    }
+
+    @Test
+    void internalModeRejectsRealUserHeadersWithoutTheProxyProof() throws Exception {
+        UUID tenant = UUID.randomUUID();
+        MockHttpServletRequest req = legacyRequest("/api/v1/properties",
+                stored(UserRole.TENANT_ADMIN, tenant, tenant), "TENANT_ADMIN", tenant);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        CapturingChain chain = new CapturingChain();
+
+        internalFilter().doFilter(req, res, chain);
+
+        assertThat(res.getStatus()).isEqualTo(401);
+        assertThat(res.getHeader(ApiSecurityFilter.AUTH_REASON_HEADER)).isEqualTo("LEGACY_DENIED");
+        assertThat(chain.invoked).isFalse();
+    }
+
+    @Test
+    void internalModeAcceptsTheSameHeadersFromTheWebServer() throws Exception {
+        UUID tenant = UUID.randomUUID();
+        UUID user = stored(UserRole.TENANT_ADMIN, tenant, tenant);
+        MockHttpServletRequest req = legacyRequest("/api/v1/properties", user, "TENANT_ADMIN", tenant);
+        req.addHeader("X-Internal-Auth", PROXY_SECRET);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        CapturingChain chain = new CapturingChain();
+
+        internalFilter().doFilter(req, res, chain);
+
+        assertThat(chain.invoked).isTrue();
+        assertThat(chain.auth.getPrincipal()).isEqualTo(user.toString());
+        assertThat(chain.tenantInContext).isEqualTo(tenant);
+    }
+
+    @Test
+    void internalModeRejectsAWrongProxyProof() throws Exception {
+        UUID tenant = UUID.randomUUID();
+        UUID user = stored(UserRole.TENANT_ADMIN, tenant, tenant);
+        for (String wrong : new String[] {"wrong", PROXY_SECRET + "x", PROXY_SECRET.toUpperCase(), ""}) {
+            MockHttpServletRequest req = legacyRequest("/api/v1/properties", user, "TENANT_ADMIN", tenant);
+            req.addHeader("X-Internal-Auth", wrong);
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            CapturingChain chain = new CapturingChain();
+
+            internalFilter().doFilter(req, res, chain);
+
+            assertThat(res.getStatus()).as(wrong).isEqualTo(401);
+            assertThat(chain.invoked).as(wrong).isFalse();
+        }
+    }
+
+    @Test
+    void internalModeRejectsARequestWithNoIdentityAtAll() throws Exception {
+        // What an old tokenless app sends once Caddy strips its X-User-* headers.
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        CapturingChain chain = new CapturingChain();
+
+        internalFilter().doFilter(request("/api/v1/properties"), res, chain);
+
+        assertThat(res.getStatus()).isEqualTo(401);
+        assertThat(res.getHeader(ApiSecurityFilter.AUTH_REASON_HEADER)).isEqualTo("LEGACY_DENIED");
+        assertThat(chain.invoked).isFalse();
+    }
+
+    @Test
+    void internalModeAcceptsAValidBearerAndIgnoresForgedHeadersBesideIt() throws Exception {
+        UUID user = UUID.randomUUID();
+        UUID home = UUID.randomUUID();
+        String token = enabledTokens.issue(user, UserRole.RENTER, home, List.of(home));
+        UUID victim = stored(UserRole.TENANT_ADMIN, home, home);
+        MockHttpServletRequest req = legacyRequest("/api/v1/leases/my-leases", victim, "TENANT_ADMIN", home);
+        req.addHeader("Authorization", "Bearer " + token);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        CapturingChain chain = new CapturingChain();
+
+        internalFilter().doFilter(req, res, chain);
+
+        assertThat(chain.invoked).isTrue();
+        assertThat(chain.auth.getPrincipal()).isEqualTo(user.toString());
+    }
+
+    @Test
+    void internalModeProfileRoutesNeedTheProxyProof() throws Exception {
+        UUID tenant = UUID.randomUUID();
+        UUID user = stored(UserRole.TENANT_ADMIN, tenant, tenant);
+
+        MockHttpServletResponse forgedRes = new MockHttpServletResponse();
+        CapturingChain forgedChain = new CapturingChain();
+        internalFilter().doFilter(legacyRequest("/api/auth/me", user, "TENANT_ADMIN", tenant), forgedRes, forgedChain);
+        assertThat(forgedRes.getStatus()).isEqualTo(401);
+        assertThat(forgedChain.invoked).isFalse();
+
+        MockHttpServletRequest web = legacyRequest("/api/auth/me", user, "TENANT_ADMIN", tenant);
+        web.addHeader("X-Internal-Auth", PROXY_SECRET);
+        CapturingChain webChain = new CapturingChain();
+        internalFilter().doFilter(web, new MockHttpServletResponse(), webChain);
+        assertThat(webChain.invoked).isTrue();
+        assertThat(webChain.auth.getPrincipal()).isEqualTo(user.toString());
+    }
+
+    @Test
+    void internalModeKeepsTheSuperAdminRules() throws Exception {
+        UUID sa = stored(UserRole.SUPER_ADMIN, null);
+        UUID anyTenant = UUID.randomUUID();
+
+        MockHttpServletRequest web = legacyRequest("/api/v1/properties", sa, "SUPER_ADMIN", anyTenant);
+        web.addHeader("X-Internal-Auth", PROXY_SECRET);
+        CapturingChain webChain = new CapturingChain();
+        internalFilter().doFilter(web, new MockHttpServletResponse(), webChain);
+        assertThat(webChain.invoked).isTrue();
+        assertThat(authorities(webChain.auth)).containsExactly("ROLE_SUPER_ADMIN");
+
+        MockHttpServletResponse forgedRes = new MockHttpServletResponse();
+        CapturingChain forgedChain = new CapturingChain();
+        internalFilter().doFilter(legacyRequest("/api/v1/properties", sa, "SUPER_ADMIN", anyTenant),
+                forgedRes, forgedChain);
+        assertThat(forgedRes.getStatus()).isEqualTo(401);
+        assertThat(forgedChain.invoked).isFalse();
+    }
+
+    @Test
+    void internalModeDoesNotAffectSkippedPaths() throws Exception {
+        for (String path : new String[] {"/api/auth/login", "/api/v1/auth/firebase", "/actuator/health",
+                "/api/webhooks/razorpay", "/api/v1/public/app-version", "/public/l/x/y",
+                "/api/v1/email/unsubscribe"}) {
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            CapturingChain chain = new CapturingChain();
+            internalFilter().doFilter(request(path), res, chain);
+            assertThat(chain.invoked).as(path).isTrue();
+            assertThat(res.getHeader(ApiSecurityFilter.AUTH_REASON_HEADER)).as(path).isNull();
+        }
+    }
+
+    @Test
+    void allowModeIsUnchangedByTheNewMode() throws Exception {
+        // Local dev default: the same forged-looking request still passes.
+        UUID tenant = UUID.randomUUID();
+        UUID user = stored(UserRole.TENANT_ADMIN, tenant, tenant);
+        CapturingChain chain = new CapturingChain();
+        activatedFilter().doFilter(legacyRequest("/api/v1/properties", user, "TENANT_ADMIN", tenant),
+                new MockHttpServletResponse(), chain);
+        assertThat(chain.invoked).isTrue();
+    }
+
+    // ------------------------------------------------------------------
+    // Mode validation: fail closed at startup.
+    // ------------------------------------------------------------------
+
+    @Test
+    void internalModeWithoutAProxySecretRefusesToStart() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new ApiSecurityFilter(enabledTokens, ALWAYS_CURRENT, db, "", "internal"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("INTERNAL_PROXY_SECRET");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new ApiSecurityFilter(enabledTokens, ALWAYS_CURRENT, db, "   ", "internal"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void internalModeWithoutATokenSecretRefusesToStart() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new ApiSecurityFilter(disabledTokens, ALWAYS_CURRENT, db, PROXY_SECRET, "internal"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_AUTH_TOKEN_SECRET");
+    }
+
+    @Test
+    void anUnknownModeRefusesToStartAndKnownOnesAreNormalised() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new ApiSecurityFilter(enabledTokens, ALWAYS_CURRENT, db, PROXY_SECRET, "internl"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("internl");
+        assertThat(ApiSecurityFilter.validatedMode(" Internal ", PROXY_SECRET, enabledTokens)).isEqualTo("internal");
+        assertThat(ApiSecurityFilter.validatedMode("DENY", "", disabledTokens)).isEqualTo("deny");
+        assertThat(ApiSecurityFilter.validatedMode("", "", disabledTokens)).isEqualTo("allow");
+        assertThat(ApiSecurityFilter.validatedMode(null, "", disabledTokens)).isEqualTo("allow");
+    }
+
+    // ------------------------------------------------------------------
     // Skip-list preservation.
     // ------------------------------------------------------------------
 
