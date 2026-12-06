@@ -49,7 +49,11 @@ describe("CreditNoteDialog", () => {
         fireEvent.change(screen.getByLabelText(en.CreditNote.narration), { target: { value: "Lift outage" } });
         expect(confirm).toBeEnabled();
         // VAT on by default on a VAT contract: 1,000 + 50.
-        expect(screen.getByTestId("credit-note-total").textContent).toBe("1050.00");
+        expect(screen.getByTestId("credit-note-total").textContent).toBe("1,050.00");
+        // Grouped like the register, not "200000.00".
+        fireEvent.change(screen.getByLabelText(en.CreditNote.vat), { target: { value: "no" } });
+        fireEvent.change(screen.getByLabelText(en.CreditNote.amount), { target: { value: "200000" } });
+        expect(screen.getByTestId("credit-note-total").textContent).toBe("200,000.00");
     });
 
     it("posts with VAT on a VAT contract and hands back the credit note", async () => {
@@ -88,5 +92,16 @@ describe("CreditNoteDialog", () => {
         fireEvent.change(screen.getByLabelText(en.CreditNote.narration), { target: { value: "Goodwill" } });
         fireEvent.click(screen.getByTestId("credit-note-confirm"));
         expect((await screen.findByTestId("credit-note-error")).textContent).toContain("before the contract (2026-09-16)");
+    });
+
+    it("names a cut-over contract when it refuses VAT on one", async () => {
+        const { ApiError } = await import("@/lib/api/leasing");
+        post.mockRejectedValue(new ApiError(400, "x", JSON.stringify({ code: "creditNote.vatCutOver", args: {}, message: "x" })));
+        renderDialog(true);
+        fireEvent.click(screen.getByTestId("pick-account"));
+        fireEvent.change(screen.getByLabelText(en.CreditNote.amount), { target: { value: "10" } });
+        fireEvent.change(screen.getByLabelText(en.CreditNote.narration), { target: { value: "Goodwill" } });
+        fireEvent.click(screen.getByTestId("credit-note-confirm"));
+        expect((await screen.findByTestId("credit-note-error")).textContent).toBe(en.Common.errors.creditNote.vatCutOver);
     });
 });

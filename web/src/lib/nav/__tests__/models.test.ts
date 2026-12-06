@@ -52,9 +52,12 @@ describe("buildAccountingNav", () => {
             "general-ledger": `${F}/general-ledger`,
             "trial-balance": `${F}/trial-balance`,
         });
-        // The supplier credit note is named as such; a tenant credit note, petty cash and multi-invoice booking are not built yet.
+        // The supplier credit note is named as such, and so is the tenant credit note (#511);
+        // petty cash and multi-invoice booking are not built yet.
         expect(byId.get("credit-note")!.label).toEqual({ ns: "AccountingNav", key: "supplierCreditNote" });
-        expect([...byId.keys()].filter(id => /petty|multi|tenant-credit/.test(id))).toEqual([]);
+        expect(byId.get("tenant-credit-note")!.label).toEqual({ ns: "AccountingNav", key: "tenantCreditNote" });
+        expect(byId.get("tenant-credit-note")!.href).toBe(`${F}/vouchers/tenant-credit-note`);
+        expect([...byId.keys()].filter(id => /petty|multi/.test(id))).toEqual([]);
     });
 
     it("keeps every page the Accounting menu linked before the regrouping", () => {

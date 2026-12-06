@@ -75,9 +75,12 @@ describe("General Ledger — contract filter", () => {
         const all = await screen.findByTestId("ledger-export-all");
         expect(all).toBeDisabled();
         expect(all.parentElement?.getAttribute("title")).toContain("Clear the unit, contract and hide-reversed filters");
+        // A screen reader hears the reason too: the button is described by it.
+        expect(all).toHaveAccessibleDescription(expect.stringContaining("Clear the unit, contract and hide-reversed filters"));
         fireEvent.click(screen.getByTestId("ledger-contract-filter-clear"));
         await waitFor(() => expect(screen.getByTestId("ledger-export-all")).not.toBeDisabled());
         expect(screen.getByTestId("ledger-export-all").parentElement?.getAttribute("title")).toBeNull();
+        expect(screen.getByTestId("ledger-export-all")).not.toHaveAttribute("aria-describedby");
     });
 
     it("drops a malformed leaseId", async () => {

@@ -8,6 +8,7 @@ import LeaseDialog from "@/components/leases/LeaseDialog";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { businessTodayIso } from "@/lib/businessDate";
 import { ApiError, creditNoteApi, type TenantCreditNote } from "@/lib/api/leasing";
+import { fmtAmount } from "@/lib/api/ledger";
 
 /**
  * "Credit note": credit a tenant on a contract — a goodwill rent reduction, or a
@@ -113,7 +114,8 @@ export default function CreditNoteDialog({ open, leaseId, propertyId, vatLease =
                 <div>
                     <span className={label}>{t("total")}</span>
                     <p className="px-3 py-2 text-xs tabular-nums text-end" data-testid="credit-note-total">
-                        <bdi dir="ltr">{(amount + vatAmount).toFixed(2)}</bdi>
+                        {/* Grouped like the register and the refusals: 200,000.00. */}
+                        <bdi dir="ltr">{fmtAmount(amount + vatAmount)}</bdi>
                     </p>
                 </div>
                 <div className="sm:col-span-2">

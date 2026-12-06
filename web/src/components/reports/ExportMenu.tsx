@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, X } from "lucide-react";
 import { saveResponse } from "@/lib/download";
@@ -146,13 +146,19 @@ export function ExportMenu({ options, disabled = false, label, testId = "report-
         }
     }
 
+    // The reason a disabled button is disabled: a hover title for the pointer, and the
+    // button's description for a screen reader (a title on the wrapper reaches neither).
+    const reasonId = useId();
+    const reason = disabled && disabledReason ? disabledReason : undefined;
+
     return (
-        <div ref={root} className="relative inline-block" title={disabled && disabledReason ? disabledReason : undefined}>
+        <div ref={root} className="relative inline-block" title={reason}>
             <button
                 ref={trigger}
                 type="button"
                 onClick={() => setOpen(o => !o)}
                 disabled={disabled || busy}
+                aria-describedby={reason ? reasonId : undefined}
                 aria-busy={busy || undefined}
                 aria-haspopup="menu"
                 aria-expanded={open}
@@ -162,6 +168,7 @@ export function ExportMenu({ options, disabled = false, label, testId = "report-
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Download size={13} aria-hidden />}
                 {busy ? t("exportBusy") : (label ?? t("exportMenu"))}
             </button>
+            {reason && <span id={reasonId} className="sr-only">{reason}</span>}
             {open && (
                 <div
                     ref={menu}
