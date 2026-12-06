@@ -127,6 +127,28 @@ class PromotionImageEndpointIT extends AbstractPostgresIT {
         assertThat(anon(url).getStatusCode().value()).isEqualTo(404);
     }
 
+    /** The renter's home tile loads a directory category's icon anonymously, like a logo. */
+    @Test
+    void anActiveDirectoryCategoryIconIsPublicUntilTheCategoryIsPausedOrArchived() throws Exception {
+        String url = json.readTree(upload(adminA, PNG, "icon.png").getBody()).get("url").asText();
+        JsonNode category = json.readTree(call(adminA, HttpMethod.POST, "/api/v1/promotions/directory-categories",
+                Map.of("nameEn", "Car wash", "iconUrl", url, "active", true)).getBody());
+        String path = "/api/v1/promotions/directory-categories/" + category.get("id").asText();
+
+        ResponseEntity<byte[]> pub = anon(url);
+        assertThat(pub.getStatusCode().value()).isEqualTo(200);
+        assertThat(pub.getHeaders().getCacheControl()).contains("public");
+        assertThat(pub.getBody()).isEqualTo(PNG);
+
+        call(adminA, HttpMethod.PUT, path, Map.of("nameEn", "Car wash", "iconUrl", url, "active", false));
+        assertThat(anon(url).getStatusCode().value()).isEqualTo(404);
+
+        call(adminA, HttpMethod.PUT, path, Map.of("nameEn", "Car wash", "iconUrl", url, "active", true));
+        assertThat(anon(url).getStatusCode().value()).isEqualTo(200);
+        call(adminA, HttpMethod.DELETE, path, null);
+        assertThat(anon(url).getStatusCode().value()).isEqualTo(404);
+    }
+
     @Test
     void aLiveAdsArtworkIsPublicAndAPausedAdsIsNot() throws Exception {
         String url = json.readTree(upload(adminA, PNG, "art.png").getBody()).get("url").asText();
