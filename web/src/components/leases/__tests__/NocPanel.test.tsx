@@ -212,7 +212,7 @@ describe("NOC panel", () => {
         renderIt("PROPERTY_MANAGER");
         const note = await screen.findByTestId("noc-last-revoked");
         expect(note).toHaveTextContent("NOC-27/4 was revoked by Amal");
-        expect(note).toHaveTextContent("Wrong move-out date");
+        expect(note).toHaveTextContent("Wrong move-out date. You can request a new NOC");
         expect(screen.getByTestId("noc-request")).toBeInTheDocument();
     });
 
