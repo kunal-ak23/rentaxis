@@ -393,6 +393,11 @@ export type LeaseDetail = {
   /** Spec §4a: on a renewal, the headline rent it revised and the change in percent. */
   renewalPreviousRent?: number | null;
   renewalChangePercent?: number | null;
+  /** PR #509: the two rents cover terms of different lengths (an extension); the change is stated between annual rents. */
+  renewalAnnual?: boolean | null;
+  renewalAnnualFrom?: number | null;
+  renewalAnnualTo?: number | null;
+  renewalAnnualPercent?: number | null;
 };
 
 /** AmendLeaseLinesRequest. */
@@ -437,6 +442,10 @@ export type RenewalPreview = {
   exceedsWarn: boolean;
   /** PR #358 R1 P2-3: the current lease's rent discount, which does not renew. */
   droppedDiscount?: number | null;
+  /** PR #509: set when the terms differ in length (an extension): the change between the annual rents. */
+  annualBaseRent?: number | null;
+  annualNewRent?: number | null;
+  annualChangePercent?: number | null;
   /** Rental index fields: all null/absent when the feature is off. */
   indexStatus?: "OK" | "NO_INDEX" | "NOT_DUBAI" | "NO_EMIRATE" | "NOT_RESIDENTIAL" | null;
   indexMin?: number | null;

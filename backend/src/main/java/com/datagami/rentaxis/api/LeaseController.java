@@ -66,6 +66,7 @@ public class LeaseController {
 
     private final LeaseService leaseService;
     private final ContractGenerationService contractGenerationService;
+    private final com.datagami.rentaxis.core.service.ContractPackService contractPackService;
     private final com.datagami.rentaxis.core.service.lease.ExecutedContractCopyService executedCopies;
     private final SettlementService settlementService;
     private final com.datagami.rentaxis.core.service.SettlementStatementPdfService settlementStatementPdf;
@@ -900,6 +901,22 @@ public class LeaseController {
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"contract-" + id + ".pdf\"")
                 .body(content);
+    }
+
+    /**
+     * The contract pack (client, 5 Dec 2026): one PDF with the tenancy form, the
+     * addendum, the lease agreement, the approval form (new lease or renewal) and the
+     * lease checklist. The approval form and checklist are internal, so this is for
+     * the organisation's admins only; the renter's contract downloads are unchanged.
+     */
+    @GetMapping("/{id}/contract-pack")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<byte[]> downloadContractPack(@PathVariable UUID id) {
+        var pack = contractPackService.pack(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + pack.fileName() + "\"")
+                .body(pack.pdf());
     }
 
     @GetMapping("/documents/{docId}/download")

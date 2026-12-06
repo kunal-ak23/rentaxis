@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <title>Lease Contract Preparation Checklist {{CONTRACT_NUMBER}}</title>
+    <style>{{FORM_CSS}}</style>
+</head>
+<body>
+<!-- Contract pack (client, 5 Dec 2026): the lease contract preparation checklist in
+     the client's layout, always in the pack. Section 1 is filled from the contract;
+     the document ticks, the verification boxes and the sign-off stay blank for the
+     leasing team, except the payee and the number of rent cheques, which the
+     system knows. -->
+<div class="pack-footer">Internal document, not part of the tenancy contract &#160;|&#160; Contract No. {{CONTRACT_NUMBER}} ({{CONTRACT_KIND}}) &#160;|&#160; Printed {{PRINTED}}</div>
+
+<table class="hdr"><tr>{{LOGO_CELL}}<td><div class="org-name">{{ORG_NAME}}</div><div class="org-addr">{{ORG_ADDRESS}}</div></td></tr></table>
+<div class="form-title">LEASE CONTRACT PREPARATION CHECKLIST</div>
+
+<table class="f">
+    <colgroup><col style="width:29%"/><col style="width:15%"/><col style="width:22%"/><col style="width:34%"/></colgroup>
+    <tr><td class="band" colspan="4">1. PROPERTY &amp; TENANT DETAILS</td></tr>
+    <tr>
+        <td>Contract Type:  &#160;{{KIND_NEW}} &#160;{{KIND_RENEWAL}}</td>
+        <td colspan="2">Submission Date:</td>
+        <td>Unit Type:  &#160;{{USE_RESIDENTIAL}} &#160;{{USE_COMMERCIAL}}</td>
+    </tr>
+    <tr>
+        <td>Building: <b>{{BUILDING}}</b></td>
+        <td>Unit No.: <b>{{UNIT_NO}}</b></td>
+        <td>Unit Type: <b>{{UNIT_TYPE}}</b></td>
+        <td>Unit Size: <b>{{UNIT_SIZE}}</b> Sq. Ft.</td>
+    </tr>
+    <tr><td colspan="4">Tenant Name: <b>{{TENANT}}</b></td></tr>
+    <tr>
+        <td>Lease Start Date: <b>{{START}}</b></td>
+        <td colspan="2">Lease End Date: <b>{{END}}</b></td>
+        <td>Annual Rent: AED <b>{{ANNUAL_RENT}}</b></td>
+    </tr>
+    <tr>
+        <td>Previous Annual Rent: AED <b>{{PREVIOUS_RENT}}</b></td>
+        <td colspan="2">RERA Rent: AED <b>{{RERA_RENT}}</b></td>
+        <td>RERA Increase (% / AED): <b>{{RERA_INCREASE}}</b></td>
+    </tr>
+    <tr>
+        <td>Rent Notice Date:</td>
+        <td colspan="2">Security Deposit: AED <b>{{DEPOSIT}}</b></td>
+        <td>Administration Fee: AED <b>{{ADMIN_FEE}}</b></td>
+    </tr>
+    <tr>
+        <td>Parking Fee: AED <b>{{PARKING_FEE}}</b></td>
+        <td colspan="2">Additional Parking Fee: AED <b>{{ADDITIONAL_PARKING_FEE}}</b></td>
+        <td>No. of Parking Spaces: <b>{{PARKING_SPACES}}</b></td>
+    </tr>
+    <tr>
+        <td>Tenant Contact No: <b>{{TENANT_PHONE}}</b></td>
+        <td colspan="2">Alternative Contact No:</td>
+        <td>Office Contact No: <b>{{ORG_PHONE}}</b></td>
+    </tr>
+    <tr><td colspan="4">Tenant Email: <b>{{TENANT_EMAIL}}</b></td></tr>
+    <tr>
+        <td>Rent Received: <b>{{CHEQUE_COUNT}}</b> Cheques</td>
+        <td colspan="2">Cash AED <b>{{CASH}}</b></td>
+        <td>Bank TT AED <b>{{BANK_TT}}</b></td>
+    </tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:22%"/><col style="width:24%"/><col style="width:26%"/><col style="width:28%"/></colgroup>
+    <tr><td class="band" colspan="4">2. DOCUMENTS &amp; COMPLIANCE <span class="note" style="color:#fff;">(VERIFY THAT ALL DOCUMENTS ARE VALID / NOT EXPIRED)</span></td></tr>
+    <tr><th>INDIVIDUAL TENANT</th><th>COMPANY TENANT</th><th>EMPLOYER PAYMENT</th><th>THIRD-PARTY</th></tr>
+    <tr>
+        <td><span class="cb">&#160;</span>Emirates ID</td>
+        <td><span class="cb">&#160;</span>Trade License (valid)</td>
+        <td><span class="cb">&#160;</span>Copy of agreement / employment proof</td>
+        <td>Third-party cheque: <span class="cb">&#160;</span>Yes <span class="cb">&#160;</span>No<br/>Third-party relationship:</td>
+    </tr>
+    <tr>
+        <td><span class="cb">&#160;</span>Passport</td>
+        <td><span class="cb">&#160;</span>Authorised Signatory Document</td>
+        <td><span class="cb">&#160;</span>Employer's valid Trade License</td>
+        <td><span class="cb">&#160;</span>Tenant undertaking<br/><span class="cb">&#160;</span>Third-party undertaking</td>
+    </tr>
+    <tr>
+        <td><span class="cb">&#160;</span>Visa</td>
+        <td><span class="cb">&#160;</span>Cheques signed by Authorised Signatory</td>
+        <td><span class="cb">&#160;</span>Tenant undertaking</td>
+        <td><span class="cb">&#160;</span>Third-party Emirates ID<br/><span class="cb">&#160;</span>Third-party Passport<br/><span class="cb">&#160;</span>Third-party Visa</td>
+    </tr>
+    <tr><td>&#160;</td><td>&#160;</td><td>&#160;</td><td><span class="cb">&#160;</span>Reason:</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:100%"/></colgroup>
+    <tr><td class="band">3. RENT CHEQUES, APPROVALS &amp; CONTRACT</td></tr>
+    <tr><td><span class="cb">&#160;</span>Cheques payable to <b>{{PAYEE}}</b> for the full lease value, including rent, administration fee and other applicable charges.</td></tr>
+    <tr><td><span class="cb">&#160;</span>Number of rent cheques:  &#160;{{CHEQUES_4}} &#160;{{CHEQUES_6}} &#160;{{CHEQUES_OTHER}} <span class="note">(Must be as per approval sheet.)</span></td></tr>
+    <tr><td><span class="cb">&#160;</span>Cheque details, dates, amounts and payee verified.</td></tr>
+    <tr><td><span class="cb">&#160;</span>Ejari / RERA rental data checked and rent increase verified. &#160;&#160;&#160;<span class="cb">&#160;</span>Rent notice date checked, where applicable.</td></tr>
+    <tr><td><span class="cb">&#160;</span>Rent Approval Sheet attached for any deviation, rent discount, rent-free period, more than 4 cheques or other special terms.</td></tr>
+    <tr><td><span class="cb">&#160;</span>Signed lease contract obtained from tenant</td></tr>
+    <tr><td><span class="cb">&#160;</span>Undertaking from tenant to sign the Lease Contract. <span class="note">(In case Lease Contract is not signed)</span></td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:34%"/><col style="width:33%"/><col style="width:33%"/></colgroup>
+    <tr><td class="band">4. VERIFICATION &amp; SIGN-OFF</td><td class="band">Name</td><td class="band">Signature &amp; Date</td></tr>
+    <tr class="sig"><td class="k">Closing Leasing Executive:</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Checked by Leasing Manager:</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Accounts Verification:</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="blank" colspan="3">Comments / Pending Items:</td></tr>
+</table>
+</body>
+</html>

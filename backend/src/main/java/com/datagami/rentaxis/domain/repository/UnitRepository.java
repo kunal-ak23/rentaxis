@@ -43,6 +43,20 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
     List<Unit> findByPropertyIdUnordered(@Param("propertyId") UUID propertyId);
 
     /**
+     * Contract pack (client, 5 Dec 2026): the units of one building, for the approval
+     * forms' building statistics. Tenant-scoped in the query itself, not only by the
+     * Hibernate filter, so a caller with no tenant context (a super admin) still
+     * reads one organisation's building.
+     */
+    @Query("select u from Unit u where u.tenantId = :tenantId and u.property.id = :propertyId and u.building.id = :buildingId")
+    List<Unit> findPackPlaceInBuilding(@Param("tenantId") UUID tenantId, @Param("propertyId") UUID propertyId,
+                                       @Param("buildingId") UUID buildingId);
+
+    /** The same for a property whose units name no building: the property's units without one. */
+    @Query("select u from Unit u where u.tenantId = :tenantId and u.property.id = :propertyId and u.building is null")
+    List<Unit> findPackPlaceWithoutBuilding(@Param("tenantId") UUID tenantId, @Param("propertyId") UUID propertyId);
+
+    /**
      * Unit counts per status within the caller's properties — the dashboard's
      * occupancy tiles in one aggregate rather than a scan the service then walks.
      *

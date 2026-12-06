@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <title>New Lease Rent Approval Form {{CONTRACT_NUMBER}}</title>
+    <style>{{FORM_CSS}}</style>
+</head>
+<body>
+<!-- Contract pack (client, 5 Dec 2026): the new-lease rent approval sheet in the
+     client's layout, pre-filled from the system. Cells the system does not hold
+     (market rent, RERA range, who leased it, the reasons and the signatures) stay
+     blank for hand-filling. -->
+<div class="pack-footer">Internal document, not part of the tenancy contract &#160;|&#160; Contract No. {{CONTRACT_NUMBER}} ({{CONTRACT_KIND}}) &#160;|&#160; Printed {{PRINTED}}</div>
+
+<table class="hdr"><tr>{{LOGO_CELL}}<td><div class="org-name">{{ORG_NAME}}</div><div class="org-addr">{{ORG_ADDRESS}}</div></td></tr></table>
+<div class="form-title">NEW LEASE RENT APPROVAL FORM</div>
+
+<table class="f">
+    <colgroup><col style="width:24%"/><col style="width:18%"/><col style="width:22%"/><col style="width:14%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="5">NEW LEASE INFORMATION</td></tr>
+    <tr><td class="k">Approval Request Date</td><td class="v" colspan="2">{{REQUEST_DATE}}</td><td class="k">Leased By</td><td class="k">Name</td></tr>
+    <tr><td class="k" rowspan="2">Lease Period</td><td>From</td><td class="v">{{START}}</td><td><span class="cb">&#160;</span>Walk-In</td><td>&#160;</td></tr>
+    <tr><td>To</td><td class="v">{{END}}</td><td><span class="cb">&#160;</span>Agent</td><td>&#160;</td></tr>
+    <tr><td class="k">Tenant Name</td><td class="v" colspan="2">{{TENANT}}</td><td><span class="cb">&#160;</span>Staff</td><td>&#160;</td></tr>
+    <tr><td class="k">Building Name</td><td class="v" colspan="2">{{BUILDING}}</td><td class="k">Unit No</td><td class="v">{{UNIT_NO}}</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:24%"/><col style="width:18%"/><col style="width:36%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="2">BUILDING FACILITIES</td><td class="band" colspan="2">UNIT PARAMETERS</td></tr>
+    <tr><td class="k">Location</td><td>{{LOCATION}}</td><td class="k">Unit Type</td><td class="v">{{UNIT_TYPE}}</td></tr>
+    <tr><td class="k">GYM</td><td>{{GYM}}</td><td class="k">Area (Sq Ft)</td><td class="v">{{UNIT_SIZE}}</td></tr>
+    <tr><td class="k">Swimming Pool</td><td>{{POOL}}</td><td class="k">Unit facing - Front, Back, Sideways</td><td>&#160;</td></tr>
+    <tr><td class="k">Kids Play area</td><td>{{KIDS}}</td><td class="k">Balcony available</td><td>&#160;</td></tr>
+    <tr><td class="k">Parking facility</td><td>{{PARKING}}</td><td class="k">No of washrooms</td><td>{{WASHROOMS}}</td></tr>
+    <tr><td class="k">Chiller AC</td><td>{{CHILLER}}</td><td class="k">Furnished / Semi-Furnished</td><td>{{FURNISHED}}</td></tr>
+    <tr><td class="k">Others-</td><td>{{OTHERS_1}}</td><td colspan="2">&#160;</td></tr>
+    <tr><td class="k">Others-</td><td>{{OTHERS_2}}</td><td colspan="2">&#160;</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:24%"/><col style="width:18%"/><col style="width:36%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band">RENT BENCHMARK</td><td class="band">AED</td><td class="band" colspan="2">BUILDING VACANCY POSITION</td></tr>
+    <tr><td class="k">Market Rent</td><td>&#160;</td><td class="k">Vacant units - All</td><td class="v">{{VACANT_ALL}}</td></tr>
+    <tr><td class="k">RERA Market Rent range</td><td>&#160;</td><td class="k">Vacant units - Unit Type</td><td class="v">{{VACANT_TYPE}}</td></tr>
+    <tr><td class="k">Average rent - same type flat</td><td>{{AVERAGE_RENT}}</td><td class="k">This Unit vacant for - Days</td><td class="v">{{DAYS_VACANT}}</td></tr>
+    <tr><td class="k">Last Leased rent for this Unit</td><td>{{LAST_RENT}}</td><td class="k">Last Leased Period for this Unit - Start</td><td>{{LAST_START}}</td></tr>
+    <tr><td class="k">Offered rent (this contract)</td><td class="v">{{OFFERED_RENT}}</td><td class="k">Last Leased Period for this Unit - End</td><td>{{LAST_END}}</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:22%"/><col style="width:17%"/><col style="width:21%"/><col style="width:18%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band" colspan="5">DEVIATION FROM NORMAL POLICY</td></tr>
+    <tr><th>Deviation item</th><th>Standard Terms</th><th>Proposed Terms</th><th>Deviations</th><th>Reasons for deviation</th></tr>
+    <tr><td class="k">Last Rent Vs. Offered Rent</td><td>{{DEV_LAST_STANDARD}}</td><td>{{DEV_LAST_PROPOSED}}</td><td>{{DEV_LAST_DEVIATION}}</td><td>&#160;</td></tr>
+    <tr><td class="k">RERA Rent Vs. Offered Rent</td><td>&#160;</td><td>{{DEV_RERA_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Professional Fee Waiver</td><td>&#160;</td><td>{{DEV_FEE_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Additional Parking Fee waiver</td><td>&#160;</td><td>{{DEV_PARKING_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Rent free period</td><td>&#160;</td><td>{{DEV_RENT_FREE_PROPOSED}}</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Others-</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k">Others-</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k blank">Please provide business justification for all deviations</td><td class="blank" colspan="4">&#160;</td></tr>
+    <tr><td class="band" colspan="5">MITIGATION POINTS</td></tr>
+    <tr><td class="blank" colspan="5">&#160;</td></tr>
+</table>
+
+<table class="f">
+    <colgroup><col style="width:26%"/><col style="width:20%"/><col style="width:18%"/><col style="width:14%"/><col style="width:22%"/></colgroup>
+    <tr><td class="band">APPROVAL FLOW</td><td class="band">Name</td><td class="band">Signature</td><td class="band">Date</td><td class="band">Comments (if any)</td></tr>
+    <tr class="sig"><td class="k">Prepared By – Leasing Executive</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Verified By – Leasing Manager</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Accounts review</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr class="sig"><td class="k">Final Approval – Authorized Approver</td><td>&#160;</td><td>&#160;</td><td>&#160;</td><td>&#160;</td></tr>
+    <tr><td class="k blank">Approver comments</td><td class="blank" colspan="4">&#160;</td></tr>
+</table>
+</body>
+</html>

@@ -369,6 +369,19 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
                                         @Param("excluded") Collection<LeaseStatus> excluded);
 
     /**
+     * Contract pack: every lease on these units, of one organisation. Tenant-scoped in
+     * the query, so the building statistics never count another organisation's
+     * contracts whatever the caller's tenant context.
+     */
+    @Query("SELECT l FROM Lease l WHERE l.tenantId = :tenantId AND l.unit.id IN :unitIds")
+    List<Lease> findPackLeasesOnUnits(@Param("tenantId") UUID tenantId,
+                                      @Param("unitIds") java.util.Collection<UUID> unitIds);
+
+    /** Contract pack: every lease of one renter in one organisation (the relationship period). */
+    @Query("SELECT l FROM Lease l WHERE l.tenantId = :tenantId AND l.renter.id = :renterId")
+    List<Lease> findPackLeasesOfRenter(@Param("tenantId") UUID tenantId, @Param("renterId") UUID renterId);
+
+    /**
      * Leases with their unit and property already loaded — one query for a page of
      * rows that each need to say which building they belong to.
      *

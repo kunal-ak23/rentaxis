@@ -7,6 +7,7 @@ import { saveResponse } from "@/lib/download";
 import { downloadChequeReceipt } from "@/components/cheques/receiptDownload";
 import { useCallback, useEffect, useState } from "react";
 import { ContractDocuments } from "@/components/leases/ContractDocuments";
+import { ContractPackDownload } from "@/components/leases/ContractPackDownload";
 import { useParams, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
@@ -915,7 +916,9 @@ export default function LeaseDetailPage() {
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 min-w-0">
                             <div className="space-y-6 min-w-0">
-                                <Card title={t("contractNumber")} icon={<FileText size={13} />}>
+                                {/* The number after the label, as the header badge shows it; the label alone on a draft. */}
+                                <Card title={lease.displayContractNumber ? `${t("contractNumber")} ${lease.displayContractNumber}` : t("contractNumber")}
+                                    icon={<FileText size={13} />}>
                                     <Detail label={t("contractDate")} value={fmtIsoDate(lease.contractDate, locale)} />
                                     {/* Owner ruling 2026-09-29: one date, the contract date. An agreement
                                         date is shown only when it differs (imported or older contracts). */}
@@ -951,7 +954,19 @@ export default function LeaseDetailPage() {
                                         contract's own registration beside it when they differ. */}
                                     <Detail label={t("ejariNumber")} value={lease.currentEjari || lease.ejariNumber || "—"} />
                                     {/* Spec §4a: the rent change this renewal made. */}
-                                    {lease.renewalPreviousRent != null && (
+                                    {/* PR #509: an extension compares annual rents, as the contract and the approval form do. */}
+                                    {lease.renewalPreviousRent != null && lease.renewalAnnual && lease.renewalAnnualFrom != null
+                                        && lease.renewalAnnualTo != null && lease.renewalAnnualPercent != null && (
+                                        <p className="text-[11px] text-muted text-end tabular-nums" data-testid="lease-renewal-revised" data-annual="true">
+                                            {tRenewal.rich("revisedAnnual", {
+                                                n: (chunks: React.ReactNode) => <bdi dir="ltr">{chunks}</bdi>,
+                                                from: fmtAmount(lease.renewalAnnualFrom),
+                                                to: fmtAmount(lease.renewalAnnualTo),
+                                                change: `${lease.renewalAnnualPercent >= 0 ? "+" : ""}${Number(lease.renewalAnnualPercent).toFixed(2)}%`,
+                                            })}
+                                        </p>
+                                    )}
+                                    {lease.renewalPreviousRent != null && !lease.renewalAnnual && (
                                         <p className="text-[11px] text-muted text-end tabular-nums" data-testid="lease-renewal-revised">
                                             {tRenewal.rich("revised", {
                                                 n: (chunks: React.ReactNode) => <bdi dir="ltr">{chunks}</bdi>,
@@ -1134,8 +1149,9 @@ export default function LeaseDetailPage() {
                         <LeaseSection id="contract" title={tA("sectionContract")} defaultOpen={true} forceOpen={focus.section === "contract"} focusSeq={focus.seq}>
                             <div className="bg-surface rounded-xl border border-border overflow-hidden">
                                 <div className="px-5 py-3.5 border-b border-border bg-[var(--sand-50)]">
-                                    <h2 className="text-xs font-semibold text-muted uppercase tracking-wider flex items-center gap-2">
+                                    <h2 className="text-xs font-semibold text-muted uppercase tracking-wider flex items-center gap-2" data-testid="lease-documents-contract-heading">
                                         <FileText size={13} /> {tMaster("contractNumber")}
+                                        {lease.displayContractNumber && <bdi dir="ltr">{lease.displayContractNumber}</bdi>}
                                     </h2>
                                 </div>
                                 <div className="px-5 py-4 space-y-4">
@@ -1150,6 +1166,8 @@ export default function LeaseDetailPage() {
                                                 {tMaster("generatePreview")}
                                             </button>
                                         )}
+                                        {/* Client, 5 Dec 2026: the whole contract pack in one PDF (admins only: it carries the internal forms). */}
+                                        {canGenerateContract && <ContractPackDownload leaseId={leaseId} />}
                                         {/* Break-it R4: only where the Settlement action is offered (same rule). */}
                                         {primary.concat(menu).includes("settlement") && (
                                             <Link

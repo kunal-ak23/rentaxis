@@ -165,4 +165,14 @@ public class LeaseDTO {
     /** Spec §4a: on a renewal, the headline rent it revised and the change in percent; null otherwise. */
     private BigDecimal renewalPreviousRent;
     private BigDecimal renewalChangePercent;
+    /**
+     * PR #509: true when the renewal's rent and the previous contract's cover terms of
+     * different lengths (an extension), so the change is stated between annual rents:
+     * {@code renewalAnnualFrom} to {@code renewalAnnualTo}, {@code renewalAnnualPercent}.
+     * Null otherwise, and the term figures above apply.
+     */
+    private Boolean renewalAnnual;
+    private BigDecimal renewalAnnualFrom;
+    private BigDecimal renewalAnnualTo;
+    private BigDecimal renewalAnnualPercent;
 }
