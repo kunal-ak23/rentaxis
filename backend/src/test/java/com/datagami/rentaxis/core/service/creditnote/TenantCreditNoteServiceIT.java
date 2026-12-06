@@ -293,6 +293,52 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void theDepositIsNotCreditableBecauseTheSettlementRefundsIt() {
+        // Rent 50,000 + deposit 5,000: the TCO debits the receivable 55,000, but the
+        // settlement refunds the deposit, so a credit note may hand back only the rent.
+        UUID leaseId = fixtures.postedLease(CONTRACT_DATE, START, END,
+                List.of(line("RENT", "50000"), line("SECURITY_DEPOSIT", "5000")), 4, null).lease().getId();
+        UUID own = tx.execute(s -> leaseRepo.findById(leaseId).orElseThrow().getReceivableAccountId());
+        UUID receivable = own != null ? own : leaf(AccountRole.RENT_RECEIVABLE).getId();
+        BigDecimal charged = jdbc.queryForObject("""
+                select coalesce(sum(l.debit - l.credit), 0) from journal_lines l
+                join journal_entries e on e.id = l.journal_entry_id
+                where l.lease_id = ? and l.account_id = ? and e.doc_type = 'TCO'
+                """, BigDecimal.class, leaseId, receivable);
+        assertThat(charged).as("the TCO charged the deposit to the receivable").isEqualByComparingTo("55000");
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+        BigDecimal ceiling = tx.execute(s -> service.creditable(leaseRepo.findById(leaseId).orElseThrow(), fixtures.property().getId()));
+        assertThat(ceiling).isEqualByComparingTo("50000.00");
+
+        assertThatThrownBy(() -> service.post(leaseId, request(income, "54000", null, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.overReceivable"))
+                .hasMessageContaining("(50,000.00)");
+        assertThat(service.post(leaseId, request(income, "50000", null, "Goodwill")).total()).isEqualByComparingTo("50000");
+    }
+
+    @Test
+    void onACutOverContractVatIsRefusedAsACutOverNotAsWaiting() {
+        // CONTRACT timing posted the cut-over way (an import batch): the previous system
+        // declared its VAT, so no tax point of ours exists and none ever will.
+        UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END, List.of(vatLine("RENT", "51000")));
+        jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
+        fixtures.generateGrid(leaseId, 4, START);
+        UUID batch = UUID.randomUUID();
+        jdbc.update("insert into import_batches (id, tenant_id, status) values (?, ?, 'POSTED')", batch, fixtures.tenantId());
+        posting.post(leaseId, batch);
+        assertThat(declared(leaseId)).isEqualByComparingTo("0");
+        Account income = leaf(AccountRole.RENTAL_INCOME);
+
+        assertThatThrownBy(() -> service.post(leaseId, request(income, "1000", true, "Goodwill")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(e -> assertThat(code(e)).isEqualTo("creditNote.vatCutOver"))
+                .hasMessageContaining("brought in at cut-over");
+        // Without VAT it posts.
+        assertThat(service.post(leaseId, request(income, "1000", false, "Goodwill")).total()).isEqualByComparingTo("1000");
+    }
+
+    @Test
     void aFinalisedSettlementOrATerminatedContractRefusesTheCreditNote() {
         UUID settledLease = plainLease();
         jdbc.update("update leases set status = 'EXPIRED' where id = ?", settledLease);

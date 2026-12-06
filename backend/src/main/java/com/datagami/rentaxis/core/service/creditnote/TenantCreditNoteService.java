@@ -104,6 +104,9 @@ public class TenantCreditNoteService {
     static final Set<LeaseStatus> CREDITABLE = EnumSet.of(
             LeaseStatus.ACTIVE, LeaseStatus.NOTICE_GIVEN, LeaseStatus.EXPIRED, LeaseStatus.ON_HOLD, LeaseStatus.RENEWED);
 
+    /** The deposit leaves a receivable line can face; the settlement refunds them, so they are not creditable. */
+    static final Set<AccountRole> DEPOSIT_ROLES = EnumSet.of(AccountRole.SECURITY_DEPOSIT, AccountRole.PARKING_DEPOSIT);
+
     private final LeaseRepository leases;
     private final LeaseLineRepository leaseLines;
     private final AccountRepository accounts;
@@ -263,6 +266,12 @@ public class TenantCreditNoteService {
 
     private void requireDeclaredVat(Lease lease, BigDecimal vat) {
         BigDecimal declared = declaredVat(lease.getId());
+        if (declared.signum() <= 0 && vatTaxPoints.cutOverContract(lease)) {
+            // A cut-over contract has no tax points of ours: the previous system declared
+            // its VAT, so there is no tax invoice here for a credit to answer, now or later.
+            throw new BusinessRuleViolationException("This contract was brought in at cut-over, so VAT on it can't be "
+                    + "credited here; post the credit note without VAT.", "creditNote.vatCutOver", Map.of());
+        }
         if (declared.signum() <= 0) {
             throw new BusinessRuleViolationException("No VAT is declared on this contract yet, so none can be credited. "
                     + "VAT can be credited once an instalment's tax invoice exists; credit without VAT, or wait.",
@@ -280,18 +289,35 @@ public class TenantCreditNoteService {
      * net of its receivable lines on contract postings (TCO), reductions (TCC), charges
      * (PEN) and journal vouchers (JV), plus the (negative) SCN lines; reversed entries and
      * reversal mirrors left out.
+     *
+     * <p>The deposit is not creditable: the TCO debits the receivable for it too, but the
+     * settlement refunds it, so crediting it here would pay it twice. A receivable line is
+     * left out when the account it faces (its contra) is a deposit: the property's
+     * {@code SECURITY_DEPOSIT} or {@code PARKING_DEPOSIT} leaf, or the account a DEPOSIT
+     * line on this contract credits.</p>
      */
     BigDecimal creditable(Lease lease, UUID propertyId) {
         UUID receivable = lease.getReceivableAccountId() != null ? lease.getReceivableAccountId()
                 : resolver.resolve(AccountRole.RENT_RECEIVABLE, propertyId).getId();
+        List<UUID> depositLeaves = new ArrayList<>();
+        for (AccountRole role : DEPOSIT_ROLES) {
+            Account leaf = resolver.resolveOrNull(role, propertyId);
+            if (leaf != null) depositLeaves.add(leaf.getId());
+        }
+        // "not in ()" is not SQL; the nil UUID names no account.
+        if (depositLeaves.isEmpty()) depositLeaves.add(new UUID(0L, 0L));
         BigDecimal v = jdbc.queryForObject("""
                 select coalesce(sum(l.debit - l.credit), 0)
                 from journal_lines l join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
                 where l.tenant_id = :t and l.lease_id = :lease and l.account_id = :receivable
                   and e.status = 'POSTED' and e.reversal_of_id is null
                   and e.doc_type in ('TCO', 'TCC', 'PEN', 'JV', 'SCN')
+                  and (l.contra_account_id is null or l.contra_account_id not in (:depositLeaves))
+                  and not exists (select 1 from lease_lines ll join charge_types ct on ct.id = ll.charge_type_id
+                                  where ll.tenant_id = :t and ll.lease_id = :lease and ct.behaviour = 'DEPOSIT'
+                                    and ll.credit_account_id = l.contra_account_id)
                 """, new MapSqlParameterSource("t", lease.getTenantId()).addValue("lease", lease.getId())
-                .addValue("receivable", receivable), BigDecimal.class);
+                .addValue("receivable", receivable).addValue("depositLeaves", depositLeaves), BigDecimal.class);
         return (v == null ? BigDecimal.ZERO : v).setScale(2, RoundingMode.HALF_UP);
     }
 
@@ -309,12 +335,12 @@ public class TenantCreditNoteService {
         return settlements.findByLeaseId(leaseId).map(s -> s.getStatus() == SettlementStatus.FINALIZED).orElse(false);
     }
 
-    /** The lease under its row lock: the one {@code SettlementService.finalizeSettlement} takes, so the two serialise. */
     /** "1,200.00": how the register's own refusals print money (SettlementService.formatMoney). */
     private static String money(BigDecimal value) {
         return String.format(java.util.Locale.ROOT, "%,.2f", value.setScale(2, java.math.RoundingMode.HALF_UP));
     }
 
+    /** The lease under its row lock: the one {@code SettlementService.finalizeSettlement} takes, so the two serialise. */
     private Lease lockLease(UUID leaseId) {
         Lease lease;
         try {

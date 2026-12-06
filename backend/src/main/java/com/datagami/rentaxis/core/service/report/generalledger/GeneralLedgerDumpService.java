@@ -67,8 +67,11 @@ import java.util.UUID;
  * brought forward; an account with an opening balance but no line in the range is listed
  * with that row alone, so the file's closing balances add up to a trial balance.</p>
  *
- * <p><b>Property filter</b> as the screen and the P&amp;L drill-down read it: a line belongs
- * to {@code coalesce(line property, account property)}.</p>
+ * <p><b>Property filter</b>: the P&amp;L drill-down rule ({@code LedgerQueryService}'s
+ * {@code effectiveProperty}, finance-ops spec §1): a line belongs to
+ * {@code coalesce(line property, account property)}, so a property-level account's lines
+ * count for its property even when the line carries none. The screen applies this rule
+ * only on a drill-down; otherwise it filters on the line's own property.</p>
  *
  * <p><b>Scope.</b> Finance roles (the controller's {@code @PreAuthorize}); every query is
  * bound to the caller's {@code tenant_id}; a property id from another organisation, or
