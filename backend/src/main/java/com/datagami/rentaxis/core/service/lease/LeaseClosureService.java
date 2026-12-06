@@ -333,9 +333,24 @@ public class LeaseClosureService {
     }
 
     /** What the landlord is still holding on paper, on this lease's dimension. */
-    private BigDecimal instrumentBalance(Lease lease) {
+    public BigDecimal instrumentBalance(Lease lease) {
         return balanceOn(accountResolver.resolve(AccountRole.PDC_RECEIVABLE, propertyIdOf(lease)).getId(),
                 lease.getId());
+    }
+
+    /**
+     * {@link #instrumentBalance}, or empty when the property has no PDC_RECEIVABLE mapping.
+     * Never throws on that, for the reason {@link #receivableBalanceIfKnown} gives: an
+     * exception out of the proxied resolver marks the caller's transaction rollback-only.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<BigDecimal> instrumentBalanceIfKnown(Lease lease) {
+        com.datagami.rentaxis.domain.entity.Account mapped =
+                accountResolver.resolveOrNull(AccountRole.PDC_RECEIVABLE, propertyIdOf(lease));
+        if (mapped == null || !ledgerQueryService.accountExists(mapped.getId())) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(balanceOn(mapped.getId(), lease.getId()));
     }
 
     private BigDecimal balanceOn(UUID accountId, UUID leaseId) {

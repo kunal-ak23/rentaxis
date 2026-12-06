@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>No Objection Certificate {{NOC_NUMBER}}</title>
+<meta charset="UTF-8"/>
+<!--
+    The No Objection Certificate (NocCertificatePdfService). All the wording is in this
+    file, English and Arabic: to change the certificate's text, edit it here. The
+    {{PLACEHOLDERS}} are filled by the service; every value is already escaped.
+
+    ORG_LOGO ORG_NAME ORG_ADDRESS ORG_TRN ORG_PHONE   the organisation's letterhead (settings)
+    NOC_NUMBER ISSUE_DATE                             NOC-yy/n and the approval date
+    RENTER_NAME RENTER_NAME_AR                        the tenant (Arabic name when recorded)
+    PROPERTY BUILDING BUILDING_AR UNIT               where
+    CONTRACT_NUMBER PERIOD_FROM PERIOD_TO             the contract
+    MOVE_OUT_LABEL MOVE_OUT_LABEL_AR MOVE_OUT_DATE    move-out, or termination date
+    REASON REASON_AR                                  normal vacating / termination / overstay
+    CHECKED_BY APPROVED_BY GENERATED_AT               the trail
+-->
+<style>
+    @page { size: A4; margin: 30px 40px; }
+    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 10.5px; color: #1a1a2e; line-height: 1.6; margin: 0; padding: 0; }
+    .ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 12px; margin-bottom: 18px; }
+    .org-name { font-size: 18px; font-weight: 700; color: #0F1B2D; margin-bottom: 3px; }
+    .org-details { font-size: 9px; color: #666; line-height: 1.6; }
+    .doc-title { font-size: 15px; font-weight: 700; color: #0F766E; text-align: right; }
+    .doc-title-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 14px; font-weight: 700; color: #0F766E; text-align: right; }
+    .meta { font-size: 10px; color: #444; text-align: right; }
+    .section-title { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; margin: 16px 0 6px 0; border-bottom: 1px solid #E2E0DC; padding-bottom: 3px; }
+    .info-table { width: 100%; border-collapse: collapse; }
+    .info-table td { padding: 4px 6px; vertical-align: top; border: 1px solid #E2E0DC; }
+    .label { font-size: 9px; font-weight: 600; color: #777; width: 24%; background: #F8F7F4; }
+    .value { font-size: 10.5px; color: #1a1a2e; width: 26%; }
+    .label-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 9px; font-weight: 600; color: #777; width: 24%; background: #F8F7F4; }
+    .value-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 10.5px; width: 26%; }
+    /* Numbers, dates and references in the Arabic column: right-aligned, read left to right. */
+    .value-ar-ltr { direction: ltr; text-align: right; font-size: 10.5px; width: 26%; }
+    .meta-table { margin-left: auto; border-collapse: collapse; margin-top: 4px; }
+    .meta-table td { font-size: 10px; color: #444; padding: 1px 0 1px 8px; text-align: right; }
+    .body-table { width: 100%; border-collapse: collapse; margin-top: 18px; }
+    .body-table td { width: 50%; vertical-align: top; padding: 10px 12px; border: 1px solid #0F766E; background: #F3FAF9; }
+    .statement { font-size: 11px; line-height: 1.8; }
+    .statement-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 11.5px; line-height: 1.9; }
+    .signatures { width: 100%; margin-top: 56px; border-collapse: collapse; }
+    .signatures td { width: 33%; vertical-align: bottom; padding: 0 14px; }
+    .sign-name { font-size: 9.5px; color: #1a1a2e; min-height: 14px; }
+    .sign-line { border-top: 1px solid #1a1a2e; padding-top: 4px; font-size: 9px; color: #444; }
+    .stamp { margin-top: 24px; font-size: 9px; color: #777; }
+    .footer { margin-top: 30px; padding-top: 10px; border-top: 1px solid #E2E0DC; font-size: 8px; color: #999; text-align: center; line-height: 1.8; }
+</style>
+</head>
+<body>
+<table class="header-table" cellpadding="0" cellspacing="0">
+    <tr>
+        <td style="vertical-align: top; width: 55%;">
+            {{ORG_LOGO}}
+            <div class="org-name">{{ORG_NAME}}</div>
+            <div class="org-details">
+                {{ORG_ADDRESS}}<br/>
+                {{ORG_TRN}} {{ORG_PHONE}}
+            </div>
+        </td>
+        <td style="vertical-align: top;">
+            <div class="doc-title">NO OBJECTION CERTIFICATE</div>
+            <div class="doc-title-ar">شهادة عدم ممانعة</div>
+            <table class="meta-table" cellpadding="0" cellspacing="0">
+                <tr><td>NOC No.</td><td><b>{{NOC_NUMBER}}</b></td><td class="ar">رقم الشهادة</td></tr>
+                <tr><td>Date</td><td>{{ISSUE_DATE}}</td><td class="ar">التاريخ</td></tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<div class="section-title">Tenancy details / بيانات الإيجار</div>
+<table class="info-table">
+    <tr>
+        <td class="label">Tenant</td><td class="value">{{RENTER_NAME}}</td>
+        <td class="value-ar">{{RENTER_NAME_AR}}</td><td class="label-ar">المستأجر</td>
+    </tr>
+    <tr>
+        <td class="label">Building</td><td class="value">{{BUILDING}}</td>
+        <td class="value-ar">{{BUILDING_AR}}</td><td class="label-ar">المبنى</td>
+    </tr>
+    <tr>
+        <td class="label">Unit</td><td class="value">{{UNIT}}</td>
+        <td class="value-ar-ltr">{{UNIT}}</td><td class="label-ar">الوحدة</td>
+    </tr>
+    <tr>
+        <td class="label">Contract No.</td><td class="value">{{CONTRACT_NUMBER}}</td>
+        <td class="value-ar-ltr">{{CONTRACT_NUMBER}}</td><td class="label-ar">رقم العقد</td>
+    </tr>
+    <tr>
+        <td class="label">Contract period</td><td class="value">{{PERIOD_FROM}} – {{PERIOD_TO}}</td>
+        <td class="value-ar-ltr">{{PERIOD_FROM}} – {{PERIOD_TO}}</td><td class="label-ar">مدة العقد</td>
+    </tr>
+    <tr>
+        <td class="label">{{MOVE_OUT_LABEL}}</td><td class="value">{{MOVE_OUT_DATE}}</td>
+        <td class="value-ar-ltr">{{MOVE_OUT_DATE}}</td><td class="label-ar">{{MOVE_OUT_LABEL_AR}}</td>
+    </tr>
+    <tr>
+        <td class="label">Reason</td><td class="value">{{REASON}}</td>
+        <td class="value-ar">{{REASON_AR}}</td><td class="label-ar">السبب</td>
+    </tr>
+</table>
+
+<table class="body-table" cellpadding="0" cellspacing="0">
+    <tr>
+        <td>
+            <div class="statement">
+                To whom it may concern,<br/><br/>
+                This is to certify that <b>{{RENTER_NAME}}</b>, tenant of unit <b>{{UNIT}}</b> in
+                <b>{{BUILDING}}</b> under contract <b>{{CONTRACT_NUMBER}}</b>, has settled all
+                dues under the tenancy. As of {{ISSUE_DATE}} no amount is outstanding and no
+                cheque is pending on this contract.<br/><br/>
+                <b>{{ORG_NAME}}</b> has no objection to the tenant vacating the unit.
+            </div>
+        </td>
+        <td>
+            <div class="statement-ar">
+                إلى من يهمه الأمر،<br/><br/>
+                نشهد بأن المستأجر <b>{{RENTER_NAME_AR}}</b>، مستأجر الوحدة <b>{{UNIT}}</b> في
+                <b>{{BUILDING_AR}}</b> بموجب العقد رقم <b>{{CONTRACT_NUMBER}}</b>، قد سدد جميع
+                المستحقات المترتبة عليه بموجب عقد الإيجار، ولا توجد أي مبالغ مستحقة ولا شيكات
+                معلقة على هذا العقد حتى تاريخ {{ISSUE_DATE}}.<br/><br/>
+                ولا مانع لدى <b>{{ORG_NAME}}</b> من إخلاء المستأجر للوحدة.
+            </div>
+        </td>
+    </tr>
+</table>
+
+<table class="signatures" cellpadding="0" cellspacing="0">
+    <tr>
+        <td><div class="sign-name">{{CHECKED_BY}}</div><div class="sign-line">Checked by / تم التدقيق بواسطة</div></td>
+        <td><div class="sign-name">{{APPROVED_BY}}</div><div class="sign-line">Approved by / اعتمده</div></td>
+        <td><div class="sign-name"></div><div class="sign-line">Authorised signatory &amp; stamp / التوقيع المعتمد والختم</div></td>
+    </tr>
+</table>
+
+<div class="footer">
+    {{ORG_NAME}} · {{NOC_NUMBER}}<br/>
+    Generated on {{GENERATED_AT}}
+</div>
+</body>
+</html>

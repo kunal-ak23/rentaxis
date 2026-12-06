@@ -1,0 +1,75 @@
+# Final settlement brief (4 Dec 2026): a No Objection Certificate (NOC) for a contract,
+# issued only when the tenant owes nothing on it and no cheque is pending, through
+# request -> check -> approval by three different people.
+#
+#   - noc_requests: one row per request. status REQUESTED -> CHECKED -> APPROVED, or
+#     REJECTED at either step (rejection_reason and rejected_stage say why and where).
+#     Who and when for every step; the names are copied so the trail survives a user
+#     being removed (no foreign key to users, as the organisation purge deletes them).
+#   - At most one live request per contract: a partial unique index over the open and
+#     approved states. A rejected request leaves the contract free to ask again.
+#   - noc_number: the organisation's NOC-yy/n series (journal_entry_sequences, series
+#     'NOC'), assigned at approval; unique per organisation.
+#   - document_id: the issued PDF, stored as a lease document of type NOC.
+databaseChangeLog:
+  - changeSet:
+      id: 201-noc-requests
+      author: claude
+      changes:
+        - createTable:
+            tableName: noc_requests
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, primaryKeyName: pk_noc_requests, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_noc_requests_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: lease_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_noc_requests_lease, referencedTableName: leases, referencedColumnNames: id } }
+              - column: { name: status, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: reason, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: move_out_date, type: date }
+              - column: { name: notes, type: text }
+              - column: { name: requested_by, type: uuid, constraints: { nullable: false } }
+              - column: { name: requested_by_name, type: varchar(255) }
+              - column: { name: requested_at, type: timestamptz, constraints: { nullable: false } }
+              - column: { name: checked_by, type: uuid }
+              - column: { name: checked_by_name, type: varchar(255) }
+              - column: { name: checked_at, type: timestamptz }
+              - column: { name: check_note, type: text }
+              - column: { name: approved_by, type: uuid }
+              - column: { name: approved_by_name, type: varchar(255) }
+              - column: { name: approved_at, type: timestamptz }
+              - column: { name: rejected_by, type: uuid }
+              - column: { name: rejected_by_name, type: varchar(255) }
+              - column: { name: rejected_at, type: timestamptz }
+              - column: { name: rejected_stage, type: varchar(20) }
+              - column: { name: rejection_reason, type: text }
+              - column: { name: noc_number, type: varchar(40) }
+              - column: { name: issued_on, type: date }
+              - column: { name: document_id, type: uuid }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - addForeignKeyConstraint:
+            baseTableName: noc_requests
+            baseColumnNames: document_id
+            constraintName: fk_noc_requests_document
+            referencedTableName: lease_documents
+            referencedColumnNames: id
+            onDelete: SET NULL
+        - createIndex: { tableName: noc_requests, indexName: ix_noc_requests_tenant_status, columns: [ { column: { name: tenant_id } }, { column: { name: status } } ] }
+        - createIndex: { tableName: noc_requests, indexName: ix_noc_requests_lease, columns: [ { column: { name: lease_id } } ] }
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_noc_requests_live_per_lease ON noc_requests (lease_id)
+              WHERE status IN ('REQUESTED', 'CHECKED', 'APPROVED')
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_noc_requests_number ON noc_requests (tenant_id, noc_number)
+              WHERE noc_number IS NOT NULL
+        - sql:
+            sql: >-
+              ALTER TABLE noc_requests ADD CONSTRAINT ck_noc_requests_status
+              CHECK (status IN ('REQUESTED', 'CHECKED', 'APPROVED', 'REJECTED'))
+        - sql:
+            sql: >-
+              ALTER TABLE noc_requests ADD CONSTRAINT ck_noc_requests_reason
+              CHECK (reason IN ('NORMAL_VACATING', 'TERMINATION', 'OVERSTAY'))
+      rollback:
+        - dropTable: { tableName: noc_requests }
