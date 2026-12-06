@@ -5,6 +5,9 @@ import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, Download, FileCheck2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { hasRole, type UserRole } from "@/lib/rbac";
 import { formatCurrency, formatDate } from "@/lib/format";
+
+/** "7,510.27": the figure the server puts in a blocker's {amount} argument, without the currency. */
+const plainAmount = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { saveResponse } from "@/lib/download";
 import {
@@ -112,11 +115,22 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                         <ul className="mt-1 space-y-0.5 ps-4 text-muted">
                             {b.items.map(i => (
                                 <li key={i.id}>
-                                    <bdi dir="ltr">
-                                        {[i.reference, i.date ? formatDate(i.date) : null,
-                                            i.amount != null ? formatCurrency(i.amount) : null]
-                                            .filter(Boolean).join(" · ")}
-                                    </bdi>
+                                    {b.code === "OTHER_CONTRACTS" ? (
+                                        // Another contract of the renter: name it, then say why it blocks.
+                                        <span data-testid="noc-other-contract">
+                                            <bdi dir="ltr">{i.reference}</bdi>{": "}
+                                            {[i.balanceUnknown ? t("otherBalanceUnknown") : null,
+                                                i.amount != null ? t("blockers.BALANCE_OUTSTANDING", { amount: plainAmount(i.amount) }) : null,
+                                                i.bounced ? t("blockers.BOUNCED_CHEQUES", { count: i.bounced }) : null]
+                                                .filter(Boolean).join("; ")}
+                                        </span>
+                                    ) : (
+                                        <bdi dir="ltr">
+                                            {[i.reference, i.date ? formatDate(i.date) : null,
+                                                i.amount != null ? formatCurrency(i.amount) : null]
+                                                .filter(Boolean).join(" · ")}
+                                        </bdi>
+                                    )}
                                 </li>
                             ))}
                         </ul>

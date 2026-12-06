@@ -333,7 +333,7 @@ public class NocEligibilityService {
             BigDecimal amount = owed != null && owed.signum() > 0 ? owed : null;
             if (amount != null) total = total.add(amount);
             items.add(new NocPendingItemDTO(other.getId(), contractLabel(other), null, amount, null,
-                    other.getStatus().name(), String.join("; ", why)));
+                    other.getStatus().name(), String.join("; ", why), (int) bounces, owed == null));
         }
         if (items.isEmpty()) return Optional.empty();
         String lead = items.size() == 1 ? "1 other contract of this tenant owes money"

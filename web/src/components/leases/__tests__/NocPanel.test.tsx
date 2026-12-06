@@ -219,17 +219,22 @@ describe("NOC panel", () => {
     it("names the tenant's other contracts that owe, in Arabic too", async () => {
         const other: NocBlocker = { code: "OTHER_CONTRACTS", message: "1 other contract of this tenant owes money: GLA/13 · Unit 102 (balance AED 7,510.27)",
             amount: 7510.27, args: { count: 1, amount: "7,510.27", detail: "" },
-            items: [{ id: "l2", reference: "GLA/13 · Unit 102", date: null, amount: null, mode: null, status: "TERMINATED",
-                description: "balance cannot be checked (receivable not mapped)" }] };
+            items: [{ id: "l2", reference: "GLA/13 · Unit 102", date: null, amount: 7510.27, mode: null, status: "TERMINATED",
+                description: "balance AED 7,510.27; 1 bounced cheque not replaced", bounced: 1, balanceUnknown: false },
+                { id: "l3", reference: "GLA/14 · Unit 103", date: null, amount: null, mode: null, status: "ACTIVE",
+                description: "balance cannot be checked (receivable not mapped)", bounced: 0, balanceUnknown: true }] };
         eligibility = { ...eligibility, eligible: false, blockers: [other] };
         const enView = renderIt("TENANT_ADMIN");
         const li = await screen.findByTestId("noc-blocker-OTHER_CONTRACTS");
         expect(li).toHaveTextContent("1 other contract of this tenant owes money");
-        expect(li).toHaveTextContent("GLA/13 · Unit 102");
+        const lines = screen.getAllByTestId("noc-other-contract");
+        expect(lines[0]).toHaveTextContent("GLA/13 · Unit 102: Balance AED 7,510.27 outstanding; 1 bounced cheque not replaced");
+        expect(lines[1]).toHaveTextContent("GLA/14 · Unit 103: balance cannot be checked (rent receivable account not set up)");
         expect(li).not.toHaveTextContent("null");
         enView.unmount();
         renderIt("TENANT_ADMIN", "x", "ar");
         expect(await screen.findByTestId("noc-blocker-OTHER_CONTRACTS")).toHaveTextContent("عقد آخر لهذا المستأجر");
+        expect(screen.getAllByTestId("noc-other-contract")[0]).toHaveTextContent("شيك مرتجع");
     });
 
     it("shows the last rejection with its reason before a new request", async () => {
