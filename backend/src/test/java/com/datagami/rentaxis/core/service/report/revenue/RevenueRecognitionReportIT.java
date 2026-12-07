@@ -309,7 +309,7 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
     }
 
     @Test
-    void anAdjustmentOnTheContractIsFlaggedAheadAndOneOffTheContractBreaksTheTie() {
+    void anAdjustmentOnTheContractIsFlaggedAheadAndOneOffTheContractBreaksTheTies() {
         UUID income = tx.execute(s -> resolver.resolve(AccountRole.RENTAL_INCOME, gla.getId()).getId());
         UUID receivable = tx.execute(s -> resolver.resolve(AccountRole.RENT_RECEIVABLE, gla.getId()).getId());
         // A journal crediting rental income on Tenant Steady's contract: the books now say more than the per-day rule.
@@ -334,6 +334,18 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         assertThat(t.deferredTies()).isTrue();
         assertThat(xlsxTitle(sheet(APR_1, APR_30, null, null)))
                 .contains("Ties to GL: no, difference -40.00").contains("Ties to GL: yes");
+
+        // Advance rent credited on no contract: the deferred balance no longer ties either.
+        UUID advance = tx.execute(s -> resolver.resolve(AccountRole.ADVANCE_RENT, gla.getId()).getId());
+        postingService.post(new PostingRequest(JournalDocType.JV, D("2026-04-22"), "TEST unassigned advance",
+                PostingRequest.Dimensions.ofProperty(gla.getId()), JournalSourceType.MANUAL, null, null,
+                List.of(PostingRequest.dr(receivable, new BigDecimal("60")),
+                        PostingRequest.cr(advance, new BigDecimal("60")))));
+        TieOut d = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
+        assertThat(d.deferredTies()).isFalse();
+        assertThat(d.deferredDifference()).isEqualByComparingTo("-60.00");
+        assertThat(d.glDeferredAtEnd().subtract(d.deferredAtEnd())).isEqualByComparingTo("60.00");
+        assertThat(xlsxTitle(sheet(APR_1, APR_30, null, null))).contains("Ties to GL: no, difference -60.00");
     }
 
     // ------------------------------------------------------------------ filters, isolation, scope
