@@ -223,7 +223,7 @@ async function signIn(page: Page, locale: 'en' | 'ar' = 'en') {
     await page.goto(`/${locale}/auth/login`);
     await page.locator('#login-email').fill(accountant.email);
     await page.locator('#login-password').fill(accountant.password);
-    await page.locator('button[type="submit"]').click();
+    await page.locator('#login-password').press('Enter');
     await page.waitForURL(/\/dashboard/, { timeout: 60_000 });
     await beat(page);
 }
