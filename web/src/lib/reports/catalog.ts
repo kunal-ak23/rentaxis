@@ -55,6 +55,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     // General Ledger
     entry("general-ledger", "registers", { ns: "Ledger", key: "generalLedger" }, "descGeneralLedger", `${F}/general-ledger`,
         "canAccessFinance", ["csv"], false, { group: "generalLedger", testId: "sidebar-general-ledger" }),
+    // The accountant's "Revenue recurring reconciliation": per contract, recognised and deferred against the GL.
+    entry("revenue-recognition", "registers", { ns: "Reports", key: "revenueRecognition" }, "descRevenueRecognition", `${F}/revenue-recognition`,
+        "canAccessFinance", ["xlsx", "pdf", "csv"], false, { group: "generalLedger", testId: "sidebar-revenue-recognition" }),
     // Reports
     entry("trial-balance", "registers", { ns: "Ledger", key: "trialBalance" }, "descTrialBalance", `${F}/trial-balance`,
         "canAccessFinance", ["csv"], false, { group: "reports", testId: "sidebar-trial-balance" }),

@@ -132,11 +132,13 @@ export const reportsApi = {
 // ---- Receivables and payables summaries (the accountant's list, 5 Dec 2026) ----
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
-export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid";
+export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid"
+    | "revenue-recognition";
 
 /**
- * A summary report's filter. `asOf` for the balance reports, `from`/`to` (the returned day) for the
- * cheque bounce report; `propertyId` and `onlyWithBalance` where the report takes them.
+ * A summary report's filter. `asOf` for the balance reports, `from`/`to` for the period reports (the
+ * cheque bounce report's returned day, the revenue recognition reconciliation's period);
+ * `propertyId`, `onlyWithBalance` and `search` (a contract search) where the report takes them.
  */
 export interface SummaryQuery {
     asOf?: string;
@@ -144,6 +146,7 @@ export interface SummaryQuery {
     to?: string;
     propertyId?: string;
     onlyWithBalance?: boolean;
+    search?: string;
 }
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
@@ -154,6 +157,7 @@ export function summaryParams(q: SummaryQuery) {
         to: q.to || undefined,
         propertyId: q.propertyId || undefined,
         onlyWithBalance: q.onlyWithBalance ? true : undefined,
+        search: q.search?.trim() || undefined,
     };
 }
 
@@ -164,4 +168,35 @@ export const summaryReportsApi = {
     /** The whole report as a file; `hide` names the columns hidden on screen, left out of the file too. */
     fileUrl: (key: SummaryReportKey, format: FileFormat, q: SummaryQuery, lang: string, hide?: string[]) =>
         `${BASE}/finance/reports/${key}.${format}${qs({ ...summaryParams(q), hide: hide?.length ? hide : undefined, lang })}`,
+};
+
+/**
+ * The Revenue recognition reconciliation's two tie-outs (backend: RevenueRecognitionReportService.TieOut):
+ * Σ recognised in the period against the rental income the general ledger moved, and Σ deferred at the
+ * period end against its advance-rent balance. Amounts are JSON numbers; `applicable` is false while a
+ * contract search narrows the rows.
+ */
+export interface RevenueTieOut {
+    from: string;
+    to: string;
+    expectedThrough: string;
+    contracts: number;
+    flagged: number;
+    recognisedInPeriod: number;
+    glIncomeInPeriod: number;
+    incomeDifference: number;
+    incomeTies: boolean;
+    deferredAtEnd: number;
+    glDeferredAtEnd: number;
+    deferredDifference: number;
+    deferredTies: boolean;
+    applicable: boolean;
+}
+
+export const revenueRecognitionApi = {
+    tieOut: (q: SummaryQuery, signal?: AbortSignal) =>
+        apiGet<RevenueTieOut>(`/finance/reports/revenue-recognition/tie-out${qs({
+            from: q.from || undefined, to: q.to || undefined, propertyId: q.propertyId || undefined,
+            search: q.search?.trim() || undefined,
+        })}`, signal),
 };

@@ -1,10 +1,10 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
-import { Filter, Loader2 } from "lucide-react";
+import { Filter, Loader2, Search } from "lucide-react";
 import { ColumnPicker, useHiddenColumns } from "@/components/reports/ColumnPicker";
 import { ExportMenu, type ExportOption } from "@/components/reports/ExportMenu";
 import { GroupedReportTable } from "@/components/reports/GroupedReportTable";
@@ -23,8 +23,9 @@ const COUNT = new Intl.NumberFormat("en-US");
 const field = "bg-surface text-foreground border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
-type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid";
-type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid";
+type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "revenueRecognition";
+type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid"
+    | "descRevenueRecognition";
 type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors";
 
 interface ReportConfig {
@@ -33,8 +34,12 @@ interface ReportConfig {
     permission: Permission;
     /** `asOf`: a balance on a day; `period`: a from–to range. */
     dates: "asOf" | "period";
+    /** The label of a period's first day (a key in `Reports`). */
+    fromLabel?: "returnedFrom" | "periodFrom";
     property: boolean;
     onlyWithBalance: boolean;
+    /** A free-text contract search (contract number, tenant, unit). */
+    search?: boolean;
     /** The columns a viewer may hide (mirrors the sheet's `hideable` in ReceivablesReportService). */
     hideable: readonly string[];
     /** What the page counter counts: rows of a flat report, or its groups. */
@@ -50,9 +55,13 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "unit-receivables": { title: "unitReceivables", desc: "descUnitReceivables", permission: "canAccessFinance", dates: "asOf",
         property: true, onlyWithBalance: false, hideable: ["contract"], count: "sumBuildings" },
     "cheque-bounces": { title: "chequeBounces", desc: "descChequeBounces", permission: "canAccessFinance", dates: "period",
-        property: true, onlyWithBalance: false, hideable: ["bank", "chequeDate", "reason", "replacement"], count: "sumRows" },
+        fromLabel: "returnedFrom", property: true, onlyWithBalance: false, hideable: ["bank", "chequeDate", "reason", "replacement"], count: "sumRows" },
     "advances-paid": { title: "advancesPaid", desc: "descAdvancesPaid", permission: "canManagePayables", dates: "asOf",
         property: false, onlyWithBalance: false, hideable: ["method", "reference"], count: "sumVendors" },
+    // General Ledger (backend: RevenueRecognitionReportController); its hideable mirrors RevenueRecognitionReportService.HIDEABLE.
+    "revenue-recognition": { title: "revenueRecognition", desc: "descRevenueRecognition", permission: "canAccessFinance",
+        dates: "period", fromLabel: "periodFrom", property: true, onlyWithBalance: false, search: true,
+        hideable: ["building", "contractRent", "recognisedBefore", "status"], count: "sumRows" },
 };
 
 /** The first day of the month `iso` falls in. */
@@ -72,6 +81,8 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     const propertyId = sp.get("propertyId");
     if (propertyId) q.propertyId = propertyId;
     if (sp.get("onlyWithBalance") === "true") q.onlyWithBalance = true;
+    const search = sp.get("search")?.trim();
+    if (search) q.search = search;
     return q;
 }
 
@@ -79,7 +90,7 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
 function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> {
     return {
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
-        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, page: undefined,
+        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined, page: undefined,
     };
 }
 
@@ -105,7 +116,11 @@ type Result = { key: string; grid: ReportGrid | null; error: string | null };
  * browser and left out of the files), and Excel, PDF (English or Arabic) and CSV of
  * the whole report. It loads at once on today's figures.
  */
-export default function SummaryReportPage({ report }: { report: SummaryReportKey }) {
+export default function SummaryReportPage({ report, summary }: {
+    report: SummaryReportKey;
+    /** Shown between the filter bar and the table, for the filter last applied (`run` bumps on Apply and Retry). */
+    summary?: (applied: SummaryQuery, run: number) => ReactNode;
+}) {
     return (
         <Suspense
             fallback={
@@ -114,12 +129,15 @@ export default function SummaryReportPage({ report }: { report: SummaryReportKey
                 </div>
             }
         >
-            <SummaryReport report={report} />
+            <SummaryReport report={report} summary={summary} />
         </Suspense>
     );
 }
 
-function SummaryReport({ report }: { report: SummaryReportKey }) {
+function SummaryReport({ report, summary }: {
+    report: SummaryReportKey;
+    summary?: (applied: SummaryQuery, run: number) => ReactNode;
+}) {
     const cfg = SUMMARY_REPORTS[report];
     const t = useTranslations("Reports");
     const tLedger = useTranslations("Ledger");
@@ -197,6 +215,7 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
             // While the session loads the bar shows; access is refused only once the role is known.
             allowed={!userRole || allowed}
             filterBar={
+                <>
                 <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
                     <div className="flex flex-wrap items-end gap-4">
                         {cfg.dates === "asOf" ? (
@@ -208,7 +227,7 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
                         ) : (
                             <>
                                 <div>
-                                    <label className={label} htmlFor="sr-from">{t("returnedFrom")}</label>
+                                    <label className={label} htmlFor="sr-from">{t(cfg.fromLabel ?? "returnedFrom")}</label>
                                     <input id="sr-from" type="date" className={field} value={draft.from ?? ""}
                                         onChange={ev => setDraft({ ...draft, from: ev.target.value })} />
                                 </div>
@@ -230,6 +249,18 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
                                 </select>
                             </div>
                         )}
+                        {cfg.search && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-search">{t("contractSearch")}</label>
+                                <div className="relative">
+                                    <Search size={13} aria-hidden className="absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+                                    <input id="sr-search" type="search" className={`${field} ps-8 w-full sm:w-56`}
+                                        placeholder={t("contractSearchPlaceholder")} value={draft.search ?? ""}
+                                        onChange={ev => setDraft({ ...draft, search: ev.target.value })}
+                                        onKeyDown={ev => { if (ev.key === "Enter") onApply(); }} />
+                                </div>
+                            </div>
+                        )}
                         {cfg.onlyWithBalance && (
                             <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
                                 <input type="checkbox" className="accent-primary" checked={!!draft.onlyWithBalance}
@@ -244,6 +275,8 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
                         </button>
                     </div>
                 </div>
+                {allowed && summary?.(applied, run)}
+                </>
             }
             exportMenu={
                 <div className="flex items-center gap-2">

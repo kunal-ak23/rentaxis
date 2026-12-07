@@ -18,7 +18,7 @@ describe("buildAccountingNav", () => {
             ["payable", ["purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques",
                 "opening-items", "aging", "advances-paid"]],
             ["masters", ["vendors", "customers"]],
-            ["generalLedger", ["accounts", "journals", "general-ledger", "opening-balances", "recognition", "bank-accounts",
+            ["generalLedger", ["accounts", "journals", "general-ledger", "opening-balances", "recognition", "revenue-recognition", "bank-accounts",
                 "bank-reconciliation"]],
             ["reports", ["reports-hub", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]],
             ["yearEnd", ["fiscal"]],
@@ -51,7 +51,10 @@ describe("buildAccountingNav", () => {
             "customers": "/dashboard/renters",
             "general-ledger": `${F}/general-ledger`,
             "trial-balance": `${F}/trial-balance`,
+            "revenue-recognition": `${F}/revenue-recognition`,
         });
+        // The accountant's "Revenue recurring reconciliation", beside the recognition run it checks.
+        expect(byId.get("revenue-recognition")!.label).toEqual({ ns: "Reports", key: "revenueRecognition" });
         // The supplier credit note is named as such, and so is the tenant credit note (#511);
         // petty cash and multi-invoice booking are not built yet.
         expect(byId.get("credit-note")!.label).toEqual({ ns: "AccountingNav", key: "supplierCreditNote" });

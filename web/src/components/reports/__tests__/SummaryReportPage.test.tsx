@@ -37,7 +37,7 @@ describe("summary reports", () => {
     it("has a catalog entry, under a menu heading, for every summary report", () => {
         const backendKey: Record<string, string> = {
             "tenant-outstanding": "tenant-outstanding", "ar-ageing": "ar-ageing", "unit-receivables": "unit-receivables",
-            "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid",
+            "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid", "revenue-recognition": "revenue-recognition",
         };
         for (const key of Object.keys(SUMMARY_REPORTS)) {
             const entry = REPORT_CATALOG.find(r => r.key === backendKey[key]);
