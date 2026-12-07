@@ -1121,9 +1121,14 @@ public class ChequeGenerationService {
         if (lease == null) {
             throw new NotFoundException("Lease not found");
         }
-        if (lease.getStatus() != LeaseStatus.DRAFT) {
+        // A generated contract (PENDING_SIGNATURE) still needs its cheque numbers,
+        // banks and dates filled in before it can be posted, so its grid stays open.
+        // Posting locks the lease and moves it on, and this guard runs under that
+        // same lock, so a posted lease is still refused.
+        if (lease.getStatus() != LeaseStatus.DRAFT && lease.getStatus() != LeaseStatus.PENDING_SIGNATURE) {
             throw new BusinessRuleViolationException(
-                    "Only DRAFT leases can have their cheque grid changed; this lease is " + lease.getStatus());
+                    "Only DRAFT or PENDING_SIGNATURE leases can have their cheque grid changed; this lease is "
+                            + lease.getStatus());
         }
         return lease;
     }

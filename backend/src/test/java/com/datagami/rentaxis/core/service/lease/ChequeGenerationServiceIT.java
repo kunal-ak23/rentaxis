@@ -591,6 +591,25 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     }
 
     /**
+     * A generated contract waits for signature with its cheques still to be
+     * completed: the grid can be generated, edited and numbered there, so the
+     * contract can reach Post (prod, 7 Dec 2026: two contracts were stuck).
+     */
+    @Test
+    void aPendingSignatureLeaseKeepsAnOpenGrid() {
+        UUID leaseId = draft().getId();
+        tx.executeWithoutResult(s -> {
+            Lease row = leaseRepository.findById(leaseId).orElseThrow();
+            row.setStatus(LeaseStatus.PENDING_SIGNATURE);
+            leaseRepository.save(row);
+        });
+
+        assertThat(service.generate(leaseId, fourCheques())).hasSize(4);
+        assertThat(service.generateNumbers(leaseId, "100040"))
+                .extracting(ChequeDTO::chequeNumber).doesNotContainNull();
+    }
+
+    /**
      * The status is re-read under the lock, not carried in from before it.
      *
      * <p>A grid write that locked the row and then decided on a status it had
