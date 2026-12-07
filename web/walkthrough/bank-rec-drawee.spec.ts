@@ -270,8 +270,8 @@ test('01 bulk deposit: four matured cheques banked in one act', async ({ browser
     const { page, close } = await recorded(browser, '01-bulk-deposit');
     try {
         await signIn(page);
-        await page.goto('/en/dashboard/finance/cheques/collection');
-        await page.getByTestId('collection-property-filter').selectOption(propertyId);
+        // Cheque / Cash Collection, "To deposit": every matured cheque not yet banked.
+        await page.goto('/en/dashboard/collections?tab=deposit');
         for (const p of payers) await expect(page.getByTestId(`cheque-row-${p.chequeId}`)).toBeVisible({ timeout: 30_000 });
         await beat(page);
         for (const p of payers) {
