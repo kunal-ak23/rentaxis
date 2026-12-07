@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.api;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
@@ -169,7 +171,7 @@ class ContractReceiptIT extends AbstractPostgresIT {
         UUID successor = renewal.renew(leaseId, new RenewLeaseRequest(
                 END.minusDays(14), END.plusDays(1), END.plusYears(1), null, false)).getId();
         fixtures.generateGrid(successor, 2, END.plusDays(1));
-        posting.post(successor);
+        posting.post(ContractStep.generated(successor));
         List<Cheque> renewed = rows(successor);
 
         String text = pdfText(get(accountant, successor).getBody());

@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.SaveSettlementDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -175,7 +177,7 @@ class NocServiceIT extends AbstractPostgresIT {
                 row(numbers + "42", CONTRACT_DATE, RENT_2, "12750"),
                 row(numbers + "43", CONTRACT_DATE, RENT_3, "12750"),
                 row(numbers + "44", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clear(chequeOn(leaseId, ADMIN_CHEQUE));
         clear(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clear(chequeOn(leaseId, RENT_1));
@@ -577,7 +579,7 @@ class NocServiceIT extends AbstractPostgresIT {
         recognition.runTo(RECOGNISED_TO, false);
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "102"));
         LeaseDTO b = transfers.draft(a, new TransferLeaseRequest(T, target.getId(), null, null, null, null), posting);
-        posting.post(b.getId());
+        posting.post(ContractStep.generated(b.getId()));
         com.datagami.rentaxis.domain.entity.enums.LeaseStatus closed =
                 tx.execute(s -> leaseRepo.findById(a).orElseThrow().getStatus());
         assertThat(closed).as("closed as settled by transfer").isEqualTo(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.CLOSED);

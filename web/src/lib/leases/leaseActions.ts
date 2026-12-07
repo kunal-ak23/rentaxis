@@ -2,10 +2,14 @@ import type { LeaseStatus } from "../api/leasing";
 import { hasPermission, type UserRole } from "../rbac";
 
 export type LeaseActionId =
-    | "edit" | "post" | "recordPayment" | "renew" | "settlement" | "extend" | "amend" | "addCharge" | "transfer"
+    | "edit" | "generateContract" | "post" | "recordPayment" | "renew" | "settlement" | "extend" | "amend" | "addCharge" | "transfer"
     | "assignment" | "reduce" | "raisePenalty" | "journalVoucher" | "creditNote" | "giveNotice" | "terminate" | "writeOff" | "downloadContract" | "ledger" | "delete"
-    | "holdoverVacate" | "generateContract";
-export interface LeaseActionFacts { status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean }
+    | "holdoverVacate";
+export interface LeaseActionFacts {
+    status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean;
+    /** A renewal or a unit-transfer successor: posted from DRAFT without a generated contract (see `postableFromDraft`). */
+    successor?: boolean;
+}
 export interface LeasePerms {
     canDraft: boolean; canPost: boolean; canRenew: boolean; canExtend: boolean; canCheques: boolean;
     canRaisePenalty: boolean; canGiveNotice: boolean; canPreviewTermination: boolean; canViewSettlement: boolean; canSeeBadDebts: boolean;
@@ -36,6 +40,23 @@ const HAS_SETTLEMENT: LeaseStatus[] = ["TERMINATED", "EXPIRED", "RENEWED", "CLOS
  */
 export function canGenerateContract(status: LeaseStatus): boolean {
     return DRAFTING.includes(status);
+}
+
+/**
+ * Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post → Active.
+ * A contract drafted by hand posts only from PENDING_SIGNATURE; a renewal or a
+ * unit-transfer successor may still post from DRAFT. The same rule as
+ * `LeasePostingService.contractNotGenerated`, which refuses the rest with
+ * `lease.contractNotGenerated`.
+ */
+export function canPostLease(l: { status: LeaseStatus; renewedFromLeaseId?: string | null; transferredFromLeaseId?: string | null }): boolean {
+    if (l.status === "PENDING_SIGNATURE") return true;
+    return l.status === "DRAFT" && postableFromDraft(l);
+}
+
+/** A renewal or a transfer successor: the drafts the server posts without a generated contract. */
+export function postableFromDraft(l: { renewedFromLeaseId?: string | null; transferredFromLeaseId?: string | null }): boolean {
+    return !!l.renewedFromLeaseId || !!l.transferredFromLeaseId;
 }
 
 /**
@@ -89,7 +110,8 @@ export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): Lease
     const live = LIVE.includes(f.status);
     const on: Record<LeaseActionId, boolean> = {
         edit: drafting && p.canDraft,
-        post: drafting && p.canPost,
+        // Owner, 7 Dec 2026: a hand-drafted DRAFT goes to Pending Signature through its contract first.
+        post: (f.status === "PENDING_SIGNATURE" || (f.status === "DRAFT" && !!f.successor)) && p.canPost,
         recordPayment: live && f.posted && p.canCheques,
         renew: RENEWABLE.includes(f.status) && p.canRenew,
         settlement: hasSettlement(f.status) && p.canViewSettlement,

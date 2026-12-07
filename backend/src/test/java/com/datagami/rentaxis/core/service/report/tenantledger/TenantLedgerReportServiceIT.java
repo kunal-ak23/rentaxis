@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.report.tenantledger;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -157,7 +159,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
                 pdc(6, "000206", "2027-06-02", "10200", "Rent - 5th Installment"),
                 new ChequeRowInput(null, 7, CONTRACT, null, D("2027-08-02"), null, null, null,
                         new BigDecimal("10200"), "Rent - 6th Installment", ChequeMode.TRANSFER)));
-        leasePosting.post(leaseA);
+        leasePosting.post(ContractStep.generated(leaseA));
 
         List<ChequeDTO> rows = grid.list(leaseA);
         assertThat(rows).hasSize(7);
@@ -277,7 +279,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
             l.setReceivableAccountId(override.getId());
             leaseRepo.save(l);
         });
-        leasePosting.post(leaseC);
+        leasePosting.post(ContractStep.generated(leaseC));
 
         assertThat(bands(json(filter(FROM, TO)))).filteredOn(b -> b.startsWith("ACCOUNT|"))
                 .containsExactlyInAnyOrder("ACCOUNT|" + rrName, "ACCOUNT|" + override.getName());
@@ -542,7 +544,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
         Unit unitB = fx.createUnit(fx.property(), "102");
         UUID leaseB = fx.draftLease(unitB, tenantB, CONTRACT, START, END, List.of(line("RENT", "12000")));
         fx.generateGrid(leaseB, 2, START);
-        leasePosting.post(leaseB);
+        leasePosting.post(ContractStep.generated(leaseB));
         ChequeDTO first = grid.list(leaseB).get(0);
         cheques.deposit(first.id(), ChequeActionRequest.on(first.chequeDate()));
         cheques.bounce(first.id(), new ChequeActionRequest(first.chequeDate(), null, ChequeFailureReason.BOUNCE, null));

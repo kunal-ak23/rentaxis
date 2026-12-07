@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.RenewalPreviewDTO;
@@ -424,14 +426,14 @@ class ContractPackIT extends AbstractPostgresIT {
     void aRenewalOfARenewalPrintsTheDepositHeld() {
         carryDeposit = true;
         Lease b = renewalScene();
-        posting.post(b.getId());
+        posting.post(ContractStep.generated(b.getId()));
         UUID c = renewal.renew(b.getId(), new RenewLeaseRequest(LocalDate.of(2027, 11, 25),
                 LocalDate.of(2029, 1, 1), LocalDate.of(2029, 12, 31), null, true)).getId();
         fixtures.generateGrid(c, 4, LocalDate.of(2029, 1, 1));
         Lease cLease = leaseRepo.findById(c).orElseThrow();
 
         assertHolds(cLease, "4,000.00");
-        posting.post(c);
+        posting.post(ContractStep.generated(c));
         assertHolds(cLease, "4,000.00");
 
         UUID tenant = TenantContextHolder.getTenantId();
@@ -463,7 +465,7 @@ class ContractPackIT extends AbstractPostgresIT {
         });
 
         assertHolds(b, "2,500.00");
-        posting.post(b.getId());
+        posting.post(ContractStep.generated(b.getId()));
         assertHolds(b, "2,500.00");
     }
 

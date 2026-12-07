@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.PostLeaseDryRunResponse;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
@@ -132,7 +134,7 @@ class RenewalAfterTerminationIT extends AbstractPostgresIT {
         assertThat(dry.errors()).anySatisfy(e -> assertThat(e)
                 .contains("TERMINATED").contains("can no longer be posted"));
 
-        assertThatThrownBy(() -> posting.post(successor))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(successor)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("TERMINATED");
 
@@ -148,7 +150,7 @@ class RenewalAfterTerminationIT extends AbstractPostgresIT {
         fixtures.generateGrid(successor, 4, RENEWAL_START);
         setStatus(first, LeaseStatus.RENEWED);
 
-        assertThatThrownBy(() -> posting.post(successor))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(successor)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("RENEWED");
     }
@@ -161,7 +163,7 @@ class RenewalAfterTerminationIT extends AbstractPostgresIT {
         fixtures.generateGrid(successor, 4, RENEWAL_START);
 
         assertThat(posting.dryRun(successor).ok()).isTrue();
-        posting.post(successor);
+        posting.post(ContractStep.generated(successor));
 
         assertThat(reread(successor).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
         assertThat(reread(first).getStatus()).isEqualTo(LeaseStatus.RENEWED);
@@ -187,7 +189,7 @@ class RenewalAfterTerminationIT extends AbstractPostgresIT {
 
         assertThat(reread(first).getStatus()).isEqualTo(LeaseStatus.TERMINATED);
         assertThat(reread(successor)).isNull();
-        assertThatThrownBy(() -> posting.post(successor)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(successor))).isInstanceOf(NotFoundException.class);
         assertThat(tx.execute(s -> settlements.statement(first)).depositsHeld()).isEqualByComparingTo("5000");
         // A draft the renter never saw is not mentioned to them.
         assertThat(terminatedEmailPayload(first).withdrawnRenewalTerm()).isNull();
@@ -252,7 +254,7 @@ class RenewalAfterTerminationIT extends AbstractPostgresIT {
         UUID first = postedWithDeposit();
         UUID successor = renewalDraft(first);
         fixtures.generateGrid(successor, 4, RENEWAL_START);
-        posting.post(successor);
+        posting.post(ContractStep.generated(successor));
 
         assertThatThrownBy(() -> termination.terminate(first, new TerminateLeaseRequest(T, null, null, null), null))
                 .isInstanceOf(BusinessRuleViolationException.class)

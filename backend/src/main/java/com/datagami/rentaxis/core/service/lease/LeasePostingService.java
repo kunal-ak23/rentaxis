@@ -67,6 +67,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -319,6 +320,37 @@ public class LeasePostingService {
         return Optional.empty();
     }
 
+    static final String CONTRACT_NOT_GENERATED = "Generate the contract first: the contract goes to Pending Signature,"
+            + " and then it can be posted.";
+
+    /**
+     * Owner, 7 Dec 2026: a contract drafted by hand is posted only after its contract
+     * has been generated, so it always passes through Pending Signature: Draft →
+     * Generate contract → Pending Signature → Post → Active. Posting straight from
+     * DRAFT skipped the step the renter signs.
+     *
+     * <p><b>Who still posts a DRAFT</b>, deliberately:</p>
+     * <ul>
+     *   <li>A <b>renewal</b> ({@code renewedFromLeaseId}): cut by Renew or by the
+     *       renewal season's bulk renew from a contract already signed and on the
+     *       books, and posted one by one or by the leases list's bulk post — the
+     *       season's reviewable batch step.</li>
+     *   <li>A <b>unit transfer</b> successor ({@code transferredFromLeaseId}): drafted
+     *       by the transfer dialog from the running contract, and posted as the move
+     *       itself (the post ends the predecessor first, see {@code LeaseTransferService}).</li>
+     *   <li>The <b>imports</b> (cut-over, acquisition, portfolio): their own doors,
+     *       whose preconditions do not ask (see {@link Preconditions}).</li>
+     * </ul>
+     *
+     * <p>Empty when the lease may post through this door. Returned rather than thrown
+     * because the dry run reports it (ruling R28).</p>
+     */
+    static Optional<BusinessRuleViolationException> contractNotGenerated(Lease lease) {
+        if (lease.getStatus() != LeaseStatus.DRAFT) return Optional.empty();
+        if (lease.getRenewedFromLeaseId() != null || lease.getTransferredFromLeaseId() != null) return Optional.empty();
+        return Optional.of(new BusinessRuleViolationException(CONTRACT_NOT_GENERATED, "lease.contractNotGenerated", Map.of()));
+    }
+
     /**
      * The same post, as part of a cut-over import batch (spec §10.3, controller
      * ruling R4).
@@ -410,6 +442,10 @@ public class LeasePostingService {
     private PostLeaseResponse post(UUID leaseId, UUID importBatchId, Preconditions checks, boolean announce,
                                    Set<UUID> numberExempt, LocalDate notBefore) {
         Lease lease = lockLease(leaseId);
+        if (checks.contractMustBeGenerated()) {
+            // Owner, 7 Dec 2026: before anything is written or checked.
+            contractNotGenerated(lease).ifPresent(e -> { throw e; });
+        }
         if (checks == Preconditions.FOR_IMPORT_POST && notBefore == null && lease.getFeeTiming() != FeeTiming.AT_POSTING) {
             // F14-18: a cut-over replays PACT, which booked every fee as income on the
             // contract date. ContractImportLeasePoster sets this too; it is repeated
@@ -622,8 +658,11 @@ public class LeasePostingService {
         BigDecimal deposit = lines.stream()
                 .filter(l -> l.getChargeType() != null && l.getChargeType().getBehaviour() == ChargeBehaviour.DEPOSIT)
                 .map(LeaseLine::getNetAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // Owner, 7 Dec 2026: the post refuses a hand-drafted contract still in DRAFT,
+        // so the review never says it is ready; the flag says why (see the DTO).
+        boolean contractRequired = contractNotGenerated(lease).isPresent();
         return new PostLeaseDryRunResponse(
-                errors.isEmpty(),
+                errors.isEmpty() && !contractRequired,
                 errors,
                 plan.contractValue().subtract(deposit),
                 plan.contractValueInclVat().subtract(deposit),
@@ -631,7 +670,7 @@ public class LeasePostingService {
                 depositCarried,
                 new PostLeaseDryRunResponse.JournalPlan(1, plan.pairs().size() * 2, cheques.size() + carried.size(),
                         transferJournals),
-                carried, notices, deposit);
+                carried, notices, deposit, contractRequired);
     }
 
     /**
@@ -955,24 +994,31 @@ public class LeasePostingService {
      * are typed in afterwards (ChequeDetailsService, bulk attach). A row the
      * sheet stated carries its UniqueId and is not exempt.
      */
+    /*
+     * contractMustBeGenerated (owner, 7 Dec 2026): the interactive post takes a
+     * manually drafted contract only once its contract has been generated
+     * (PENDING_SIGNATURE) — see requireContractGenerated. The imports are not
+     * drafted by hand and keep their own doors, so they do not ask.
+     */
     private record Preconditions(boolean leaseMustBeUnposted, boolean chequesMustBeDraft,
-                                 boolean periodLockApplies, boolean pdcNumbersRequired) {
-        static final Preconditions FOR_POST = new Preconditions(true, true, true, true);
+                                 boolean periodLockApplies, boolean pdcNumbersRequired,
+                                 boolean contractMustBeGenerated) {
+        static final Preconditions FOR_POST = new Preconditions(true, true, true, true, true);
         /** An amendment does not touch the cheques, so it has nothing to say about their numbers. */
-        static final Preconditions FOR_AMEND = new Preconditions(false, false, true, false);
+        static final Preconditions FOR_AMEND = new Preconditions(false, false, true, false, false);
         /**
          * A cut-over import: the same untouched-lease rules, and no period-lock
          * pre-check. Its journals carry the batch id and {@code PostingService}
          * exempts them, so checking the lock here would refuse a contract the
          * ledger is about to accept — see {@link #post(UUID, UUID)}.
          */
-        static final Preconditions FOR_IMPORT_POST = new Preconditions(true, true, false, true);
+        static final Preconditions FOR_IMPORT_POST = new Preconditions(true, true, false, true, false);
         /**
          * A portfolio import's post: the interactive rules, lock included — its
          * journals carry no batch id, so {@code PostingService} enforces the lock on
          * them and the pre-check has to say so first.
          */
-        static final Preconditions FOR_PORTFOLIO_IMPORT = new Preconditions(true, true, true, true);
+        static final Preconditions FOR_PORTFOLIO_IMPORT = new Preconditions(true, true, true, true, false);
     }
 
     private PostingPlan validate(Lease lease, List<LeaseLine> lines, List<Cheque> cheques, Preconditions checks) {

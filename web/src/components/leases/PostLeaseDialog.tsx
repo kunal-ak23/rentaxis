@@ -218,6 +218,10 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
                             <div>
                                 <p className="text-error font-semibold mb-1">{t("dryRunErrors")}</p>
                                 <ul data-testid="post-dry-run-errors" className="space-y-1 text-error list-disc ms-4">
+                                    {/* Owner, 7 Dec 2026: a hand-drafted contract posts once its contract is generated. */}
+                                    {dry.contractRequired && (
+                                        <li data-testid="post-contract-required">{tCommon("errors.lease.contractNotGenerated")}</li>
+                                    )}
                                     {dry.errors.map((e, i) => (
                                         <li key={i}>{e}</li>
                                     ))}

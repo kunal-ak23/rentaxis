@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.CreateLeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -204,7 +206,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         Account adminFee = leaf(AccountRole.ADMIN_FEE);
         Account pdcReceivable = leaf(AccountRole.PDC_RECEIVABLE);
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         assertThat(r.tcoEntryNumber()).isEqualTo("TCO-26/1");
 
@@ -301,7 +303,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         assertThat(grid.stream().map(ChequeDTO::vatAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
                 .isEqualByComparingTo("100.00");
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         List<JournalLine> tcoLines = linesOf(r.tcoJournalId());
         assertThat(tcoLines).hasSize(6);
@@ -331,7 +333,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         assertThat(grid.stream().map(ChequeDTO::amount).reduce(BigDecimal.ZERO, BigDecimal::add))
                 .isEqualByComparingTo("54000");
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         List<JournalLine> tcoLines = linesOf(r.tcoJournalId());
         assertThat(tcoLines).hasSize(4);
@@ -351,12 +353,12 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID droppedId = grid.get(4).id();
         tx.executeWithoutResult(s -> chequeRepo.deleteById(droppedId));
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque grid totals 51,000.00 but the amount to collect is 53,000.00");
 
         assertThat(journalEntryRows()).isZero();
-        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
         tx.executeWithoutResult(s -> assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId))
                 .allMatch(c -> c.getStatus() == ChequeStatus.DRAFT && c.getPdrJournalId() == null));
     }
@@ -370,7 +372,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID leaseId = readyToPost();
         unmap(AccountRole.PDC_RECEIVABLE, AccountRole.RENT_RECEIVABLE);
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(UnmappedAccountRoleException.class)
                 .hasMessageContaining("PDC receivable")
                 .hasMessageContaining("rent receivable")
@@ -378,7 +380,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("_").doesNotContain(fixtures.property().getId().toString()));
 
         assertThat(journalEntryRows()).isZero();
-        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
     }
 
     /**
@@ -392,8 +394,8 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         // the role afterwards changes nothing about this posting.
         UUID withAccounts = readyToPost();
         unmap(AccountRole.BANK);
-        assertThat(posting.dryRun(withAccounts).ok()).isTrue();
-        assertThat(posting.post(withAccounts).tcoEntryNumber()).isEqualTo("TCO-26/1");
+        assertThat(posting.dryRun(ContractStep.generated(withAccounts)).ok()).isTrue();
+        assertThat(posting.post(ContractStep.generated(withAccounts)).tcoEntryNumber()).isEqualTo("TCO-26/1");
 
         // A grid cut with no BANK mapping has no debit account on any row, and that
         // is the case the guard exists for.
@@ -403,7 +405,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         tx.executeWithoutResult(s -> assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(stranded))
                 .allMatch(c -> c.getDebitAccount() == null));
 
-        assertThatThrownBy(() -> posting.post(stranded))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(stranded)))
                 .isInstanceOf(UnmappedAccountRoleException.class)
                 .hasMessageContaining("bank");
     }
@@ -423,7 +425,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
                 lineCreditedTo("ADMIN_FEE", "2000", adminFee.getId())));
         grid(leaseId);
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         assertThat(linesOf(r.tcoJournalId()).get(3).getAccountId()).isEqualTo(adminFee.getId());
     }
@@ -453,7 +455,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         tx.executeWithoutResult(s -> assertThat(leaseLineRepo.findByLease_IdOrderBySeqNoAsc(leaseId).get(1)
                 .getCreditAccount()).isNull());
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         assertThat(linesOf(r.tcoJournalId()).get(3).getAccountId()).isEqualTo(adminFee.getId());
         tx.executeWithoutResult(s -> assertThat(leaseLineRepo.findByLease_IdOrderBySeqNoAsc(leaseId).get(1)
@@ -479,7 +481,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         });
 
         assertThat(posting.dryRun(leaseId).errors()).contains("Line 2 (ADMIN_FEE) has no credit account.");
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Line 2 (ADMIN_FEE) has no credit account");
     }
@@ -494,7 +496,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         unmap(AccountRole.ADMIN_FEE);
         UUID leaseId = readyToPost();
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Line 2 (ADMIN_FEE) has no credit account");
 
@@ -516,7 +518,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             accountRepo.save(a);
         });
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Line 2 (ADMIN_FEE): credit account " + adminFee.getCode() + " is inactive");
 
@@ -528,13 +530,13 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID leaseId = readyToPost();
         fiscal.lockThrough(LocalDate.of(2026, 9, 30));
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("books are locked through 2026-09-30");
 
         // All or nothing: no TCO, no PDRs, and the lease is still a draft.
         assertThat(journalEntryRows()).isZero();
-        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
         tx.executeWithoutResult(s -> assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId))
                 .allMatch(c -> c.getStatus() == ChequeStatus.DRAFT));
     }
@@ -542,9 +544,9 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     @Test
     void aPostedLeaseCannotBePostedTwice() {
         UUID leaseId = readyToPost();
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Only a DRAFT or PENDING_SIGNATURE lease can be posted");
     }
@@ -574,7 +576,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         }
         cheques.saveRows(leaseId, rows);
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         assertThat(r.cheques()).hasSize(5);
         for (ChequeDTO c : r.cheques()) {
@@ -618,14 +620,14 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         // 20 Aug row.
         fiscal.lockThrough(LocalDate.of(2026, 8, 31));
 
-        PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(leaseId));
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).hasSize(1);
         String fifth = generated.get(4).chequeNumber();
         assertThat(dry.errors().get(0)).isEqualTo(
                 "Cheque " + fifth + " cannot post on 2026-08-20: books are locked through 2026-08-31.");
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque " + fifth + " cannot post on 2026-08-20")
                 .hasMessageContaining("books are locked through 2026-08-31");
@@ -633,7 +635,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         // Nothing at all: no TCO, no four-fifths of a grid, no claimed unit.
         assertThat(journalEntryRows()).isZero();
         Lease lease = reread(leaseId);
-        assertThat(lease.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(lease.getStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
         assertThat(lease.getPostingJournalId()).isNull();
         assertThat(lease.getPostedAt()).isNull();
         tx.executeWithoutResult(s -> assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId))
@@ -691,7 +693,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         setReceivableOverride(leaseId, ownReceivable.getId());
         Account propertyReceivable = leaf(AccountRole.RENT_RECEIVABLE);
 
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
 
         List<JournalLine> tcoLines = linesOf(r.tcoJournalId());
         assertThat(tcoLines.get(0).getAccountId()).isEqualTo(ownReceivable.getId());
@@ -718,7 +720,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         Account group = tx.execute(s -> accountService.getAccountByCode("A-02-01"));
         setReceivableOverride(groupLease, group.getId());
 
-        assertThatThrownBy(() -> posting.post(groupLease))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(groupLease)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("The lease's receivable account A-02-01 is a group account");
 
@@ -726,7 +728,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         // which is why the type is checked and not only the leaf-ness.
         Account income = leaf(AccountRole.ADMIN_FEE);
         setReceivableOverride(groupLease, income.getId());
-        assertThatThrownBy(() -> posting.post(groupLease))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(groupLease)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("must be an ASSET account");
 
@@ -753,7 +755,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
 
         setReceivableOverride(leaseId, strangersLeaf);
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("The lease's receivable account " + strangersLeaf + " does not exist");
         assertThat(journalEntryRows()).isZero();
@@ -809,7 +811,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     void dryRunOnASoundLeaseIsOkAndStillWritesNothing() {
         UUID leaseId = readyToPost();
 
-        PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(leaseId));
 
         assertThat(dry.ok()).isTrue();
         assertThat(dry.errors()).isEmpty();
@@ -817,7 +819,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         assertThat(journalEntryRows()).isZero();
 
         // And the post that follows it produces exactly what was promised.
-        PostLeaseResponse r = posting.post(leaseId);
+        PostLeaseResponse r = posting.post(ContractStep.generated(leaseId));
         assertThat(linesOf(r.tcoJournalId())).hasSize(4);
         assertThat(r.cheques()).hasSize(5);
     }
@@ -829,7 +831,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     @Test
     void amendLinesReversesAndRepostsWhenAllChequesRegistered() {
         UUID leaseId = readyToPost();
-        PostLeaseResponse first = posting.post(leaseId);
+        PostLeaseResponse first = posting.post(ContractStep.generated(leaseId));
         UUID originalTcoId = first.tcoJournalId();
         List<UUID> originalPdrIds = first.cheques().stream().map(ChequeDTO::pdrJournalId).toList();
 
@@ -878,7 +880,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     @Test
     void amendLinesThatNoLongerMatchTheChequeGridAreRefusedBeforeAnythingIsReversed() {
         UUID leaseId = readyToPost();
-        PostLeaseResponse first = posting.post(leaseId);
+        PostLeaseResponse first = posting.post(ContractStep.generated(leaseId));
 
         assertThatThrownBy(() -> posting.amendLines(leaseId, List.of(
                 line("RENT", "51000"),
@@ -903,7 +905,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID leaseId = draft();
         grid(leaseId);
         cheques.generateNumbers(leaseId, "100040");
-        PostLeaseResponse first = posting.post(leaseId);
+        PostLeaseResponse first = posting.post(ContractStep.generated(leaseId));
 
         UUID depositedId = first.cheques().get(1).id();
         tx.executeWithoutResult(s -> {
@@ -947,7 +949,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID renewalId = draft();
         grid(renewalId);
 
-        posting.post(firstLeaseId);
+        posting.post(ContractStep.generated(firstLeaseId));
         tx.executeWithoutResult(s -> {
             Lease renewal = leaseRepo.findById(renewalId).orElseThrow();
             renewal.setRenewedFromLeaseId(firstLeaseId);
@@ -955,7 +957,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         });
         // F14-35: the two drafts share a term, and a renewal must start after the
         // lease it renews ends.
-        assertThatThrownBy(() -> posting.post(renewalId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(renewalId)))
                 .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
                 .hasMessageContaining("A renewal must start after the lease it renews ends");
         tx.executeWithoutResult(s -> {
@@ -966,7 +968,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             leaseRepo.save(renewal);
         });
 
-        posting.post(renewalId);
+        posting.post(ContractStep.generated(renewalId));
 
         assertThat(reread(firstLeaseId).getStatus()).isEqualTo(LeaseStatus.RENEWED);
         assertThat(reread(renewalId).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
@@ -1003,7 +1005,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
                 LeaseTestFixtures.authenticateAsTenantAdmin();
                 try {
                     bothReady.await(10, TimeUnit.SECONDS);
-                    return posting.post(leaseId);
+                    return posting.post(ContractStep.generated(leaseId));
                 } catch (RuntimeException ex) {
                     return ex;
                 } finally {
@@ -1053,16 +1055,16 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         UUID leaseId = draft();
         cheques.generate(leaseId, new GenerateChequesRequest(4, START, null, "Emirates NBD", null, false, null));
 
-        PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(leaseId));
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).contains(
                 "Cheque #3 has no number; a post-dated cheque needs its number before the lease is posted.");
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque #1 has no number");
         assertThat(journalEntryRows()).isZero();
-        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
     }
 
     /** Cash and transfer receipts have no cheque number by nature and are not asked for one. */
@@ -1080,10 +1082,10 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         }
         cheques.saveRows(leaseId, rows);
 
-        PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(leaseId));
         assertThat(dry.errors()).noneMatch(e -> e.contains("has no number"));
         assertThat(dry.ok()).as(String.join(" | ", dry.errors())).isTrue();
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
     }
 

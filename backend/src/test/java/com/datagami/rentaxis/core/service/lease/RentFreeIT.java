@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest;
@@ -127,7 +129,7 @@ class RentFreeIT extends AbstractPostgresIT {
         assertThat(rentRows.stream().map(ChequeDTO::amount).reduce(BigDecimal.ZERO, BigDecimal::add))
                 .isEqualByComparingTo("66000");
         fixtures.numberGrid(leaseId, LeaseTestFixtures.nextChequeBook());
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         // F14-26: straight-line over the whole term, the free June included.
         List<RecognitionEntryDTO> schedule = recognition.scheduleFor(leaseId);
@@ -157,7 +159,7 @@ class RentFreeIT extends AbstractPostgresIT {
         rentFree.replace(leaseId, List.of(JUNE_EXACT));
         chequeGeneration.generate(leaseId, new GenerateChequesRequest(4, null, null, "Emirates NBD", null, false, null));
         fixtures.numberGrid(leaseId, LeaseTestFixtures.nextChequeBook());
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         UUID rentLine = rentLine(leaseId).id();
         LocalDate e = LocalDate.of(2027, 1, 1);
         ReduceLeaseRequest cut = new ReduceLeaseRequest(e, null, "Rent renegotiated", null,
@@ -258,7 +260,7 @@ class RentFreeIT extends AbstractPostgresIT {
         UUID leaseId = draft();
         rentFree.replace(leaseId, List.of(new RentFreePeriodDTO(null, START, LocalDate.of(2026, 6, 30), null, null, null, null)));
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         assertThat(rentLine(leaseId).rentFreeAmount()).isEqualByComparingTo("5917.81");
 
         renewal.extend(leaseId, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(LocalDate.of(2027, 8, 31),

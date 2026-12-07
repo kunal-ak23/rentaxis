@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.report.receivables;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
@@ -276,7 +278,7 @@ class ReceivablesOpenItemsIT extends AbstractPostgresIT {
         TransferPreviewDTO preview = transfers.preview(a.leaseId(), t, target.getId(), null);
         UUID b = transfers.draft(a.leaseId(), new TransferLeaseRequest(t, target.getId(), null, null,
                 List.of(line("RENT", preview.suggestedRent().toPlainString())), null), leasePosting).getId();
-        leasePosting.post(b);
+        leasePosting.post(ContractStep.generated(b));
 
         LocalDate asOf = D("2027-01-15");
         Map<String, String> old = rows(json(service.ageing(filter(asOf), "it"))).stream()
@@ -378,7 +380,7 @@ class ReceivablesOpenItemsIT extends AbstractPostgresIT {
         UUID lease = fx.draftLease(unit, renter, CONTRACT, START, END, List.of(line("RENT", "12000")));
         jdbc.update("update leases set grace_period_days = ? where id = ?", graceDays, lease);
         grid.saveRows(lease, rows);
-        leasePosting.post(lease);
+        leasePosting.post(ContractStep.generated(lease));
         return new Contract(lease, renter.getId(), unit.getId(), fx.property().getId(), grid.list(lease));
     }
 

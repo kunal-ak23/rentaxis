@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.bank;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.bank.BankRecDTOs;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
@@ -759,7 +761,7 @@ class BankReconciliationIT extends AbstractPostgresIT {
         Renter r = fx.createRenter("Transfer Renter");
         UUID leaseId = fx.draftLease(u, r, AUG_1, AUG_1, LocalDate.of(2027, 7, 31), List.of(line("RENT", "12000")));
         fx.generateGrid(leaseId, 1, AUG_1);
-        List<ChequeDTO> grid = leasePosting.post(leaseId).cheques();
+        List<ChequeDTO> grid = leasePosting.post(ContractStep.generated(leaseId)).cheques();
         ChequeDTO row = grid.get(0);
         jdbc.update("update cheques set mode = 'TRANSFER' where id = ?", row.id());
         importText("""
@@ -879,7 +881,7 @@ class BankReconciliationIT extends AbstractPostgresIT {
         Renter r = fx.createRenter("Renter " + unit);
         UUID leaseId = fx.draftLease(u, r, AUG_1, AUG_1, LocalDate.of(2027, 7, 31), List.of(line("RENT", amount)));
         fx.generateGrid(leaseId, 1, AUG_1);
-        ChequeDTO row = leasePosting.post(leaseId).cheques().get(0);
+        ChequeDTO row = leasePosting.post(ContractStep.generated(leaseId)).cheques().get(0);
         jdbc.update("update cheques set mode = 'TRANSFER' where id = ?", row.id());
         return row;
     }

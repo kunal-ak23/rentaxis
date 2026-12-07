@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineDTO;
 import com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest;
@@ -116,7 +118,7 @@ class ChargeRecognitionIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END, LINES);
         jdbc.update("update leases set fee_timing = 'AT_POSTING' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 
@@ -266,7 +268,7 @@ class ChargeRecognitionIT extends AbstractPostgresIT {
                 LeaseTestFixtures.vatLine("PARKING_FEE", "3650"), line("COOLING", "730")));
         jdbc.update("update leases set fee_timing = 'AT_POSTING' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Early exit"), null);
 
         var offers = settlements.statement(leaseId).unearnedFeeRefunds();

@@ -336,6 +336,8 @@ class Seeder:
                               {"installments": y["inst"], "foldDepositsAndFeesIntoFirst": False,
                                "payeeBank": BANKS[hash(u["unit"]) % len(BANKS)]})
                 self.api.post(f"/api/v1/leases/{lid}/cheques/numbers", {"startingNumber": cheque_no()})
+                # Draft -> Generate contract -> Pending Signature -> Post (lease.contractNotGenerated).
+                self.api.post(f"/api/v1/leases/{lid}/generate-contract")
                 self.api.post(f"/api/v1/leases/{lid}/post")
                 rec["status"] = "POSTED"
             pool_map(one, plan, self.a.threads, f"year {k + 1} contracts")

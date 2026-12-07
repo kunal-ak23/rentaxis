@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -110,7 +112,7 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         UUID id = f.draftLease(f.createUnit(property, String.valueOf(unitSeq++)), f.createRenter("R " + unitSeq), CONTRACT,
                 START, END, List.of(line("RENT", "80000"), line("SECURITY_DEPOSIT", "5000")));
         f.generateGrid(id, 4, START);
-        posting.post(id);
+        posting.post(ContractStep.generated(id));
         return id;
     }
 
@@ -259,7 +261,7 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         UUID id = f.draftLease(f.createUnit(f.property(), unit), f.createRenter("R " + unit), start.minusDays(10), start, end,
                 List.of(line("RENT", "60000")));
         f.generateGrid(id, 4, start);
-        posting.post(id);
+        posting.post(ContractStep.generated(id));
         leaseService.giveNotice(id, "Leaving", admin);
         return id;
     }
@@ -307,7 +309,7 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         UUID a = f.draftLease(f.createUnit(f.property(), "N-1"), f.createRenter("On notice"), start.minusDays(10), start, end,
                 List.of(line("RENT", "60000")));
         f.generateGrid(a, 4, start);
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         leaseService.giveNotice(a, "Leaving", admin);
         List<UUID> notRenewing = tx.execute(s -> leaseService.getAllLeasesPaged(null, null, null, null, null,
                 new LeaseService.ExpiryFilter(end, end, null, LeaseService.SuccessorState.NONE, LeaseService.RenewalMark.NOT_RENEWING),
@@ -441,8 +443,8 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         assertThat(jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?", Integer.class, f.tenantId()))
                 .isEqualTo(journalsBefore);
 
-        posting.post(a);
-        posting.post(b);
+        posting.post(ContractStep.generated(a));
+        posting.post(ContractStep.generated(b));
         assertThat(journals(a)).isNotEmpty().isEqualTo(journals(b));
     }
 

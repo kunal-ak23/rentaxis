@@ -26,7 +26,8 @@ vi.mock("@/components/leases/LeaseInteractionsPanel", () => ({ default: () => nu
 
 const DRAFT = {
     id: "lease-1", version: 6, unitId: "u1", renterId: "r1", unitIdentifier: "A-101", renterName: "Sample Renter One",
-    startDate: "2026-01-01", endDate: "2026-12-31", status: "DRAFT", paymentTerms: 1,
+    // Owner, 7 Dec 2026: Post is offered once the contract is generated (PENDING_SIGNATURE).
+    startDate: "2026-01-01", endDate: "2026-12-31", status: "PENDING_SIGNATURE", paymentTerms: 1,
     installmentDistribution: "LAST_LARGER", paymentMethod: "CHEQUE", depositPaymentMethod: "CHEQUE",
     propertyId: "p1", propertyName: "Sample Heights", propertyCode: "SMH", displayContractNumber: "TCO-26/15",
     rentVatApplicable: false, contractDate: "2026-01-01", totalDays: 365, gracePeriodDays: 5,

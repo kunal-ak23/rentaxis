@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.RentCollectionSettingsDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineDTO;
@@ -192,7 +194,7 @@ class RenewalTermsIT extends AbstractPostgresIT {
         assertThat(successor.getRenewalPreviousRent()).isNull();
 
         fixtures.generateGrid(successor.getId(), 4, R_START);
-        PostLeaseResponse posted = posting.post(successor.getId());
+        PostLeaseResponse posted = posting.post(ContractStep.generated(successor.getId()));
         List<JournalLine> tco = tx.execute(s -> journalLines.findByEntry_IdOrderByLineNoAsc(posted.tcoJournalId()));
         UUID adminFeeLeaf = tx.execute(s -> resolver.resolve(AccountRole.ADMIN_FEE, fixtures.property().getId()).getId());
         assertThat(tco.stream().filter(l -> adminFeeLeaf.equals(l.getAccountId()))

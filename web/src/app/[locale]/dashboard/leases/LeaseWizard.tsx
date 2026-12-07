@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtAmount } from "@/lib/api/ledger";
-import { hasPermission, type UserRole } from "@/lib/rbac";
+import type { UserRole } from "@/lib/rbac";
 import { UnitPicker } from "@/components/pickers/UnitPicker";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
@@ -21,14 +21,13 @@ import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
-import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
 import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkChequeUploadFlow";
 import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, chargeTypeApi, leaseApi,
     type ChargeType, type Cheque, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
     type GenerateChequesRequest, type InstallmentDistribution, type LeaseDetail,
-    type PostLeaseDryRunResponse, type PostLeaseResponse,
+    type PostLeaseDryRunResponse,
 } from "@/lib/api/leasing";
 import type { RenterOption, UnitOption } from "@/lib/api/lookup";
 import { isLeaseChanged, withVersion } from "@/lib/leases/leaseVersion";
@@ -160,7 +159,9 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     const router = useRouter();
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
-    const canPost = hasPermission(userRole, "canPostLeases");
+    // Owner, 7 Dec 2026: the wizard ends by generating the contract (Draft → Pending Signature);
+    // it is posted from the contract page once it is Pending Signature. The generate endpoint's roles.
+    const canGenerate = userRole === "SUPER_ADMIN" || userRole === "TENANT_ADMIN";
 
     const [stepIdx, setStepIdx] = useState(0);
     const [unitId, setUnitId] = useState("");
@@ -210,8 +211,6 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     const [chequeError, setChequeError] = useState<string | null>(null);
     const [scanOpen, setScanOpen] = useState(false);
     const [dry, setDry] = useState<PostLeaseDryRunResponse | null>(null);
-    // QA-22: Post Contract opens the same dialog as the contract page (confirm + back-dated income choice).
-    const [postOpen, setPostOpen] = useState(false);
 
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -244,7 +243,6 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         setChequeError(null);
         setScanOpen(false);
         setDry(null);
-        setPostOpen(false);
         setBusy(false);
         setError(null);
         setServerErrors([]);
@@ -648,12 +646,29 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         }
     };
 
-    const posted = (res: PostLeaseResponse) => {
-        setPostOpen(false);
-        onCreated();
-        router.push(`/dashboard/leases/${res.lease.id}?posted=${encodeURIComponent(res.tcoEntryNumber)}`);
-        onClose();
+    /**
+     * Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post. The contract
+     * is generated here and the wizard lands on it; Post is offered there once it is Pending
+     * Signature. A refusal (no cheque grid: lease.contractNeedsGrid) is said in the wizard.
+     */
+    const generateContract = async () => {
+        if (!lease) return;
+        setBusy(true);
+        setError(null);
+        try {
+            await leaseApi.generateContract(lease.id);
+            onCreated();
+            router.push(`/dashboard/leases/${lease.id}?generated=1`);
+            onClose();
+        } catch (e) {
+            setError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("generateContractFailed"));
+        } finally {
+            setBusy(false);
+        }
     };
+    // What the review must pass before the contract goes out: every post check except the
+    // one generating the contract satisfies, and a cheque grid to print.
+    const readyToGenerate = !!dry && dry.errors.length === 0 && savedCheques.length > 0 && !gridUnsaved;
 
     // Workspace tabs Phase 0: typing in the wizard makes a reload or a closed browser tab ask first.
     useUnsavedChangesWarning(open && edited);
@@ -1085,7 +1100,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                     {dry.notices.map((n, i) => <li key={i}>{n}</li>)}
                                 </ul>
                             )}
-                            {dry && !dry.ok && (
+                            {dry && dry.errors.length > 0 && (
                                 <div>
                                     <p className="text-xs text-error font-semibold mb-1">{t("dryRunErrors")}</p>
                                     <ul data-testid="wizard-dry-run-errors" className="text-[11px] text-error space-y-1 list-disc ms-4">
@@ -1096,7 +1111,11 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                 </div>
                             )}
 
-                            {dry?.ok && <p className="text-xs text-success font-semibold" data-testid="wizard-dry-run-ok">{t("dryRunOk")}</p>}
+                            {readyToGenerate && (
+                                <p className="text-xs text-success font-semibold" data-testid="wizard-dry-run-ok">
+                                    {dry?.ok ? t("dryRunOk") : t("readyToGenerateContract")}
+                                </p>
+                            )}
 
                             <WizardReviewSchedules
                                 leaseId={lease.id}
@@ -1108,7 +1127,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                             />
                             {chequeError && <p role="alert" className="text-xs text-error">{chequeError}</p>}
 
-                            {!canPost && (
+                            {!canGenerate && (
                                 <p className="text-xs text-muted" data-testid="wizard-needs-accountant">
                                     {t("savedAsDraftNeedsAccountant")}
                                 </p>
@@ -1179,16 +1198,16 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                 >
                                     {t("openContract")}
                                 </button>
-                                {canPost && (
+                                {canGenerate && (
                                     <button
-                                        onClick={() => { setError(null); setPostOpen(true); }}
-                                        disabled={busy || !dry?.ok}
-                                        data-testid="wizard-post"
+                                        onClick={() => { void generateContract(); }}
+                                        disabled={busy || !readyToGenerate}
+                                        data-testid="wizard-generate-contract"
                                         className="px-4 py-2 rounded-lg text-xs font-semibold bg-accent text-accent-foreground hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
                                         <span className="inline-flex items-center gap-1.5">
-                                            <Check size={12} />
-                                            {t("postLease")}
+                                            {busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                                            {t("generateContract")}
                                         </span>
                                     </button>
                                 )}
@@ -1197,22 +1216,6 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                     </div>
                 </div>
             </div>
-            {lease && (
-                <PostLeaseDialog
-                    open={postOpen}
-                    lease={lease}
-                    onClose={() => setPostOpen(false)}
-                    // A 409 lease.changed: the dialog says so; the wizard re-reads the draft and the dialog re-prices it.
-                    onStale={() => {
-                        // If the re-read fails, the dialog would price the old version again: close it and say why.
-                        reloadChanged(lease.id).catch((e: unknown) => {
-                            setPostOpen(false);
-                            setError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("postFailed"));
-                        });
-                    }}
-                    onPosted={posted}
-                />
-            )}
         </div>
     );
 }

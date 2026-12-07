@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.recognition.RecognitionEntryDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
@@ -332,7 +334,7 @@ class LeaseExpirationJobIT extends AbstractPostgresIT {
             UUID id = renewal.renew(alphaLease, new RenewLeaseRequest(
                     END.minusDays(14), END.plusDays(1), END.plusYears(1), null, false)).getId();
             alpha.generateGrid(id, 4, END.plusDays(1));
-            posting.post(id);
+            posting.post(ContractStep.generated(id));
             return id;
         });
         LeaseTestFixtures.clearAuth();
@@ -442,16 +444,16 @@ class LeaseExpirationJobIT extends AbstractPostgresIT {
                 List.of(line("RENT", "36500")));
         alpha.generateGrid(sittingLease, 4, START);
         alpha.generateGrid(waitingLease, 4, START);
-        posting.post(sittingLease);
+        posting.post(ContractStep.generated(sittingLease));
 
         leaseService.giveNotice(sittingLease, "Leaving at the end of the term", null);
         assertThat(statusOf(sittingLease)).isEqualTo(LeaseStatus.NOTICE_GIVEN);
 
-        assertThatThrownBy(() -> posting.post(waitingLease))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(waitingLease)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("already has an active lease");
 
-        assertThat(statusOf(waitingLease)).as("still a draft").isEqualTo(LeaseStatus.DRAFT);
+        assertThat(statusOf(waitingLease)).as("still awaiting signature").isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
         assertThat(unitOf(sittingLease).getStatus()).isEqualTo(UnitStatus.OCCUPIED);
         assertThat(unitOf(sittingLease).getCurrentTenantName()).isEqualTo("Sitting Renter");
         TenantContextHolder.clear();

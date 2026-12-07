@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.api;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest;
 import com.datagami.rentaxis.core.service.AccountService;
@@ -133,7 +135,7 @@ class LeaseControllerSettlementEndpointsIT extends AbstractPostgresIT {
                 row("200042", LocalDate.of(2027, 1, 2), "12750"),
                 row("200043", LocalDate.of(2027, 4, 2), "12750"),
                 row("200044", LocalDate.of(2027, 7, 2), "12750")));
-        leasePostingService.post(leaseId);
+        leasePostingService.post(ContractStep.generated(leaseId));
 
         Property other = fixtures.createProperty("PALM");
         Unit otherUnit = fixtures.createUnit(other, "201");

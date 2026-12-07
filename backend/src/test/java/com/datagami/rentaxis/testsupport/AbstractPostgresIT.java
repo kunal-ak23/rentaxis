@@ -26,4 +26,10 @@ public abstract class AbstractPostgresIT {
 
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = SharedPostgres.INSTANCE;
+
+    /** {@link ContractStep} posts through this context's datasource. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void contractStep(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        ContractStep.use(jdbc);
+    }
 }

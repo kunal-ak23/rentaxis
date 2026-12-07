@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.golden;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.CreateLeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.ledger.AccountLedgerDTO;
@@ -286,7 +288,7 @@ class GoldenLedgerTenantTwoIT extends AbstractPostgresIT {
 
     /** The contract's whole life: posted, registered, recognised. Nothing is ever banked. */
     private void replay() {
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         assertThat(grid.list(leaseId)).hasSize(5);
 
@@ -510,7 +512,7 @@ class GoldenLedgerTenantTwoIT extends AbstractPostgresIT {
         // Spec §6.4: "After posting the renter's ledger nets to zero, as in PACT."
         // Here that survives the whole contract — nothing ever clears — but it is
         // still asserted at the moment the spec means it.
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         Map<String, AccountLedgerDTO> actual = renterLedgerByAccount();
         assertThat(actual.get(RENT_RECEIVABLE).closingBalance()).isEqualByComparingTo("0.00");

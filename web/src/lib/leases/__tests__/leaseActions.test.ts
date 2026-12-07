@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LeaseStatus } from "@/lib/api/leasing";
 import type { UserRole } from "@/lib/rbac";
-import { availableLeaseActions, canGenerateContract, hasSettlement, leasePermsFor, MENU_ORDER, splitLeaseActions, type LeaseActionFacts, type LeaseActionId, type LeasePerms } from "../leaseActions";
+import { availableLeaseActions, canGenerateContract, canPostLease, hasSettlement, leasePermsFor, MENU_ORDER, splitLeaseActions, type LeaseActionFacts, type LeaseActionId, type LeasePerms } from "../leaseActions";
 
 const STATUSES: LeaseStatus[] = ["DRAFT", "PENDING_SIGNATURE", "ACTIVE", "NOTICE_GIVEN", "TERMINATED", "RENEWED", "EXPIRED", "CLOSED"];
 const ROLES: UserRole[] = ["SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT", "PROPERTY_MANAGER", "TENANT_USER", "RENTER", "SECURITY_GUARD"];
@@ -45,15 +45,19 @@ function legacyCards(f: LeaseActionFacts, p: LeasePerms): Set<LeaseActionId> {
  * ("Only DRAFT leases can be deleted", LeaseService.deleteDraftLease) and Write
  * off before the contract is posted (BadDebtService refuses DRAFT and PENDING_SIGNATURE).
  */
-function backendRefuses(a: LeaseActionId, status: LeaseStatus): boolean {
+function backendRefuses(a: LeaseActionId, status: LeaseStatus, f?: LeaseActionFacts): boolean {
     return (a === "delete" && status !== "DRAFT")
-        || (a === "writeOff" && (status === "DRAFT" || status === "PENDING_SIGNATURE"));
+        || (a === "writeOff" && (status === "DRAFT" || status === "PENDING_SIGNATURE"))
+        // Owner, 7 Dec 2026: a hand-drafted DRAFT is posted only once its contract is generated
+        // (LeasePostingService.contractNotGenerated); a renewal or transfer draft still posts.
+        || (a === "post" && status === "DRAFT" && !f?.successor);
 }
 
 function* matrix() {
     for (const role of ROLES) for (const status of STATUSES) for (const posted of [true, false])
         for (const hasContract of [true, false]) for (const transferredOut of [true, false])
-            yield { role, f: { status, posted, hasContract, transferredOut } as LeaseActionFacts };
+            for (const successor of [false, true])
+                yield { role, f: { status, posted, hasContract, transferredOut, successor } as LeaseActionFacts };
 }
 
 describe("lease actions", () => {
@@ -64,7 +68,7 @@ describe("lease actions", () => {
             const { primary, menu } = splitLeaseActions(availableLeaseActions(f, p), f.status);
             const reachable = new Set([...primary, ...menu]);
             for (const a of [...legacyHeader(f, p), ...legacyCards(f, p)]) {
-                if (backendRefuses(a, f.status)) continue;
+                if (backendRefuses(a, f.status, f)) continue;
                 if (!reachable.has(a)) lost.push(`${role} ${JSON.stringify(f)} lost ${a}`);
             }
         }
@@ -91,6 +95,12 @@ describe("lease actions", () => {
             const p = leasePermsFor(role);
             const a = availableLeaseActions(f, p);
             if (a.includes("edit")) expect(p.canDraft && ["DRAFT", "PENDING_SIGNATURE"].includes(f.status)).toBe(true);
+            // LeaseController: generate-contract is SUPER_ADMIN and TENANT_ADMIN; ContractGenerationService:
+            // DRAFT (Generate) or PENDING_SIGNATURE (Regenerate).
+            if (a.includes("generateContract")) {
+                expect(["SUPER_ADMIN", "TENANT_ADMIN"]).toContain(role);
+                expect(["DRAFT", "PENDING_SIGNATURE"]).toContain(f.status);
+            }
             if (a.includes("recordPayment")) expect(p.canCheques && f.posted && ["ACTIVE", "NOTICE_GIVEN"].includes(f.status)).toBe(true);
             // TenantCreditNoteController: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT; a posted, creditable contract.
             if (a.includes("creditNote")) {
@@ -116,7 +126,8 @@ describe("lease actions", () => {
     });
 
     it.each([
-        ["DRAFT", ["edit", "generateContract", "post"]],
+        ["DRAFT", ["edit", "generateContract"]],
+        ["PENDING_SIGNATURE", ["edit", "post"]],
         ["ACTIVE", ["recordPayment", "renew"]],
         ["NOTICE_GIVEN", ["recordPayment", "renew"]],
         ["EXPIRED", ["renew", "settlement"]],
@@ -209,12 +220,48 @@ describe("lease actions", () => {
         expect(early.primary).toContain("recordPayment");
     });
 
+
     it("offers Generate contract to admins on a draft (primary) and a pending contract (menu), never after posting", () => {
         const f = (status: LeaseStatus): LeaseActionFacts => ({ status, posted: false, hasContract: false, transferredOut: false });
         const admin = leasePermsFor("TENANT_ADMIN");
-        expect(splitLeaseActions(availableLeaseActions(f("DRAFT"), admin), "DRAFT").primary).toEqual(["edit", "generateContract", "post"]);
+        // Owner, 7 Dec 2026: a hand-drafted draft is not posted from DRAFT, so Post is not beside it.
+        expect(splitLeaseActions(availableLeaseActions(f("DRAFT"), admin), "DRAFT").primary).toEqual(["edit", "generateContract"]);
         expect(splitLeaseActions(availableLeaseActions(f("PENDING_SIGNATURE"), admin), "PENDING_SIGNATURE").menu).toContain("generateContract");
         expect(availableLeaseActions({ ...f("ACTIVE"), posted: true }, admin)).not.toContain("generateContract");
         expect(availableLeaseActions(f("DRAFT"), leasePermsFor("PROPERTY_MANAGER"))).not.toContain("generateContract");
+    });
+
+    /** Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post → Active. */
+    it("offers Post on a hand-drafted contract only once it is Pending Signature; a draft offers Generate contract", () => {
+        const p = leasePermsFor("TENANT_ADMIN");
+        const draft = availableLeaseActions({ status: "DRAFT", posted: false, hasContract: false, transferredOut: false }, p);
+        expect(draft).not.toContain("post");
+        expect(draft).toContain("generateContract");
+        const pending = availableLeaseActions({ status: "PENDING_SIGNATURE", posted: false, hasContract: true, transferredOut: false }, p);
+        expect(pending).toContain("post");
+        // Regenerate stays in More actions while it awaits signature (#518).
+        expect(splitLeaseActions(pending, "PENDING_SIGNATURE").primary).not.toContain("generateContract");
+        // An accountant posts but cannot generate: nothing on a hand-drafted draft, Post once pending.
+        const acc = leasePermsFor("ACCOUNTANT");
+        expect(availableLeaseActions({ status: "DRAFT", posted: false, hasContract: false, transferredOut: false }, acc)).not.toContain("post");
+        expect(availableLeaseActions({ status: "PENDING_SIGNATURE", posted: false, hasContract: true, transferredOut: false }, acc)).toContain("post");
+    });
+
+    it("still offers Post on a renewal or transfer draft (the server posts those from DRAFT)", () => {
+        const f = { status: "DRAFT" as LeaseStatus, posted: false, hasContract: false, transferredOut: false, successor: true };
+        expect(availableLeaseActions(f, leasePermsFor("ACCOUNTANT"))).toContain("post");
+        expect(splitLeaseActions(availableLeaseActions(f, leasePermsFor("TENANT_ADMIN")), "DRAFT").primary)
+            .toEqual(["edit", "generateContract", "post"]);
+    });
+
+    it("canPostLease mirrors LeasePostingService.contractNotGenerated", () => {
+        expect(canPostLease({ status: "DRAFT" })).toBe(false);
+        expect(canPostLease({ status: "DRAFT", renewedFromLeaseId: null, transferredFromLeaseId: null })).toBe(false);
+        expect(canPostLease({ status: "DRAFT", renewedFromLeaseId: "r1" })).toBe(true);
+        expect(canPostLease({ status: "DRAFT", transferredFromLeaseId: "t1" })).toBe(true);
+        expect(canPostLease({ status: "PENDING_SIGNATURE" })).toBe(true);
+        for (const status of ["ACTIVE", "NOTICE_GIVEN", "TERMINATED", "RENEWED", "EXPIRED", "CLOSED"] as LeaseStatus[]) {
+            expect(canPostLease({ status, renewedFromLeaseId: "r1" })).toBe(false);
+        }
     });
 });

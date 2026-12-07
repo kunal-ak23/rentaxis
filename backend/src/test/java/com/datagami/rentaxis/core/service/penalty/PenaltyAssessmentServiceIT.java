@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.penalty;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -1090,7 +1092,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
         generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
-        posting.post(otherLeaseId);
+        posting.post(ContractStep.generated(otherLeaseId));
         PenaltyAssessmentDTO onOtherProperty = proposal(otherLeaseId, null, PenaltyReason.OTHER, "700");
 
         User pm = user(UserRole.PROPERTY_MANAGER);
@@ -1147,7 +1149,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
         generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
-        posting.post(otherLeaseId);
+        posting.post(ContractStep.generated(otherLeaseId));
         service.approve(proposal(otherLeaseId, null, PenaltyReason.OTHER, "999").id(), APPROVE_DATE);
 
         List<PenaltyAssessmentDTO> theirs = service.forRenter(fixtures.renter().getId());
@@ -1259,7 +1261,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
         generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
-        PostLeaseResponse other = posting.post(otherLeaseId);
+        PostLeaseResponse other = posting.post(ContractStep.generated(otherLeaseId));
 
         assertThatThrownBy(() -> service.propose(new ProposePenaltyRequest(
                 mine.lease().getId(), other.cheques().get(0).id(), PenaltyReason.CHEQUE_RETURN,

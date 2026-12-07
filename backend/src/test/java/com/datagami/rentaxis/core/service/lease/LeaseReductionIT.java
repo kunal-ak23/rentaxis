@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.AddendumResponse;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -359,7 +361,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
                 row("400052", CONTRACT_DATE, RENT_2, "12000"),
                 row("400053", CONTRACT_DATE, RENT_3, "12000"),
                 row("400054", CONTRACT_DATE, RENT_4, "12000")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         UUID rent = lineId(leaseId, "RENT");
 
         ReductionPreviewDTO preview = reductions.preview(leaseId, credit(rent, "39000"));
@@ -406,7 +408,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
                 row("300062", CONTRACT_DATE, RENT_2, "13662.50"),
                 row("300063", CONTRACT_DATE, RENT_3, "13662.50"),
                 row("300064", CONTRACT_DATE, RENT_4, "13662.50")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         renewal.extend(leaseId, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(LocalDate.of(2027, 12, 31),
                 null, List.of(new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(null, "RENT", new BigDecimal("13900"),
                         BigDecimal.ZERO, null, null, null, null, null)),
@@ -470,7 +472,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
                 row("300042", CONTRACT_DATE, RENT_2, "12750"),
                 row("300043", CONTRACT_DATE, RENT_3, "12750"),
                 row("300044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 
@@ -491,7 +493,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
                 row("400042", CONTRACT_DATE, RENT_2, "13387.50"),
                 row("400043", CONTRACT_DATE, RENT_3, "13387.50"),
                 row("400044", CONTRACT_DATE, RENT_4, "13387.50")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 

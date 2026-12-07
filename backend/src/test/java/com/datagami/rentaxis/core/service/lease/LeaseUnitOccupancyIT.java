@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.DashboardSummaryDTO;
 import com.datagami.rentaxis.api.dto.lease.PostLeaseDryRunResponse;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
@@ -105,7 +107,7 @@ class LeaseUnitOccupancyIT extends AbstractPostgresIT {
 
         PostLeaseDryRunResponse dry = posting.dryRun(draft);
         assertThat(dry.errors()).isEmpty();
-        posting.post(draft);
+        posting.post(ContractStep.generated(draft));
 
         assertThat(statusOf(draft)).isEqualTo(LeaseStatus.ACTIVE);
         Unit reread = tx.execute(s -> unitRepo.findById(unit.getId()).orElseThrow());
@@ -137,15 +139,15 @@ class LeaseUnitOccupancyIT extends AbstractPostgresIT {
                 List.of(line("RENT", "36000")));
         fixtures.generateGrid(a, 2, CUR_START);
         fixtures.generateGrid(b, 2, CUR_START.plusDays(10));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
 
-        PostLeaseDryRunResponse dry = posting.dryRun(b);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(b));
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).anyMatch(e -> e.contains("already has an active lease"));
-        assertThatThrownBy(() -> posting.post(b))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(b)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("already has an active lease");
-        assertThat(statusOf(b)).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(statusOf(b)).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
     }
 
     /** F14-01: a posted lease starting later reserves its unit; it does not occupy it. */
@@ -201,7 +203,7 @@ class LeaseUnitOccupancyIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(draft);
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).anyMatch(e -> e.startsWith(refusal));
-        assertThatThrownBy(() -> posting.post(draft))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(draft)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining(refusal);
         assertThat(statusOf(current)).isEqualTo(LeaseStatus.ACTIVE);
@@ -274,7 +276,7 @@ class LeaseUnitOccupancyIT extends AbstractPostgresIT {
         UUID next = renewal.renew(current, new com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest(
                 CUR_START, CUR_END.plusDays(1), CUR_END.plusYears(1), List.of(line("RENT", "48000")), false)).getId();
         fixtures.generateGrid(next, 2, CUR_END.plusDays(1));
-        posting.post(next);
+        posting.post(ContractStep.generated(next));
 
         // F14-57: the unit carries the holder's rent annualised.
         java.math.BigDecimal oldRent = tx.execute(s -> com.datagami.rentaxis.core.service.LeaseService.annualRent(

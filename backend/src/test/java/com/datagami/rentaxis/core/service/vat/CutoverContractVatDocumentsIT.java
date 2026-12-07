@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.vat;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.AddChargeRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineDTO;
@@ -278,7 +280,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         UUID own = fixtures.draftLease(other, fixtures.createRenter("Own Tenant"), CONTRACT, START, END, List.of(vatLine("RENT", "60000")));
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", own);
         chequeGeneration.saveRows(own, List.of(row("880071", START, "63000")));
-        posting.post(own);
+        posting.post(ContractStep.generated(own));
         termination.terminate(own, new TerminateLeaseRequest(LocalDate.of(2026, 7, 31), null, null, null), null);
         String ownRef = jdbc.queryForObject("select reference_note from tax_invoices where lease_id = ? and kind = 'CREDIT_NOTE'",
                 String.class, own);
@@ -327,7 +329,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
     void theContractBackfillDoesNotInvoiceAnAddendumAgain() {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END, List.of(vatLine("RENT", "60000")));
         chequeGeneration.saveRows(leaseId, List.of(row("880081", START, "63000")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         // Pre-rule shape: changeset 108 marked leases posted before VAT per instalment
         // CONTRACT; they carry no contract invoice of ours.
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);

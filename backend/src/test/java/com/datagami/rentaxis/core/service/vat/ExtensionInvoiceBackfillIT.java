@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.vat;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.LeaseService;
@@ -94,7 +96,7 @@ class ExtensionInvoiceBackfillIT extends AbstractPostgresIT {
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
         fixtures.numberGrid(leaseId, firstNumber);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 

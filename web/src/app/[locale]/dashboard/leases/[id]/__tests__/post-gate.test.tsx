@@ -32,9 +32,11 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role } 
 vi.mock("@/components/finance/AccountPicker", () => ({ default: () => <div data-testid="account-picker" /> }));
 vi.mock("@/components/leases/LeaseInteractionsPanel", () => ({ default: () => null }));
 
+// Owner, 7 Dec 2026: a hand-drafted contract posts from PENDING_SIGNATURE (its contract
+// generated); the DRAFT case is the "Generate contract first" describe below.
 const DRAFT: LeaseDetail = {
     id: "lease-1", version: 6, unitId: "u1", renterId: "r1", unitIdentifier: "A-101", renterName: "Sample Renter One",
-    startDate: "2026-01-01", endDate: "2026-12-31", status: "DRAFT",
+    startDate: "2026-01-01", endDate: "2026-12-31", status: "PENDING_SIGNATURE",
     rentAmount: null, depositAmount: null, ejariNumber: null, paymentTerms: 4,
     installmentDistribution: "LAST_LARGER", paymentMethod: "CHEQUE", depositPaymentMethod: "CHEQUE",
     paymentReferenceNumber: null, propertyId: "p1", propertyName: "Sample Heights", propertyCode: "SMH",
@@ -114,7 +116,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("Post gate on a draft contract", () => {
+describe("Post gate on a contract awaiting signature", () => {
     it("shows Post to an ACCOUNTANT", async () => {
         renderPage();
         expect(await screen.findByTestId("lease-post")).toBeInTheDocument();
@@ -183,5 +185,40 @@ describe("Post gate on a draft contract", () => {
         await waitFor(() => expect(screen.getByTestId("post-dry-run-ok")).toBeInTheDocument());
         fireEvent.click(screen.getByTestId("post-lease-confirm"));
         await waitFor(() => expect(screen.getByTestId("lease-notices")).toHaveTextContent("also charged on its predecessor"));
+    });
+});
+
+/** Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post → Active. */
+describe("a hand-drafted DRAFT: Generate contract first", () => {
+    const HAND_DRAFT: LeaseDetail = { ...DRAFT, status: "DRAFT", displayContractNumber: null };
+
+    it("offers no Post on a hand-drafted draft, to an accountant or an admin", async () => {
+        api.get.mockImplementation(async () => HAND_DRAFT);
+        renderPage();
+        await screen.findByTestId("lease-actions");
+        expect(screen.queryByTestId("lease-post")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("lease-generate-contract")).not.toBeInTheDocument();
+        cleanup();
+        role = "TENANT_ADMIN";
+        renderPage();
+        expect(await screen.findByTestId("lease-generate-contract")).toHaveTextContent(en.MasterData.generateContract);
+        expect(screen.queryByTestId("lease-post")).not.toBeInTheDocument();
+    });
+
+    it("sends Generate contract to the Cheques tab, with the reason, while there is no cheque grid", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockImplementation(async () => HAND_DRAFT);
+        renderPage();
+        fireEvent.click(await screen.findByTestId("lease-generate-contract"));
+        expect(await screen.findByText(en.Common.errors.lease.contractNeedsGrid)).toBeInTheDocument();
+        expect(window.location.search).toContain("tab=payments");
+        // No preview was asked for: nothing would be generated without a grid.
+        expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining("generate-contract"), expect.anything());
+    });
+
+    it("still offers Post on a renewal draft (posted from DRAFT by the server)", async () => {
+        api.get.mockImplementation(async () => ({ ...HAND_DRAFT, renewedFromLeaseId: "lease-0" }));
+        renderPage();
+        expect(await screen.findByTestId("lease-post")).toBeInTheDocument();
     });
 });

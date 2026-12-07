@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.AddChargeRequest;
 import com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest;
@@ -357,7 +359,7 @@ class TenantDeletionPostedLeaseIT extends AbstractPostgresIT {
                     TenantContextHolder.setTenantId(otherTenant);
                     LeaseTestFixtures.authenticateAsTenantAdmin();
                     try {
-                        return posting.post(toPostConcurrently);
+                        return posting.post(ContractStep.generated(toPostConcurrently));
                     } finally {
                         TenantContextHolder.clear();
                         LeaseTestFixtures.clearAuth();

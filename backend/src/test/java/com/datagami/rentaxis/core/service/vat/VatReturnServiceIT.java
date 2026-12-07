@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.vat;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.vat.VatReturnDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.AccountService;
@@ -436,7 +438,7 @@ class VatReturnServiceIT extends AbstractPostgresIT {
                 List.of(vatLine("RENT", "60000")));
         fixtures.generateGrid(leaseId, 4, START);
         fixtures.numberGrid(leaseId, "730001");
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         quarter();
         VatReturnDTO filed = service.file(Q2, "FTA-R11");
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
@@ -468,7 +470,7 @@ class VatReturnServiceIT extends AbstractPostgresIT {
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
         fixtures.numberGrid(leaseId, "740001");
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         quarter();
         service.file(Q2, "FTA-S23");
         int before = taxInvoices.forLease(leaseId).size();
@@ -503,7 +505,7 @@ class VatReturnServiceIT extends AbstractPostgresIT {
                 List.of(vatLine("RENT", "60000")));
         fixtures.generateGrid(leaseId, 4, START);
         fixtures.numberGrid(leaseId, "750001");
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
         renewal.extend(leaseId, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(LocalDate.of(2027, 7, 31), null,
                 List.of(vatLine("RENT", "18000")), List.of(LeaseTestFixtures.chequeRow("18900", LocalDate.of(2027, 5, 1)))));

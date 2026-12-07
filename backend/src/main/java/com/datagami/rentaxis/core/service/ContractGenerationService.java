@@ -105,6 +105,22 @@ public class ContractGenerationService {
         this.events = events;
     }
 
+    static final String CONTRACT_NEEDS_GRID = "Generate the cheque grid first (Cheques tab): the contract"
+            + " prints the payment schedule, and it is posted from Pending Signature with that grid.";
+
+    /**
+     * Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post. A
+     * contract generated before its cheque grid printed no schedule, and the post
+     * that follows refuses a lease with no grid — the dead end that sent people
+     * posting straight from Draft. So the grid comes first; the cheque numbers,
+     * banks and dates can still be filled in while it awaits signature.
+     */
+    private void requireChequeGrid(Lease lease) {
+        if (chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId()).isEmpty()) {
+            throw new BusinessRuleViolationException(CONTRACT_NEEDS_GRID, "lease.contractNeedsGrid", java.util.Map.of());
+        }
+    }
+
     private boolean useAzureStorage() {
         return azureConnectionString != null && !azureConnectionString.isBlank();
     }
@@ -121,6 +137,7 @@ public class ContractGenerationService {
         if (lease.getStatus() != LeaseStatus.DRAFT && lease.getStatus() != LeaseStatus.PENDING_SIGNATURE) {
             throw new BusinessRuleViolationException("Contract can only be generated for DRAFT or PENDING_SIGNATURE leases");
         }
+        requireChequeGrid(lease);
 
         // Generating a contract does not create a payment plan. Section 4 renders
         // whatever schedule rows already exist — none, for a lease drafted under

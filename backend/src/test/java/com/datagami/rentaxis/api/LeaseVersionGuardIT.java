@@ -18,6 +18,7 @@ import com.datagami.rentaxis.domain.repository.RenterRepository;
 import com.datagami.rentaxis.domain.repository.UnitRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
+import com.datagami.rentaxis.testsupport.ContractStep;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -204,6 +205,7 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
     @Test
     void aPostNamingTheCurrentVersionPosts() {
         UUID id = draftWithGrid("60000");
+        ContractStep.generated(id);
         var res = call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", Map.of("version", versionOf(id)), null);
         assertThat(res.getStatusCode().value()).isEqualTo(200);
         assertThat(dbStatus(id)).isEqualTo(LeaseStatus.ACTIVE.name());
@@ -213,6 +215,7 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
     @Test
     void aPostNamingNoVersionPostsAsBefore() {
         UUID id = draftWithGrid("60000");
+        ContractStep.generated(id);
         assertThat(call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", null, null)
                 .getStatusCode().value()).isEqualTo(200);
         assertThat(dbStatus(id)).isEqualTo(LeaseStatus.ACTIVE.name());
@@ -222,6 +225,8 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
      * The wizard's path over HTTP: create, cut the grid (which moves the version —
      * review A M3 — and says where to in X-Lease-Version), number it, post with the
      * version the wizard adopted. The create's own version is stale by then.
+     * (Since 7 Dec 2026 the wizard ends at Generate contract and the post follows
+     * from Pending Signature; the version rule is the same.)
      */
     @Test
     void theWizardAdoptsTheVersionEachGridWriteReturnsAndPosts() {
@@ -240,6 +245,8 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
 
         assertThat(callList(HttpMethod.POST, "/api/v1/leases/" + id + "/cheques/numbers",
                 Map.of("startingNumber", "910001"), null).getStatusCode().value()).isEqualTo(200);
+        // Generate contract (owner, 7 Dec 2026) comes before the post; the stand-in moves only the status.
+        ContractStep.generated(id);
 
         assertChanged(call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", Map.of("version", v), null));
         assertThat(call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", Map.of("version", afterGrid), null)
