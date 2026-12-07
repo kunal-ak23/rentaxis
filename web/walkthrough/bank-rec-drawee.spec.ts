@@ -410,7 +410,13 @@ test('04 a credit on another drawee account is never paired automatically', asyn
         // The clear dialog lists the cheque, says it is drawn on another account, and leaves it unticked.
         const lineRow = page.getByTestId(`sl-${CREDIT_D}`);
         const lineId = (await lineRow.locator('[data-testid^="sl-actions-"]').getAttribute('data-testid'))!.replace('sl-actions-', '');
-        await page.getByTestId(`row-menu-${lineId}`).click();
+        // Settle the page first: the row menu closes when the page scrolls under it.
+        await lineRow.scrollIntoViewIfNeeded();
+        await beat(page);
+        await expect(async () => {
+            if (!(await page.getByTestId(`act-${CREDIT_D}`).isVisible())) await page.getByTestId(`row-menu-${lineId}`).click();
+            await expect(page.getByTestId(`act-${CREDIT_D}`)).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 20_000 });
         await page.getByTestId(`act-${CREDIT_D}`).click();
         await page.getByTestId('tab-clear').click();
         await expect(page.getByTestId(`cand-drawee-${D.chequeId}`)).toContainText('Different drawee account');
