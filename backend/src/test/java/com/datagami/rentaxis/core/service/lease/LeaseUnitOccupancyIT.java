@@ -141,13 +141,13 @@ class LeaseUnitOccupancyIT extends AbstractPostgresIT {
         fixtures.generateGrid(b, 2, CUR_START.plusDays(10));
         posting.post(ContractStep.generated(a));
 
-        PostLeaseDryRunResponse dry = posting.dryRun(b);
+        PostLeaseDryRunResponse dry = posting.dryRun(ContractStep.generated(b));
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).anyMatch(e -> e.contains("already has an active lease"));
         assertThatThrownBy(() -> posting.post(ContractStep.generated(b)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("already has an active lease");
-        assertThat(statusOf(b)).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(statusOf(b)).isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
     }
 
     /** F14-01: a posted lease starting later reserves its unit; it does not occupy it. */

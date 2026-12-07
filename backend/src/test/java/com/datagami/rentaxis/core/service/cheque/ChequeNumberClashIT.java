@@ -95,7 +95,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
     @Test
     void theSameRentersChequeCannotBeRegisteredOnASecondLease() {
         String book = LeaseTestFixtures.nextChequeBook();
-        posting.post(draftWithNumbers(fixtures.renter(), book));
+        posting.post(ContractStep.generated(draftWithNumbers(fixtures.renter(), book)));
 
         UUID second = draftWithNumbers(fixtures.renter(), book);
         var dry = posting.dryRun(second);
@@ -110,7 +110,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
     @Test
     void aRowAddedToAPostedLeaseCannotReuseAnotherLeasesCheque() {
         String book = LeaseTestFixtures.nextChequeBook();
-        posting.post(draftWithNumbers(fixtures.renter(), book));
+        posting.post(ContractStep.generated(draftWithNumbers(fixtures.renter(), book)));
         UUID second = draftWithNumbers(fixtures.renter(), LeaseTestFixtures.nextChequeBook());
         posting.post(ContractStep.generated(second));
 
@@ -124,7 +124,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
     @Test
     void anotherRentersChequeWithTheSameNumberIsADifferentCheque() {
         String book = LeaseTestFixtures.nextChequeBook();
-        posting.post(draftWithNumbers(fixtures.renter(), book));
+        posting.post(ContractStep.generated(draftWithNumbers(fixtures.renter(), book)));
 
         UUID other = draftWithNumbers(fixtures.createRenter("Other Drawer"), book);
         assertThat(posting.dryRun(other).errors()).isEmpty();

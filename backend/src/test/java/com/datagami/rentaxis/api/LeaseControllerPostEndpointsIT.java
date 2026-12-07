@@ -21,6 +21,7 @@ import com.datagami.rentaxis.domain.repository.UnitRepository;
 import com.datagami.rentaxis.domain.repository.UserPropertyAssignmentRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
+import com.datagami.rentaxis.testsupport.ContractStep;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -176,6 +177,7 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
     @Test
     void accountantMayPostAndAmendTheLease() {
         generateGrid();
+        ContractStep.generated(leaseId);
 
         ResponseEntity<Map> posted = body(accountant, HttpMethod.POST, postPath(), null);
         assertThat(posted.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -209,14 +211,18 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
         assertThat(dry.getBody().get("ok")).isEqualTo(false);
         assertThat((List<?>) dry.getBody().get("errors")).isNotEmpty();
         assertThat(dry.getBody().get("errors").toString()).contains("no cheque grid");
+        // A hand-drafted draft: its contract is generated first (owner, 7 Dec 2026).
+        assertThat(dry.getBody().get("contractRequired")).isEqualTo(true);
         assertThat(currentStatus()).isEqualTo(LeaseStatus.DRAFT);
 
-        // And once the grid exists it says so, still without posting.
+        // And once the grid exists and the contract is generated it says so, still without posting.
         generateGrid();
+        ContractStep.generated(leaseId);
         ResponseEntity<Map> clean = body(accountant, HttpMethod.POST, postPath() + "?dryRun=true", null);
         assertThat(clean.getBody().get("ok")).isEqualTo(true);
+        assertThat(clean.getBody().get("contractRequired")).isEqualTo(false);
         assertThat((List<?>) clean.getBody().get("errors")).isEmpty();
-        assertThat(currentStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(currentStatus()).isEqualTo(LeaseStatus.PENDING_SIGNATURE);
     }
 
     /**

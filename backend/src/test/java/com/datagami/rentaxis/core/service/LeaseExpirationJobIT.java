@@ -453,7 +453,7 @@ class LeaseExpirationJobIT extends AbstractPostgresIT {
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("already has an active lease");
 
-        assertThat(statusOf(waitingLease)).as("still a draft").isEqualTo(LeaseStatus.DRAFT);
+        assertThat(statusOf(waitingLease)).as("still awaiting signature").isEqualTo(LeaseStatus.PENDING_SIGNATURE) /* generated, then refused: unchanged */;
         assertThat(unitOf(sittingLease).getStatus()).isEqualTo(UnitStatus.OCCUPIED);
         assertThat(unitOf(sittingLease).getCurrentTenantName()).isEqualTo("Sitting Renter");
         TenantContextHolder.clear();
