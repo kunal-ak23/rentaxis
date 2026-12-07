@@ -347,7 +347,7 @@ public class LeaseTestFixtures {
         if (startingNumber != null) {
             numberGrid(leaseId, startingNumber);
         }
-        return leasePosting.post(leaseId);
+        return leasePosting.post(ContractStep.generated(leaseId));
     }
 
     /**

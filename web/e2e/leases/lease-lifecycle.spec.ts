@@ -37,7 +37,7 @@ async function pickSearchable(page: Page, triggerIndex: number, query: string) {
   await page.getByRole('option', { name: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }).first().click();
 }
 
-/** Draft -> lines -> cheques -> post, through the real wizard. Returns the posted lease's URL. */
+/** Draft -> lines -> cheques -> generate contract -> post, through the real wizard and the contract page. */
 async function draftLineAndPost(
   page: Page,
   opts: { unitNumber: string; renterName: string; rentAmount: string },
@@ -76,8 +76,13 @@ async function draftLineAndPost(
   // Step 5: review — the server's own dry run must come back clean before Post is live.
   await expect(page.getByTestId('wizard-review')).toBeVisible();
   await expect(page.getByTestId('wizard-dry-run-ok')).toBeVisible({ timeout: 10_000 });
-  await page.getByTestId('wizard-post').click();
-  await page.waitForURL(/\/dashboard\/leases\/[0-9a-f-]{36}/, { timeout: 15_000 });
+  // Owner, 7 Dec 2026: the wizard ends with Generate contract (-> Pending Signature);
+  // the contract page then posts it.
+  await page.getByTestId('wizard-generate-contract').click();
+  await page.waitForURL(/\/dashboard\/leases\/[0-9a-f-]{36}/, { timeout: 30_000 });
+  await expect(page.getByTestId('lease-status')).toHaveText(/pending signature/i, { timeout: 10_000 });
+  await page.getByTestId('lease-post').click();
+  await page.getByTestId('post-lease-confirm').click();
 }
 
 test.describe('Lease Lifecycle', () => {

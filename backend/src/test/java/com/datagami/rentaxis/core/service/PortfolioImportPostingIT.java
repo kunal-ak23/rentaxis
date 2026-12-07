@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.PortfolioImportJobDetailsDTO;
 import com.datagami.rentaxis.api.dto.ledger.RoleMappingDTO;
 import com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO;
@@ -346,7 +348,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             l.setStatus(LeaseStatus.ACTIVE);
             leases.save(l);
         });
-        assertThatThrownBy(() -> leasePosting.post(draftId))
+        assertThatThrownBy(() -> leasePosting.post(ContractStep.generated(draftId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("ACTIVE but was never posted");
     }

@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.recognition;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.LeaseLineDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO;
@@ -229,7 +231,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
                 List.of(vatLine("RENT", "36500"), line("PARKING_FEE", "3650"), line("ADMIN_FEE", "10000")));
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         recognition.runTo(AUG_31, false);
         List<LeaseLineInput> amended = new ArrayList<>();
         for (LeaseLineDTO l : tx.execute(s -> leaseService.getLines(leaseId))) {
@@ -296,7 +298,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
                  where m.lease_id = ? and m.charge_type_id in (select id from charge_types where code = 'MAINTENANCE')""",
                 leaseId);
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         recognition.runTo(AUG_31, false);
         amendAgainUnchanged(leaseId);
 
@@ -377,7 +379,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
                 List.of(vatLine("RENT", "36500"), line("ADMIN_FEE", "10000")));
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);   // INSTALMENT at posting: no contract invoice
+        posting.post(ContractStep.generated(leaseId));   // INSTALMENT at posting: no contract invoice
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);   // changeset 108's pre-rule shape
         List<LeaseLineInput> amended = new ArrayList<>();
         for (LeaseLineDTO l : tx.execute(s -> leaseService.getLines(leaseId))) {
@@ -461,7 +463,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
             jdbc.update("insert into import_batches (id, tenant_id, status) values (?, ?, 'POSTED')", batch, fixtures.tenantId());
             posting.post(leaseId, batch);
         } else {
-            posting.post(leaseId);
+            posting.post(ContractStep.generated(leaseId));
         }
         return leaseId;
     }

@@ -1024,6 +1024,10 @@ def main():
                 f"/api/v1/leases/{lease['id']}/cheques"):
             api.put(f"/api/v1/leases/{lease['id']}/cheques", json=cheques)
         if post and lease.get("status") in ("DRAFT", "PENDING_SIGNATURE"):
+            if lease.get("status") == "DRAFT":
+                # Draft -> Generate contract -> Pending Signature -> Post: the post
+                # refuses a hand-drafted DRAFT (lease.contractNotGenerated).
+                api.post(f"/api/v1/leases/{lease['id']}/generate-contract")
             # PostLeaseResponse — {lease, tcoJournalId, tcoEntryNumber, cheques}.
             posted = api.post(f"/api/v1/leases/{lease['id']}/post")
             lease = posted["lease"]

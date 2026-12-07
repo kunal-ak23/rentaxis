@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.creditnote;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.creditnote.TenantCreditNoteDTO;
 import com.datagami.rentaxis.api.dto.creditnote.TenantCreditNoteRequest;
 import com.datagami.rentaxis.api.dto.ledger.ReverseRequest;
@@ -127,7 +129,7 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END, List.of(vatLine("RENT", "51000")));
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 

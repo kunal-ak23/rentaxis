@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.vat;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.AddChargeRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -412,7 +414,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
                         new BigDecimal("1500.00"), new BigDecimal("1500.00"));
         UUID depositRow = saved.get(0).id();
 
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         vatTaxPoints.runTo(FEB, false);
 
         assertThat(schedule(leaseId)).hasSize(4).noneMatch(p -> depositRow.equals(p.chequeId()));
@@ -452,7 +454,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
                 LeaseTestFixtures.chequeRow("31500", AUG),
                 LeaseTestFixtures.chequeRow("31500", NOV),
                 LeaseTestFixtures.chequeRow("31500", FEB))).get(0).id();
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         posting.amendLines(leaseId, List.of(vatLine("RENT", "60000"), line("ADMIN_FEE", "63000"),
                 line("SECURITY_DEPOSIT", "10000")), "re-price");
@@ -496,7 +498,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
         assertThat(resaved).allSatisfy(c -> assertThat(c.vatAmount()).isEqualByComparingTo("0"));
 
         jdbc.update("update cheques set vat_amount = 1500 where lease_id = ?", leaseId);
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("The cheque grid carries VAT of 6,000.00 but the contract charges none");
         assertThat(count("select count(*) from vat_tax_points where lease_id = ?", leaseId)).isZero();
@@ -663,7 +665,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
                 .containsExactly(new BigDecimal("500.00"), BigDecimal.ZERO, new BigDecimal("500.00"),
                         new BigDecimal("500.00"), new BigDecimal("500.00"));
         UUID deposit = saved.get(1).id();
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         vatTaxPoints.runTo(FEB, false);
         assertThat(schedule(leaseId)).hasSize(4).noneMatch(p -> deposit.equals(p.chequeId()));
         assertThat(count("select count(*) from tax_invoices where cheque_id = ?", deposit)).isZero();
@@ -730,7 +732,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
                 kindRow("10500", AUG, ChequeRowKind.RENT),
                 kindRow("10500", NOV, ChequeRowKind.RENT),
                 kindRow("10500", FEB, ChequeRowKind.RENT)));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         assertThatThrownBy(() -> chequeService.cancel(rows.get(4).id(), null, rows.get(1).id()))
                 .isInstanceOf(BusinessRuleViolationException.class)

@@ -199,9 +199,10 @@ describe("filters and row menus", () => {
         expect(within(row).getByTestId("lease-list-terminate-l-active")).not.toBeVisible();
         expect(Array.from(menu.querySelectorAll('[role="menuitem"]')).map(e => e.getAttribute("data-testid")))
             .toEqual(["lease-action-view-l-active", "lease-action-pdf-l-active", "lease-list-terminate-l-active", "lease-action-docs-l-active"]);
+        // Owner, 7 Dec 2026: a hand-drafted DRAFT offers Generate, not Post — it posts from Pending Signature.
         const draft = screen.getByTestId("lease-actions-menu-panel-l-draft");
         expect(Array.from(draft.querySelectorAll('[role="menuitem"]')).map(e => e.getAttribute("data-testid"))).toEqual([
-            "lease-action-view-l-draft", "lease-action-edit-l-draft", "lease-action-generate-l-draft", "lease-action-post-l-draft",
+            "lease-action-view-l-draft", "lease-action-edit-l-draft", "lease-action-generate-l-draft",
             "lease-action-docs-l-draft", "lease-action-delete-l-draft",
         ]);
         fireEvent.click(within(row).getByTestId("lease-actions-menu-l-active"));

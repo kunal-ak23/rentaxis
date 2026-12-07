@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.cheque;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.SaveSettlementDTO;
 import com.datagami.rentaxis.api.dto.SettlementResponseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
@@ -206,7 +208,7 @@ class ChequeOnEndedLeaseIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         Cheque october = chequeOn(leaseId, RENT_1);

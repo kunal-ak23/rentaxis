@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.lease.LeaseChainLinkDTO;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.TransferLeaseRequest;
@@ -151,7 +153,7 @@ class LeaseChainIT extends AbstractPostgresIT {
         UUID a = renewal.renew(h, new RenewLeaseRequest(H_END.minusDays(14), A_START, A_END,
                 List.of(line("RENT", "60000")), false)).getId();
         fixtures.generateGrid(a, 1, A_START);
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         Property other = tx.execute(s -> fixtures.createProperty("CHN"));
         Unit target = tx.execute(s -> fixtures.createUnit(other, "C-501"));
         UUID b = transfers.draft(a, new TransferLeaseRequest(T, target.getId(), null, null,

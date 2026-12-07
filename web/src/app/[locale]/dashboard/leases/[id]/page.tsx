@@ -24,7 +24,7 @@ import { fmtAmount } from "@/lib/api/ledger";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import ActionsMenu from "@/components/ui/ActionsMenu";
 import SideDrawer from "@/components/ui/SideDrawer";
-import { availableLeaseActions, canGenerateContract as canGenerateContractFor, hasSettlement, leasePermsFor, splitLeaseActions, type LeaseActionId } from "@/lib/leases/leaseActions";
+import { availableLeaseActions, canGenerateContract as canGenerateContractFor, hasSettlement, leasePermsFor, postableFromDraft, splitLeaseActions, type LeaseActionId } from "@/lib/leases/leaseActions";
 import { isVatLease } from "@/lib/leases/leaseVat";
 import { resolveLeaseTab, type LeaseSectionId, type LeaseTab } from "@/lib/nav/routeMap";
 import LeaseSection from "@/components/leases/LeaseSection";
@@ -342,6 +342,8 @@ export default function LeaseDetailPage() {
     useEffect(() => {
         const posted = searchParams?.get("posted");
         if (posted) setBanner(t("postedBanner", { tco: posted }));
+        // Owner, 7 Dec 2026: the wizard now ends by generating the contract.
+        else if (searchParams?.get("generated")) setBanner(t("contractGeneratedBanner"));
     }, [searchParams, t]);
 
     // An old `?tab=journals` is rewritten to the new `?tab=payments&section=journals`
@@ -471,8 +473,15 @@ export default function LeaseDetailPage() {
     };
 
     const handlePreviewContract = async () => {
-        setPreviewLoading(true);
         setContractError(null);
+        // Owner, 7 Dec 2026: the contract prints the payment schedule and is posted with that
+        // grid, so the grid comes first (the server refuses with lease.contractNeedsGrid).
+        if (savedCheques.length === 0) {
+            setChequeError(tCommon("errors.lease.contractNeedsGrid"));
+            selectTab("payments", "cheques");
+            return;
+        }
+        setPreviewLoading(true);
         try {
             const res = await fetch(`/api/proxy/v1/leases/${leaseId}/generate-contract/preview`, { method: "POST" });
             if (res.ok) {
@@ -481,7 +490,7 @@ export default function LeaseDetailPage() {
                 setPreviewOpen(true);
             } else {
                 const body = await res.json().catch(() => ({}));
-                setContractError(body?.message || body?.error || tMaster("failedGenerateContract"));
+                setContractError(serverText(tCommon, body) || body?.error || tMaster("failedGenerateContract"));
             }
         } catch {
             setContractError(tMaster("failedGenerateContract"));
@@ -504,10 +513,11 @@ export default function LeaseDetailPage() {
             const res = await fetch(`/api/proxy/v1/leases/${leaseId}/generate-contract`, { method: "POST" });
             if (res.ok) {
                 closePreview();
-                await loadLease();
+                const detail = await loadLease();
+                if (detail?.status === "PENDING_SIGNATURE") setBanner(t("contractGeneratedBanner"));
             } else {
                 const body = await res.json().catch(() => ({}));
-                setContractError(body?.message || tMaster("failedGenerateContract"));
+                setContractError(serverText(tCommon, body) || tMaster("failedGenerateContract"));
             }
         } finally {
             setConfirmSaving(false);
@@ -626,7 +636,8 @@ export default function LeaseDetailPage() {
     const lineRows = toRows(lease.lines);
     const totals = totalsOf(lineRows, chargeTypes);
 
-    const facts = { status: lease.status, posted, hasContract: !!lease.hasContract, transferredOut: !!lease.transferredToLeaseId };
+    const facts = { status: lease.status, posted, hasContract: !!lease.hasContract, transferredOut: !!lease.transferredToLeaseId,
+        successor: postableFromDraft(lease) };
     const notStarted = !!lease.startDate && lease.startDate > businessTodayIso();
     const { primary, menu } = splitLeaseActions(availableLeaseActions(facts, leasePermsFor(userRole)), lease.status, { notStarted });
     // Each label is the expression the old header button rendered.
@@ -673,7 +684,10 @@ export default function LeaseDetailPage() {
         // Opens the preview; its Confirm saves the contract and moves a draft to Pending Signature.
         generateContract: {
             label: lease.status === "PENDING_SIGNATURE" ? tMaster("regenerateContract") : tMaster("generateContract"),
-            testId: "lease-generate-contract", icon: Sparkles, onSelect: () => { void handlePreviewContract(); },
+            // Owner, 7 Dec 2026: on the Documents tab, where a refusal is shown; with no cheque grid
+            // handlePreviewContract sends the user to the Cheques tab instead.
+            testId: "lease-generate-contract", icon: Sparkles,
+            onSelect: () => { selectTab("documents", "contract"); void handlePreviewContract(); },
         },
     };
 

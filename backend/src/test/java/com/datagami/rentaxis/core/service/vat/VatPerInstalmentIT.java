@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.vat;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
@@ -304,7 +306,7 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
                 c.chequeNumber(), c.chequeDate(), c.payeeBank(), null, null, c.amount(), c.narration(), c.mode(),
                 c.seqNo() == 1 ? new BigDecimal("1400.00") : c.vatAmount())).toList());
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("The cheque grid carries VAT of 5,900.00 but the contract charges 6,000.00");
         assertThat(posting.dryRun(leaseId).errors())
@@ -324,7 +326,7 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
                 .containsExactly(new BigDecimal("3000.00"), new BigDecimal("2000.00"), new BigDecimal("1000.00"));
         assertThat(saved).extracting(ChequeDTO::vatTaxableAmount).usingElementComparator(BigDecimal::compareTo)
                 .containsExactly(new BigDecimal("60000.00"), new BigDecimal("40000.00"), new BigDecimal("20000.00"));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         assertThat(schedule(leaseId)).hasSize(3);
     }
 
@@ -339,14 +341,14 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END, List.of(vatLine("RENT", "120000")));
         fixtures.generateGrid(leaseId, 4, START);
 
-        assertThatThrownBy(() -> posting.post(leaseId))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(leaseId)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("the organisation has no TRN");
         // A lease without VAT needs no TRN.
         UUID plain = fixtures.draftLease(fixtures.createUnit(fixtures.property(), "102"), fixtures.renter(),
                 CONTRACT, START, END, List.of(line("RENT", "120000")));
         fixtures.generateGrid(plain, 4, START);
-        posting.post(plain);
+        posting.post(ContractStep.generated(plain));
     }
 
     // ------------------------------------------------------------------
@@ -359,7 +361,7 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END, List.of(vatLine("RENT", "120000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 transfer("63000", MAY), transfer("63000", NOV)));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         ChequeDTO nov = register(leaseId).get(1);
         LocalDate received = LocalDate.of(2026, 9, 10);
 
@@ -640,7 +642,7 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         chequeGeneration.saveRows(leaseId, List.of(
                 vatRow("38220", start, "1820.00"),
                 vatRow("38430", LocalDate.of(2027, 7, 2), "1830.00")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         LocalDate t = LocalDate.of(2027, 7, 1);
 
         TerminationPreviewDTO preview = termination.preview(leaseId, t);

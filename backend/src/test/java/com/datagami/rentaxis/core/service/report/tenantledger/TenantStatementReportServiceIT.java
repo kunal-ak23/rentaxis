@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.report.tenantledger;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
@@ -133,7 +135,7 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
                 pdc(3, "000303", "2027-02-02", "Rent - 3rd"),
                 pdc(4, "000304", "2027-04-02", "Rent - 4th"),
                 pdc(5, "000305", "2027-06-02", "Rent - 5th")));
-        leasePosting.post(lease1);
+        leasePosting.post(ContractStep.generated(lease1));
         rows1 = grid.list(lease1);
         ChequeDTO c1 = rows1.get(0), c2 = rows1.get(1), c3 = rows1.get(2), c5 = rows1.get(4);
         cheques.deposit(c1.id(), ChequeActionRequest.on(c1.chequeDate()));
@@ -160,7 +162,7 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
         Unit unit201 = fx.createUnit(building2, "201");
         lease2 = fx.draftLease(unit201, tenantA, CONTRACT, START, END, List.of(line("RENT", "6000")));
         fx.generateGrid(lease2, 1, START);
-        leasePosting.post(lease2);
+        leasePosting.post(ContractStep.generated(lease2));
     }
 
     @AfterEach

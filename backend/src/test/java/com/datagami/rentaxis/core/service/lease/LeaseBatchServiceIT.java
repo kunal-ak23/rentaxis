@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseBatch;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
@@ -123,7 +125,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
                     "Fit-out", null, null)));
         }
         f.generateGrid(id, 4, start);
-        posting.post(id);
+        posting.post(ContractStep.generated(id));
         return id;
     }
 
@@ -183,7 +185,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
 
     private void postDraft(UUID draftId) {
         f.numberGrid(draftId, LeaseTestFixtures.nextChequeBook());
-        posting.post(draftId);
+        posting.post(ContractStep.generated(draftId));
     }
 
     private void assertRenewParity(LeaseBatch.RentRule rule, RentChange singleChange, boolean januaryRentFree,
@@ -551,7 +553,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
         UUID id = f.draftLease(unit, f.createRenter("R " + unit.getUnitNumber()), CONTRACT.minusMonths(2), start, end,
                 List.of(line("RENT", "60000")));
         f.generateGrid(id, 4, start);
-        posting.post(id);
+        posting.post(ContractStep.generated(id));
         return id;
     }
 

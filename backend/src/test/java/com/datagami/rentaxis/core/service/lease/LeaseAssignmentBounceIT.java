@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.AssignLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -105,7 +107,7 @@ class LeaseAssignmentBounceIT extends AbstractPostgresIT {
                 row("520042", LocalDate.of(2027, 1, 2), "12750"),
                 row("520043", LocalDate.of(2027, 4, 2), "12750"),
                 row("520044", LocalDate.of(2027, 7, 2), "12750")));
-        leasePosting.post(leaseId);
+        leasePosting.post(ContractStep.generated(leaseId));
         Cheque deposit = chequeOn(leaseId, CONTRACT_DATE);
         chequeService.deposit(deposit.getId(), ChequeActionRequest.on(CONTRACT_DATE));
         chequeService.clear(deposit.getId(), ChequeActionRequest.on(CONTRACT_DATE));

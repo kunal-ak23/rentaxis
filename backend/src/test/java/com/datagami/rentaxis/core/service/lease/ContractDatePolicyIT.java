@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.CreateLeaseDTO;
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
@@ -133,7 +135,7 @@ class ContractDatePolicyIT extends AbstractPostgresIT {
         fixtures.numberGrid(id, "400110");
         jdbc.update("update leases set contract_date = ? where id = ?", YEAR_2099, id);
 
-        assertThatThrownBy(() -> posting.post(id))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(id)))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("more than a year ahead");
         assertThat(jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?",

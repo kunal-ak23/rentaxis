@@ -37,6 +37,7 @@ import { stripInvalidIdParams } from "@/lib/urlIds";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 import { saveResponse } from "@/lib/download";
+import { canPostLease } from "@/lib/leases/leaseActions";
 
 const openInNewTab = (href: string) => window.open(href, "_blank", "noopener");
 
@@ -424,7 +425,7 @@ function LeasesList() {
         setSelected(new Set());
         fetchLeases();
     };
-    const handleBulkPost = () => runBulkPost(filteredLeases.filter(l => selected.has(l.id) && l.status === "DRAFT"));
+    const handleBulkPost = () => runBulkPost(filteredLeases.filter(l => selected.has(l.id) && canPostLease(l)));
     // Review A M5: only failures a second attempt can fix. A lease.changed row moved after it
     // was selected; retrying it — least of all with the version the re-read list shows —
     // would post figures nobody reviewed. Retries keep the version the user selected.
@@ -513,12 +514,17 @@ function LeasesList() {
             } else if (res.status === 403) {
                 alert(t("noPermissionGenerateContract"));
             } else {
-                let detail: string | null = null;
+                let body: { code?: string | null; message?: string | null; error?: string | null } = {};
                 try {
-                    const body = await res.json();
-                    detail = body?.message || body?.error || null;
+                    body = await res.json();
                 } catch {}
-                alert(detail || t("failedGenerateContract"));
+                if (body?.code === "lease.contractNeedsGrid") {
+                    // Owner, 7 Dec 2026: the grid comes first — the contract page's Cheques section.
+                    alert(serverText(tCommon, body));
+                    router.push(`/dashboard/leases/${id}?tab=payments&section=cheques`);
+                    return;
+                }
+                alert(serverText(tCommon, body) || body?.error || t("failedGenerateContract"));
             }
         } catch (err) {
             console.error(err);
@@ -697,10 +703,12 @@ function LeasesList() {
         if (lease.status === 'DRAFT' && canManageLeases) {
             items.push({ id: "edit", label: t("edit"), testId: surface === "card" ? `lease-card-edit-${lease.id}` : id("edit"), icon: Pencil, onSelect: () => handleEditDraft(lease) });
         }
-        if (lease.status === 'DRAFT' && !lease.hasContract && canManageLeases) {
+        // Owner, 7 Dec 2026: Draft → Generate contract → Pending Signature → Post. A draft the
+        // renter rejected (it keeps its old document) is generated again, not posted.
+        if (lease.status === 'DRAFT' && canManageLeases) {
             items.push({ id: "generate", label: surface === "card" ? t("generateContract") : t("generate"), testId: id("generate"), icon: Sparkles, onSelect: () => handleGenerateContract(lease.id) });
         }
-        if ((lease.status === 'DRAFT' || lease.status === 'PENDING_SIGNATURE') && canPostLeases) {
+        if (canPostLease(lease) && canPostLeases) {
             items.push({ id: "post", label: tl("postLease"), testId: id("post"), icon: CheckCircle, href: `/dashboard/leases/${lease.id}` });
         }
         // QA-01: a posted contract downloads too; the server renders it when no PDF was stored.
@@ -848,7 +856,9 @@ function LeasesList() {
     const listBounded = listRead.kind === "bounded";
     // A status the Filters select narrowed a multi-status pill (or All) to, shown as a chip.
     const narrowed = statusFilter && (view === "all" || viewStatuses(listState).length > 1) ? statusFilter : "";
-    const selectableDrafts = filteredLeases.filter(l => l.status === "DRAFT");
+    // Owner, 7 Dec 2026: what the server posts — a pending-signature contract, or a renewal or
+    // transfer draft (the renewal season's bulk post); a hand-drafted DRAFT is generated first.
+    const selectableDrafts = filteredLeases.filter(canPostLease);
 
     return (
         <div>
@@ -1096,7 +1106,7 @@ function LeasesList() {
                                             >
                                                 {canPostLeases && (
                                                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                                                        {lease.status === 'DRAFT' && (
+                                                        {canPostLease(lease) && (
                                                             <input
                                                                 type="checkbox"
                                                                 aria-label={`${t("unit")} ${lease.unitIdentifier}`}

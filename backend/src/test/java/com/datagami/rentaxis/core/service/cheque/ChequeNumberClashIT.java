@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.cheque;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.PostLeaseResponse;
@@ -99,7 +101,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
         var dry = posting.dryRun(second);
         assertThat(dry.ok()).isFalse();
         assertThat(dry.errors()).anyMatch(e -> e.contains("is already registered for this renter on another lease"));
-        assertThatThrownBy(() -> posting.post(second))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(second)))
                 .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
                 .hasMessageContaining("is already registered for this renter on another lease");
     }
@@ -110,7 +112,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
         String book = LeaseTestFixtures.nextChequeBook();
         posting.post(draftWithNumbers(fixtures.renter(), book));
         UUID second = draftWithNumbers(fixtures.renter(), LeaseTestFixtures.nextChequeBook());
-        posting.post(second);
+        posting.post(ContractStep.generated(second));
 
         assertThatThrownBy(() -> cheques.addRowToPostedLease(second, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(
                 null, null, START, book, START.plusMonths(3), "Emirates NBD", null, null,
@@ -126,7 +128,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
 
         UUID other = draftWithNumbers(fixtures.createRenter("Other Drawer"), book);
         assertThat(posting.dryRun(other).errors()).isEmpty();
-        posting.post(other);
+        posting.post(ContractStep.generated(other));
     }
 
     /** R1 P3-3: spaces are not part of a cheque number, on either side of the comparison. */
@@ -138,7 +140,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
         int spaced = jdbc.update("update cheques set cheque_number = ' ' || substr(cheque_number, 1, 3) || ' '"
                 + " || substr(cheque_number, 4) || ' ' where lease_id = ? and cheque_number is not null", first);
         assertThat(spaced).isPositive();
-        posting.post(first);
+        posting.post(ContractStep.generated(first));
 
         UUID second = draftWithNumbers(fixtures.renter(), book);
         assertThat(posting.dryRun(second).errors())
@@ -150,7 +152,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
     void aReturnedChequeMayBeRegisteredAgain() {
         String book = LeaseTestFixtures.nextChequeBook();
         UUID first = draftWithNumbers(fixtures.renter(), book);
-        var posted = posting.post(first);
+        var posted = posting.post(ContractStep.generated(first));
         for (var c : posted.cheques()) {
             if (c.chequeNumber() != null) cheques.returnToTenant(c.id(), CONTRACT_DATE, "Unit transfer");
         }

@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -157,7 +159,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         assertThat(groups.depositCarried()).isEqualByComparingTo("3000");
         assertThat(journalCount(JournalDocType.TCR)).as("the dry run writes nothing").isZero();
 
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
 
         // A: ended at T with no fee, carried rows gone, nothing left — closed.
         Lease left = lease(a);
@@ -233,7 +235,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 Thread.sleep(250);
             }
         }
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         assertThat(register(b)).filteredOn(c -> c.getTransferredFromId() != null).hasSize(2);
 
         byte[] pdf = contractReceipts.receipt(b).pdf();
@@ -268,7 +270,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-202"));
         UUID b = draftB(a, target, "41589.04");
 
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
 
         UUID copyId = chequeOn(a, JUL).getTransferredToId();
         Cheque copy = register(b).stream().filter(c -> c.getId().equals(copyId)).findFirst().orElseThrow();
@@ -292,6 +294,9 @@ class LeaseTransferIT extends AbstractPostgresIT {
         // F15-13: the review lists the carried cheques the post registers, and counts their PDRs.
         assertThat(dry.carriedCheques()).isNotEmpty();
         assertThat(dry.journals().pdr()).isEqualTo(dry.carriedCheques().size());
+        // Owner, 7 Dec 2026: a transfer successor posts from DRAFT — no contract to generate first.
+        assertThat(dry.contractRequired()).isFalse();
+        assertThat(lease(b).getStatus()).isEqualTo(LeaseStatus.DRAFT);
         posting.post(b);
         assertThat(lease(b).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
         assertTrialBalanceBalances();
@@ -317,7 +322,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 LeaseTestFixtures.authenticateAsTenantAdmin();
                 try {
                     go.await(20, java.util.concurrent.TimeUnit.SECONDS);
-                    return posting.post(b);
+                    return posting.post(ContractStep.generated(b));
                 } finally {
                     TenantContextHolder.clear();
                     LeaseTestFixtures.clearAuth();
@@ -370,7 +375,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         assertThat(dry.chequeTotal()).as("the carried rows count in the grid, as on post").isEqualByComparingTo("30000");
         String gap = "the rows must total 33,780.82 (3,780.82 still to collect)";
         assertThat(String.join(" ", dry.errors())).contains(gap);
-        assertThatThrownBy(() -> posting.post(b)).isInstanceOf(BusinessRuleViolationException.class)
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(b))).isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining(gap);
         assertThat(lease(a).getStatus()).as("rolled back").isEqualTo(LeaseStatus.ACTIVE);
     }
@@ -393,7 +398,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(b);
         assertThat(dry.errors()).isEmpty();
         assertThat(dry.ok()).isTrue();
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
 
         assertThat(lease(b).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
         assertThat(register(b)).isEmpty();
@@ -411,7 +416,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 com.datagami.rentaxis.domain.entity.enums.PenaltyReason.LATE_PAYMENT, new BigDecimal("500"), "Late"), null);
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-214"));
         UUID b = transfers.draft(a, request(T, target.getId(), List.of(line("RENT", "37808.22"))), posting).getId();
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         String row = jdbc.queryForObject("select status || '|' || resolution_note from penalty_assessments where id = ?",
                 String.class, proposed.id());
         assertThat(row).startsWith("WAIVED|Lapsed: not decided before the tenancy moved to A-214 on 15/05/2026");
@@ -424,7 +429,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-212"));
         UUID b = transfers.draft(a, request(T, target.getId(), List.of(line("RENT", "30000"))), posting).getId();
         assertThat(posting.dryRun(b).ok()).isTrue();
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, b, fixtures.property())).isEqualByComparingTo("-7808.22");
         assertTrialBalanceBalances();
     }
@@ -443,7 +448,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(b);
         assertThat(dry.errors()).isEmpty();
         assertThat(dry.notices()).singleElement().asString().contains("declared on the contract date");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         assertThat(lease(b).getVatTiming()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.VatTiming.CONTRACT);
         Boolean documented = tx.execute(s -> vatTaxPoints.contractDocumented(b));
         assertThat(documented).as("tax invoice issued").isTrue();
@@ -458,7 +463,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Property other = tx.execute(s -> fixtures.createProperty("OTH"));
         Unit target = tx.execute(s -> fixtures.createUnit(other, "B-301"));
         UUID b = draftB(a, target, "41589.04");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, b, other)).isEqualByComparingTo("-3000");
         assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, a, fixtures.property())).isZero();
         assertThat(leaf(AccountRole.SECURITY_DEPOSIT, other)).isNotEqualTo(leaf(AccountRole.SECURITY_DEPOSIT, fixtures.property()));
@@ -480,7 +485,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Property other = tx.execute(s -> fixtures.createProperty("OTH"));
         Unit target = tx.execute(s -> fixtures.createUnit(other, "B-302"));
         UUID b = draftB(a, target, "41589.04");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         endAndSettle(b, fixtures.property(), other);
     }
 
@@ -489,7 +494,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         UUID a = leaseA(true);
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-206"));
         UUID b = draftB(a, target, "41589.04");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         endAndSettle(b, fixtures.property(), fixtures.property());
     }
 
@@ -523,7 +528,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-202"));
         // C excludes the bounced 15,000: the gap is the same as the worked example's.
         UUID b = draftB(a, target, "41589.04");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         assertThat(lease(a).getStatus()).isEqualTo(LeaseStatus.TERMINATED);
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, a, fixtures.property())).isEqualByComparingTo("15000");
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, b, fixtures.property())).isZero();
@@ -559,7 +564,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         Unit target = tx.execute(s -> fixtures.createUnit(other, "B-310"));
         UUID b = draftB(a, target, "41589.04");
         assertThat(settlements.statement(a).depositCarriedTo()).as("a draft transfer carries nothing").isNull();
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         long journalsBefore = jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?",
                 Long.class, fixtures.tenantId());
 
@@ -599,7 +604,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(b);
         assertThat(dry.ok()).isFalse();
         assertThat(String.join(" ", dry.errors())).contains("780.82 still to collect");
-        assertThatThrownBy(() -> posting.post(b)).isInstanceOf(BusinessRuleViolationException.class)
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(b))).isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("780.82 still to collect");
         assertThat(lease(a).getStatus()).as("rolled back").isEqualTo(LeaseStatus.ACTIVE);
         assertThat(chequeOn(a, OCT).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
@@ -611,7 +616,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 List.of(line("RENT", "41589.04")), List.of(new TransferLeaseRequest.ChequeDisposition(
                         chequeOn(a, JUL).getId(), "KEEP"))), posting).getId();
         chequeGeneration.saveRows(b2, List.of(row("620010", B_START, B_START, "3780.82")));
-        posting.post(b2);
+        posting.post(ContractStep.generated(b2));
         assertThat(chequeOn(a, JUL).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
         assertThat(register(b2)).filteredOn(c -> c.getTransferredFromId() != null).singleElement()
                 .satisfies(c -> assertThat(c.getChequeDate()).isEqualTo(OCT));
@@ -658,7 +663,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("630042", CONTRACT, APR, "15000"),
                 row("630043", CONTRACT, JUL, "15000"),
                 row("630044", CONTRACT, OCT, "15000")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         for (LocalDate d : List.of(CONTRACT, JAN, APR)) {
             Cheque c = chequeOn(a, d);
             chequeService.deposit(c.getId(), ChequeActionRequest.on(d));
@@ -675,7 +680,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         chequeGeneration.saveRows(byHand.getId(), List.of(row("630050", B_START, B_START, "6085.48")));
         // F15-07: the review lists the refusal the post will raise.
         assertThat(posting.dryRun(byHand.getId()).errors()).anyMatch(e -> e.contains("was charged on the old lease"));
-        assertThatThrownBy(() -> posting.post(byHand.getId()))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(byHand.getId())))
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode()).isEqualTo("lease.transferFeeChargedTwice");
         assertThat(lease(a).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
     }
@@ -693,7 +698,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 List.of(line("RENT", "60000"), line("PARKING_FEE", "3650")));
         jdbc.update("update leases set fee_timing = 'AT_POSTING' where id = ?", a);
         chequeGeneration.saveRows(a, List.of(row("680041", LocalDate.of(2024, 12, 20), LocalDate.of(2025, 1, 1), "63650")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         renewal.extend(a, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(END, null,
                 List.of(new LeaseLineInput(null, "RENT", new BigDecimal("60000"), BigDecimal.ZERO, null, null, null, null, null)),
                 List.of(LeaseTestFixtures.chequeRow("60000", LocalDate.of(2026, 1, 1)))));
@@ -716,7 +721,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("670042", CONTRACT, APR, "15912.50"),
                 row("670043", CONTRACT, JUL, "15912.50"),
                 row("670044", CONTRACT, OCT, "15912.50")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         renewal.extend(a, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(LocalDate.of(2027, 3, 31), null,
                 List.of(new LeaseLineInput(null, "RENT", new BigDecimal("14794.52"), BigDecimal.ZERO, null, null, null, null, null)),
                 List.of(LeaseTestFixtures.chequeRow("14794.52", LocalDate.of(2027, 1, 2)))));
@@ -801,7 +806,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("690042", CONTRACT, APR, "15912.50"),
                 row("690043", CONTRACT, JUL, "15912.50"),
                 row("690044", CONTRACT, OCT, "15912.50")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         LocalDate extEnd = LocalDate.of(2027, 3, 31);
         renewal.extend(a, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(extEnd, null,
                 List.of(new LeaseLineInput(null, "RENT", new BigDecimal("14794.52"), BigDecimal.ZERO, null, null, null, null, null)),
@@ -837,7 +842,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         UUID a = fixtures.draftLease(CONTRACT, START, END, List.of(line("RENT", "60000"), line("PARKING_FEE", "3650")));
         jdbc.update("update leases set fee_timing = 'AT_POSTING' where id = ?", a);
         chequeGeneration.saveRows(a, List.of(row("691041", CONTRACT, JAN, "63650")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         jdbc.update("update leases set fee_timing = 'OVER_TERM' where id = ?", a);
         LocalDate extEnd = LocalDate.of(2027, 3, 31);
         LocalDate jan27 = LocalDate.of(2027, 1, 1);
@@ -880,7 +885,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
     void aSteppedLeaseTransfersAtTheStepsInForceAndATypedRentReplacesTheSteps() {
         UUID a = steppedDraft();
         chequeGeneration.saveRows(a, List.of(row("690051", CONTRACT, JAN, "75000")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         Cheque paid = chequeOn(a, JAN);
         chequeService.deposit(paid.getId(), ChequeActionRequest.on(JAN));
         chequeService.clear(paid.getId(), ChequeActionRequest.on(JAN));
@@ -907,7 +912,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(new BigDecimal("15000.00"), t.plusDays(1)),
                         org.assertj.core.groups.Tuple.tuple(new BigDecimal("45000.00"), APR1));
         // B posts: A's 75,000 paid up front carries as a credit that covers B's 60,000.
-        posting.post(b.getId());
+        posting.post(ContractStep.generated(b.getId()));
         assertThat(lease(b.getId()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
         assertTrialBalanceBalances();
     }
@@ -928,7 +933,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("660042", CONTRACT, APR, "15000"),
                 row("660043", CONTRACT, JUL, "15000"),
                 row("660044", CONTRACT, OCT, "15000")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         for (LocalDate d : List.of(CONTRACT, JAN, APR)) {
             Cheque c = chequeOn(a, d);
             chequeService.deposit(c.getId(), ChequeActionRequest.on(d));
@@ -936,7 +941,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         }
         Unit target = tx.execute(s -> fixtures.createUnit(fixtures.property(), "A-208"));
         UUID b = transfers.draft(a, request(T, target.getId(), null), posting).getId();
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         // TERMINATED by the transfer; CLOSED at once when nothing is left to collect on A.
         assertThat(lease(a).getStatus()).isIn(LeaseStatus.TERMINATED, LeaseStatus.CLOSED);
 
@@ -967,7 +972,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("640042", CONTRACT, APR, "15000"),
                 row("640043", CONTRACT, JUL, "15000"),
                 row("640044", CONTRACT, OCT, "15000")));
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         for (LocalDate d : List.of(CONTRACT, JAN, APR)) {
             Cheque c = chequeOn(a, d);
             chequeService.deposit(c.getId(), ChequeActionRequest.on(d));
@@ -975,7 +980,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         }
         Property p2 = tx.execute(s -> fixtures.createProperty("P2"));
         UUID b = draftB(a, tx.execute(s -> fixtures.createUnit(p2, "P2-1")), "41589.04");
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         Property p3 = tx.execute(s -> fixtures.createProperty("P3"));
         LocalDate t2 = LocalDate.of(2026, 6, 30);
         LeaseDTO c = transfers.draft(b, new TransferLeaseRequest(t2, tx.execute(s -> fixtures.createUnit(p3, "P3-1")).getId(),
@@ -984,7 +989,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
         var est = tx.execute(s -> transfers.estimateForDryRun(leaseRepo.findById(cId).orElseThrow()));
         BigDecimal ownRows = new BigDecimal("60000").add(est.carriedBalance()).subtract(est.carriedTotal());
         chequeGeneration.saveRows(cId, List.of(row("640050", t2.plusDays(1), t2.plusDays(1), ownRows.toPlainString())));
-        posting.post(cId);
+        posting.post(ContractStep.generated(cId));
         assertThat(balanceOf(AccountRole.PARKING_DEPOSIT, cId, p3)).isEqualByComparingTo("-500");
         assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, cId, p3)).isZero();
         BigDecimal held = tx.execute(s -> depositLedger.depositHeld(leaseRepo.findById(cId).orElseThrow()));
@@ -1008,7 +1013,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode()).isEqualTo("lease.renewHasTransfer");
         // B moved off the day after the move date is refused at post.
         jdbc.update("update leases set start_date = ? where id = ?", LocalDate.of(2026, 5, 20), b);
-        assertThatThrownBy(() -> posting.post(b)).hasMessageContaining("must start the day after the move date");
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(b))).hasMessageContaining("must start the day after the move date");
         // Only paper still in the drawer can be carried (a banked row is simulated here).
         tx.executeWithoutResult(st -> leaseService.deleteDraftLease(b));
         jdbc.update("update cheques set status = 'DEPOSITED' where id = ?", chequeOn(a, JUL).getId());
@@ -1028,7 +1033,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
                 row("610042", CONTRACT, APR, "15000"),
                 row("610043", CONTRACT, JUL, "15000"),
                 row("610044", CONTRACT, OCT, "15000")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         for (LocalDate d : aprilCleared ? List.of(CONTRACT, JAN, APR) : List.of(CONTRACT, JAN)) {
             Cheque c = chequeOn(leaseId, d);
             chequeService.deposit(c.getId(), ChequeActionRequest.on(d));
@@ -1041,7 +1046,7 @@ class LeaseTransferIT extends AbstractPostgresIT {
     private UUID prepaidLeaseA(LeaseLineInput rent, String cheque) {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END, List.of(rent));
         chequeGeneration.saveRows(leaseId, List.of(row("610050", CONTRACT, JAN, cheque)));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         Cheque c = chequeOn(leaseId, JAN);
         chequeService.deposit(c.getId(), ChequeActionRequest.on(JAN));
         chequeService.clear(c.getId(), ChequeActionRequest.on(JAN));

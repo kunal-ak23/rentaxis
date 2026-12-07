@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
 import com.datagami.rentaxis.core.service.lease.ChequeGenerationService;
 import com.datagami.rentaxis.core.service.lease.LeasePostingService;
@@ -208,7 +210,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
             LeaseTestFixtures.authenticateAsTenantAdmin();
             try {
                 go.await();
-                posting.post(id);
+                posting.post(ContractStep.generated(id));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {

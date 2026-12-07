@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.golden;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.CreateLeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
@@ -260,7 +262,7 @@ class GoldenLedgerTenantOneIT extends AbstractPostgresIT {
 
     /** The contract's whole life, in the order the client's office did it. */
     private void replay() {
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         List<ChequeDTO> rows = grid.list(leaseId);
         assertThat(rows).hasSize(7);
@@ -521,7 +523,7 @@ class GoldenLedgerTenantOneIT extends AbstractPostgresIT {
         // Spec §6.4: "After posting the renter's ledger nets to zero, as in PACT."
         // Asserted before the cheque lifecycle runs, because that is the only moment
         // it holds — the first clearance moves money into the bank.
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
 
         Map<String, AccountLedgerDTO> actual = renterLedgerByAccount();
         assertThat(actual.get(RENT_RECEIVABLE).closingBalance()).isEqualByComparingTo("0.00");

@@ -135,13 +135,23 @@ describe("contract header", () => {
         expect(menuIds()).not.toContain("lease-write-off");
     });
 
-    it("leads a draft with Edit, Generate contract and Post, and keeps Delete in the menu", async () => {
+    it("leads a draft with Edit and Generate contract (not Post), and keeps Delete in the menu", async () => {
         role = "TENANT_ADMIN";
         api.get.mockImplementation(async () => ({ ...lease("DRAFT"), postedAt: null, postingJournalId: null }));
         renderPage();
         await screen.findByTestId("lease-actions");
-        expect(primaryIds()).toEqual(["lease-edit", "lease-generate-contract", "lease-post"]);
+        expect(primaryIds()).toEqual(["lease-edit", "lease-generate-contract"]);
         expect(menuIds()).toEqual(["lease-delete"]);
+    });
+
+    it("leads a contract awaiting signature with Edit and Post", async () => {
+        role = "TENANT_ADMIN";
+        api.get.mockImplementation(async () => ({ ...lease("PENDING_SIGNATURE"), postedAt: null, postingJournalId: null }));
+        renderPage();
+        await screen.findByTestId("lease-actions");
+        expect(primaryIds()).toEqual(["lease-edit", "lease-post"]);
+        // #518: Regenerate contract stays under More actions.
+        expect(menuIds()).toContain("lease-generate-contract");
     });
 
     it("opens the assignment card in a drawer instead of always showing it", async () => {

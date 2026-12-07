@@ -439,6 +439,8 @@ class Seed:
                         "foldDepositsAndFeesIntoFirst": False, "mode": "PDC"})
                     self.api.post(f"/api/v1/leases/{lease['id']}/cheques/numbers", {"startingNumber": g["startingNumber"]})
             if c.get("post", True):
+                # Draft -> Generate contract -> Pending Signature -> Post (lease.contractNotGenerated).
+                self.api.post(f"/api/v1/leases/{lease['id']}/generate-contract")
                 posted = self.api.post(f"/api/v1/leases/{lease['id']}/post")
                 lease = posted["lease"]
                 log(f"{key}: posted {posted.get('tcoEntryNumber')}")

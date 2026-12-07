@@ -42,7 +42,22 @@ public record PostLeaseDryRunResponse(boolean ok,
                                       List<CarriedCheque> carriedCheques,
                                       /* PR #369 R1 P3-8: what the post will do that is not an error (e.g. a prepaid transfer's VAT timing). */
                                       List<String> notices,
-                                      BigDecimal depositTotal) {
+                                      BigDecimal depositTotal,
+                                      /*
+                                       * Owner, 7 Dec 2026: a contract drafted by hand whose contract has
+                                       * not been generated yet. Its post is refused
+                                       * (lease.contractNotGenerated), so ok is false; it is a flag rather
+                                       * than one more entry in errors because it is the next step, not a
+                                       * fault: the wizard's review offers Generate contract on it.
+                                       */
+                                      boolean contractRequired) {
+
+    public PostLeaseDryRunResponse(boolean ok, List<String> errors, BigDecimal contractValue, BigDecimal contractValueInclVat,
+                                   BigDecimal chequeTotal, BigDecimal depositCarriedForward, JournalPlan journals,
+                                   List<CarriedCheque> carriedCheques, List<String> notices, BigDecimal depositTotal) {
+        this(ok, errors, contractValue, contractValueInclVat, chequeTotal, depositCarriedForward, journals, carriedCheques,
+                notices, depositTotal, false);
+    }
 
     public PostLeaseDryRunResponse(boolean ok, List<String> errors, BigDecimal contractValue, BigDecimal contractValueInclVat,
                                    BigDecimal chequeTotal, BigDecimal depositCarriedForward, JournalPlan journals,

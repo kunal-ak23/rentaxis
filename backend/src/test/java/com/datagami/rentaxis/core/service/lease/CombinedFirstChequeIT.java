@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.LeaseService;
 import com.datagami.rentaxis.core.service.PropertyService;
@@ -147,7 +149,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
         UUID a = draft();
         cheques.generate(a, request(true));
         fixtures.numberGrid(a, LeaseTestFixtures.nextChequeBook());
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         // TCO debits the one receivable for rent + fee; the four PDRs credit it in full.
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, a)).isEqualByComparingTo("0");
         assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, a)).isEqualByComparingTo("61050");
@@ -166,7 +168,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
                 START, START, END, List.of(line("RENT", "60000"), line("ADMIN_FEE", "1050")));
         cheques.generate(b, request(true));
         fixtures.numberGrid(b, LeaseTestFixtures.nextChequeBook());
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         ChequeDTO combined = cheques.list(b).get(0);
         chequeService.deposit(combined.id(), ChequeActionRequest.on(TODAY));
         chequeService.clear(combined.id(), ChequeActionRequest.on(TODAY));
@@ -209,7 +211,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
         assertThat(total(rows)).isEqualByComparingTo("61050");
 
         fixtures.numberGrid(a, LeaseTestFixtures.nextChequeBook());
-        posting.post(a);
+        posting.post(ContractStep.generated(a));
         assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, a)).isEqualByComparingTo("0");
         assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, a)).isEqualByComparingTo("61050");
         assertThat(balanceOf(AccountRole.OUTPUT_VAT_DEFERRED, a)).as("parked by the TCO").isEqualByComparingTo("-50");
@@ -241,7 +243,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
                 START, START, END, List.of(line("RENT", "60000"), vatLine("ADMIN_FEE", "1000")));
         cheques.generate(b, request(true));
         fixtures.numberGrid(b, LeaseTestFixtures.nextChequeBook());
-        posting.post(b);
+        posting.post(ContractStep.generated(b));
         ChequeDTO combined = cheques.list(b).get(0);
         chequeService.deposit(combined.id(), ChequeActionRequest.on(TODAY));
         chequeService.clear(combined.id(), ChequeActionRequest.on(TODAY));

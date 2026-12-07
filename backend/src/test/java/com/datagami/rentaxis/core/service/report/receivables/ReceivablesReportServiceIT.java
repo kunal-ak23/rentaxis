@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.report.receivables;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
@@ -107,7 +109,7 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
         grid.saveRows(lease1, List.of(
                 pdc(1, "000301", "2026-10-02"), pdc(2, "000302", "2026-12-02"), pdc(3, "000303", "2027-02-02"),
                 pdc(4, "000304", "2027-04-02"), pdc(5, "000305", "2027-06-02")));
-        leasePosting.post(lease1);
+        leasePosting.post(ContractStep.generated(lease1));
         List<ChequeDTO> rows1 = grid.list(lease1);
         ChequeDTO c1 = rows1.get(0), c2 = rows1.get(1);
         cheques.deposit(c1.id(), ChequeActionRequest.on(c1.chequeDate()));
@@ -120,7 +122,7 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
         tenantB = fx.createRenter("Tenant B");
         lease2 = fx.draftLease(unit201, tenantB, CONTRACT, START, END, List.of(line("RENT", "6000")));
         fx.generateGrid(lease2, 1, START);
-        leasePosting.post(lease2);
+        leasePosting.post(ContractStep.generated(lease2));
         ChequeDTO b1 = grid.list(lease2).get(0);
         cheques.deposit(b1.id(), ChequeActionRequest.on(b1.chequeDate()));
         cheques.bounce(b1.id(), new ChequeActionRequest(b1.chequeDate(), null, ChequeFailureReason.BOUNCE, null));
@@ -218,7 +220,7 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
         Renter stranger = other.createRenter("Other Org Tenant");
         UUID foreignLease = other.draftLease(other.unit(), stranger, CONTRACT, START, END, List.of(line("RENT", "9000")));
         other.generateGrid(foreignLease, 1, START);
-        leasePosting.post(foreignLease);
+        leasePosting.post(ContractStep.generated(foreignLease));
         ChequeDTO fc = grid.list(foreignLease).get(0);
         cheques.deposit(fc.id(), ChequeActionRequest.on(fc.chequeDate()));
         cheques.bounce(fc.id(), new ChequeActionRequest(fc.chequeDate(), null, ChequeFailureReason.BOUNCE, null));

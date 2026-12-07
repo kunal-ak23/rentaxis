@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.AssignLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -313,7 +315,7 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
 
         // The renter changed under the draft (as an assignment would): the draft cannot post.
         jdbc.update("update leases set renter_id = ? where id = ?", b.getId(), leaseId);
-        assertThatThrownBy(() -> posting.post(successor))
+        assertThatThrownBy(() -> posting.post(ContractStep.generated(successor)))
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode()).isEqualTo("lease.successorRenterMismatch");
         jdbc.update("update leases set renter_id = ? where id = ?", fixtures.renter().getId(), leaseId);
         tx.executeWithoutResult(st -> leaseService.deleteDraftLease(successor));
@@ -522,7 +524,7 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
                 row("510042", CONTRACT_DATE, RENT_2, "12750"),
                 row("510043", CONTRACT_DATE, RENT_3, "12750"),
                 row("510044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 
@@ -568,7 +570,7 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
                 row("500042", CONTRACT_DATE, RENT_2, "12750"),
                 row("500043", CONTRACT_DATE, RENT_3, "12750"),
                 row("500044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         for (LocalDate d : clearFirstTwo ? List.of(CONTRACT_DATE, RENT_1, RENT_2) : List.of(CONTRACT_DATE)) {
             {
                 Cheque c = chequeOn(leaseId, d);

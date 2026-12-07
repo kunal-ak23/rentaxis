@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.SaveSettlementDTO;
 import com.datagami.rentaxis.api.dto.SettlementResponseDTO;
@@ -223,7 +225,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, RENT_1));
@@ -267,7 +269,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, RENT_1));
@@ -295,7 +297,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, RENT_1));
@@ -319,7 +321,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         clearOnItsOwnDate(chequeOn(leaseId, ADMIN_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, DEPOSIT_CHEQUE));
         clearOnItsOwnDate(chequeOn(leaseId, PARKING_CHEQUE));
@@ -1415,7 +1417,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
         LeaseDTO successor = renewal.renew(predecessor, new RenewLeaseRequest(
                 END.minusDays(14), END.plusDays(1), END.plusYears(1), null, true));
         fixtures.generateGrid(successor.getId(), 4, END.plusDays(1));
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         assertThat(lease(predecessor).getStatus()).isEqualTo(LeaseStatus.RENEWED);
         assertThat(settlement.statement(predecessor).depositsHeld()).isEqualByComparingTo("0.00");
@@ -1444,7 +1446,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
         LeaseDTO successor = renewal.renew(predecessor, new RenewLeaseRequest(
                 END.minusDays(14), END.plusDays(1), END.plusYears(1), null, false));
         fixtures.generateGrid(successor.getId(), 4, END.plusDays(1));
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
         assertThat(lease(predecessor).getStatus()).isEqualTo(LeaseStatus.RENEWED);
 
         // Terminating it is still the wrong verb and is still refused.
@@ -1492,7 +1494,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
         LeaseDTO successor = renewal.renew(predecessor, new RenewLeaseRequest(
                 END.minusDays(14), END.plusDays(1), END.plusYears(1), null, true));
         fixtures.generateGrid(successor.getId(), 4, END.plusDays(1));
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         SettlementStatementDTO statement = settlement.statement(predecessor);
         assertThat(statement.depositsHeld()).as("the JV moved it onto the successor")

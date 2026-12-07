@@ -1369,6 +1369,12 @@ export type PostLeaseDryRunResponse = {
   carriedCheques?: { seqNo: number; chequeNumber: string | null; chequeDate: string | null; amount: number }[];
   /** What the real post would do that the accountant should know, not an error. */
   notices?: string[];
+  /**
+   * Owner, 7 Dec 2026: a contract drafted by hand whose contract is not generated yet. The post
+   * refuses it (lease.contractNotGenerated), so `ok` is false; generate the contract, then post.
+   * Absent on an older server.
+   */
+  contractRequired?: boolean;
 };
 
 /** ChequeActionRequest — the shared shape for deposit/clear/receive/bounce/cancel. */
@@ -1762,6 +1768,11 @@ export const leaseApi = {
     get<HoldoverVacatePreview>(`/leases/${id}/holdover/vacate-preview${qs({ movedOutOn })}`),
   holdoverVacate: (id: string, movedOutOn: string, expectedAmount: number) =>
     send<HoldoverVacateResult>("POST", `/leases/${id}/holdover/vacate`, { movedOutOn, expectedAmount }),
+  /**
+   * Generate (and save) the contract PDF: DRAFT → PENDING_SIGNATURE. Refused with
+   * lease.contractNeedsGrid until the lease has its cheque grid.
+   */
+  generateContract: (id: string) => send<unknown>("POST", `/leases/${id}/generate-contract`),
   /** `?dryRun=true` — every validation a post would run, nothing written. */
   dryRunPost: (id: string) => send<PostLeaseDryRunResponse>("POST", `/leases/${id}/post${qs({ dryRun: true })}`),
   amendLines: (id: string, body: AmendLeaseLinesInput) => send<PostLeaseResponse>("POST", `/leases/${id}/amend-lines`, body),

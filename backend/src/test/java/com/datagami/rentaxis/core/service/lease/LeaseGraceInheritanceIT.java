@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.CreateLeaseDTO;
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
@@ -156,7 +158,7 @@ class LeaseGraceInheritanceIT extends AbstractPostgresIT {
         UUID firstId = leaseService.createDraftLease(dto(7)).getId();
         fixtures.generateGrid(firstId, 4, START);
         fixtures.numberGrid(firstId, "100010");
-        posting.post(firstId);
+        posting.post(ContractStep.generated(firstId));
 
         propertyGrace(8);
         LeaseDTO successor = renewal.renew(firstId, renewRequest());

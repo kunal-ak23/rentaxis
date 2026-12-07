@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.AddChargeRequest;
@@ -213,7 +215,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
     /** Cut the grid for a draft successor and post it; returns its id. */
     private UUID postAndReturn(UUID draftId, LocalDate firstDueDate) {
         fixtures.generateGrid(draftId, 4, firstDueDate);
-        posting.post(draftId);
+        posting.post(ContractStep.generated(draftId));
         return draftId;
     }
 
@@ -357,7 +359,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         LeaseDTO successor = renewal.renew(firstId, renewRequest(false));
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
 
-        PostLeaseResponse posted = posting.post(successor.getId());
+        PostLeaseResponse posted = posting.post(ContractStep.generated(successor.getId()));
 
         assertThat(reread(firstId).getStatus()).isEqualTo(LeaseStatus.RENEWED);
         assertThat(reread(successor.getId()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
@@ -430,6 +432,9 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(successor.getId());
         assertThat(dry.ok()).isTrue();
         assertThat(dry.depositCarriedForward()).isEqualByComparingTo("3000");
+        // Owner, 7 Dec 2026: a renewal posts from DRAFT (Renew / the season's bulk post), no contract first.
+        assertThat(dry.contractRequired()).isFalse();
+        assertThat(reread(successor.getId()).getStatus()).isEqualTo(LeaseStatus.DRAFT);
 
         posting.post(successor.getId());
 
@@ -494,7 +499,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
         assertThat(posting.dryRun(successor.getId()).depositCarriedForward()).isEqualByComparingTo("2000");
 
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         JournalEntry carry = tx.execute(s -> entries.findAll().stream()
                 .filter(e -> e.getDocType() == JournalDocType.JV
@@ -530,7 +535,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
         assertThat(posting.dryRun(successor.getId()).depositCarriedForward()).isEqualByComparingTo("0");
 
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         Long carries = jdbc.queryForObject(
                 "select count(*) from journal_entries where tenant_id = ? and doc_type = 'JV' and narration like 'Security deposit carried%'",
@@ -585,7 +590,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         fixtures.generateGrid(cDraft.getId(), 4, THIRD_START);
         assertThat(posting.dryRun(cDraft.getId()).depositCarriedForward()).isEqualByComparingTo("3000");
 
-        posting.post(cDraft.getId());
+        posting.post(ContractStep.generated(cDraft.getId()));
 
         assertThat(balanceOf(deposit, a)).isEqualByComparingTo("0");
         assertThat(balanceOf(deposit, b)).isEqualByComparingTo("0");
@@ -628,7 +633,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         fixtures.generateGrid(cDraft.getId(), 4, THIRD_START);
         assertThat(posting.dryRun(cDraft.getId()).depositCarriedForward()).isEqualByComparingTo("3500");
 
-        posting.post(cDraft.getId());
+        posting.post(ContractStep.generated(cDraft.getId()));
 
         assertThat(balanceOf(deposit, b)).isEqualByComparingTo("0");
         assertThat(balanceOf(deposit, cDraft.getId())).isEqualByComparingTo("-3500");
@@ -680,7 +685,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
 
         LeaseDTO successor = renewal.renew(firstId, renewRequest(false));
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         assertThat(reread(firstId).getStatus()).isEqualTo(LeaseStatus.RENEWED);
         assertThat(reread(successor.getId()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
@@ -767,7 +772,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         assertThat(opportunity(opportunityId).getStage()).isEqualTo(RenewalStage.OPEN);
 
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
-        posting.post(successor.getId());
+        posting.post(ContractStep.generated(successor.getId()));
 
         RenewalOpportunity closed = opportunity(opportunityId);
         assertThat(closed.getStage()).isEqualTo(RenewalStage.CLOSED_WON);
@@ -798,7 +803,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         LeaseDTO successor = renewal.renew(firstId, renewRequest(false));
         fixtures.generateGrid(successor.getId(), 4, RENEWAL_START);
 
-        PostLeaseResponse posted = posting.post(successor.getId());
+        PostLeaseResponse posted = posting.post(ContractStep.generated(successor.getId()));
 
         assertThat(posted.tcoEntryNumber()).startsWith("TCO-27/");
         assertThat(reread(successor.getId()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);

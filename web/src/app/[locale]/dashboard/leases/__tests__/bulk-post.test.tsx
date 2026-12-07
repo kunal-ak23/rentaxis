@@ -58,11 +58,14 @@ function lease(over: Partial<LeaseDetail> & { id: string }): LeaseDetail {
     };
 }
 
+// Owner, 7 Dec 2026: what posts is a renewal draft (the season's bulk post) or a contract
+// whose contract has been generated (PENDING_SIGNATURE); a hand-drafted DRAFT (l5) does not.
 const ROWS = [
-    lease({ id: "l1", unitIdentifier: "A-101" }),
-    lease({ id: "l2", unitIdentifier: "A-102" }),
+    lease({ id: "l1", unitIdentifier: "A-101", renewedFromLeaseId: "l0" }),
+    lease({ id: "l2", unitIdentifier: "A-102", status: "PENDING_SIGNATURE", hasContract: true }),
     lease({ id: "l3", unitIdentifier: "A-103", status: "ACTIVE" }),
     lease({ id: "l4", unitIdentifier: "A-104", status: "RENEWED", renewedFromLeaseId: "l0" }),
+    lease({ id: "l5", unitIdentifier: "A-105" }),
 ];
 
 function renderPage() {
@@ -108,7 +111,7 @@ describe("Leases list — renter acceptance (#79)", () => {
 
 describe("Leases list — bulk post", () => {
     it("posts several drafts at once, never more than three, and lists outcomes in the order selected", async () => {
-        const many = Array.from({ length: 7 }, (_, i) => lease({ id: `d${i}`, unitIdentifier: `B-${i}` }));
+        const many = Array.from({ length: 7 }, (_, i) => lease({ id: `d${i}`, unitIdentifier: `B-${i}`, status: "PENDING_SIGNATURE" }));
         api.paged.mockImplementation(async () => ({ content: many, totalElements: 7, totalPages: 1, number: 0, size: 25 }));
         let inFlight = 0, peak = 0;
         api.post.mockImplementation(async (id: string) => {
@@ -159,7 +162,7 @@ describe("Leases list — bulk post", () => {
 
     it("break-it R2 F2: sends each draft's version from its list row; a lease.changed 409 is reported, never retried", async () => {
         const { ApiError } = await import("@/lib/api/leasing");
-        const rows = [lease({ id: "v1", unitIdentifier: "C-1", version: 4 }), lease({ id: "v2", unitIdentifier: "C-2", version: 9 })];
+        const rows = [lease({ id: "v1", unitIdentifier: "C-1", version: 4, status: "PENDING_SIGNATURE" }), lease({ id: "v2", unitIdentifier: "C-2", version: 9, status: "PENDING_SIGNATURE" })];
         api.paged.mockImplementation(async () => ({ content: rows, totalElements: 2, totalPages: 1, number: 0, size: 25 }));
         api.post.mockImplementation(async (id: string) => {
             if (id === "v2") {
@@ -189,8 +192,8 @@ describe("Leases list — bulk post", () => {
         api.paged.mockImplementation(async () => {
             reads++;
             const bump = reads > 1 ? 1 : 0;
-            const rows = [lease({ id: "v1", unitIdentifier: "C-1", version: 4 + bump }),
-                lease({ id: "v2", unitIdentifier: "C-2", version: 9 + bump })];
+            const rows = [lease({ id: "v1", unitIdentifier: "C-1", version: 4 + bump, status: "PENDING_SIGNATURE" }),
+                lease({ id: "v2", unitIdentifier: "C-2", version: 9 + bump, status: "PENDING_SIGNATURE" })];
             return { content: rows, totalElements: 2, totalPages: 1, number: 0, size: 25 };
         });
         let secondRun = false;
@@ -254,12 +257,15 @@ describe("Leases list — bulk post", () => {
         expect(failed).toHaveTextContent("credit account 400100 is inactive.");
     });
 
-    it("offers a checkbox only on drafts, and none at all without the permission", async () => {
+    it("offers a checkbox only on postable contracts, and none at all without the permission", async () => {
         renderPage();
         await screen.findByTestId("bulk-post-select-l1");
+        expect(screen.getByTestId("bulk-post-select-l2")).toBeInTheDocument();
         // ACTIVE and RENEWED rows are not postable, so they carry no checkbox.
         expect(screen.queryByTestId("bulk-post-select-l3")).not.toBeInTheDocument();
         expect(screen.queryByTestId("bulk-post-select-l4")).not.toBeInTheDocument();
+        // Owner, 7 Dec 2026: nor does a hand-drafted DRAFT — its contract is generated first.
+        expect(screen.queryByTestId("bulk-post-select-l5")).not.toBeInTheDocument();
 
         cleanup();
         role = "PROPERTY_MANAGER";
@@ -272,7 +278,7 @@ describe("Leases list — bulk post", () => {
     it("sends the status filter to the server, RENEWED among the choices, and shows the chain", async () => {
         renderPage();
         await screen.findByTestId("lease-row-l1");
-        expect(screen.getAllByTestId(/^lease-row-/)).toHaveLength(4);
+        expect(screen.getAllByTestId(/^lease-row-/)).toHaveLength(ROWS.length);
 
         fireEvent.change(screen.getByTestId("lease-status-filter"), { target: { value: "RENEWED" } });
 
@@ -296,6 +302,6 @@ describe("Leases list — bulk post", () => {
 
         fireEvent.change(screen.getByTestId("lease-status-filter"), { target: { value: "" } });
         await waitFor(() => expect(api.paged).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined })));
-        expect(await screen.findAllByTestId(/^lease-row-/)).toHaveLength(4);
+        expect(await screen.findAllByTestId(/^lease-row-/)).toHaveLength(ROWS.length);
     });
 });

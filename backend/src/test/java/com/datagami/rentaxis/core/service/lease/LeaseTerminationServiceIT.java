@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.lease;
 
+import com.datagami.rentaxis.testsupport.ContractStep;
+
 import com.datagami.rentaxis.api.dto.LeaseDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
@@ -207,7 +209,7 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
                 row("100042", CONTRACT_DATE, RENT_2, "12750"),
                 row("100043", CONTRACT_DATE, RENT_3, "12750"),
                 row("100044", CONTRACT_DATE, RENT_4, "12750")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 
@@ -260,7 +262,7 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
                 row("200042", CONTRACT_DATE, RENT_2, "13387.50"),
                 row("200043", CONTRACT_DATE, RENT_3, "13387.50"),
                 row("200044", CONTRACT_DATE, RENT_4, "13387.50")));
-        posting.post(leaseId);
+        posting.post(ContractStep.generated(leaseId));
         return leaseId;
     }
 
