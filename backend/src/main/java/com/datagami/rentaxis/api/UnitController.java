@@ -162,6 +162,20 @@ public class UnitController {
 
         com.datagami.rentaxis.core.service.UnitCsvImportService.Parsed parsed;
         try {
+            // A workbook dropped on the CSV upload is refused as what it is, before the
+            // parser reads its bytes as rows and blames every "unit number" for its length.
+            byte[] head;
+            try (java.io.InputStream in = file.getInputStream()) {
+                head = in.readNBytes(com.datagami.rentaxis.core.service.UnitCsvImportService.SNIFF_BYTES);
+            }
+            if (com.datagami.rentaxis.core.service.UnitCsvImportService.notCsv(head)) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "error", true,
+                        "message", com.datagami.rentaxis.core.service.UnitCsvImportService.NOT_CSV_MESSAGE,
+                        "code", com.datagami.rentaxis.core.service.UnitCsvImportService.NOT_CSV_CODE,
+                        "status", 400
+                ));
+            }
             parsed = com.datagami.rentaxis.core.service.UnitCsvImportService.parse(file.getInputStream());
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(Map.of(

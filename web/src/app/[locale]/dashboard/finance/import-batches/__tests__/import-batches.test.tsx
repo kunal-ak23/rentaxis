@@ -476,6 +476,54 @@ describe("cut-over contract import", () => {
         await waitFor(() => expect(screen.queryByTestId("import-success")).not.toBeInTheDocument());
     });
 
+    /**
+     * B2 (2026-12-06): the shipped template leaves its six account cells blank, so
+     * its first upload completes with six warnings. They show under the success
+     * line, as warnings, never as the error state.
+     */
+    const BLANK_ROLE_WARNINGS = [
+        "RentalIncomeAccount", "RentalReceivableAccount", "AdvanceRentAccount",
+        "BankAccount", "PdcReceivableAccount", "SecurityDepositAccount",
+    ].map(field => ({
+        sheet: "Properties", row: 2, field,
+        message: `X is not named for 'Sample Tower'; it will be taken from the account template if one covers it.`,
+        code: "import.roleFromTemplate",
+        args: { role: "RENTAL_INCOME", property: "Sample Tower" },
+    }));
+
+    it("shows a completed import's warnings under the success line, not as an error", async () => {
+        api.status.mockResolvedValue(jobResult({ warnings: BLANK_ROLE_WARNINGS, parkingBaysCreated: 2, parkingBaysUpdated: 0 }));
+        renderPage();
+        await screen.findByTestId("batch-row-b-draft");
+        pickWorkbook();
+
+        expect(await screen.findByTestId("import-success")).toHaveTextContent(en.Cutover.importCompleted);
+        expect(screen.getByTestId("import-counts-parking")).toHaveTextContent("Parking bays: 2 created");
+        expect(screen.getByTestId("import-warnings-title")).toHaveTextContent("6 warnings");
+        const row = screen.getByTestId("import-warning-0");
+        expect(row).toHaveTextContent("Properties");
+        expect(row).toHaveTextContent("RentalIncomeAccount");
+        expect(row).toHaveTextContent("RENTAL_INCOME is not named for 'Sample Tower'");
+        expect(screen.queryByTestId("import-validation-failed")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("import-errors-table")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("import-failed")).not.toBeInTheDocument();
+    });
+
+    it("shows no warnings block when there are none", async () => {
+        renderPage();
+        await screen.findByTestId("batch-row-b-draft");
+        pickWorkbook();
+        await screen.findByTestId("import-success");
+        expect(screen.queryByTestId("import-warnings")).not.toBeInTheDocument();
+    });
+
+    it("says the blank-role warning in Arabic", () => {
+        expect(ar.ImportErrors.import_roleFromTemplate).toContain("{role}");
+        expect(ar.ImportErrors.import_roleFromTemplate).toContain("{property}");
+        expect(ar.Cutover.importWarningsTitle).toContain("{n");
+        expect(ar.Cutover.cutoverHelpAccounts).toContain("RentalIncomeAccount");
+    });
+
     /** The implementer's notes, surfaced where they are needed. */
     it("shows the workbook help before anything is uploaded", async () => {
         renderPage();

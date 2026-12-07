@@ -352,9 +352,15 @@ public class ContractImportValidator {
                     // Reported, never guessed (spec §10.3). The property may still
                     // get this leaf from the tenant's template at persist time, which
                     // is why it is a warning and not a refusal.
-                    warnings.add(new ImportErrorDTO("Properties", rowNum, e.getKey(),
+                    ImportErrorDTO warning = new ImportErrorDTO("Properties", rowNum, e.getKey(),
                             e.getValue() + " is not named for '" + name
-                                    + "'; it will be taken from the account template if one covers it."));
+                                    + "'; it will be taken from the account template if one covers it.",
+                            ImportErrorDTO.Severity.WARNING);
+                    // The shipped template leaves all six blank, so every accountant
+                    // sees these on their first upload: said in their language too.
+                    warning.setCode("import.roleFromTemplate");
+                    warning.setArgs(Map.of("role", e.getValue().name(), "property", name));
+                    warnings.add(warning);
                     continue;
                 }
                 resolveRoleAccount(accountName, e.getValue(), lk, "Properties", rowNum, e.getKey(), errors);

@@ -68,6 +68,44 @@ public class UnitCsvImportService {
 
     static final int MAX_SPOT_LEN = 32;
 
+    /** The stable key the web translates {@link #NOT_CSV_MESSAGE} by. */
+    public static final String NOT_CSV_CODE = "import.notCsv";
+
+    public static final String NOT_CSV_MESSAGE = "This file is not a CSV. Save the sheet as CSV (comma-separated),"
+            + " or use Properties \u2192 More \u2192 Import Portfolio for an Excel workbook.";
+
+    /** How much of the upload {@link #notCsv} looks at. */
+    public static final int SNIFF_BYTES = 1024;
+
+    /**
+     * True when the start of an upload is a workbook or other binary file, not CSV text
+     * (end-to-end run on main, 2026-12-06: an .xlsx dropped on the Units tab answered one
+     * "Unit number can be at most 50 characters" per row, because the parser read the
+     * zip's bytes as lines).
+     *
+     * <p>By signature, never by name: a ZIP (.xlsx, .ods) starts {@code PK\x03\x04}, an
+     * old .xls is an OLE file starting {@code D0 CF 11 E0}, and anything else with a NUL
+     * byte in its first KB is not text a person typed.</p>
+     */
+    public static boolean notCsv(byte[] head) {
+        if (head == null) return false;
+        if (startsWith(head, 0x50, 0x4B, 0x03, 0x04)) return true;
+        if (startsWith(head, 0xD0, 0xCF, 0x11, 0xE0)) return true;
+        int n = Math.min(head.length, SNIFF_BYTES);
+        for (int i = 0; i < n; i++) {
+            if (head[i] == 0) return true;
+        }
+        return false;
+    }
+
+    private static boolean startsWith(byte[] bytes, int... magic) {
+        if (bytes.length < magic.length) return false;
+        for (int i = 0; i < magic.length; i++) {
+            if ((bytes[i] & 0xFF) != magic[i]) return false;
+        }
+        return true;
+    }
+
     private final UnitService unitService;
     private final FacilityService facilityService;
     private final BuildingRepository buildingRepository;

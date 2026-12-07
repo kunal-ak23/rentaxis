@@ -279,6 +279,7 @@
     "csvColumns": "Format: {columns}",
     "downloadSampleCsv": "Download sample CSV",
     "unitCsvHelp": "Building: one of this project's buildings (blank = the building picked here). ParkingSpots: the unit's attached parking bays, separated by \";\" — a new bay is created, an existing free bay is attached. DewaPremiseNo: 6 to 12 digits. Only UnitNumber is required. Older files with unitNumber, type, sizeSqft, expectedRent, status still work.",
+    "unitCsvNotCsv": "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Import Portfolio for an Excel workbook.",
     "projectCsvHelp": "Optional columns after Status: ParkingSpots (the unit's attached bays, separated by \";\") and DewaPremiseNo. Older files without them still import.",
     "assignToBuildingOptional": "Assign to Building (Optional)",
     "noBuildingDirect": "No Building (Direct to Property)",
@@ -4005,6 +4006,7 @@
     "importFailed": "The import failed and nothing was saved.",
     "importValidationFailed": "The workbook did not validate, so NOTHING was saved — no properties, no contracts, no cheques. Correct the rows below and upload it again.",
     "importErrorsTitle": "{n, plural, one {# problem} other {# problems}} in the workbook",
+    "importWarningsTitle": "{n, plural, one {# warning} other {# warnings}}: the import went through, but check these before you post",
     "sheet": "Sheet",
     "row": "Row",
     "column": "Column",
@@ -4016,7 +4018,7 @@
     "dismissImportResult": "Dismiss",
     "cutoverHelpTitle": "Before you upload",
     "cutoverHelpNewProperties": "Every property in the workbook must be new. Re-importing the same workbook after reversing a batch fails with \"already exists\" — correct the draft contracts instead.",
-    "cutoverHelpAccounts": "Account names that do not match your chart of accounts are errors, not warnings.",
+    "cutoverHelpAccounts": "The six account columns on the Properties sheet (RentalIncomeAccount, RentalReceivableAccount, AdvanceRentAccount, BankAccount, PdcReceivableAccount, SecurityDepositAccount) take the exact name of a leaf account in your chart of accounts. Leave one blank and the property gets that account from the account template; the import reports it as a warning. A name that does not match your chart is an error, not a warning.",
     "cutoverHelpCreditAccount": "CreditAccount is normally left blank; the contract wizard resolves it.",
     "cutoverHelpEjari": "There is no TrackingNumber column — use EjariNumber.",
     "cutoverHelpParking": "The optional Parking sheet adds or updates parking bays. Leave AttachedUnitNumber blank for a bay that tenants can book; re-importing a bay updates it in place.",
@@ -5947,7 +5949,8 @@
     "import_alreadyRunning": "This file is already being imported — refresh to see the result",
     "import_failedRef": "Import failed — reference {reference}",
     "post_alreadyRunning": "This is already being posted — refresh to see the result",
-    "post_failedRef": "Posting failed — reference {reference}"
+    "post_failedRef": "Posting failed — reference {reference}",
+    "import_roleFromTemplate": "{role} is not named for ''{property}''; it will be taken from the account template if one covers it."
   },
   "ContractDocuments": {
     "noc": "No objection certificate",

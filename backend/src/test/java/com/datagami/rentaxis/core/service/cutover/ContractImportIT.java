@@ -102,7 +102,7 @@ class ContractImportIT extends AbstractPostgresIT {
     }
 
     /**
-     * The chart the cut-over template's sample row names. These are the client's own
+     * The chart {@link #template()} names. These are the client's own
      * account names (their "property mapping ledgers" export), which are NOT the
      * names the account template would generate — that is the point of the six
      * columns.
@@ -129,8 +129,14 @@ class ContractImportIT extends AbstractPostgresIT {
         return importJobs.save(job);
     }
 
+    /**
+     * The shipped template with the six leaves above named on its sample property
+     * ({@link CutoverFixture#withSampleAccounts}). The template itself leaves those
+     * cells blank; this class asserts the mappings to the client's own names.
+     */
     private Workbook template() throws Exception {
-        return new XSSFWorkbook(new ByteArrayInputStream(templates.generateCutOverTemplate()));
+        return CutoverFixture.withSampleAccounts(
+                new XSSFWorkbook(new ByteArrayInputStream(templates.generateCutOverTemplate())));
     }
 
     private static void set(Workbook wb, String sheet, int row, int col, String value) {
@@ -529,7 +535,11 @@ class ContractImportIT extends AbstractPostgresIT {
         TenantContextHolder.clear();
 
         // The same names are free in OUR organisation, so the import goes through.
-        byte[] bytes = templates.generateCutOverTemplate();
+        // The leaves are named, so a cross-tenant name lookup would resolve.
+        byte[] bytes;
+        try (Workbook wb = template()) {
+            bytes = templateBytesOf(wb);
+        }
         ImportJob job;
         TenantContextHolder.setTenantId(tenantId);
         job = newJob();
