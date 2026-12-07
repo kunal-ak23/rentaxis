@@ -57,6 +57,8 @@ public class BankStatementProfile extends BaseTenantEntity {
     @Column(name = "decimal_separator", nullable = false, length = 1) private String decimalSeparator = ".";
     @Column(name = "cheque_no_pattern", nullable = false, length = 100) private String chequeNoPattern = "\\b\\d{6}\\b";
     @Column(name = "match_window_days", nullable = false) private int matchWindowDays = 3;
+    /** Changeset 208: finds the drawee account number in a line's narration (group 1, else the match); null reads none. */
+    @Column(name = "drawee_account_pattern", length = 100) private String draweeAccountPattern;
 
     @Column(name = "updated_by") private UUID updatedBy;
     @Column(name = "updated_at", nullable = false) private Instant updatedAt = Instant.now();

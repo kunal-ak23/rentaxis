@@ -45,13 +45,16 @@ public class BankReconciliationController {
     private final ObjectMapper json;
     private final com.datagami.rentaxis.core.service.bank.BankReconciliationService recs;
     private final com.datagami.rentaxis.core.service.bank.BankReconciliationPdfRenderer recPdf;
+    private final com.datagami.rentaxis.core.service.bank.BankGlSummaryService glSummary;
 
     public BankReconciliationController(BankAccountLedgerService ledgers, BankStatementImportService imports,
                                         BankMatchService matches, BankLineActionService actions,
                                         BankAccountRepository bankAccounts, NamedParameterJdbcTemplate jdbc,
                                         ObjectMapper json,
                                         com.datagami.rentaxis.core.service.bank.BankReconciliationService recs,
-                                        com.datagami.rentaxis.core.service.bank.BankReconciliationPdfRenderer recPdf) {
+                                        com.datagami.rentaxis.core.service.bank.BankReconciliationPdfRenderer recPdf,
+                                        com.datagami.rentaxis.core.service.bank.BankGlSummaryService glSummary) {
+        this.glSummary = glSummary;
         this.recs = recs;
         this.recPdf = recPdf;
         this.ledgers = ledgers;
@@ -229,6 +232,26 @@ public class BankReconciliationController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         requireTenantSelected();
         return ResponseEntity.ok(matches.autoMatch(id, from, to));
+    }
+
+    /** Changeset 208: post the window's suggested clearings of one confidence (HIGH by default), all or none. */
+    @PostMapping("/bank-accounts/{id}/clear-suggested")
+    public ResponseEntity<BankRecDTOs.ClearSuggestedResult> clearSuggested(
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "HIGH") String confidence,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        requireTenantSelected();
+        return ResponseEntity.ok(actions.clearSuggested(id, confidence, from, to));
+    }
+
+    /** "Bank GL balance vs statement balance" as of a day (default: the last statement line's). */
+    @GetMapping("/bank-accounts/{id}/gl-summary")
+    public ResponseEntity<BankRecDTOs.GlSummary> glSummary(
+            @PathVariable UUID id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
+        requireTenantSelected();
+        return ResponseEntity.ok(glSummary.summary(id, asOf));
     }
 
     @PostMapping("/matches")

@@ -484,6 +484,8 @@ export type ChequeRowInput = {
   vatAmount?: number | null;
   /** What the row collects; null/absent on a new row keeps it unsaid, on an existing one keeps its kind. */
   rowKind?: ChequeRowKind | null;
+  /** The account the cheque is drawn on; null/absent leaves it, "" clears it (bank reconciliation matches on it). */
+  draweeAccountNo?: string | null;
 };
 
 /**
@@ -733,6 +735,8 @@ export type Cheque = {
    * MISMATCH, who confirmed attaching it anyway, and when.
    */
   payeeName?: string | null;
+  /** The account the cheque is drawn on (the payer's account at the drawee bank); bank reconciliation matches on it. */
+  draweeAccountNo?: string | null;
   payeeCheck?: "MATCH" | "MISMATCH" | "UNREADABLE" | null;
   payeeMismatchConfirmedBy?: string | null;
   payeeMismatchConfirmedByName?: string | null;

@@ -62,7 +62,12 @@ public class BankLineActionService {
 
     /** A statement line read (and locked) in the caller's tenant. */
     record L(UUID id, UUID bankAccountId, LocalDate txn, LocalDate value, String description, String reference,
-             String chequeNo, BigDecimal amount) {
+             String chequeNo, BigDecimal amount, String drawee) {
+        L(UUID id, UUID bankAccountId, LocalDate txn, LocalDate value, String description, String reference,
+          String chequeNo, BigDecimal amount) {
+            this(id, bankAccountId, txn, value, description, reference, chequeNo, amount, null);
+        }
+
         LocalDate date() { return value != null ? value : txn; }
     }
 
@@ -187,6 +192,27 @@ public class BankLineActionService {
         for (UUID e : entries) jls.addAll(bankLines(t, e, leaves, true));
         UUID m = matches.recordCreated(bankAccountId, ls.stream().map(L::id).toList(), jls);
         return done(t, m, entries);
+    }
+
+    /**
+     * Post the window's suggested clearings of one confidence (changeset 208; the
+     * client's "post the clearing" step). Each is the clear-cheques action above, so
+     * {@code ChequeService.clearBatch} posts every CRT through {@code PostingService}
+     * and the line is tied to it by a CREATED match. One transaction: a refusal on
+     * any line posts none of them.
+     */
+    @Transactional
+    public BankRecDTOs.ClearSuggestedResult clearSuggested(UUID bankAccountId, String confidence, LocalDate from, LocalDate to) {
+        BankAccountLedgerService.requireTenant();
+        String conf = confidence == null || confidence.isBlank() ? "HIGH" : confidence.trim().toUpperCase(Locale.ROOT);
+        List<String> numbers = new ArrayList<>();
+        int posted = 0;
+        for (BankRecDTOs.ClearSuggestion s : matches.clearSuggestions(bankAccountId, from, to)) {
+            if (!conf.equals(s.confidence())) continue;
+            numbers.addAll(clearCheques(new BankRecDTOs.ClearChequesInput(List.of(s.statementLineId()), s.chequeIds())).entryNumbers());
+            posted++;
+        }
+        return new BankRecDTOs.ClearSuggestedResult(posted, numbers);
     }
 
     // ------------------------------------------------------------------ receive
@@ -384,13 +410,13 @@ public class BankLineActionService {
     public BankRecDTOs.LineCandidates candidates(UUID lineId) {
         UUID t = BankAccountLedgerService.requireTenant();
         List<L> found = jdbc.query("""
-                select id, bank_account_id, txn_date, value_date, description, reference, cheque_no, amount
+                select id, bank_account_id, txn_date, value_date, description, reference, cheque_no, amount, drawee_account_no
                 from bank_statement_lines where tenant_id = :t and id = :id""",
                 new MapSqlParameterSource("t", t).addValue("id", lineId),
                 (rs, i) -> new L(rs.getObject("id", UUID.class), rs.getObject("bank_account_id", UUID.class),
                         rs.getObject("txn_date", LocalDate.class), rs.getObject("value_date", LocalDate.class),
                         rs.getString("description"), rs.getString("reference"), rs.getString("cheque_no"),
-                        rs.getBigDecimal("amount")));
+                        rs.getBigDecimal("amount"), rs.getString("drawee_account_no")));
         if (found.isEmpty()) throw new NotFoundException("Statement line not found");
         L l = found.get(0);
         BankAccount bank = ledgers.requireBankAccount(l.bankAccountId());
@@ -404,7 +430,8 @@ public class BankLineActionService {
         List<BankRecDTOs.Refused> refused = new ArrayList<>();
         if (l.amount().signum() > 0) {
             clear = jdbc.query("""
-                    select c.id, c.cheque_number, c.amount, c.deposited_at, c.property_id, c.status, r.name_en
+                    select c.id, c.cheque_number, c.amount, c.deposited_at, c.property_id, c.status, r.name_en,
+                           c.drawee_account_no
                     from cheques c left join renters r on r.id = c.renter_id
                     where c.tenant_id = :t and c.status = 'DEPOSITED' and c.amount <= :amt
                       and (c.debit_account_id in (:l)
@@ -414,7 +441,7 @@ public class BankLineActionService {
                                  (select d.account_id from tenant_default_account_mappings d
                                    where d.tenant_id = c.tenant_id and d.role = 'BANK')) in (:l)))
                     order by (c.amount = :amt) desc, c.deposited_at, c.cheque_number limit 100""", p,
-                    (rs, i) -> cand(rs, "CHEQUE", rs.getObject("deposited_at", LocalDate.class), l));
+                    (rs, i) -> cand(rs, "CHEQUE", rs.getObject("deposited_at", LocalDate.class), l, rs.getString("drawee_account_no")));
             clear = preselectGroup(clear, l);
             receive = jdbc.query("""
                     select c.id, c.cheque_number, c.amount, c.cheque_date as d, c.property_id, c.status, c.mode,
@@ -495,25 +522,39 @@ public class BankLineActionService {
     }
 
     private static BankRecDTOs.Candidate cand(java.sql.ResultSet rs, String kind, LocalDate date, L l) throws java.sql.SQLException {
+        return cand(rs, kind, date, l, null);
+    }
+
+    /**
+     * Changeset 208: a cheque drawn on another account than the line shows is never
+     * pre-selected; with no number on the line, the cheque of its amount drawn on
+     * the account it shows is.
+     */
+    private static BankRecDTOs.Candidate cand(java.sql.ResultSet rs, String kind, LocalDate date, L l, String drawee) throws java.sql.SQLException {
         String no = rs.getString("cheque_number");
         BigDecimal amt = rs.getBigDecimal("amount");
-        boolean pre = amt.compareTo(l.amount().abs()) == 0 && l.chequeNo() != null && BankMatchService.sameChequeNo(no, l.chequeNo());
+        DraweeAccount.Verdict v = DraweeAccount.compare(l.drawee(), drawee);
+        boolean sameAmount = amt.compareTo(l.amount().abs()) == 0;
+        boolean pre = v != DraweeAccount.Verdict.DIFFERENT && sameAmount
+                && (l.chequeNo() != null ? BankMatchService.sameChequeNo(no, l.chequeNo()) : v == DraweeAccount.Verdict.SAME);
         String name = rs.getString("name_en");
         return new BankRecDTOs.Candidate(rs.getObject("id", UUID.class), kind,
                 (no == null ? "" : no + " ") + (name == null ? "" : name), amt, date, no,
-                rs.getObject("property_id", UUID.class), rs.getString("status"), pre);
+                rs.getObject("property_id", UUID.class), rs.getString("status"), pre, drawee,
+                v == DraweeAccount.Verdict.UNKNOWN ? null : v.name());
     }
 
     /** With no cheque-number hit, a single deposit day whose cheques add up to the line is pre-selected (rule 3). */
     private static List<BankRecDTOs.Candidate> preselectGroup(List<BankRecDTOs.Candidate> cs, L l) {
-        if (cs.stream().anyMatch(BankRecDTOs.Candidate::preselected)) return cs;
+        // Changeset 208: a credit naming one drawee account is one payer's cheque, not a deposit's total.
+        if (l.drawee() != null || cs.stream().anyMatch(BankRecDTOs.Candidate::preselected)) return cs;
         Map<LocalDate, BigDecimal> byDay = new HashMap<>();
         cs.forEach(c -> { if (c.date() != null) byDay.merge(c.date(), c.amount(), BigDecimal::add); });
         List<LocalDate> fit = byDay.entrySet().stream().filter(e -> e.getValue().compareTo(l.amount()) == 0)
                 .map(Map.Entry::getKey).toList();
         if (fit.size() != 1) return cs;
         return cs.stream().map(c -> fit.get(0).equals(c.date()) ? new BankRecDTOs.Candidate(c.id(), c.kind(), c.label(),
-                c.amount(), c.date(), c.chequeNo(), c.propertyId(), c.status(), true) : c).toList();
+                c.amount(), c.date(), c.chequeNo(), c.propertyId(), c.status(), true, c.draweeAccountNo(), c.drawee()) : c).toList();
     }
 
     // ------------------------------------------------------------------ helpers

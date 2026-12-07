@@ -95,6 +95,7 @@ export function guessColumns(header: string[]): Partial<Record<StatementField, s
     set("txnDate", /^(txn|transaction|posting|book)?\s*date$/i);
     set("description", /narrat|descr|details|particular/i);
     set("reference", /ref/i);
+    set("draweeAccount", /drawee|drawer|payer\s*(a\/?c|account)/i);
     set("chequeNo", /cheque|chq/i);
     set("debit", /debit|withdraw|^dr$/i);
     set("credit", /credit|deposit|^cr$/i);
@@ -172,6 +173,7 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
                 decimalSeparator: saved?.decimalSeparator ?? ".",
                 chequeNoPattern: saved?.chequeNoPattern ?? null,
                 matchWindowDays: saved?.matchWindowDays ?? null,
+                draweeAccountPattern: saved?.draweeAccountPattern ?? null,
             });
             if (!saved?.dateFormats?.length) {
                 const cols = guessColumns(r.grid[headerRow - 1] ?? []);
@@ -182,6 +184,19 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
         } else {
             setMapping(null);
         }
+    };
+
+    /**
+     * Changeset 208: a saved mapping is re-opened on demand (to map the drawee account
+     * column it was saved without, say): the saved profile, over this file's grid.
+     */
+    const changeMapping = async () => {
+        if (!result) return;
+        const saved = await bankRecApi.profile(bankAccountId).catch(() => null);
+        if (!saved) return;
+        if (result.grid?.length) setGrid(result.grid);
+        const hdr = (result.grid ?? grid)[saved.headerRow - 1] ?? [];
+        setMapping({ ...saved, columns: relevantColumns({ ...guessColumns(hdr), ...saved.columns }, saved.amountMode, hdr) });
     };
 
     const header = mapping ? (grid[mapping.headerRow - 1] ?? []) : [];
@@ -318,7 +333,7 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
                                 </select>
                             </label>
                         </div>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-testid="map-columns">
                             {fieldsFor(mapping.amountMode).map(f => (
                                 <label key={f} className="text-xs">
                                     <span className={`${label} block mb-1`}>{t(`field_${f}`)}{REQUIRED[mapping.amountMode].includes(f) ? " *" : ""}</span>
@@ -330,6 +345,15 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
                                 </label>
                             ))}
                         </div>
+                        {!effectiveColumns.draweeAccount && (
+                            <label className="block text-xs">
+                                <span className={`${label} block mb-1`}>{t("draweePattern")}</span>
+                                <input dir="ltr" className={`${field} w-full md:w-96`} data-testid="map-drawee-pattern" maxLength={100}
+                                       placeholder="A/C\s*([0-9-]+)" value={mapping.draweeAccountPattern ?? ""}
+                                       onChange={e => setMapping({ ...mapping, draweeAccountPattern: e.target.value || null })} />
+                                <span className="block text-[11px] text-muted mt-1">{t("draweePatternHint")}</span>
+                            </label>
+                        )}
                         <details className="text-xs">
                             <summary className="cursor-pointer text-muted">{t("rawRows")}</summary>
                             <div className="overflow-x-auto mt-2">
@@ -362,6 +386,7 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
                                 onClick={commit}>
                             {result.linesNew === 0 ? t("nothingNew") : t("commit", { count: result.linesNew })}
                         </button>
+                        <button type="button" className={button} data-testid="change-mapping" disabled={busy} onClick={changeMapping}>{t("changeMapping")}</button>
                         <button type="button" className={button} onClick={onClose}>{t("cancel")}</button>
                     </div>
                 )}
@@ -406,7 +431,8 @@ function ResultCard({ result }: { result: ImportResult }) {
                         <thead className="bg-input sticky top-0"><tr>
                             <th className={th}>{t("date")}</th><th className={th}>{t("valueDate")}</th>
                             <th className={th}>{t("description")}</th><th className={th}>{t("reference")}</th>
-                            <th className={th}>{t("chequeNo")}</th><th className={`${th} text-end`}>{t("amount")}</th>
+                            <th className={th}>{t("chequeNo")}</th><th className={th}>{t("draweeAccount")}</th>
+                            <th className={`${th} text-end`}>{t("amount")}</th>
                             <th className={`${th} text-end`}>{t("field_balance")}</th><th className={th} />
                         </tr></thead>
                         <tbody className="divide-y divide-border">
@@ -417,6 +443,7 @@ function ResultCard({ result }: { result: ImportResult }) {
                                     <td className={td}>{r.description}</td>
                                     <td className={td}>{r.reference ?? ""}</td>
                                     <td className={td}>{r.chequeNo ?? ""}</td>
+                                    <td className={td}><bdi dir="ltr" data-testid={`preview-drawee-${r.fileRow}`}>{r.draweeAccountNo ?? ""}</bdi></td>
                                     <td className={`${td} text-end`}><Money v={r.amount} /></td>
                                     <td className={`${td} text-end`}><Money v={r.balance} /></td>
                                     <td className={`${td} text-muted`}>{r.duplicate ? t("duplicate") : ""}</td>

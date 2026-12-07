@@ -73,18 +73,19 @@ public class BankMatchService {
     // ------------------------------------------------------------------ rows
 
     record SLine(UUID id, long seq, LocalDate txn, LocalDate value, String description, String reference,
-                 String chequeNo, BigDecimal amount, BigDecimal balance, UUID matchId, String matchStatus) {
+                 String chequeNo, BigDecimal amount, BigDecimal balance, UUID matchId, String matchStatus,
+                 String drawee) {
         LocalDate date() { return value != null ? value : txn; }
     }
 
     record BItem(UUID jlId, UUID entryId, String entryNumber, String docType, String sourceType, UUID sourceId,
                  LocalDate date, String narration, UUID accountId, String accountName, String counter,
                  BigDecimal amount, String chequeNo, LocalDate depositedAt, String paymentRef, String runNo,
-                 UUID reversalOfId, UUID reversedById, UUID matchId, String matchStatus) { }
+                 UUID reversalOfId, UUID reversedById, UUID matchId, String matchStatus, String drawee) { }
 
     private static final String LINE_SQL = """
             select l.id, l.seq, l.txn_date, l.value_date, l.description, l.reference, l.cheque_no, l.amount,
-                   l.running_balance, live.match_id, live.status
+                   l.running_balance, live.match_id, live.status, l.drawee_account_no
             from bank_statement_lines l
             left join lateral (select ml.match_id, m.status from bank_match_statement_lines ml
                                join bank_matches m on m.id = ml.match_id
@@ -105,6 +106,8 @@ public class BankMatchService {
                    end as cheque_no,
                    case when je.source_type = 'CHEQUE'
                      then (select c.deposited_at from cheques c where c.id = je.source_id and c.tenant_id = je.tenant_id) end as deposited_at,
+                   case when je.source_type = 'CHEQUE'
+                     then (select c.drawee_account_no from cheques c where c.id = je.source_id and c.tenant_id = je.tenant_id) end as drawee,
                    case when je.source_type = 'VOUCHER'
                      then (select v.payment_reference from vouchers v where v.id = je.source_id and v.tenant_id = je.tenant_id) end as payment_ref,
                    case when je.source_type = 'VOUCHER'
@@ -124,7 +127,7 @@ public class BankMatchService {
         return new SLine(rs.getObject("id", UUID.class), rs.getLong("seq"), rs.getObject("txn_date", LocalDate.class),
                 rs.getObject("value_date", LocalDate.class), rs.getString("description"), rs.getString("reference"),
                 rs.getString("cheque_no"), rs.getBigDecimal("amount"), rs.getBigDecimal("running_balance"),
-                rs.getObject("match_id", UUID.class), rs.getString("status"));
+                rs.getObject("match_id", UUID.class), rs.getString("status"), rs.getString("drawee_account_no"));
     }
 
     private static BItem bitem(ResultSet rs) throws SQLException {
@@ -135,7 +138,7 @@ public class BankMatchService {
                 rs.getString("counter"), rs.getBigDecimal("amount"), rs.getString("cheque_no"),
                 rs.getObject("deposited_at", LocalDate.class), rs.getString("payment_ref"), rs.getString("run_no"),
                 rs.getObject("reversal_of_id", UUID.class), rs.getObject("reversed_by_id", UUID.class),
-                rs.getObject("match_id", UUID.class), rs.getString("status"));
+                rs.getObject("match_id", UUID.class), rs.getString("status"), rs.getString("drawee"));
     }
 
     private List<SLine> lines(UUID t, UUID bankAccountId, LocalDate from, LocalDate to) {
@@ -177,20 +180,22 @@ public class BankMatchService {
             case "SUGGESTED" -> "SUGGESTED"::equals;
             default -> st -> true;
         };
-        List<SLine> ls = lines(t, bankAccountId, from, to).stream().filter(l -> keep.test(l.matchStatus())).toList();
+        List<SLine> all = lines(t, bankAccountId, from, to);
+        List<SLine> ls = all.stream().filter(l -> keep.test(l.matchStatus())).toList();
         List<BItem> is = items(t, leafIds, from, to).stream().filter(i -> keep.test(i.matchStatus())).toList();
         Set<UUID> matchIds = new LinkedHashSet<>();
         ls.forEach(l -> { if (l.matchId() != null) matchIds.add(l.matchId()); });
         is.forEach(i -> { if (i.matchId() != null) matchIds.add(i.matchId()); });
         return new BankRecDTOs.Workspace(bankAccountId, leaves, leaves.isEmpty(),
                 ls.stream().map(l -> new BankRecDTOs.StatementLine(l.id(), l.seq(), l.txn(), l.value(), l.description(),
-                        l.reference(), l.chequeNo(), l.amount(), l.balance(), l.matchId(), l.matchStatus())).toList(),
+                        l.reference(), l.chequeNo(), l.amount(), l.balance(), l.matchId(), l.matchStatus(), l.drawee())).toList(),
                 is.stream().map(i -> new BankRecDTOs.BookItem(i.jlId(), i.entryId(), i.entryNumber(), i.docType(),
                         i.date(), i.narration(), i.accountId(), i.accountName(), i.counter(), i.amount(), i.chequeNo(),
-                        i.matchId(), i.matchStatus(), i.reversalOfId(), i.reversedById())).toList(),
+                        i.matchId(), i.matchStatus(), i.reversalOfId(), i.reversedById(), i.drawee())).toList(),
                 matchesWithOpening(t, matchIds, openingItems(t, bankAccountId), keep),
                 openingItems(t, bankAccountId).stream().filter(o -> keep.test(o.matchStatus())).toList(),
-                bankLock.reconciledThrough(bankAccountId).orElse(null));
+                bankLock.reconciledThrough(bankAccountId).orElse(null),
+                clearSuggestions(t, bankAccountId, leafIds, all));
     }
 
     /** The workspace's matches, plus those that hold only opening items (spec §4). */
@@ -345,13 +350,25 @@ public class BankMatchService {
         }
         books.removeIf(i -> pairedBook.contains(i.jlId()));
 
-        // Rule 1: cheque number.
+        // Rule 1: cheque number. Changeset 208: when the line shows the drawee account, a
+        // cheque drawn on another account is never its pair; of the rest, the one drawn on
+        // that account is (HIGH), else a lone cheque that has no drawee account on file
+        // (MEDIUM, to be looked at). A line without one is paired exactly as before.
         for (SLine l : List.copyOf(pool)) {
             if (l.chequeNo() == null) continue;
             List<BItem> c = books.stream().filter(i -> i.amount().compareTo(l.amount()) == 0
-                    && sameChequeNo(i.chequeNo(), l.chequeNo())
+                    && sameChequeNo(i.chequeNo(), l.chequeNo()) && !draweeConflict(l, i)
                     && (l.amount().signum() > 0 ? "CRT".equals(i.docType()) && "CHEQUE".equals(i.sourceType())
                         : Set.of("BPC", "CBR", "BPV").contains(i.docType()))).toList();
+            if (l.drawee() != null) {
+                List<BItem> same = c.stream().filter(i -> DraweeAccount.compare(l.drawee(), i.drawee()) == DraweeAccount.Verdict.SAME).toList();
+                if (same.size() == 1) {
+                    propose(t, bankAccountId, Method.AUTO_CHEQUE, "HIGH", List.of(l), same, pool, books, count);
+                } else if (same.isEmpty() && c.size() == 1) {
+                    propose(t, bankAccountId, Method.AUTO_CHEQUE, "MEDIUM", List.of(l), c, pool, books, count);
+                }
+                continue;
+            }
             if (c.size() == 1) propose(t, bankAccountId, Method.AUTO_CHEQUE, "HIGH", List.of(l), c, pool, books, count);
         }
         // Rule 2: a payment reference or a payment run number in the line.
@@ -371,7 +388,8 @@ public class BankMatchService {
         Map<SLine, List<List<BItem>>> groupFits = new LinkedHashMap<>();
         Map<List<BItem>, List<SLine>> lineFits = new HashMap<>();
         for (SLine l : pool) {
-            if (l.amount().signum() <= 0) continue;
+            // Changeset 208: a credit naming one drawee account is one payer's cheque, not a deposit's total.
+            if (l.amount().signum() <= 0 || l.drawee() != null) continue;
             for (List<BItem> g : groups.values()) {
                 if (g.size() < 2
                         || g.stream().map(BItem::amount).reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(l.amount()) != 0
@@ -393,7 +411,7 @@ public class BankMatchService {
         Map<UUID, List<SLine>> itemCands = new HashMap<>();
         for (SLine l : pool) {
             for (BItem i : books) {
-                if (i.amount().compareTo(l.amount()) == 0 && within(i.date(), l.date(), window)) {
+                if (i.amount().compareTo(l.amount()) == 0 && within(i.date(), l.date(), window) && !draweeConflict(l, i)) {
                     lineCands.computeIfAbsent(l.id(), k -> new ArrayList<>()).add(i);
                     itemCands.computeIfAbsent(i.jlId(), k -> new ArrayList<>()).add(l);
                 }
@@ -416,7 +434,106 @@ public class BankMatchService {
                     && Math.abs(ChronoUnit.DAYS.between(a.txn(), x.txn())) <= 3).findFirst();
             b.ifPresent(x -> propose(t, bankAccountId, Method.CONTRA, "HIGH", List.of(a, x), List.of(), pool, books, count));
         }
-        return new BankRecDTOs.AutoMatchResult(count.values().stream().mapToInt(Integer::intValue).sum(), count);
+        int clears = clearSuggestions(t, bankAccountId, leaves, lines(t, bankAccountId, from, to)).size();
+        return new BankRecDTOs.AutoMatchResult(count.values().stream().mapToInt(Integer::intValue).sum(), count, clears);
+    }
+
+    // ------------------------------------------------------------------ clearing suggestions (changeset 208)
+
+    /** A DEPOSITED cheque banked into the account's ledger set: what a credit line may be the clearing of. */
+    record Deposited(UUID id, String chequeNo, BigDecimal amount, LocalDate depositedAt, String drawee, String label) { }
+
+    /**
+     * Where a DEPOSITED cheque is banked: its named account, else the property's BANK
+     * leaf, else the tenant's default (as {@code ChequeService.clear} will post it).
+     */
+    static final String DEPOSITED_SQL = """
+            select c.id, c.cheque_number, c.amount, c.deposited_at, c.drawee_account_no,
+                   coalesce(r.name_en, c.payer_name) as name_en
+            from cheques c left join renters r on r.id = c.renter_id
+            where c.tenant_id = :t and c.status = 'DEPOSITED' and c.deposited_at is not null
+              and (c.debit_account_id in (:l)
+                   or (c.debit_account_id is null and coalesce(
+                         (select pm.account_id from property_account_mappings pm
+                           where pm.tenant_id = c.tenant_id and pm.property_id = c.property_id and pm.role = 'BANK'),
+                         (select d.account_id from tenant_default_account_mappings d
+                           where d.tenant_id = c.tenant_id and d.role = 'BANK')) in (:l)))
+            order by c.deposited_at, c.cheque_number, c.id""";
+
+    /** The window's clearing suggestions, for "post the suggested clearings" (BankLineActionService). */
+    @Transactional(readOnly = true)
+    public List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID bankAccountId, LocalDate from, LocalDate to) {
+        UUID t = BankAccountLedgerService.requireTenant();
+        ledgers.requireBankAccount(bankAccountId);
+        return clearSuggestions(t, bankAccountId, ledgers.leafSet(bankAccountId), lines(t, bankAccountId, from, to));
+    }
+
+    /**
+     * The client's flow (gap note 5 Dec 2026): cheques deposited in bulk, the bank's
+     * statement next day, each credit paired with the cheque it clears. Worked out
+     * live, never stored; posting one is the existing clear-cheques action, which
+     * re-checks everything. For each unmatched credit line outside the lock:
+     * <ol>
+     *   <li>A cheque number on the line: the DEPOSITED cheque of that number and
+     *       amount. With a drawee account on the line, a cheque drawn on another
+     *       account is never offered; the one drawn on that account is HIGH; else a
+     *       lone cheque with no drawee account on file is MEDIUM. Without one, a
+     *       lone cheque is HIGH (number and amount, as before).</li>
+     *   <li>No number, a drawee account: the lone cheque of that amount drawn on it (MEDIUM).</li>
+     *   <li>Neither: one deposit day's cheques (or one cheque) adding up to the line
+     *       inside the match window, when exactly one day does (MEDIUM).</li>
+     * </ol>
+     * A cheque offered to two lines is offered to neither.
+     */
+    List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID t, UUID bankAccountId, Set<UUID> leaves, List<SLine> all) {
+        if (leaves.isEmpty()) return List.of();
+        LocalDate locked = bankLock.reconciledThrough(bankAccountId).orElse(null);
+        List<SLine> credits = all.stream().filter(l -> l.matchId() == null && l.amount().signum() > 0
+                && (locked == null || l.txn().isAfter(locked))).toList();
+        if (credits.isEmpty()) return List.of();
+        int window = jdbc.queryForList("select match_window_days from bank_statement_profiles where tenant_id = :t and bank_account_id = :b",
+                new MapSqlParameterSource("t", t).addValue("b", bankAccountId), Integer.class).stream().findFirst().orElse(3);
+        List<Deposited> deposited = jdbc.query(DEPOSITED_SQL, new MapSqlParameterSource("t", t).addValue("l", leaves),
+                (rs, i) -> {
+                    String no = rs.getString("cheque_number");
+                    String name = rs.getString("name_en");
+                    return new Deposited(rs.getObject("id", UUID.class), no, rs.getBigDecimal("amount"),
+                            rs.getObject("deposited_at", LocalDate.class), rs.getString("drawee_account_no"),
+                            ((no == null ? "" : no + " ") + (name == null ? "" : name)).trim());
+                });
+        if (deposited.isEmpty()) return List.of();
+        record Pick(SLine line, List<Deposited> cheques, String method, String confidence) { }
+        List<Pick> picks = new ArrayList<>();
+        for (SLine l : credits) {
+            List<Deposited> banked = deposited.stream().filter(c -> !c.depositedAt().isAfter(l.date())).toList();
+            List<Deposited> sameAmount = banked.stream().filter(c -> c.amount().compareTo(l.amount()) == 0
+                    && DraweeAccount.compare(l.drawee(), c.drawee()) != DraweeAccount.Verdict.DIFFERENT).toList();
+            if (l.chequeNo() != null) {
+                List<Deposited> c = sameAmount.stream().filter(x -> sameChequeNo(x.chequeNo(), l.chequeNo())).toList();
+                if (l.drawee() != null) {
+                    List<Deposited> same = c.stream().filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
+                    if (same.size() == 1) picks.add(new Pick(l, same, "CHEQUE_DRAWEE", "HIGH"));
+                    else if (same.isEmpty() && c.size() == 1) picks.add(new Pick(l, c, "CHEQUE_NO_DRAWEE", "MEDIUM"));
+                } else if (c.size() == 1) {
+                    picks.add(new Pick(l, c, "CHEQUE", "HIGH"));
+                }
+            } else if (l.drawee() != null) {
+                List<Deposited> same = sameAmount.stream().filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
+                if (same.size() == 1) picks.add(new Pick(l, same, "DRAWEE", "MEDIUM"));
+            } else {
+                Map<LocalDate, List<Deposited>> byDay = banked.stream().filter(c -> within(c.depositedAt(), l.date(), window))
+                        .collect(Collectors.groupingBy(Deposited::depositedAt, TreeMap::new, Collectors.toList()));
+                List<List<Deposited>> fit = byDay.values().stream().filter(g -> g.stream().map(Deposited::amount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(l.amount()) == 0).toList();
+                if (fit.size() == 1) picks.add(new Pick(l, fit.get(0), fit.get(0).size() == 1 ? "AMOUNT" : "GROUP", "MEDIUM"));
+            }
+        }
+        Map<UUID, Integer> uses = new HashMap<>();
+        picks.forEach(p -> p.cheques().forEach(c -> uses.merge(c.id(), 1, Integer::sum)));
+        return picks.stream().filter(p -> p.cheques().stream().allMatch(c -> uses.get(c.id()) == 1))
+                .map(p -> new BankRecDTOs.ClearSuggestion(p.line().id(), p.cheques().stream().map(Deposited::id).toList(),
+                        p.cheques().stream().map(Deposited::label).toList(), p.line().amount(), p.method(), p.confidence()))
+                .toList();
     }
 
     private void propose(UUID t, UUID bankAccountId, Method method, String confidence, List<SLine> ls, List<BItem> is,
@@ -430,6 +547,11 @@ public class BankMatchService {
 
     private static UUID key(UUID entry, UUID account) {
         return UUID.nameUUIDFromBytes((entry + "|" + account).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Changeset 208: the line and the cheque each show a drawee account, and they differ. */
+    static boolean draweeConflict(SLine l, BItem i) {
+        return DraweeAccount.compare(l.drawee(), i.drawee()) == DraweeAccount.Verdict.DIFFERENT;
     }
 
     static boolean sameChequeNo(String a, String b) {

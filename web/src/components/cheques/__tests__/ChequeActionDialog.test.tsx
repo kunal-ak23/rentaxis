@@ -26,7 +26,7 @@ vi.mock("@/components/finance/AccountPicker", () => ({
 
 const api = vi.hoisted(() => ({
     replace: vi.fn(), releaseOnline: vi.fn(), cancel: vi.fn(), receive: vi.fn(), deposit: vi.fn(), schedule: vi.fn(), leaseCheques: vi.fn(),
-    fiscal: vi.fn(), defaultsGet: vi.fn(), settlementTarget: vi.fn(),
+    fiscal: vi.fn(), defaultsGet: vi.fn(), settlementTarget: vi.fn(), updateDetails: vi.fn(),
 }));
 
 vi.mock("@/lib/api/ledger", async orig => {
@@ -45,7 +45,7 @@ vi.mock("@/lib/api/leasing", async orig => {
     const m = await orig<typeof import("@/lib/api/leasing")>();
     return {
         ...m,
-        chequeApi: { ...m.chequeApi, replace: api.replace, releaseOnline: api.releaseOnline, cancel: api.cancel, receive: api.receive, deposit: api.deposit, settlementTarget: api.settlementTarget },
+        chequeApi: { ...m.chequeApi, replace: api.replace, releaseOnline: api.releaseOnline, cancel: api.cancel, receive: api.receive, deposit: api.deposit, settlementTarget: api.settlementTarget, updateDetails: api.updateDetails },
         vatApi: { ...m.vatApi, schedule: api.schedule },
         leaseApi: { ...m.leaseApi, cheques: api.leaseCheques },
     };
@@ -103,6 +103,22 @@ describe("ChequeActionDialog — replace", () => {
     it("still shows the cheque's own number when correcting its details", () => {
         renderDialog("details");
         expect((screen.getByTestId("cheque-detail-number") as HTMLInputElement).value).toBe("100041");
+    });
+
+    it("takes the drawee account on the details, which bank reconciliation matches on (changeset 208)", async () => {
+        api.updateDetails.mockResolvedValue(cheque());
+        renderDialog("details", { status: "REGISTERED", draweeAccountNo: "0111222333" });
+        const drawee = screen.getByTestId("cheque-detail-drawee") as HTMLInputElement;
+        expect(drawee.value).toBe("0111222333");
+        expect(screen.getByText(en.Leasing.draweeAccountNo)).toBeInTheDocument();
+        fireEvent.change(drawee, { target: { value: " 0444-555666 " } });
+        fireEvent.click(screen.getByTestId("cheque-details-confirm"));
+        await waitFor(() => expect(api.updateDetails).toHaveBeenCalled());
+        expect(api.updateDetails.mock.calls[0][1]).toMatchObject({ draweeAccountNo: "0444-555666", chequeNumber: "100041" });
+        // Replace is a new instrument: its drawee account is not asked here.
+        cleanup();
+        renderDialog("replace");
+        expect(screen.queryByTestId("cheque-detail-drawee")).toBeNull();
     });
 
     it("blocks Replace while the row is one ChequeRowRules would refuse", () => {

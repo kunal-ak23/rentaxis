@@ -37,7 +37,8 @@ class BankRecRefusalHttpTest {
             .standaloneSetup(new BankReconciliationController(mock(BankAccountLedgerService.class), imports,
                     mock(BankMatchService.class), mock(BankLineActionService.class), mock(BankAccountRepository.class),
                     mock(NamedParameterJdbcTemplate.class), MAPPER,
-                    mock(BankReconciliationService.class), mock(BankReconciliationPdfRenderer.class)))
+                    mock(BankReconciliationService.class), mock(BankReconciliationPdfRenderer.class),
+                    mock(BankGlSummaryService.class)))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 

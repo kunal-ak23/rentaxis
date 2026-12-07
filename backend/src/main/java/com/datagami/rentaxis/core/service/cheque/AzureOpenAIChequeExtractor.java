@@ -39,6 +39,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
             amount is the numeric cheque value from the figures (AED) box; cross-check it against the amount in words. Return a plain number with no thousands separators or currency symbol. Use null if unreadable.
             payerName is the drawer: the account holder who issues and signs the cheque, often printed under the signature line or as the account name. It is never the name on the "Pay" line, which is the payee (the landlord). Use null if unreadable.
             payeeName is the payee: the name written on the "Pay" / "Pay to the order of" / "ادفعوا لأمر" line, exactly as written (English or Arabic, do not translate or transliterate). It is never the drawer. Use null if unreadable.
+            draweeAccountNo is the account the cheque is drawn on: the drawer's account number, printed on the cheque face (often labelled A/C or Account No.) or in the MICR line at the foot. Return its digits as printed, without the cheque number, the bank routing code or the IBAN. Use null if unreadable.
             """;
 
     static final String SCHEMA = """
@@ -50,6 +51,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                 "bankName": { "type": ["string", "null"] },
                 "payerName": { "type": ["string", "null"] },
                 "payeeName": { "type": ["string", "null"] },
+                "draweeAccountNo": { "type": ["string", "null"] },
                 "chequeDate": { "type": ["string", "null"] },
                 "amount": { "type": ["number", "null"] },
                 "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
@@ -58,7 +60,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                   "items": { "type": "string" }
                 }
               },
-              "required": ["chequeNumber", "bankName", "payerName", "payeeName", "chequeDate", "amount", "confidence", "warnings"]
+              "required": ["chequeNumber", "bankName", "payerName", "payeeName", "draweeAccountNo", "chequeDate", "amount", "confidence", "warnings"]
             }
             """;
 
@@ -223,7 +225,8 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                     textOrNull(root, "payeeName"),
                     chequeDate,
                     amount,
-                    confidence
+                    confidence,
+                    com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(textOrNull(root, "draweeAccountNo"))
             );
             return new ExtractionResult(dto, warnings);
         } catch (Exception e) {

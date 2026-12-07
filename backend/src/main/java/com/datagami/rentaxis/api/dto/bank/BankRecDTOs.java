@@ -30,20 +30,37 @@ public final class BankRecDTOs {
 
     public record BankTrnInput(@Size(max = 20) String bankTrn) { }
 
+    /**
+     * {@code draweeAccountPattern} (changeset 208): an expression that finds the drawee
+     * account number in a line's narration when no column carries it; null reads none.
+     */
     public record Profile(String fileKind, String sheetName, Integer headerRow, Integer firstDataRow,
                           String csvDelimiter, List<String> dateFormats, Map<String, String> columns,
-                          String amountMode, String chequeNoPattern, Integer matchWindowDays, String decimalSeparator) {
+                          String amountMode, String chequeNoPattern, Integer matchWindowDays, String decimalSeparator,
+                          String draweeAccountPattern) {
+        public Profile(String fileKind, String sheetName, Integer headerRow, Integer firstDataRow, String csvDelimiter,
+                       List<String> dateFormats, Map<String, String> columns, String amountMode, String chequeNoPattern,
+                       Integer matchWindowDays, String decimalSeparator) {
+            this(fileKind, sheetName, headerRow, firstDataRow, csvDelimiter, dateFormats, columns, amountMode,
+                    chequeNoPattern, matchWindowDays, decimalSeparator, null);
+        }
+
         public Profile(String fileKind, String sheetName, Integer headerRow, Integer firstDataRow, String csvDelimiter,
                        List<String> dateFormats, Map<String, String> columns, String amountMode, String chequeNoPattern,
                        Integer matchWindowDays) {
             this(fileKind, sheetName, headerRow, firstDataRow, csvDelimiter, dateFormats, columns, amountMode,
-                    chequeNoPattern, matchWindowDays, null);
+                    chequeNoPattern, matchWindowDays, null, null);
         }
     }
 
     public record PreviewRow(int fileRow, LocalDate txnDate, LocalDate valueDate, String description,
                              String reference, String chequeNo, BigDecimal amount, BigDecimal balance,
-                             boolean duplicate) { }
+                             boolean duplicate, String draweeAccountNo) {
+        public PreviewRow(int fileRow, LocalDate txnDate, LocalDate valueDate, String description, String reference,
+                          String chequeNo, BigDecimal amount, BigDecimal balance, boolean duplicate) {
+            this(fileRow, txnDate, valueDate, description, reference, chequeNo, amount, balance, duplicate, null);
+        }
+    }
 
     /**
      * What an import (or its dry run) came to. {@code status}: PROFILE_REQUIRED (with
@@ -65,14 +82,30 @@ public final class BankRecDTOs {
                             BigDecimal closingBalance, List<String> warnings, Instant importedAt,
                             boolean deletable) { }
 
+    /** {@code draweeAccountNo} (changeset 208): the drawee account the bank printed on the line, or null. */
     public record StatementLine(UUID id, long seq, LocalDate txnDate, LocalDate valueDate, String description,
                                 String reference, String chequeNo, BigDecimal amount, BigDecimal runningBalance,
-                                UUID matchId, String matchStatus) { }
+                                UUID matchId, String matchStatus, String draweeAccountNo) { }
 
+    /** {@code draweeAccountNo}: for a cheque's entry, the account the cheque is drawn on; else null. */
     public record BookItem(UUID journalLineId, UUID entryId, String entryNumber, String docType, LocalDate entryDate,
                            String narration, UUID accountId, String accountName, String counterAccount,
                            BigDecimal amount, String chequeNo, UUID matchId, String matchStatus,
-                           UUID reversalOfId, UUID reversedById) { }
+                           UUID reversalOfId, UUID reversedById, String draweeAccountNo) { }
+
+    /**
+     * A deposited cheque (or one deposit day's cheques) a credit line looks like the
+     * clearing of (the client's flow: deposit, next-day statement, match, post the
+     * clearing). Worked out live from the register, never stored; posting it is the
+     * existing clear-cheques action. {@code method}: CHEQUE_DRAWEE (number, amount and
+     * drawee account), CHEQUE (number and amount; the line shows no drawee account),
+     * CHEQUE_NO_DRAWEE (number and amount; the line shows one the cheque does not
+     * have), DRAWEE (amount and drawee account, no number on the line), AMOUNT (the one
+     * cheque of that amount deposited inside the match window) or GROUP (one deposit
+     * day's cheques adding up to the line). {@code confidence}: HIGH or MEDIUM.
+     */
+    public record ClearSuggestion(UUID statementLineId, List<UUID> chequeIds, List<String> chequeLabels,
+                                  BigDecimal amount, String method, String confidence) { }
 
     /**
      * {@code createdDocTypes}: for a CREATED match, the documents it booked.
@@ -92,7 +125,24 @@ public final class BankRecDTOs {
      */
     public record Workspace(UUID bankAccountId, List<Leaf> leaves, boolean needsLeaf, List<StatementLine> statementLines,
                             List<BookItem> bookItems, List<Match> matches, List<OpeningItem> openingItems,
-                            LocalDate reconciledThrough) { }
+                            LocalDate reconciledThrough, List<ClearSuggestion> clearSuggestions) { }
+
+    /**
+     * The client's "Bank GL balance vs statement balance" (gap note 5 Dec 2026), live
+     * as of a day, without starting a reconciliation. {@code statementBalance}: the
+     * running balance of the last statement line on or before {@code asOf} (null when
+     * the lines carry none). {@code glBalance}: the bank account's ledger accounts at
+     * {@code asOf}, opening balance included. {@code difference} = statement − GL.
+     * The unmatched lists hold what no confirmed match pairs inside the day:
+     * statement lines dated up to {@code asOf}, and book items (journal lines and
+     * opening items) dated from {@code from} up to {@code asOf}. {@code unexplained} =
+     * difference − (Σ unmatched lines − Σ unmatched book items): zero when the
+     * unmatched items account for the whole difference.
+     */
+    public record GlSummary(UUID bankAccountId, LocalDate asOf, LocalDate from, BigDecimal statementBalance,
+                            BigDecimal glBalance, BigDecimal difference, List<RecItem> unmatchedLines,
+                            BigDecimal unmatchedLinesTotal, List<RecItem> unmatchedBookItems,
+                            BigDecimal unmatchedBookTotal, BigDecimal unexplained) { }
 
     // ------------------------------------------------------------------ §4 reconciliation
 
@@ -217,7 +267,15 @@ public final class BankRecDTOs {
 
     public record DayTotalsInput(@NotNull List<@jakarta.validation.Valid DayTotalInput> days) { }
 
-    public record AutoMatchResult(int proposed, Map<String, Integer> byMethod) { }
+    /** {@code clearSuggested} (changeset 208): deposited cheques the window's credit lines look like the clearing of. */
+    public record AutoMatchResult(int proposed, Map<String, Integer> byMethod, int clearSuggested) {
+        public AutoMatchResult(int proposed, Map<String, Integer> byMethod) {
+            this(proposed, byMethod, 0);
+        }
+    }
+
+    /** What "post the suggested clearings" did: the clearings posted and their entry numbers. */
+    public record ClearSuggestedResult(int posted, List<String> entryNumbers) { }
 
     public record ManualMatchInput(List<UUID> statementLineIds, List<UUID> journalLineIds, List<UUID> openingItemIds) { }
 
@@ -253,8 +311,18 @@ public final class BankRecDTOs {
 
     public record ActionResult(UUID matchId, List<UUID> journalEntryIds, List<String> entryNumbers) { }
 
+    /**
+     * {@code draweeAccountNo}: the account the cheque is drawn on (changeset 208).
+     * {@code drawee}: how it compares with the line's — SAME, DIFFERENT, or null when
+     * either side does not show one. A DIFFERENT cheque is never pre-selected.
+     */
     public record Candidate(UUID id, String kind, String label, BigDecimal amount, LocalDate date, String chequeNo,
-                            UUID propertyId, String status, boolean preselected) { }
+                            UUID propertyId, String status, boolean preselected, String draweeAccountNo, String drawee) {
+        public Candidate(UUID id, String kind, String label, BigDecimal amount, LocalDate date, String chequeNo,
+                         UUID propertyId, String status, boolean preselected) {
+            this(id, kind, label, amount, date, chequeNo, propertyId, status, preselected, null, null);
+        }
+    }
 
     /** The documents a statement line's actions would use, and the charge split it would post. */
     /**
