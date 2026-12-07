@@ -4,7 +4,7 @@ import { hasPermission, type UserRole } from "../rbac";
 export type LeaseActionId =
     | "edit" | "post" | "recordPayment" | "renew" | "settlement" | "extend" | "amend" | "addCharge" | "transfer"
     | "assignment" | "reduce" | "raisePenalty" | "journalVoucher" | "creditNote" | "giveNotice" | "terminate" | "writeOff" | "downloadContract" | "ledger" | "delete"
-    | "holdoverVacate";
+    | "holdoverVacate" | "generateContract";
 export interface LeaseActionFacts { status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean }
 export interface LeasePerms {
     canDraft: boolean; canPost: boolean; canRenew: boolean; canExtend: boolean; canCheques: boolean;
@@ -12,6 +12,8 @@ export interface LeasePerms {
     canViewLeases: boolean;
     /** The tenant credit note (TenantCreditNoteController): the voucher roles. */
     canCreditNote: boolean;
+    /** Generate contract (ContractGenerationService): the page's admin-only gate. */
+    canGenerateContract: boolean;
 }
 
 const DRAFTING: LeaseStatus[] = ["DRAFT", "PENDING_SIGNATURE"];
@@ -70,6 +72,7 @@ export function leasePermsFor(role: UserRole | undefined): LeasePerms {
         // The roles GET /leases/{id}/contract serves (less the renter, who has the portal).
         canViewLeases: hasPermission(role, "canViewLeases"),
         canCreditNote: hasPermission(role, "canManageVouchers"),
+        canGenerateContract: role === "SUPER_ADMIN" || role === "TENANT_ADMIN",
     };
 }
 
@@ -115,12 +118,14 @@ export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): Lease
         delete: f.status === "DRAFT" && p.canDraft,
         // Holdover: the renter left instead of renewing — a use-and-occupation charge, so finance.
         holdoverVacate: f.status === "ON_HOLD" && p.canRaisePenalty,
+        // Draft -> Generate contract -> Pending Signature -> Post. Regenerate while pending.
+        generateContract: drafting && p.canGenerateContract,
     };
     return MENU_ORDER.filter(id => on[id]);
 }
 
 export const PRIMARY_BY_STATUS: Record<LeaseStatus, LeaseActionId[]> = {
-    DRAFT: ["edit", "post"], PENDING_SIGNATURE: ["edit", "post"],
+    DRAFT: ["edit", "generateContract", "post"], PENDING_SIGNATURE: ["edit", "post"],
     ACTIVE: ["recordPayment", "renew"], NOTICE_GIVEN: ["recordPayment", "renew"],
     ON_HOLD: ["renew", "holdoverVacate"],
     EXPIRED: ["renew", "settlement"], TERMINATED: ["settlement"], RENEWED: ["settlement"], CLOSED: ["settlement"],
@@ -129,7 +134,7 @@ export const PRIMARY_BY_STATUS: Record<LeaseStatus, LeaseActionId[]> = {
 /** Spec §5 order, then the actions that are primary in some other status — every LeaseActionId exactly once. */
 export const MENU_ORDER: LeaseActionId[] = [
     "extend", "amend", "addCharge", "transfer", "assignment", "reduce", "raisePenalty", "journalVoucher", "creditNote", "giveNotice", "terminate",
-    "writeOff", "downloadContract", "ledger", "post", "renew", "holdoverVacate", "settlement", "recordPayment", "edit", "delete",
+    "writeOff", "generateContract", "downloadContract", "ledger", "post", "renew", "holdoverVacate", "settlement", "recordPayment", "edit", "delete",
 ];
 
 /**
