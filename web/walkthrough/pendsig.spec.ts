@@ -201,7 +201,10 @@ test('02 no cheque grid: Generate contract sends the user to the Cheques tab, th
     await confirm.click();
     await expect(page.getByTestId('lease-status')).toHaveText(en.Leasing.leaseStatus.PENDING_SIGNATURE, { timeout: 60_000 });
     await expect(page.getByTestId('lease-post')).toBeVisible();
-    await page.waitForTimeout(PAUSE * 3);
+    // End on the status and the Post button (the recording trails the test by a second or two).
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByTestId('lease-status').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(PAUSE * 5);
 });
 
 test('03 posting a draft through the API is refused with the message; it stays a draft', async ({ page }) => {
@@ -244,5 +247,7 @@ test('03 posting a draft through the API is refused with the message; it stays a
     const after = await api<{ status: string; postingJournalId: string | null }>(admin, 'GET', `/api/v1/leases/${apiDraft}`);
     expect(after.body.status).toBe('DRAFT');
     expect(after.body.postingJournalId).toBeNull();
-    await page.waitForTimeout(PAUSE * 2);
+    // End on the reloaded draft (the recording trails the test by a second or two).
+    await expect(page.getByTestId('lease-generate-contract')).toBeVisible();
+    await page.waitForTimeout(PAUSE * 5);
 });
