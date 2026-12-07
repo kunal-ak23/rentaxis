@@ -95,10 +95,11 @@ describe("lease actions", () => {
             const p = leasePermsFor(role);
             const a = availableLeaseActions(f, p);
             if (a.includes("edit")) expect(p.canDraft && ["DRAFT", "PENDING_SIGNATURE"].includes(f.status)).toBe(true);
-            // LeaseController: generate-contract is SUPER_ADMIN and TENANT_ADMIN; offered on a DRAFT.
+            // LeaseController: generate-contract is SUPER_ADMIN and TENANT_ADMIN; ContractGenerationService:
+            // DRAFT (Generate) or PENDING_SIGNATURE (Regenerate).
             if (a.includes("generateContract")) {
                 expect(["SUPER_ADMIN", "TENANT_ADMIN"]).toContain(role);
-                expect(f.status).toBe("DRAFT");
+                expect(["DRAFT", "PENDING_SIGNATURE"]).toContain(f.status);
             }
             if (a.includes("recordPayment")) expect(p.canCheques && f.posted && ["ACTIVE", "NOTICE_GIVEN"].includes(f.status)).toBe(true);
             // TenantCreditNoteController: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT; a posted, creditable contract.
