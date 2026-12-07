@@ -404,7 +404,7 @@ test('04 a credit on another drawee account is never paired automatically', asyn
         await expect(page.getByTestId('ws-notice')).toContainText('no deposited cheque to clear');
         // Same number, same amount, another account: no suggestion, no match.
         await expect(page.getByTestId('clear-suggestions')).toHaveCount(0);
-        await expect(page.getByTestId('post-high-clearings')).toHaveCount(0);
+        await expect(page.getByTestId('post-high-clearings')).toBeDisabled();
         await beat(page, 1500);
 
         // The clear dialog lists the cheque, says it is drawn on another account, and leaves it unticked.
