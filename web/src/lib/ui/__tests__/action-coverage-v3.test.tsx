@@ -63,14 +63,18 @@ async function renderLease(st: LeaseStatus, q = ""): Promise<HTMLElement> {
     return container;
 }
 
-/** One container per location; several renders are stacked for the contract header (a draft, an active and an ended contract). */
+/**
+ * One container per location; several renders are stacked for the contract header (a draft, a
+ * contract awaiting signature, an active and an ended contract). Post is offered from Pending
+ * Signature, not on a hand-drafted draft (owner, 7 Dec 2026).
+ */
 async function renderLocation(loc: ActionLocation): Promise<HTMLElement[]> {
     global.fetch = vi.fn(async (u: RequestInfo | URL) => ({ ok: true, status: 200,
         json: async () => (String(u).includes("/dashboard/summary") ? SUMMARY : []) })) as unknown as typeof fetch;
     window.history.replaceState(null, "", "/en/dashboard");
     if (loc === "lease.actions") {
         const out: HTMLElement[] = [];
-        for (const st of ["DRAFT", "ACTIVE", "TERMINATED"] as LeaseStatus[]) {
+        for (const st of ["DRAFT", "PENDING_SIGNATURE", "ACTIVE", "TERMINATED"] as LeaseStatus[]) {
             out.push((await renderLease(st)).querySelector('[data-testid="lease-actions"]')!.cloneNode(true) as HTMLElement);
             cleanup();
         }

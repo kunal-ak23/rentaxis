@@ -2809,7 +2809,7 @@
     "savedAsDraftNeedsAccountant": "Saved as a draft — an accountant must post it.",
     "postedBanner": "Posted as {tco}",
     "generateContract": "Generate contract",
-    "contractGeneratedBanner": "Contract generated: it is Pending Signature, and can be posted once the renter has signed.",
+    "contractGeneratedBanner": "Contract generated: it is Pending Signature, and can be posted once the tenant has signed.",
     "readyToGenerateContract": "Ready to generate the contract. It goes to Pending Signature, and is posted from there.",
     "generateContractFailed": "The contract could not be generated.",
     "amendBlockedCheques": "Cheque {cheque} is {status}. Amend is only possible while every cheque is still Registered.",
