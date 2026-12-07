@@ -247,6 +247,19 @@ class LegacyHeadersInternalModeIT extends AbstractCallerIdentityIT {
                 .getStatusCode().value()).isEqualTo(403);
     }
 
+    @Test
+    void aSuperAdminBearerSelectsItsOrganisationWithXTenantId() {
+        // What reaches the backend through Caddy, which strips X-User-* but keeps
+        // X-Tenant-Id: the manager app's super admin, seed_store_reviewer.py and
+        // seed_demo_tenant.py act in an organisation by sending it with their token.
+        String token = login(superAdmin);
+        ResponseEntity<String> res = send(client().get().uri("/api/v1/properties")
+                .header("Authorization", "Bearer " + token)
+                .header("X-Tenant-Id", orgB.toString()));
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+        assertThat(reason(res)).isNull();
+    }
+
     // ------------------------------------------------------------------
     // Exempt paths: no token and no proof needed, none refused by this filter.
     // ------------------------------------------------------------------
@@ -268,12 +281,20 @@ class LegacyHeadersInternalModeIT extends AbstractCallerIdentityIT {
                 "/api/auth/set-password/validate?token=" + UUID.randomUUID(),
                 "/api/v1/public/app-version?platform=android&app=renter",
                 "/api/v1/email/unsubscribe?token=" + UUID.randomUUID(),
+                "/public/l/no-such-org/no-such-unit",
+                "/api/v1/public/listing-media/" + UUID.randomUUID(),
+                "/api/v1/public/promo-images/" + UUID.randomUUID(),
+                "/api/v1/assets/serve/assets/" + UUID.randomUUID() + "/logo.png",
         };
         for (String uri : open) {
             ResponseEntity<String> res = send(client().get().uri(uri));
             assertThat(res.getStatusCode().value()).as(uri).isNotEqualTo(401);
             assertThat(reason(res)).as(uri).isNull();
         }
+        ResponseEntity<String> renewal = send(client().post().uri("/api/v1/public/renewal-intent")
+                .contentType(MediaType.APPLICATION_JSON).body("{}"));
+        assertThat(renewal.getStatusCode().value()).isNotEqualTo(401);
+        assertThat(reason(renewal)).isNull();
         ResponseEntity<String> webhook = send(client().post().uri("/api/webhooks/razorpay")
                 .contentType(MediaType.APPLICATION_JSON).body("{}"));
         assertThat(reason(webhook)).isNull();

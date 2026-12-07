@@ -50,7 +50,8 @@ class CaddyAuthRoutingTest {
     /**
      * The header-trust P0: the backend's legacy path names the caller from
      * X-User-* headers, and only the Next.js server (which never transits Caddy)
-     * may send them. Every route Caddy sends to the backend must strip them, the
+     * may send them. Every route Caddy sends to the backend must strip them (but
+     * not X-Tenant-Id, the bearer path's organisation selector), the
      * internal-proxy secret and the web's expected-tenant stamp, so the backend's
      * {@code app.auth.legacy-headers=internal} is the second lock, not the only one.
      */
@@ -61,9 +62,13 @@ class CaddyAuthRoutingTest {
         Matcher snippet = Pattern.compile("\\(" + STRIP_SNIPPET + "\\) \\{([^}]*)}").matcher(caddy);
         assertThat(snippet.find()).as("the strip snippet is defined").isTrue();
         for (String header : new String[] {"X-Internal-Auth", "X-User-Id", "X-User-Role",
-                "X-User-Tenant-Id", "X-Tenant-Id", "X-Expected-Tenant-Id"}) {
+                "X-User-Tenant-Id", "X-Expected-Tenant-Id"}) {
             assertThat(snippet.group(1)).as(header).contains("request_header -" + header + "\n");
         }
+        // X-Tenant-Id is the bearer path's active-organisation selector, judged
+        // against the token's claims: stripping it breaks SUPER_ADMIN tokens.
+        assertThat(snippet.group(1)).as("X-Tenant-Id must pass through")
+                .doesNotContain("request_header -X-Tenant-Id\n");
 
         Matcher blocks = Pattern.compile("handle ([^ {]*) ?\\{([^}]*)}").matcher(caddy);
         int backendRoutes = 0;

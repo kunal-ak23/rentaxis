@@ -1,5 +1,5 @@
-# Strip every client-supplied identity header before a request reaches the
-# backend. Imported by every route block below that proxies to backend:8080.
+# Strip client-supplied identity headers before a request reaches the backend.
+# Imported by every route block below that proxies to backend:8080.
 #
 # SECURITY: the backend's legacy X-User-* path names the caller from headers.
 # Production runs it with APP_AUTH_LEGACY_HEADERS=internal: those headers are
@@ -8,13 +8,19 @@
 # BACKEND_URL on the Docker network and never transits Caddy, so any of these
 # headers arriving at this edge is forged:
 #   - X-Internal-Auth: the server-to-server secret itself;
-#   - X-User-Id / X-User-Role / X-User-Tenant-Id / X-Tenant-Id: the legacy
-#     identity headers. Mobile apps still send them next to their
-#     "Authorization: Bearer" token, which is what the backend actually reads;
-#     an old build with no token loses them here, gets a 401 and signs in again;
+#   - X-User-Id / X-User-Role / X-User-Tenant-Id: the legacy identity headers.
+#     Mobile apps still send them next to their "Authorization: Bearer" token,
+#     which is what the backend actually reads; an old build with no token
+#     loses them here, gets a 401 and signs in again;
 #   - X-Expected-Tenant-Id: the web's expected-organisation stamp
 #     (EXPECTED_TENANT_HEADER in web/src/lib/session/orgHeaders.ts), consumed
 #     by the Next.js proxy and never meant for the backend.
+# X-Tenant-Id is deliberately NOT stripped: on the bearer path it is the
+# active-organisation selector (data, not identity), checked against the
+# token's claims. Stripping it leaves a SUPER_ADMIN token (manager app, the
+# store-reviewer and demo seed scripts) with no organisation, so every
+# org-scoped route answers 400 "Select an organisation first". Without a
+# token or the web server's proof the backend refuses the request anyway.
 # Authorization and X-Api-Key (partner API) are credentials the backend
 # verifies, so they pass through. Defence in depth: with the headers stripped
 # here, the backend's internal mode is the second lock, not the only one.
@@ -23,7 +29,6 @@
     request_header -X-User-Id
     request_header -X-User-Role
     request_header -X-User-Tenant-Id
-    request_header -X-Tenant-Id
     request_header -X-Expected-Tenant-Id
 }
 

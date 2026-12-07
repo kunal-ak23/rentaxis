@@ -28,6 +28,20 @@ fi
 # shellcheck source=/dev/null
 source "$ENV_FILE"
 
+# The backend runs APP_AUTH_LEGACY_HEADERS=internal by default
+# (docker-compose.prod.yml) and refuses to start without both auth secrets.
+# Stop here, before anything is built or uploaded, rather than leave the VM's
+# backend in a crash loop. Values are never printed.
+if [[ "${APP_AUTH_LEGACY_HEADERS:-internal}" == internal ]]; then
+  for key in APP_AUTH_TOKEN_SECRET INTERNAL_PROXY_SECRET; do
+    if [[ -z "${!key:-}" ]]; then
+      echo "ERROR: $key is empty in $ENV_FILE; the backend would refuse to start." \
+        "Generate one with: openssl rand -base64 48" >&2
+      exit 1
+    fi
+  done
+fi
+
 # Point the CLI at the configured subscription so the `az` public-ip lookup
 # below resolves the VM in the right subscription. Blank keeps the CLI default.
 if [[ -n "${AZURE_SUBSCRIPTION:-}" ]]; then
