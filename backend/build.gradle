@@ -122,7 +122,14 @@ tasks.named('test') {
 	// several @SpringBootTest contexts plus the Testcontainers integration tests
 	// (GatePassScanConcurrencyIT, OtpLoginRollbackIT) exceed it and the worker
 	// dies with OutOfMemoryError part-way through rather than reporting failures.
-	maxHeapSize = '2g'
+	// 2g ran out again ("Java heap space") as the number of distinct Spring test
+	// contexts grew: Spring's test context cache keeps up to 32 alive, each with
+	// its own Hikari pool, Hibernate metamodel and caches. Bound the cache at 8 (a
+	// context evicted is rebuilt on the next use, costing seconds, not memory) and
+	// give the worker 3g of headroom. The box is 4 cores / 16 GB shared by several
+	// builds, and full-suite runs take a lock, so one 3g worker at a time is safe.
+	maxHeapSize = '3g'
+	systemProperty 'spring.test.context.cache.maxSize', '8'
 	// The login/set-password buckets (PublicRateLimitFilter) are per client IP, and
 	// every test logs in from 127.0.0.1 through contexts cached across the suite.
 	// PublicRateLimitFilterTest pins the production defaults on its own instance.
