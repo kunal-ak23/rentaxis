@@ -135,12 +135,12 @@ describe("contract header", () => {
         expect(menuIds()).not.toContain("lease-write-off");
     });
 
-    it("leads a draft with Edit and Post, and keeps Delete in the menu", async () => {
+    it("leads a draft with Edit, Generate contract and Post, and keeps Delete in the menu", async () => {
         role = "TENANT_ADMIN";
         api.get.mockImplementation(async () => ({ ...lease("DRAFT"), postedAt: null, postingJournalId: null }));
         renderPage();
         await screen.findByTestId("lease-actions");
-        expect(primaryIds()).toEqual(["lease-edit", "lease-post"]);
+        expect(primaryIds()).toEqual(["lease-edit", "lease-generate-contract", "lease-post"]);
         expect(menuIds()).toEqual(["lease-delete"]);
     });
 

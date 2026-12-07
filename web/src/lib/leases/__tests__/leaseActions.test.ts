@@ -73,7 +73,7 @@ describe("lease actions", () => {
 
     it("adds no legacy action where the old header did not show it", () => {
         const extra: string[] = [];
-        const NEW: LeaseActionId[] = ["edit", "recordPayment", "assignment", "writeOff", "journalVoucher", "creditNote"];
+        const NEW: LeaseActionId[] = ["edit", "recordPayment", "assignment", "writeOff", "journalVoucher", "creditNote", "generateContract"];
         for (const { role, f } of matrix()) {
             const p = leasePermsFor(role);
             const legacy = legacyHeader(f, p);
@@ -108,7 +108,7 @@ describe("lease actions", () => {
 
     it("never lists an action twice, and the menu order names every action once", () => {
         expect(new Set(MENU_ORDER).size).toBe(MENU_ORDER.length);
-        expect(MENU_ORDER).toHaveLength(21);
+        expect(MENU_ORDER).toHaveLength(22);
         for (const { role, f } of matrix()) {
             const { primary, menu } = splitLeaseActions(availableLeaseActions(f, leasePermsFor(role)), f.status);
             expect(new Set([...primary, ...menu]).size).toBe(primary.length + menu.length);
@@ -116,7 +116,7 @@ describe("lease actions", () => {
     });
 
     it.each([
-        ["DRAFT", ["edit", "post"]],
+        ["DRAFT", ["edit", "generateContract", "post"]],
         ["ACTIVE", ["recordPayment", "renew"]],
         ["NOTICE_GIVEN", ["recordPayment", "renew"]],
         ["EXPIRED", ["renew", "settlement"]],
@@ -207,5 +207,14 @@ describe("lease actions", () => {
         expect(early.primary).not.toContain("renew");
         expect(early.menu).toContain("renew");
         expect(early.primary).toContain("recordPayment");
+    });
+
+    it("offers Generate contract to admins on a draft (primary) and a pending contract (menu), never after posting", () => {
+        const f = (status: LeaseStatus): LeaseActionFacts => ({ status, posted: false, hasContract: false, transferredOut: false });
+        const admin = leasePermsFor("TENANT_ADMIN");
+        expect(splitLeaseActions(availableLeaseActions(f("DRAFT"), admin), "DRAFT").primary).toEqual(["edit", "generateContract", "post"]);
+        expect(splitLeaseActions(availableLeaseActions(f("PENDING_SIGNATURE"), admin), "PENDING_SIGNATURE").menu).toContain("generateContract");
+        expect(availableLeaseActions({ ...f("ACTIVE"), posted: true }, admin)).not.toContain("generateContract");
+        expect(availableLeaseActions(f("DRAFT"), leasePermsFor("PROPERTY_MANAGER"))).not.toContain("generateContract");
     });
 });

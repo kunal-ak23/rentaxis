@@ -670,6 +670,11 @@ export default function LeaseDetailPage() {
         ledger: { label: t("ledger"), testId: "lease-ledger", icon: BookOpen, href: `/dashboard/finance/tenant-ledger?view=tenant&renterId=${lease.renterId}&leaseId=${lease.id}` },
         delete: { label: t("deleteDraft"), testId: "lease-delete", icon: Trash2, onSelect: () => setDeleteOpen(true), destructive: true },
         holdoverVacate: { label: t("holdover.vacateAction"), testId: "lease-holdover-vacate", icon: DoorOpen, onSelect: () => setVacateOpen(true) },
+        // Opens the preview; its Confirm saves the contract and moves a draft to Pending Signature.
+        generateContract: {
+            label: lease.status === "PENDING_SIGNATURE" ? tMaster("regenerateContract") : tMaster("generateContract"),
+            testId: "lease-generate-contract", icon: Sparkles, onSelect: () => { void handlePreviewContract(); },
+        },
     };
 
     return (
