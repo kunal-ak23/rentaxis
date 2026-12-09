@@ -221,6 +221,56 @@ class ContractImportValidatorTest {
         return v;
     }
 
+    /**
+     * PR #524 review: a size with more than two decimals is rounded half-up to two, with a
+     * warning, not refused. Non-numeric and non-positive sizes still are.
+     */
+    @Test
+    void aSizeWithMoreThanTwoDecimalsIsRoundedWithAWarning() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Units", 1, 4, "850.125");
+            assertThat(errors(wb)).isEmpty();
+            assertThat(warnings(wb)).anySatisfy(w -> {
+                assertThat(w.getSheet()).isEqualTo("Units");
+                assertThat(w.getRow()).isEqualTo(2);
+                assertThat(w.getField()).isEqualTo("SizeSqft");
+                assertThat(w.getMessage()).isEqualTo("Size 850.125 has more than two decimals; it is imported as 850.13");
+            });
+        }
+        for (String bad : List.of("0", "-5.123", "abc")) {
+            try (Workbook wb = workbook(true)) {
+                set(wb, "Units", 1, 4, bad);
+                assertThat(errors(wb)).as(bad).anySatisfy(e -> {
+                    assertThat(e.getSheet()).isEqualTo("Units");
+                    assertThat(e.getField()).isEqualTo("SizeSqft");
+                });
+            }
+        }
+        // The persist phase reads the size the way the validator rounded it.
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Units", 1, 4, "850.125");
+            com.datagami.rentaxis.core.service.UnitsSheetColumns cols =
+                    com.datagami.rentaxis.core.service.UnitsSheetColumns.of(wb.getSheet("Units"));
+            assertThat(cols.sizeSqft(cols.read(wb.getSheet("Units").getRow(1)), "Units", 2,
+                    new java.util.ArrayList<>(), new java.util.ArrayList<>())).isEqualByComparingTo("850.13");
+        }
+    }
+
+    /** PR #524 review: an unpadded contract date that could be month-first is a warning, not an error. */
+    @Test
+    void anAmbiguousUnpaddedContractDateIsAWarning() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Contracts", 1, 6, "11/9/2026");
+            assertThat(errors(wb)).isEmpty();
+            assertThat(warnings(wb)).anySatisfy(w -> {
+                assertThat(w.getSheet()).isEqualTo("Contracts");
+                assertThat(w.getRow()).isEqualTo(2);
+                assertThat(w.getField()).isEqualTo("ContractDate");
+                assertThat(w.getMessage()).contains("11/9/2026 read as 11 September 2026 (day/month)");
+            });
+        }
+    }
+
     /** Break-it R2 money2 review N2: a pre-2000 contract or bank date fails at preview, not at bulk post. */
     @Test
     void aDateBefore2000IsARowError() throws Exception {

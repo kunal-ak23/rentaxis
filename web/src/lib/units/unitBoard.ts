@@ -11,6 +11,8 @@ export interface BoardUnit {
     unitNumber: string;
     type?: string | null;
     sizeSqft?: number | null;
+    /** Changeset 209: the unit the size was entered in; sizeSqft is always square feet. */
+    areaUnit?: string | null;
     expectedRent?: number | null;
     status?: string | null;
     occupancy?: string | null;

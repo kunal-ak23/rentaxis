@@ -70,6 +70,7 @@ public class UnitService {
         u.setUnitNumber(number);
         if (r.type() != null) u.setType(r.type());
         u.setSizeSqft(r.sizeSqft());
+        if (r.areaUnit() != null) u.setAreaUnit(r.areaUnit());
         u.setDewaPremiseNumber(dewa);
         if (r.status() != null) u.setStatus(r.status());
         if (r.expectedRent() != null) u.setExpectedRent(r.expectedRent());

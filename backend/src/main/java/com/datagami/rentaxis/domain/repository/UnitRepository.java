@@ -164,6 +164,18 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
         """)
     List<Object[]> statsByProperty(@org.springframework.data.repository.query.Param("propertyIds") java.util.Collection<UUID> propertyIds);
 
+    /**
+     * 7 Dec 2026 meeting: the units of these properties with their property and building
+     * loaded, for a portfolio import that adds to an existing property (it runs outside a
+     * transaction). Tenant-scoped in the query itself.
+     */
+    @org.springframework.data.jpa.repository.Query(
+            "select u from Unit u join fetch u.property left join fetch u.building"
+                    + " where u.tenantId = :tenantId and u.property.id in :propertyIds")
+    List<Unit> findWithPlaceByTenantIdAndPropertyIdIn(
+            @org.springframework.data.repository.query.Param("tenantId") UUID tenantId,
+            @org.springframework.data.repository.query.Param("propertyIds") Collection<UUID> propertyIds);
+
     /** Units of a tenant carrying this DEWA premise number (at most one, by the unique index). */
     @org.springframework.data.jpa.repository.Query(
             "select u from Unit u where u.tenantId = :tenantId and u.dewaPremiseNumber = :dewa")

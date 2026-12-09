@@ -355,6 +355,17 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
      */
     List<Lease> findByTenantIdAndExternalContractRef(UUID tenantId, String externalContractRef);
 
+    /**
+     * 7 Dec 2026 meeting: the leases in these statuses on these units, renter loaded, for
+     * a portfolio import's duplicate-contract check (it runs outside a transaction).
+     * Tenant-scoped in the query itself.
+     */
+    @Query("select l from Lease l left join fetch l.renter"
+            + " where l.tenantId = :tenantId and l.unit.id in :unitIds and l.status in :statuses")
+    List<Lease> findWithRenterByTenantIdAndUnitIdInAndStatusIn(@Param("tenantId") UUID tenantId,
+                                                               @Param("unitIds") Collection<UUID> unitIds,
+                                                               @Param("statuses") Collection<LeaseStatus> statuses);
+
     List<Lease> findByRenterId(UUID renterId);
 
     /**

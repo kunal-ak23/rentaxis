@@ -6,6 +6,7 @@ import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Building;
 import com.datagami.rentaxis.domain.entity.ParkingSpot;
 import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.AreaUnit;
 import com.datagami.rentaxis.domain.entity.enums.UnitStatus;
 import com.datagami.rentaxis.domain.entity.enums.UnitType;
 import com.datagami.rentaxis.domain.repository.BookingRequestRepository;
@@ -38,12 +39,17 @@ import java.util.UUID;
  * The unit CSV upload of a project's Units tab ({@code POST /units/bulk}).
  *
  * <p><b>Columns.</b> Read by header name (any order; case, spaces and a bracketed unit
- * such as "(sqft)" ignored): Building, UnitNumber, UnitType, SizeSqft, ExpectedRent,
- * Status, ParkingSpots, DewaPremiseNo, or an alias of one ({@link #ALIASES}). A header
+ * such as "(sqft)" ignored): Building, UnitNumber, UnitType, Size (or SizeSqft), AreaUnit,
+ * ExpectedRent, Status, ParkingSpots, DewaPremiseNo, or an alias of one ({@link #ALIASES}). A header
  * naming a column the upload does not know refuses the file, naming it — unless the
  * file is an older one: no Building, ParkingSpots or DewaPremiseNo column and every
  * known header in its old place, which is read by position as it always was
  * (unitNumber, type, sizeSqft, expectedRent, status), extra columns ignored.</p>
+ *
+ * <p><b>AreaUnit</b> (changeset 209, PR #524 review) is SQFT or SQM, blank SQFT: the
+ * size is converted to square feet the way the portfolio workbook converts it
+ * ({@link AreaUnit#toSqft}), and the unit remembers which one was typed. A file with no
+ * AreaUnit column means square feet, as every older file did.</p>
  *
  * <p><b>Building</b> (client demo 2026-12-01) names one of the project's buildings
  * (English or Arabic name); blank uses the building picked on the form, if any.</p>
@@ -60,11 +66,11 @@ public class UnitCsvImportService {
 
     /** The sample a user downloads next to the upload: every column, one of each case. */
     public static final String TEMPLATE = String.join("\n",
-            "Building,UnitNumber,UnitType,SizeSqft,ExpectedRent,Status,ParkingSpots,DewaPremiseNo",
-            "Tower A,101,BHK1,850,60000,VACANT,P-101,123456789",
-            "Tower A,102,BHK2,1200,85000,VACANT,P-102;P-103,",
-            "Tower B,201,STUDIO,450,35000,MAINTENANCE,,",
-            ",G01,RETAIL,2000,150000,VACANT,,") + "\n";
+            "Building,UnitNumber,UnitType,Size,AreaUnit,ExpectedRent,Status,ParkingSpots,DewaPremiseNo",
+            "Tower A,101,BHK1,850,SQFT,60000,VACANT,P-101,123456789",
+            "Tower A,102,BHK2,1200,SQFT,85000,VACANT,P-102;P-103,",
+            "Tower B,201,STUDIO,42,SQM,35000,MAINTENANCE,,",
+            ",G01,RETAIL,2000,,150000,VACANT,,") + "\n";
 
     static final int MAX_SPOT_LEN = 32;
 
@@ -149,17 +155,18 @@ public class UnitCsvImportService {
             Map.entry("status", "status"), Map.entry("unitstatus", "status"),
             Map.entry("parkingspots", "parking"), Map.entry("parking", "parking"),
             Map.entry("parkingbays", "parking"),
+            Map.entry("areaunit", "areaUnit"), Map.entry("sizeunit", "areaUnit"), Map.entry("unitofarea", "areaUnit"),
             Map.entry("dewapremiseno", "dewa"), Map.entry("dewapremisenumber", "dewa"), Map.entry("dewa", "dewa"));
 
     /** The legacy positional layout. The optional columns are read only when the header names them. */
     private static final List<String> POSITIONAL = List.of("unit", "type", "size", "rent", "status");
 
     /** Columns an older file never had: naming one means the header is read strictly. */
-    private static final java.util.Set<String> NEW_COLUMNS = java.util.Set.of("building", "parking", "dewa");
+    private static final java.util.Set<String> NEW_COLUMNS = java.util.Set.of("building", "parking", "dewa", "areaUnit");
 
     /** The accepted header names, for the refusal message. */
-    static final String ACCEPTED = "Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots,"
-            + " DewaPremiseNo (also accepted: Unit, Type, Size, Size (sqft), Rent, Rent (AED), Expected Rent (AED),"
+    static final String ACCEPTED = "Building, UnitNumber, UnitType, Size, AreaUnit, ExpectedRent, Status, ParkingSpots,"
+            + " DewaPremiseNo (also accepted: SizeSqft, Unit, Type, Size, Size (sqft), Rent, Rent (AED), Expected Rent (AED),"
             + " Building Name, Tower, Parking, DEWA)";
 
     /** The field a header cell names ("unit", "parking", "dewa", ...), or null for an unknown one. */
@@ -270,12 +277,25 @@ public class UnitCsvImportService {
                 valid = false;
             }
         }
+        String areaCell = cell(parts, cols, "areaUnit");
+        AreaUnit areaUnit = AreaUnit.parseOrNull(areaCell);
+        if (areaUnit == null) {
+            errors.add("Row " + rowNum + ": AreaUnit '" + areaCell + "' is not SQFT or SQM (blank is SQFT)");
+            valid = false;
+        } else {
+            u.setAreaUnit(areaUnit);
+        }
         String size = cell(parts, cols, "size");
         if (!size.isEmpty()) {
             try {
-                u.setSizeSqft(new BigDecimal(size));
+                BigDecimal typed = new BigDecimal(size);
+                // A size that breaks a field rule as typed (not positive, three decimals) is
+                // left as typed, so the field rules below report it with the row's other
+                // problems; otherwise it is converted, and the square feet are checked.
+                boolean convertible = areaUnit != null && UnitRules.sizeProblem(typed) == null;
+                u.setSizeSqft(convertible ? areaUnit.toSqft(typed) : typed);
             } catch (NumberFormatException e) {
-                errors.add("Row " + rowNum + ": Invalid SizeSqft '" + size + "'");
+                errors.add("Row " + rowNum + ": Invalid Size '" + size + "'");
                 valid = false;
             }
         }
