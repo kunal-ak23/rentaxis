@@ -5,6 +5,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.DepositBatchRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
+import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.BankAccountService;
@@ -267,13 +268,18 @@ class BankRecDraweeIT extends AbstractPostgresIT {
         assertThat(cand.clear()).filteredOn(x -> x.id().equals(b.id())).singleElement()
                 .extracting(BankRecDTOs.Candidate::drawee).isEqualTo("DIFFERENT");
 
-        // 4. Post the clearings: HIGH first (the two drawee-checked ones), then the MEDIUM one.
+        // 4. Post the clearings: HIGH together (the two drawee-checked ones); the MEDIUM one is
+        // never cleared in bulk (a CLEARED cheque never bounces), only line by line.
         BankRecDTOs.ClearSuggestedResult high = actions.clearSuggested(ei.getId(), "HIGH", SEP_1, SEP_30);
         assertThat(high.posted()).isEqualTo(2);
         assertThat(status(a)).isEqualTo("CLEARED");
         assertThat(status(b)).isEqualTo("CLEARED");
         assertThat(status(c)).isEqualTo("DEPOSITED");
-        assertThat(actions.clearSuggested(ei.getId(), "MEDIUM", SEP_1, SEP_30).posted()).isEqualTo(1);
+        assertThatThrownBy(() -> actions.clearSuggested(ei.getId(), "MEDIUM", SEP_1, SEP_30))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("bankrec.clearHighOnly"));
+        assertThat(status(c)).isEqualTo("DEPOSITED");
+        actions.clearCheques(new BankRecDTOs.ClearChequesInput(List.of(stmt("CLG CHQ 300400").id()), List.of(c.id())));
         assertThat(status(c)).isEqualTo("CLEARED");
         // Through the existing path: one CRT per cheque, on the statement date, tied by a CREATED match.
         assertThat(jdbc.queryForList("""
@@ -472,6 +478,35 @@ class BankRecDraweeIT extends AbstractPostgresIT {
             assertThat(x.preselected()).isTrue();
             assertThat(x.drawee()).isNull();
         });
+    }
+
+    @Test
+    void anAmountOnlySuggestionIsNeverClearedInBulk() {
+        imports.saveProfile(ei.getId(), plainProfile());
+        ChequeDTO a = cheque("20000", "100200", "A", PAYER_A);
+        deposit(SEP_1, a);
+        importText("""
+                Date,Narration,Cheque No,Debit,Credit,Balance
+                02/09/2026,INWARD CLEARING,,,"20,000.00","20,000.00"
+                """);
+        // No cheque number, no drawee account: the amount alone fits, so it is offered as MEDIUM.
+        assertThat(ws().clearSuggestions()).singleElement().satisfies(x -> {
+            assertThat(x.chequeIds()).containsExactly(a.id());
+            assertThat(x.method()).isEqualTo("AMOUNT");
+            assertThat(x.confidence()).isEqualTo("MEDIUM");
+        });
+        // "Clear all HIGH" leaves it; asking for MEDIUM or LOW in bulk is refused.
+        assertThat(actions.clearSuggested(ei.getId(), "HIGH", SEP_1, SEP_30).posted()).isZero();
+        for (String conf : List.of("MEDIUM", "medium", "LOW")) {
+            assertThatThrownBy(() -> actions.clearSuggested(ei.getId(), conf, SEP_1, SEP_30))
+                    .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo("bankrec.clearHighOnly");
+                        assertThat(e.getArgs()).containsEntry("confidence", conf.toUpperCase(Locale.ROOT));
+                    });
+        }
+        assertThat(status(a)).isEqualTo("DEPOSITED");
+        assertThat(jdbc.queryForObject("select count(*) from bank_matches where bank_account_id = ?", Integer.class, ei.getId()))
+                .isZero();
     }
 
     // ------------------------------------------------------------------ tenants

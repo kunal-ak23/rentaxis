@@ -426,7 +426,7 @@ export const bankRecApi = {
     autoMatch: (id: string, q: { from?: string; to?: string }) =>
         apiSend<{ proposed: number; byMethod: Record<string, number>; clearSuggested?: number }>("POST", `${ROOT}/bank-accounts/${id}/auto-match${qs(q)}`),
     /** Changeset 208: post the window's suggested clearings of one confidence, all or none. */
-    clearSuggested: (id: string, q: { from?: string; to?: string; confidence?: "HIGH" | "MEDIUM" }) =>
+    clearSuggested: (id: string, q: { from?: string; to?: string; confidence?: "HIGH" }) =>
         apiSend<{ posted: number; entryNumbers: string[] }>("POST", `${ROOT}/bank-accounts/${id}/clear-suggested${qs({ confidence: "HIGH", ...q })}`),
     glSummary: (id: string, q: { asOf?: string } = {}) => apiGet<GlSummary>(`${ROOT}/bank-accounts/${id}/gl-summary${qs(q)}`),
     match: (body: { statementLineIds: string[]; journalLineIds: string[]; openingItemIds?: string[] }) =>

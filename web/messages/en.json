@@ -5178,6 +5178,7 @@
         "lineInFuture": "The line is dated in the future; nothing can be booked from it yet",
         "clearFromCredit": "Cheques are cleared from credit lines",
         "selectCheques": "Select the cheques the bank credited",
+        "clearHighOnly": "Only HIGH suggestions are cleared together; open a {confidence} suggestion and clear it line by line",
         "chequeNotDeposited": "Cheque {cheque} is {status}, not DEPOSITED",
         "chequeNotDepositedHere": "Cheque {cheque} was not deposited into this bank account",
         "chequesTotalMismatch": "The cheques total {total}; the statement shows {line}",

@@ -200,11 +200,21 @@ public class BankLineActionService {
      * {@code ChequeService.clearBatch} posts every CRT through {@code PostingService}
      * and the line is tied to it by a CREATED match. One transaction: a refusal on
      * any line posts none of them.
+     *
+     * <p>HIGH only. A MEDIUM suggestion (an amount-only or day-group fit, or a cheque
+     * number without the drawee account) is opened and cleared line by line: a CLEARED
+     * cheque never bounces, so nothing that was not matched on its number and drawee
+     * is cleared in bulk.
      */
     @Transactional
     public BankRecDTOs.ClearSuggestedResult clearSuggested(UUID bankAccountId, String confidence, LocalDate from, LocalDate to) {
         BankAccountLedgerService.requireTenant();
         String conf = confidence == null || confidence.isBlank() ? "HIGH" : confidence.trim().toUpperCase(Locale.ROOT);
+        if (!"HIGH".equals(conf)) {
+            throw BankRecRefusal.refuse("clearHighOnly",
+                    "Only HIGH suggestions are cleared together; open a " + conf + " suggestion and clear it line by line",
+                    "confidence", conf);
+        }
         List<String> numbers = new ArrayList<>();
         int posted = 0;
         for (BankRecDTOs.ClearSuggestion s : matches.clearSuggestions(bankAccountId, from, to)) {

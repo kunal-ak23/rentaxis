@@ -5178,6 +5178,7 @@
         "lineInFuture": "تاريخ البند في المستقبل؛ لا يمكن القيد منه بعد",
         "clearFromCredit": "تُحصَّل الشيكات من البنود الدائنة",
         "selectCheques": "اختر الشيكات التي أضافها البنك إلى الحساب",
+        "clearHighOnly": "لا تُقيَّد معًا إلا الاقتراحات ذات الثقة HIGH؛ افتح الاقتراح ذا الثقة {confidence} وقيِّد تحصيله بندًا بندًا",
         "chequeNotDeposited": "حالة الشيك {cheque} هي {status} وليست DEPOSITED (مودَع)",
         "chequeNotDepositedHere": "لم يُودَع الشيك {cheque} في هذا الحساب البنكي",
         "chequesTotalMismatch": "مجموع الشيكات {total}؛ والكشف يُظهر {line}",
