@@ -8,6 +8,8 @@ export type ExtractedCheque = {
   payeeName?: string | null;
   /** The account the cheque is drawn on (often the MICR line); null when unreadable. */
   draweeAccountNo?: string | null;
+  /** Changeset 210: the routing number on the MICR line (9 digits); null when unreadable. */
+  routingNumber?: string | null;
   chequeDate: string | null;
   amount: number | null;
   confidence: ChequeConfidence;

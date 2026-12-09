@@ -104,6 +104,15 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "drawee_account_no", length = 50)
     private String draweeAccountNo;
 
+    /**
+     * The bank routing number printed on the cheque's MICR line (UAE: 9 digits, the
+     * drawee bank and branch), changeset 210. Required with {@link #draweeAccountNo}
+     * on every cheque row entered from then on (see {@code ChequeMicr}); null on rows
+     * captured before it, which keep working through every lifecycle step.
+     */
+    @Column(name = "routing_number", length = 9)
+    private String routingNumber;
+
     /** The account cleared funds land in — the bank or cash account for this receipt. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "debit_account_id")

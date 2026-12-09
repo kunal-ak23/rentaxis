@@ -11,6 +11,7 @@ import DueDateDelta from "./DueDateDelta";
 import type { Cheque } from "@/lib/api/leasing";
 import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
 import { CROP_UNRELIABLE, type ChequeMultiExtractionResponse, type DetectedChequeItem } from "@/types/cheque";
+import { accountIsValid, normalizeMicr, routingIsValid } from "./chequeRowRules";
 
 /**
  * Bulk-attach scanned cheque images onto a lease's own register rows.
@@ -55,6 +56,8 @@ type RowState = {
   payerName: string;
   /** The account the cheque is drawn on, as the OCR read it; bank reconciliation matches on it. */
   draweeAccountNo: string;
+  /** Changeset 210: the MICR line's routing number, as the OCR read it (9 digits). */
+  routingNumber: string;
   chequeDate: string | null;
   amount: number | null;
   rowId: string | null;
@@ -82,6 +85,16 @@ type Step = 1 | 2 | 3;
  * cheque date yet.
  */
 const rowChequeDate = (c: Cheque): string => c.chequeDate ?? c.postingDate;
+
+/**
+ * Changeset 210: the review sends both MICR fields, so the server requires both — the
+ * routing number (9 digits) and the account number (6 to 23 digits). Typed from the
+ * paper when the OCR could not read the MICR line.
+ */
+function micrComplete(r: Pick<RowState, "routingNumber" | "draweeAccountNo">): boolean {
+  return normalizeMicr(r.routingNumber) != null && normalizeMicr(r.draweeAccountNo) != null
+    && routingIsValid(r.routingNumber) && accountIsValid(r.draweeAccountNo);
+}
 
 /**
  * A row a scan can be attached to: a PDC cheque that is still a draft-grid row
@@ -119,6 +132,7 @@ function rowsForFile(fileId: string, response: ChequeMultiExtractionResponse | n
       bankName: ex?.bankName ?? "",
       payerName: ex?.payerName ?? "",
       draweeAccountNo: ex?.draweeAccountNo ?? "",
+      routingNumber: ex?.routingNumber ?? "",
       chequeDate: ex?.chequeDate ?? null,
       amount: ex?.amount ?? null,
       rowId: null,
@@ -310,6 +324,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
           bankName: typed.bankName.trim() ? typed.bankName : r.bankName,
           payerName: typed.payerName.trim() ? typed.payerName : r.payerName,
           draweeAccountNo: typed.draweeAccountNo.trim() ? typed.draweeAccountNo : r.draweeAccountNo,
+          routingNumber: typed.routingNumber.trim() ? typed.routingNumber : r.routingNumber,
           chequeDate: typed.chequeDate ?? r.chequeDate,
           amount: typed.amount ?? r.amount,
           rowId: typed.rowId,
@@ -390,6 +405,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
     counts.duplicateNumber === 0 &&
     tableRows.every(r => {
       if (!r.chequeNumber.trim()) return false;
+      if (!micrComplete(r)) return false;
       const det = detectionOf(extract.items.find(it => it.id === r.fileId), r);
       if (det?.flags.includes(CROP_UNRELIABLE) && !r.cropConfirmed) return false;
       return det?.image != null;
@@ -408,7 +424,9 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
           chequeDate: r.chequeDate,
           bankName: r.bankName.trim(),
           payerName: r.payerName.trim() || null,
-          draweeAccountNo: r.draweeAccountNo.trim() || null,
+          // Changeset 210: both are always sent, so the server requires both (a blank one is refused).
+          draweeAccountNo: r.draweeAccountNo.trim(),
+          routingNumber: r.routingNumber.trim(),
           imageUrl: det?.image.url,
           imageBlobPath: det?.image.blobPath,
           imageUploadedAt: det?.image.uploadedAt,
@@ -576,6 +594,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                     <th>{t("colChequeNumber")}</th>
                     <th>{t("colBank")}</th>
                     <th>{t("colPayer")}</th>
+                    <th>{t("colRoutingNo")}</th>
                     <th>{t("colDraweeAccount")}</th>
                     <th>{t("colChequeDate")}</th>
                     <th>{t("colAmount")}</th>
@@ -699,11 +718,26 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                         <td className="pe-2">
                           <input
                             dir="ltr"
+                            inputMode="numeric"
+                            aria-label={t("colRoutingNo")}
+                            aria-invalid={!routingIsValid(row.routingNumber) || !row.routingNumber.trim() || undefined}
+                            data-testid={`routing-${row.itemId}`}
+                            value={row.routingNumber}
+                            maxLength={11}
+                            onChange={e => updateRow(row.itemId, { routingNumber: e.target.value })}
+                            className={`w-28 rounded border px-1 py-0.5 font-mono tabular-nums ${routingIsValid(row.routingNumber) && row.routingNumber.trim() ? "border-border" : "border-error"}`}
+                          />
+                        </td>
+                        <td className="pe-2">
+                          <input
+                            dir="ltr"
+                            inputMode="numeric"
                             aria-label={t("colDraweeAccount")}
+                            aria-invalid={!accountIsValid(row.draweeAccountNo) || !row.draweeAccountNo.trim() || undefined}
                             data-testid={`drawee-${row.itemId}`}
                             value={row.draweeAccountNo}
                             onChange={e => updateRow(row.itemId, { draweeAccountNo: e.target.value })}
-                            className="w-36 rounded border border-border px-1 py-0.5"
+                            className={`w-36 rounded border px-1 py-0.5 font-mono tabular-nums ${accountIsValid(row.draweeAccountNo) && row.draweeAccountNo.trim() ? "border-border" : "border-error"}`}
                           />
                         </td>
                         <td className="pe-2">
@@ -764,7 +798,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       </tr>
                       {amountMismatch(row) && (
                         <tr>
-                          <td colSpan={11} className="pb-2">
+                          <td colSpan={12} className="pb-2">
                             <label
                               data-testid="amount-mismatch"
                               className="flex flex-wrap items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900"
@@ -782,7 +816,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       )}
                       {payeeCheck === "MISMATCH" && (
                         <tr>
-                          <td colSpan={11} className="pb-2">
+                          <td colSpan={12} className="pb-2">
                             <div
                               data-testid="payee-mismatch"
                               role="alert"
@@ -806,7 +840,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       )}
                       {payeeCheck === "UNREADABLE" && (
                         <tr>
-                          <td colSpan={11} className="pb-2">
+                          <td colSpan={12} className="pb-2">
                             <p data-testid="payee-unreadable" className="text-[11px] text-muted">
                               {t("payeeUnreadable")}
                             </p>

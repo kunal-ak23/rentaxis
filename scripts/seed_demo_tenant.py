@@ -87,6 +87,10 @@ DEMO_EMAIL_DOMAIN = os.environ.get("DEMO_EMAIL_DOMAIN", "miftah-sandbox.example.
 # not a local stack (see require_password); locally it falls back to a test value.
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD")
 LOCAL_TEST_PASSWORD = "Demo@1234"
+# Changeset 210: a cheque's MICR line routing (9 digits) and account numbers, which the
+# contract post requires. Fictitious, shared by every demo cheque.
+DEMO_ROUTING = "033020010"
+DEMO_ACCOUNT = "0190000000001"
 # Fictional phone numbers: one "555" block, numbered per role below. Override the
 # block (DEMO_PHONE_BLOCK) to seed a second org — a SECURITY_GUARD phone is unique
 # across the whole platform, so two orgs on the same block collide on the guard.
@@ -977,10 +981,16 @@ def main():
         """One row of the grid. `seqNo` is accepted and ignored by the server —
         position is the order of the list — but it is sent anyway because it is
         what the row is called in the log and in the manifest."""
-        return {"seqNo": seq, "postingDate": iso(posting_date or contract_date),
-                "chequeNumber": number, "chequeDate": iso(date),
-                "payeeBank": bank, "amount": float(amount),
-                "narration": narration, "mode": mode}
+        row = {"seqNo": seq, "postingDate": iso(posting_date or contract_date),
+               "chequeNumber": number, "chequeDate": iso(date),
+               "payeeBank": bank, "amount": float(amount),
+               "narration": narration, "mode": mode}
+        if mode == "PDC":
+            # Changeset 210: the post requires the MICR line's routing and account
+            # numbers. Fictitious: one demo account per renter's cheque book.
+            row["routingNumber"] = DEMO_ROUTING
+            row["draweeAccountNo"] = DEMO_ACCOUNT
+        return row
 
     def make_lease(unit, renter, contract_ref, lines, cheques, terms, post=True,
                    start=None, end=None, signed=None, dated=None):
@@ -1249,6 +1259,8 @@ def main():
                     "bankName": scan_target.get("payeeBank") or scan_target.get("bankName")
                                 or "Dubai Islamic Bank",
                     "payerName": rajesh.get("nameEn"),
+                    "routingNumber": scan_target.get("routingNumber") or DEMO_ROUTING,
+                    "draweeAccountNo": scan_target.get("draweeAccountNo") or DEMO_ACCOUNT,
                     "imageUrl": meta.get("url"),
                     "imageBlobPath": meta.get("blobPath"),
                     "imageUploadedAt": meta.get("uploadedAt"),

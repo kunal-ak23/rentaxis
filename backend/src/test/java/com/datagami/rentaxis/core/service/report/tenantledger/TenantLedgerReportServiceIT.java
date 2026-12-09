@@ -551,7 +551,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
 
     private static ChequeRowInput pdc(int seq, String number, String chequeDate, String amount, String narration) {
         return new ChequeRowInput(null, seq, CONTRACT, number, D(chequeDate), "Emirates NBD", null, null,
-                new BigDecimal(amount), narration, ChequeMode.PDC);
+                new BigDecimal(amount), narration, ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private <T> T read(java.util.function.Supplier<T> q) {

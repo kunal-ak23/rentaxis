@@ -188,14 +188,84 @@ class ContractImportValidatorTest {
         Sheet cheques = wb.createSheet("Cheques");
         row(cheques, 0, "ContractNumber", "SeqNo", "PostingDate", "ChequeNumber", "ChequeDate",
                 "PayeeBank", "DebitAccount", "Amount", "Narration", "Mode", "Status",
-                "DepositedDate", "ClearedDate", "BouncedDate");
+                "DepositedDate", "ClearedDate", "BouncedDate", "RoutingNo", "AccountNo");
         row(cheques, 1, "SAMPLE-0001", "1", "2026-09-11", "100001", "2026-09-24", "Sample Bank", "",
-                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "2026-09-24", "2026-09-25", "");
+                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "2026-09-24", "2026-09-25", "",
+                "302620122", "0101234567001");
         row(cheques, 2, "SAMPLE-0001", "2", "2026-09-11", "100002", "2027-03-24", "Sample Bank", "",
-                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "");
+                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "",
+                "302620122", "0101234567001");
         row(cheques, 3, "SAMPLE-0002", "1", "2026-09-11", "100201", "2026-10-01", "Sample Bank", "",
-                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "");
+                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "",
+                "303320101", "0019876543210");
         return wb;
+    }
+
+    // ------------------------------------------------------------------
+    // changeset 210: the MICR line's routing and account numbers
+    // ------------------------------------------------------------------
+
+    @Test
+    void aChequeRowWithoutItsRoutingOrAccountNumberIsRefusedOnThatRow() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 2, 14, "");
+            set(wb, "Cheques", 3, 15, "12AB");
+            assertThat(errors(wb))
+                    .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField)
+                    .containsExactlyInAnyOrder(Tuple.tuple(3, "RoutingNo"), Tuple.tuple(4, "AccountNo"));
+            assertThat(errors(wb)).anySatisfy(e -> assertThat(e.getMessage())
+                    .contains("RoutingNo is required on a cheque row"));
+        }
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 1, 14, "30262012");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("RoutingNo");
+                assertThat(e.getMessage()).contains("must be exactly 9 digits");
+            });
+        }
+    }
+
+    @Test
+    void aWorkbookFromTheOldTemplateIsRefusedRowByRowWithTheNewTemplateNamed() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            Row header = wb.getSheet("Cheques").getRow(0);
+            header.removeCell(header.getCell(15));
+            header.removeCell(header.getCell(14));
+            List<ImportErrorDTO> errs = errors(wb);
+            assertThat(errs).hasSize(3).allSatisfy(e -> {
+                assertThat(e.getSheet()).isEqualTo("Cheques");
+                assertThat(e.getMessage()).contains("older template").contains("Download the new template");
+            });
+            assertThat(errs).extracting(ImportErrorDTO::getRow).containsExactly(2, 3, 4);
+        }
+    }
+
+    @Test
+    void excelNumbersInTheMicrColumnsAreReadBackOrRefusedWhenRounded() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            Row r = wb.getSheet("Cheques").getRow(1);
+            // Excel dropped the routing number's leading zero; it is padded back.
+            r.getCell(14).setCellValue(30262012d);
+            r.getCell(15).setCellValue(1012345678d);
+            assertThat(errors(wb)).isEmpty();
+            // More than 15 digits as a number: the last ones are already rounded.
+            r.getCell(15).setCellValue(1234567890123456d);
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("AccountNo");
+                assertThat(e.getMessage()).contains("Format the column as Text");
+            });
+        }
+    }
+
+    @Test
+    void aCashRowNeedsNoMicrNumbers() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 2, 3, "");
+            set(wb, "Cheques", 2, 9, "CASH");
+            set(wb, "Cheques", 2, 14, "");
+            set(wb, "Cheques", 2, 15, "");
+            assertThat(errors(wb)).isEmpty();
+        }
     }
 
     private List<ImportErrorDTO> errors(Workbook wb) {

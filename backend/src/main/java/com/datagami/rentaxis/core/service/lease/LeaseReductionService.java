@@ -534,7 +534,8 @@ public class LeaseReductionService {
 
     private static ChequeRowInput withoutVat(ChequeRowInput in) {
         return new ChequeRowInput(null, null, in.postingDate(), in.chequeNumber(), in.chequeDate(), in.payeeBank(),
-                in.payerName(), in.debitAccountId(), in.amount(), in.narration(), in.mode(), null, in.rowKind());
+                in.payerName(), in.debitAccountId(), in.amount(), in.narration(), in.mode(), null, in.rowKind(),
+                in.draweeAccountNo(), in.routingNumber());
     }
 
     private LocalDate lockedThrough() {

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Camera, CheckCircle2, Combine, Download, Hash, Loader2, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowDownToLine, Camera, CheckCircle2, Combine, Download, Hash, Loader2, TriangleAlert, Wand2 } from "lucide-react";
 import ChequeScanLink from "@/components/cheques/ChequeScanLink";
 import SettlementAccountPicker from "@/components/finance/SettlementAccountPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
@@ -13,6 +13,7 @@ import { formatDate } from "@/lib/format";
 import { fmtAmount } from "@/lib/api/ledger";
 import type {
     Cheque,
+    ChequeBookMicr,
     ChequeMode,
     ChequeRowInput,
     ChequeStatus,
@@ -21,7 +22,7 @@ import type {
     LeaseStatus,
 } from "@/lib/api/leasing";
 import { registerActionsFor, type RegisterAction } from "@/components/cheques/registerActions";
-import { TYPEABLE_MODES, chequeRowsAreValid, chequeRowsErrors } from "@/components/cheques/chequeRowRules";
+import { TYPEABLE_MODES, accountIsValid, chequeRowsAreValid, chequeRowsErrors, micrMissing, routingIsValid } from "@/components/cheques/chequeRowRules";
 import { fmtIsoDate, round2 } from "./leaseMath";
 import { idsInYear, MAX_COMBINED_RECEIPTS, receiptYears } from "@/lib/receipts/receiptYears";
 
@@ -44,6 +45,8 @@ const tdNum = `${td} text-end tabular-nums`;
 const field =
     "w-full bg-input border border-border rounded-lg px-2 py-1.5 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const numField = `${field} text-end tabular-nums`;
+/** The MICR fields are digit strings: monospace, and left-to-right even in Arabic. */
+const micrField = `${field} font-mono tabular-nums`;
 
 const STATUS_COLORS: Record<ChequeStatus, string> = {
     DRAFT: "bg-input text-muted",
@@ -91,7 +94,8 @@ type Props = {
     editable: boolean;
     onChange?: (rows: Cheque[]) => void;
     onGenerate?: (req: GenerateChequesRequest) => void;
-    onGenerateNumbers?: (startingNumber: string) => void;
+    /** Changeset 210: with the book's MICR pair when typed, written on rows that have neither. */
+    onGenerateNumbers?: (startingNumber: string, micr?: ChequeBookMicr) => void;
     defaultBankAccountId?: string | null;
     propertyId?: string | null;
     /** Σ of the lease's lines including VAT — what the grid must add up to. */
@@ -257,6 +261,12 @@ export default function ChequeGrid({
         : defaultDistribution ?? "LAST_LARGER";
     const [numbersOpen, setNumbersOpen] = useState(false);
     const [startingNumber, setStartingNumber] = useState("");
+    const [bookRouting, setBookRouting] = useState("");
+    const [bookAccount, setBookAccount] = useState("");
+    // Both or neither, and well formed: the server refuses half a pair.
+    const bookMicrGiven = !!bookRouting.trim() || !!bookAccount.trim();
+    const bookMicrOk = !bookMicrGiven || (!!bookRouting.trim() && !!bookAccount.trim()
+        && routingIsValid(bookRouting) && accountIsValid(bookAccount));
 
     // Tutorial 40: the footer compares the contract's own instalments with the contract
     // value — a replaced or cancelled row was superseded (its replacement is the live
@@ -291,7 +301,9 @@ export default function ChequeGrid({
     // cannot write is reported and highlighted; rows past the end are offered
     // as new rows rather than dropped (PR #365 R1).
     const gridFields: GridField[] = ["postingDate", "chequeNumber", "chequeDate", "payeeBank", "debitAccountId", "amount",
-        ...(showVat ? (["vatAmount"] as GridField[]) : []), "narration", "mode"];
+        ...(showVat ? (["vatAmount"] as GridField[]) : []), "narration", "mode",
+        // Changeset 210: last, so a sheet pasted in the grid's old column order still lands where it did.
+        "routingNumber", "draweeAccountNo"];
     const paste = usePasteReport();
     // The draft rows ticked for "Merge"; ids no longer on the grid (a regenerate) drop out.
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -332,7 +344,7 @@ export default function ChequeGrid({
         const last = cheques[cheques.length - 1];
         const blank = (i: number): Cheque => ({
             ...last, id: `${NEW_ROW_PREFIX}${i}-${Date.now()}`, seqNo: (last.seqNo ?? cheques.length) + (i - cheques.length) + 1,
-            chequeNumber: null, chequeDate: null, payeeBank: null, amount: 0, vatAmount: null, narration: null, status: "DRAFT",
+            chequeNumber: null, chequeDate: null, payeeBank: null, routingNumber: null, draweeAccountNo: null, amount: 0, vatAmount: null, narration: null, status: "DRAFT",
             rowKind: null,
             depositedAt: null, clearedAt: null, bouncedAt: null, returnedAt: null, replacesId: null, replacedById: null,
         });
@@ -351,6 +363,13 @@ export default function ChequeGrid({
      * Save button on both screens that own one — see {@link draftRowsAreValid}.
      */
     const rowErrors = editable ? chequeRowsErrors(toChequeRows(cheques)) : [];
+    // Changeset 210: rows the post will refuse until both MICR fields are typed.
+    const micrPending = editable ? cheques.flatMap((c, i) => (c.status === "DRAFT" && micrMissing(c) ? [i + 1] : [])) : [];
+    /** "Same as the row above" — a renter's cheques are usually drawn on one account. */
+    const copyMicrFromAbove = (i: number) => {
+        const above = cheques.slice(0, i).reverse().find(c => c.mode === "PDC" && c.routingNumber && c.draweeAccountNo);
+        if (above) patch(cheques[i].id, { routingNumber: above.routingNumber, draweeAccountNo: above.draweeAccountNo });
+    };
     const rowErrorLines = rowErrors.flatMap((errs, i) =>
         errs.map(e => ({
             key: `${i}-${e.code}`,
@@ -393,7 +412,7 @@ export default function ChequeGrid({
             setCombining(false);
         }
     };
-    const cols = 9 + (showVat ? 1 : 0) + (editable ? 0 : 1) + (showActions ? 1 : 0);
+    const cols = 11 + (showVat ? 1 : 0) + (editable ? 0 : 1) + (showActions ? 1 : 0);
 
     return (
         <div className="bg-surface border border-border rounded-xl overflow-hidden shadow-sm" data-testid="cheque-grid">
@@ -452,6 +471,14 @@ export default function ChequeGrid({
                         <li key={line.key}>{line.text}</li>
                     ))}
                 </ul>
+            )}
+            {micrPending.length > 0 && (
+                <p
+                    className="px-4 py-2 text-[11px] text-amber-900 bg-amber-50 border-b border-amber-200"
+                    data-testid="cheque-grid-micr-pending"
+                >
+                    {t("micrPending", { rows: micrPending.join(", ") })}
+                </p>
             )}
 
             {editable && genOpen && (
@@ -581,13 +608,41 @@ export default function ChequeGrid({
                             onChange={e => setStartingNumber(e.target.value)}
                         />
                     </Labelled>
+                    <Labelled label={t("routingNo")}>
+                        <input
+                            dir="ltr"
+                            inputMode="numeric"
+                            data-testid="cheque-numbers-routing"
+                            aria-label={t("routingNo")}
+                            aria-invalid={!routingIsValid(bookRouting) || undefined}
+                            className={cn(micrField, "w-32")}
+                            value={bookRouting}
+                            maxLength={11}
+                            onChange={e => setBookRouting(e.target.value)}
+                        />
+                    </Labelled>
+                    <Labelled label={t("accountNo")}>
+                        <input
+                            dir="ltr"
+                            inputMode="numeric"
+                            data-testid="cheque-numbers-account"
+                            aria-label={t("accountNo")}
+                            aria-invalid={!accountIsValid(bookAccount) || undefined}
+                            className={cn(micrField, "w-40")}
+                            value={bookAccount}
+                            maxLength={30}
+                            onChange={e => setBookAccount(e.target.value)}
+                        />
+                    </Labelled>
                     <button
                         type="button"
                         data-testid="cheque-numbers-confirm"
-                        disabled={busy || !startingNumber.trim()}
+                        disabled={busy || !startingNumber.trim() || !bookMicrOk}
                         onClick={() => {
                             setNumbersOpen(false);
-                            onGenerateNumbers?.(startingNumber.trim());
+                            onGenerateNumbers?.(startingNumber.trim(), bookMicrGiven
+                                ? { routingNumber: bookRouting.trim(), accountNo: bookAccount.trim() }
+                                : undefined);
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer disabled:opacity-50"
                     >
@@ -646,6 +701,8 @@ export default function ChequeGrid({
                             {showVat && <th className={thNum}>{t("vatColumn")}</th>}
                             <th className={th}>{t("narration")}</th>
                             <th className={th}>{t("chequeMode")}</th>
+                            <th className={th}>{t("routingNo")}</th>
+                            <th className={th}>{t("accountNo")}</th>
                             {!editable && <th className={th}>{tLedger("status")}</th>}
                             {showActions && <th className={th}>{t("actions")}</th>}
                         </tr>
@@ -820,6 +877,57 @@ export default function ChequeGrid({
                                         </select>
                                     ) : (
                                         t(`mode.${c.mode}`)
+                                    )}
+                                </td>
+                                <td className={`${td}${flag(i, "routingNumber")}`} data-grid-field="routingNumber" data-paste-invalid={paste.isBad(i, "routingNumber") || undefined}>
+                                    {editable && c.mode === "PDC" ? (
+                                        <span className="flex items-center gap-1">
+                                            <input
+                                                dir="ltr"
+                                                inputMode="numeric"
+                                                maxLength={11}
+                                                data-testid={`cheque-routing-${i}`}
+                                                aria-label={`${t("routingNo")} ${i + 1}`}
+                                                aria-invalid={!routingIsValid(c.routingNumber) || undefined}
+                                                placeholder={t("micrRequired")}
+                                                className={cn(micrField, "w-28", !routingIsValid(c.routingNumber) && "border-error")}
+                                                value={c.routingNumber ?? ""}
+                                                onChange={e => patch(c.id, { routingNumber: e.target.value })}
+                                            />
+                                            {i > 0 && !c.routingNumber && !c.draweeAccountNo
+                                                && cheques.slice(0, i).some(p => p.mode === "PDC" && p.routingNumber && p.draweeAccountNo) && (
+                                                <button
+                                                    type="button"
+                                                    data-testid={`cheque-micr-copy-${i}`}
+                                                    title={t("micrSameAsAbove")}
+                                                    aria-label={`${t("micrSameAsAbove")} ${i + 1}`}
+                                                    onClick={() => copyMicrFromAbove(i)}
+                                                    className="p-1 rounded text-muted hover:text-foreground hover:bg-input cursor-pointer"
+                                                >
+                                                    <ArrowDownToLine size={11} />
+                                                </button>
+                                            )}
+                                        </span>
+                                    ) : (
+                                        <bdi dir="ltr" className="font-mono" data-testid={`cheque-routing-view-${i}`}>{c.routingNumber || "—"}</bdi>
+                                    )}
+                                </td>
+                                <td className={`${td}${flag(i, "draweeAccountNo")}`} data-grid-field="draweeAccountNo" data-paste-invalid={paste.isBad(i, "draweeAccountNo") || undefined}>
+                                    {editable && c.mode === "PDC" ? (
+                                        <input
+                                            dir="ltr"
+                                            inputMode="numeric"
+                                            maxLength={30}
+                                            data-testid={`cheque-account-${i}`}
+                                            aria-label={`${t("accountNo")} ${i + 1}`}
+                                            aria-invalid={!accountIsValid(c.draweeAccountNo) || undefined}
+                                            placeholder={t("micrRequired")}
+                                            className={cn(micrField, "w-36", !accountIsValid(c.draweeAccountNo) && "border-error")}
+                                            value={c.draweeAccountNo ?? ""}
+                                            onChange={e => patch(c.id, { draweeAccountNo: e.target.value })}
+                                        />
+                                    ) : (
+                                        <bdi dir="ltr" className="font-mono" data-testid={`cheque-account-view-${i}`}>{c.draweeAccountNo || "—"}</bdi>
                                     )}
                                 </td>
                                 {!editable && (
@@ -1041,5 +1149,8 @@ export function toChequeRows(cheques: Cheque[]): ChequeRowInput[] {
         // Null asks the server for the pro-rata default (spec 2026-09-24 §1).
         vatAmount: c.vatAmount ?? null,
         rowKind: c.rowKind ?? null,
+        // Changeset 210: "" clears, null leaves; a cash or transfer row carries no MICR line.
+        routingNumber: c.mode === "PDC" ? c.routingNumber ?? null : null,
+        draweeAccountNo: c.draweeAccountNo ?? null,
     }));
 }

@@ -173,7 +173,8 @@ class PortfolioImportPersistEndToEndTest {
                 "RentVatApplicable", "AdminFeeVatApplicable",
                 "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable",
                 "DepositPaymentMethod", "AgreementDate", "Status",
-                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank");
+                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank",
+                "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo");
         // Scenario 1: auto-distribute, paymentTerms=4, no cheques sheet rows.
         // Deposit set to match the per-cheque amount (60000/4 = 15000) so the
         // schedule generator's deposit cap on the final cheque is satisfied.
@@ -213,7 +214,7 @@ class PortfolioImportPersistEndToEndTest {
                 "", "", "",
                 "", "", "", "",
                 "", "", "ACTIVE",
-                "10000", "BD-001", "2026-01-15", "Emirates NBD");
+                "10000", "BD-001", "2026-01-15", "Emirates NBD", "302620122", "0101234567001");
         // Scenario 5: MonthlyRent input (no RentAmount).
         writeRow(leases, 5,
                 "Marina Heights", "Tower A", "105", "tenant5@email.com",
@@ -229,15 +230,15 @@ class PortfolioImportPersistEndToEndTest {
         writeRow(cheques, 0,
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method");
+                "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo");
         writeRow(cheques, 1, "Marina Heights", "102", "tenant2@email.com",
-                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "15000", "CHEQUE");
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 2, "Marina Heights", "102", "tenant2@email.com",
-                "2", "2026-04-01", "2026-04-01", "C-2", "Emirates NBD", "15000", "CHEQUE");
+                "2", "2026-04-01", "2026-04-01", "C-2", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 3, "Marina Heights", "102", "tenant2@email.com",
-                "3", "2026-07-01", "2026-07-01", "C-3", "Emirates NBD", "15000", "CHEQUE");
+                "3", "2026-07-01", "2026-07-01", "C-3", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 4, "Marina Heights", "102", "tenant2@email.com",
-                "4", "2026-10-01", "2026-10-01", "C-4", "Emirates NBD", "15000", "CHEQUE");
+                "4", "2026-10-01", "2026-10-01", "C-4", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
 
         return wb;
     }

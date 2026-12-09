@@ -581,7 +581,7 @@ class LeaseAssignmentIT extends AbstractPostgresIT {
 
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate, String amount) {
         return new ChequeRowInput(null, null, postingDate, number, chequeDate, "Emirates NBD",
-                null, null, new BigDecimal(amount), null, null);
+                null, null, new BigDecimal(amount), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private Cheque chequeOn(UUID leaseId, LocalDate chequeDate) {

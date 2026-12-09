@@ -42,7 +42,7 @@ const scan = (n: string, date: string) => ({
   ok: true,
   json: async () => ({
     image: { url: `u${n}`, blobPath: `b${n}`, uploadedAt: "2026-05-07T00:00:00Z" },
-    extracted: { chequeNumber: `C-${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 5000, confidence: "HIGH" },
+    extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: `C-${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 5000, confidence: "HIGH" },
     warnings: [],
   }),
 });

@@ -286,7 +286,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         for (int m = 0; m < 12; m++) {
             String date = nextMonth().plusMonths(m).toString();
             addRow(sheet, "Al Waha Towers", "301", "yousef@alwaha-sim.invalid", String.valueOf(m + 1), date, date,
-                    "AW-CHQ-30" + String.format("%02d", m + 1), "ADCB", "8166.67", "CHEQUE");
+                    "AW-CHQ-30" + String.format("%02d", m + 1), "ADCB", "8166.67", "CHEQUE", "302620122", "0101234567001");
         }
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
@@ -435,10 +435,10 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                         "", "", "CHEQUE", today, "ACTIVE", "", "", "", ""},
                 new String[]{"Al Waha Towers", "Tower 1", "102", "elena@alwaha-sim.invalid", s0,
                         end, "52000", "5200", "4", "CHEQUE", "", "", "1000", "0", "", "", "", "",
-                        "BANK_TRANSFER", today, "DRAFT", "5000", "BD-AW-01", today, "Emirates NBD"});
+                        "BANK_TRANSFER", today, "DRAFT", "5000", "BD-AW-01", today, "Emirates NBD", "302620122", "0101234567001"});
         rows(wb.createSheet("Cheques"),
                 new String[]{"PropertyName", "UnitNumber", "RenterEmail", "InstallmentNo", "DueDate",
-                        "ChequeOrPaymentDate", "UniqueId", "Bank", "Amount", "Method"},
+                        "ChequeOrPaymentDate", "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo"},
                 chq("101", "khalid", "1", start, "AW-CHQ-1001", "Mashreq", "9500"),
                 chq("101", "khalid", "2", start.plusMonths(3), "AW-CHQ-1002", "Mashreq", "9500"),
                 chq("101", "khalid", "3", start.plusMonths(6), "AW-CHQ-1003", "Mashreq", "9500"),
@@ -453,7 +453,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             "MonthlyRent", "AdminFee", "ParkingRemoteFee", "RentVatApplicable", "AdminFeeVatApplicable",
             "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable", "DepositPaymentMethod",
             "AgreementDate", "Status", "BookingDeposit_Amount", "BookingDeposit_Number",
-            "BookingDeposit_Date", "BookingDeposit_Bank"};
+            "BookingDeposit_Date", "BookingDeposit_Bank", "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo"};
 
     /** 101 as a tenancy already running: started on {@code started}, signed ten days before it. */
     private static void retime101(Workbook wb, LocalDate started) {
@@ -481,9 +481,9 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                 start.plusYears(1).minusDays(1).toString(), "100000", "10000", "2", "CHEQUE", "", "", "", "",
                 "", "", "", "", "CHEQUE", today().toString(), "ACTIVE", "", "", "", "");
         addRow(wb.getSheet("Cheques"), "Al Waha Offices", "G01", "sana@alwaha-sim.invalid", "1",
-                start.toString(), start.toString(), "AWO-1", "FAB", "52500", "CHEQUE");
+                start.toString(), start.toString(), "AWO-1", "FAB", "52500", "CHEQUE", "302620122", "0101234567001");
         addRow(wb.getSheet("Cheques"), "Al Waha Offices", "G01", "sana@alwaha-sim.invalid", "2",
-                start.plusMonths(6).toString(), start.plusMonths(6).toString(), "AWO-2", "FAB", "52500", "CHEQUE");
+                start.plusMonths(6).toString(), start.plusMonths(6).toString(), "AWO-2", "FAB", "52500", "CHEQUE", "302620122", "0101234567001");
     }
 
     private static void addRow(Sheet sheet, String... values) {
@@ -496,7 +496,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
     private static String[] chq(String unit, String who, String no, LocalDate date, String number, String bank,
                                 String amount) {
         return new String[]{"Al Waha Towers", unit, who + "@alwaha-sim.invalid", no, date.toString(),
-                date.toString(), number, bank, amount, "CHEQUE"};
+                date.toString(), number, bank, amount, "CHEQUE", "302620122", "0101234567001"};
     }
 
     private static void rows(Sheet sheet, String[]... values) {

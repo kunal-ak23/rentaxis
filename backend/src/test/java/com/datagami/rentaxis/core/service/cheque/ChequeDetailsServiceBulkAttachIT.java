@@ -266,7 +266,7 @@ class ChequeDetailsServiceBulkAttachIT extends AbstractPostgresIT {
     void updateDetailsRefusesACallWithNoTenantContext() {
         UUID id = register.getFirst().getId();
         ChequeRowInput edit = new ChequeRowInput(null, null, null, "C-NO-TENANT",
-                LocalDate.of(2026, 3, 1), "Emirates NBD", null, null, null, null, null);
+                LocalDate.of(2026, 3, 1), "Emirates NBD", null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         TenantContextHolder.clear();
         LeaseTestFixtures.authenticateAsTenantAdmin();
@@ -284,7 +284,7 @@ class ChequeDetailsServiceBulkAttachIT extends AbstractPostgresIT {
         UUID id = register.getFirst().getId();
 
         details.updateDetails(id, new ChequeRowInput(null, null, null, "C-OK",
-                LocalDate.of(2026, 3, 1), "Mashreq", null, null, null, null, null));
+                LocalDate.of(2026, 3, 1), "Mashreq", null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
 
         assertThat(reread().getFirst().getChequeNumber()).isEqualTo("C-OK");
         assertThat(reread().getFirst().getPayeeBank()).isEqualTo("Mashreq");
@@ -303,6 +303,41 @@ class ChequeDetailsServiceBulkAttachIT extends AbstractPostgresIT {
         assertThat(after).extracting(Cheque::getChequeNumber)
                 .containsExactly("C-1", "C-2", null, null);
         assertThat(after).allSatisfy(c -> assertThat(c.getCrtJournalId()).isNull());
+    }
+
+    /**
+     * Changeset 210: an item that sends either MICR field (the web review sends both) must
+     * leave the cheque with both, well formed; one that sends neither (the mobile scan) is
+     * not asked, and its draft row is refused at the post instead.
+     */
+    @Test
+    void anItemThatSendsTheMicrFieldsMustCarryBothAndOneThatSendsNeitherIsNotAsked() {
+        BulkAttachChequeItem half = item(register.get(0).getId(), "C-1");
+        half.setRoutingNumber("033020010");
+        half.setDraweeAccountNo("");
+        assertThatThrownBy(() -> details.bulkAttach(leaseId, List.of(half)))
+                .isInstanceOf(BulkAttachValidationException.class)
+                .satisfies(e -> assertThat(reasons((BulkAttachValidationException) e))
+                        .containsExactly("account_number_required"));
+        BulkAttachChequeItem bad = item(register.get(0).getId(), "C-1");
+        bad.setRoutingNumber("0330200");
+        bad.setDraweeAccountNo("0190000000001");
+        assertThatThrownBy(() -> details.bulkAttach(leaseId, List.of(bad)))
+                .isInstanceOf(BulkAttachValidationException.class)
+                .satisfies(e -> assertThat(reasons((BulkAttachValidationException) e))
+                        .containsExactly("routing_number_invalid"));
+
+        BulkAttachChequeItem whole = item(register.get(0).getId(), "C-1");
+        whole.setRoutingNumber("033 020 010");
+        whole.setDraweeAccountNo("0190-000000001");
+        BulkAttachChequeItem mobile = item(register.get(1).getId(), "C-2");
+        List<Cheque> after = tx.execute(s -> {
+            details.bulkAttach(leaseId, List.of(whole, mobile));
+            return chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId);
+        });
+        assertThat(after.get(0).getRoutingNumber()).isEqualTo("033020010");
+        assertThat(after.get(0).getDraweeAccountNo()).isEqualTo("0190000000001");
+        assertThat(after.get(1).getRoutingNumber()).isNull();
     }
 
     // ------------------------------------------------------------------

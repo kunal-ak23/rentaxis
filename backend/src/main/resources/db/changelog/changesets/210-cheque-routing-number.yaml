@@ -1,0 +1,22 @@
+# Cheque MICR fields (7 Dec 2026 meeting): every cheque carries the bank details printed on
+# its MICR line, for reconciliation — the cheque number (already stored), the bank routing
+# number (UAE: 9 digits, bank + branch) and the drawer's account number.
+#
+#   - cheques.routing_number: the 9-digit routing number. Nullable: every cheque captured
+#     before this changeset has none, and keeps working through deposit, clearing and
+#     bounce. The application requires it (with drawee_account_no, changeset 208) when a
+#     cheque row is entered or edited, and before a contract with cheque rows is posted.
+#
+# The account number reuses changeset 208's cheques.drawee_account_no; there is no second
+# account column.
+databaseChangeLog:
+  - changeSet:
+      id: 210-cheque-routing-number
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column: { name: routing_number, type: varchar(9) }
+      rollback:
+        - dropColumn: { tableName: cheques, columnName: routing_number }

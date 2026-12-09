@@ -448,7 +448,10 @@ public class PortfolioImportPersistService {
                 bookingDeposit = new ChequeRowInput(null, null, lease.getContractDate(), bdNum,
                         parseDate(bdDateStr), bdBank, null, null,
                         parseDecimalOrZero(bdAmt), "Booking Deposit", ChequeMode.PDC, null,
-                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                        // Changeset 210: required with the other BookingDeposit_* columns.
+                        .withMicr(blankOrNull(ChequeMicrColumns.routing(row, leaseHi.col(BOOKING_ROUTING))),
+                                blankOrNull(ChequeMicrColumns.account(row, leaseHi.col(BOOKING_ACCOUNT))));
             }
 
             // ---- the cheque grid ----
@@ -675,7 +678,7 @@ public class PortfolioImportPersistService {
             BigDecimal vat = r.vatAmount() == null ? null : r.vatAmount().min(rest);
             generated.set(k, new ChequeRowInput(r.id(), r.seqNo(), r.postingDate(), r.chequeNumber(),
                     r.chequeDate(), r.payeeBank(), r.payerName(), r.debitAccountId(), rest, r.narration(), r.mode(),
-                    vat, r.rowKind()));
+                    vat, r.rowKind(), r.draweeAccountNo(), r.routingNumber()));
         }
         generated.removeIf(r -> r.amount().signum() == 0);
         if (left.signum() > 0) {
@@ -795,7 +798,10 @@ public class PortfolioImportPersistService {
                     uniqueId.isEmpty() ? null : uniqueId,
                     bank.isEmpty() ? null : bank,
                     amount,
-                    method.isEmpty() ? null : method);
+                    method.isEmpty() ? null : method,
+                    // Changeset 210: required on a CHEQUE row by the validator.
+                    ChequeMicrColumns.routing(row, hi.col(ChequeMicrColumns.ROUTING)),
+                    ChequeMicrColumns.account(row, hi.col(ChequeMicrColumns.ACCOUNT)));
             byKey.computeIfAbsent(leaseKey(pname, unum, email), k -> new ArrayList<>()).add(ch);
         }
         return byKey;
@@ -808,8 +814,17 @@ public class PortfolioImportPersistService {
     }
 
     /** Cheques-sheet row, with the lease's PaymentMethod already substituted in when blank. */
+    static final String BOOKING_ROUTING = "BookingDeposit_RoutingNo";
+    static final String BOOKING_ACCOUNT = "BookingDeposit_AccountNo";
+
     record ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
-                             String uniqueId, String bank, BigDecimal amount, String method) {}
+                             String uniqueId, String bank, BigDecimal amount, String method,
+                             String routingNo, String accountNo) {
+        ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
+                  String uniqueId, String bank, BigDecimal amount, String method) {
+            this(installmentNo, dueDate, chequeOrPaymentDate, uniqueId, bank, amount, method, null, null);
+        }
+    }
 
     /**
      * One Cheques-sheet row as a grid row.
@@ -836,7 +851,13 @@ public class PortfolioImportPersistService {
                 null, null,
                 ch.amount(),
                 "Rent - " + ChequeGenerationService.ordinal(ch.installmentNo()) + " Installment",
-                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT)
+                .withMicr(mode == ChequeMode.PDC ? blankOrNull(ch.routingNo()) : null,
+                        mode == ChequeMode.PDC ? blankOrNull(ch.accountNo()) : null);
+    }
+
+    private static String blankOrNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 
     /** The sheet's PaymentMethod vocabulary as register modes. ONLINE is never typed in. */

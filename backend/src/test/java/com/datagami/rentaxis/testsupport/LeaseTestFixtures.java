@@ -322,7 +322,8 @@ public class LeaseTestFixtures {
     /** Number the PDC rows from {@code startingNumber}, so refusals can name them. */
     public List<ChequeDTO> numberGrid(UUID leaseId, String startingNumber) {
         requireLeaseServices();
-        return chequeGeneration.generateNumbers(leaseId, startingNumber);
+        // Changeset 210: the post also asks for the MICR line's routing and account numbers.
+        return chequeGeneration.generateNumbers(leaseId, startingNumber, ROUTING, ACCOUNT);
     }
 
     /**
@@ -382,8 +383,12 @@ public class LeaseTestFixtures {
      */
     public static ChequeRowInput chequeRow(String amount, LocalDate chequeDate) {
         return new ChequeRowInput(null, null, null, nextChequeNumber(), chequeDate, "Emirates NBD", null, null,
-                new BigDecimal(amount), null, null);
+                new BigDecimal(amount), null, null).withMicr(ROUTING, ACCOUNT);
     }
+
+    /** Changeset 210: a fixture MICR pair, the routing (9 digits) and account numbers every posted cheque needs. */
+    public static final String ROUTING = "302620122";
+    public static final String ACCOUNT = "0101234567001";
 
     private static final java.util.concurrent.atomic.AtomicLong CHEQUE_NUMBERS =
             new java.util.concurrent.atomic.AtomicLong(700_000);

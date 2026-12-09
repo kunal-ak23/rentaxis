@@ -1089,7 +1089,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
                 otherUnit, otherRenter, START, END, List.of(line("RENT", "24000")))).getId();
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
-        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
+        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         posting.post(otherLeaseId);
         PenaltyAssessmentDTO onOtherProperty = proposal(otherLeaseId, null, PenaltyReason.OTHER, "700");
 
@@ -1146,7 +1146,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
                 otherUnit, otherRenter, START, END, List.of(line("RENT", "24000")))).getId();
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
-        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
+        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         posting.post(otherLeaseId);
         service.approve(proposal(otherLeaseId, null, PenaltyReason.OTHER, "999").id(), APPROVE_DATE);
 
@@ -1258,7 +1258,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
                 otherUnit, otherRenter, START, END, List.of(line("RENT", "24000")))).getId();
         generation.generate(otherLeaseId, new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(
                 2, START, null, "Emirates NBD", null, false, null));
-        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook());
+        generation.generateNumbers(otherLeaseId, LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         PostLeaseResponse other = posting.post(otherLeaseId);
 
         assertThatThrownBy(() -> service.propose(new ProposePenaltyRequest(

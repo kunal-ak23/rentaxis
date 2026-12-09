@@ -464,6 +464,9 @@ export type RenewalPreview = {
 };
 
 /** ChequeRowInput — one row of a lease's cheque grid, or an extension's registered cheques. */
+/** Changeset 210: a cheque book's MICR pair — the routing number (9 digits) and the drawer's account number. */
+export type ChequeBookMicr = { routingNumber?: string; accountNo?: string };
+
 export type ChequeRowInput = {
   id?: string | null;
   seqNo?: number | null;
@@ -486,6 +489,8 @@ export type ChequeRowInput = {
   rowKind?: ChequeRowKind | null;
   /** The account the cheque is drawn on; null/absent leaves it, "" clears it (bank reconciliation matches on it). */
   draweeAccountNo?: string | null;
+  /** Changeset 210: the MICR line's routing number (9 digits); null/absent leaves it, "" clears it. */
+  routingNumber?: string | null;
 };
 
 /**
@@ -737,6 +742,8 @@ export type Cheque = {
   payeeName?: string | null;
   /** The account the cheque is drawn on (the payer's account at the drawee bank); bank reconciliation matches on it. */
   draweeAccountNo?: string | null;
+  /** Changeset 210: the bank routing number on the MICR line (UAE: 9 digits, bank + branch). */
+  routingNumber?: string | null;
   payeeCheck?: "MATCH" | "MISMATCH" | "UNREADABLE" | null;
   payeeMismatchConfirmedBy?: string | null;
   payeeMismatchConfirmedByName?: string | null;
@@ -1805,8 +1812,9 @@ export const leaseApi = {
   /** Review A M3: answers with the rows and the lease version the write left behind (adopt it). */
   generateCheques: (id: string, req?: GenerateChequesRequest, version?: number | null) =>
     sendChequeWrite("POST", `/leases/${id}/cheques/generate`, req, ifMatch(version)),
-  generateChequeNumbers: (id: string, startingNumber: string) =>
-    send<Cheque[]>("POST", `/leases/${id}/cheques/numbers`, { startingNumber }),
+  /** Changeset 210: optionally the MICR pair, written on every numbered row that has neither yet. */
+  generateChequeNumbers: (id: string, startingNumber: string, micr?: ChequeBookMicr) =>
+    send<Cheque[]>("POST", `/leases/${id}/cheques/numbers`, { startingNumber, ...micr }),
   /** Review A M3: as generateCheques — a save that changes only dates or numbers still moves the version. */
   saveCheques: (id: string, rows: ChequeRowInput[], version?: number | null) =>
     sendChequeWrite("PUT", `/leases/${id}/cheques`, rows, ifMatch(version)),

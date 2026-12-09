@@ -366,6 +366,60 @@ class PortfolioImportServiceTest {
         });
     }
 
+    /** Changeset 210 (7 Dec 2026 ruling): every CHEQUE row carries its MICR line's routing and account numbers. */
+    @Test
+    void chequesSheet_chequeRowWithoutRoutingOrAccount_isRefusedOnThatRow() {
+        Workbook wb = buildLegacyWorkbook();
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "30000", "CHEQUE");
+        addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
+                "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "30000", "CHEQUE");
+        setCell(wb, "Cheques", 1, "RoutingNo", "");
+        setCell(wb, "Cheques", 2, "AccountNo", "12-34");
+
+        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+
+        assertThat(errors).filteredOn(e -> "Cheques".equals(e.getSheet()))
+                .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField)
+                .contains(org.assertj.core.groups.Tuple.tuple(2, "RoutingNo"),
+                        org.assertj.core.groups.Tuple.tuple(3, "AccountNo"));
+    }
+
+    @Test
+    void chequesSheet_fromTheOldTemplate_refusesEachChequeRowAndNamesTheNewTemplate() {
+        Workbook wb = buildLegacyWorkbook();
+        Sheet sheet = wb.createSheet("Cheques");
+        writeRow(sheet, 0, "PropertyName", "UnitNumber", "RenterEmail",
+                "InstallmentNo", "DueDate", "ChequeOrPaymentDate", "UniqueId", "Bank", "Amount", "Method");
+        writeRow(sheet, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+
+        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+
+        assertThat(errors).filteredOn(e -> "Cheques".equals(e.getSheet()) && e.getRow() == 2)
+                .anySatisfy(e -> assertThat(e.getMessage())
+                        .contains("older template").contains("Download the new template"));
+    }
+
+    @Test
+    void bookingDeposit_needsItsRoutingAndAccountNumbers() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "BookingDeposit_Amount", "1000");
+        setCell(wb, "Leases", 1, "BookingDeposit_Number", "BD-1");
+        setCell(wb, "Leases", 1, "BookingDeposit_Date", "2026-02-15");
+        setCell(wb, "Leases", 1, "BookingDeposit_Bank", "Emirates NBD");
+        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> {
+            assertThat(e.getSheet()).isEqualTo("Leases");
+            assertThat(e.getField()).isEqualTo("BookingDeposit_RoutingNo");
+            assertThat(e.getMessage()).contains("older template");
+        });
+        setCell(wb, "Leases", 1, "BookingDeposit_RoutingNo", ROUTING);
+        setCell(wb, "Leases", 1, "BookingDeposit_AccountNo", ACCOUNT);
+        assertThat(service.validateAll(wb).errors()).extracting(ImportErrorDTO::getField)
+                .doesNotContain("BookingDeposit_RoutingNo", "BookingDeposit_AccountNo");
+    }
+
     @Test
     void chequesSheet_cashRowOmitsBank_isFine() {
         Workbook wb = buildLegacyWorkbook();
@@ -645,8 +699,11 @@ class PortfolioImportServiceTest {
         writeRow(sheet, 0,
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method");
+                "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo");
     }
+
+    static final String ROUTING = "302620122";
+    static final String ACCOUNT = "0101234567001";
 
     static void addChequeRow(Workbook wb, int rowIdx,
                              String propertyName, String unitNumber, String renterEmail,
@@ -656,7 +713,7 @@ class PortfolioImportServiceTest {
         writeRow(sheet, rowIdx,
                 propertyName, unitNumber, renterEmail,
                 installmentNo, dueDate, chequeOrPaymentDate,
-                uniqueId, bank, amount, method);
+                uniqueId, bank, amount, method, ROUTING, ACCOUNT);
     }
 
     /**

@@ -74,7 +74,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-          extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", confidence: "HIGH" },
           warnings: [],
         }),
       })
@@ -82,7 +82,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u2", blobPath: "b2", uploadedAt: "2026-05-07T00:00:01Z" },
-          extracted: { chequeNumber: "C-2", bankName: "ENBD", payerName: "R", chequeDate: "2026-07-04", confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-2", bankName: "ENBD", payerName: "R", chequeDate: "2026-07-04", confidence: "HIGH" },
           warnings: [],
         }),
       })
@@ -135,7 +135,7 @@ describe("BulkChequeUploadFlow", () => {
       ok: true,
       json: async () => ({
         image: { url: `u${n}`, blobPath: `b${n}`, uploadedAt: "2026-05-07T00:00:00Z" },
-        extracted: { chequeNumber: `C-${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 5000, confidence: "HIGH" },
+        extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: `C-${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 5000, confidence: "HIGH" },
         warnings: [],
       }),
     });
@@ -198,7 +198,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-          extracted: { chequeNumber: "C-9", bankName: "ENBD", payerName: "GULF BREW CAFE LLC", chequeDate: "2026-07-04", amount: 5000, confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-9", bankName: "ENBD", payerName: "GULF BREW CAFE LLC", chequeDate: "2026-07-04", amount: 5000, confidence: "HIGH" },
           warnings: [],
         }),
       });
@@ -244,7 +244,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-          extracted: { chequeNumber: "C-9", bankName: "ENBD", payerName: "P", chequeDate: "2026-07-04", amount: 5000, confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-9", bankName: "ENBD", payerName: "P", chequeDate: "2026-07-04", amount: 5000, confidence: "HIGH" },
           warnings: [],
         }),
       });
@@ -258,7 +258,7 @@ describe("BulkChequeUploadFlow", () => {
       ok: true,
       json: async () => ({
         image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-        extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-01", confidence: "HIGH" },
+        extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-01", confidence: "HIGH" },
         warnings: [],
       }),
     });
@@ -285,7 +285,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-          extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", amount: 5000, confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", amount: 5000, confidence: "HIGH" },
           warnings: [],
         }),
       })
@@ -319,7 +319,7 @@ describe("BulkChequeUploadFlow", () => {
       ok: true,
       json: async () => ({
         image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-        extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: null, confidence: "LOW" },
+        extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: null, confidence: "LOW" },
         warnings: [],
       }),
     });
@@ -344,7 +344,7 @@ describe("BulkChequeUploadFlow", () => {
         ok: true,
         json: async () => ({
           image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-          extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", amount: 4500, confidence: "HIGH" },
+          extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", amount: 4500, confidence: "HIGH" },
           warnings: [],
         }),
       })

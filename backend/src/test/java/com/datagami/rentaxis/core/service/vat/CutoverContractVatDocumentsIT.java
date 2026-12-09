@@ -116,7 +116,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
 
     private static ChequeRowInput row(String number, LocalDate date, String amount) {
         return new ChequeRowInput(null, null, CONTRACT, number, date, "Emirates NBD", null, null,
-                new BigDecimal(amount), null, null);
+                new BigDecimal(amount), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private List<TaxInvoiceDTO> invoices(UUID leaseId) {
@@ -173,7 +173,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new AddChargeRequest(LocalDate.of(2026, 6, 1), signed, null, "Second parking bay",
                 List.of(vatLine("PARKING_FEE", "2000")),
                 List.of(new ChequeRowInput(null, null, signed, "880050", LocalDate.of(2026, 6, 1), "Emirates NBD",
-                        null, null, new BigDecimal("2100"), null, null))));
+                        null, null, new BigDecimal("2100"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))));
 
         assertThat(invoices(leaseId)).singleElement().satisfies(ti -> {
             assertThat(ti.kind()).isEqualTo(TaxInvoiceKind.TAX_INVOICE);
@@ -266,7 +266,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new AddChargeRequest(LocalDate.of(2026, 6, 1), signed, null, "Second parking bay",
                 List.of(vatLine("PARKING_FEE", "2000")),
                 List.of(new ChequeRowInput(null, null, signed, "880060", LocalDate.of(2026, 6, 1), "Emirates NBD",
-                        null, null, new BigDecimal("2100"), null, null))));
+                        null, null, new BigDecimal("2100"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))));
         String addendumTi = invoices(leaseId).get(0).invoiceNumber();
         termination.terminate(leaseId, new TerminateLeaseRequest(LocalDate.of(2026, 7, 31), null, null, null), null);
         String ref = jdbc.queryForObject("select reference_note from tax_invoices where lease_id = ? and kind = 'CREDIT_NOTE'",
@@ -336,7 +336,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new AddChargeRequest(LocalDate.of(2026, 6, 1), signed, null, "Second parking bay",
                 List.of(vatLine("PARKING_FEE", "2000")),
                 List.of(new ChequeRowInput(null, null, signed, "880082", LocalDate.of(2026, 6, 1), "Emirates NBD",
-                        null, null, new BigDecimal("2100"), null, null))));
+                        null, null, new BigDecimal("2100"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))));
         vatTaxPointService.issueContractInvoice(leaseId);
         assertThat(invoices(leaseId)).extracting(TaxInvoiceDTO::vatAmount)
                 .usingElementComparator(BigDecimal::compareTo)
@@ -362,7 +362,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new AddChargeRequest(LocalDate.of(2026, 6, 1), signed, null, "Parking bay",
                 List.of(com.datagami.rentaxis.testsupport.LeaseTestFixtures.line("PARKING_FEE", "2000")),
                 List.of(new ChequeRowInput(null, null, signed, "880090", LocalDate.of(2026, 6, 1), "Emirates NBD",
-                        null, null, new BigDecimal("2000"), null, null))));
+                        null, null, new BigDecimal("2000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))));
         UUID unearned = tx.execute(s -> resolver.resolve(com.datagami.rentaxis.domain.entity.enums.AccountRole.UNEARNED_CHARGES,
                 fixtures.property().getId())).getId();
         String parked = "select coalesce(sum(credit - debit), 0) from journal_lines where lease_id = ? and account_id = ?";

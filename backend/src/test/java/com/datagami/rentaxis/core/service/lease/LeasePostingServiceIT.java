@@ -160,7 +160,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         cheques.generate(leaseId, new GenerateChequesRequest(
                 4, START, null, "Emirates NBD", null, false, null));
         // Numbered, as a grid is before it posts: a PDC needs its number (#80).
-        return cheques.generateNumbers(leaseId, com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook());
+        return cheques.generateNumbers(leaseId, com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private UUID readyToPost() {
@@ -570,7 +570,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             LocalDate postingDate = i == 4 ? late : r.postingDate();
             rows.add(new ChequeRowInput(r.id(), null, postingDate, r.chequeNumber(), r.chequeDate(),
-                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()));
+                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 
@@ -610,7 +610,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             LocalDate postingDate = i == 4 ? late : r.postingDate();
             rows.add(new ChequeRowInput(r.id(), null, postingDate, r.chequeNumber(), r.chequeDate(),
-                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()));
+                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 
@@ -668,7 +668,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         ChequeDTO first = grid.get(0);
         List<ChequeRowInput> zeroed = List.of(new ChequeRowInput(first.id(), null, first.postingDate(),
                 first.chequeNumber(), first.chequeDate(), first.payeeBank(), first.payerName(),
-                first.debitAccountId(), BigDecimal.ZERO, first.narration(), first.mode()));
+                first.debitAccountId(), BigDecimal.ZERO, first.narration(), first.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         assertThatThrownBy(() -> cheques.saveRows(leaseId, zeroed))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("greater than zero");
@@ -902,7 +902,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     void amendLinesRejectedOnceAChequeIsDeposited() {
         UUID leaseId = draft();
         grid(leaseId);
-        cheques.generateNumbers(leaseId, "100040");
+        cheques.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         PostLeaseResponse first = posting.post(leaseId);
 
         UUID depositedId = first.cheques().get(1).id();
@@ -1076,7 +1076,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             ChequeMode mode = i % 2 == 0 ? ChequeMode.CASH : ChequeMode.TRANSFER;
             rows.add(new ChequeRowInput(r.id(), null, r.postingDate(), null, r.chequeDate(),
-                    null, r.payerName(), r.debitAccountId(), r.amount(), r.narration(), mode));
+                    null, r.payerName(), r.debitAccountId(), r.amount(), r.narration(), mode).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 

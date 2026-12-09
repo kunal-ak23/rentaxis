@@ -581,6 +581,17 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                                               */}
                                             <td className={`${td} font-semibold`}>
                                                 {chequeLabel(c)}
+                                                {/* Changeset 210: the MICR line's routing and account numbers. */}
+                                                {c.mode === "PDC" && (c.routingNumber || c.draweeAccountNo) && (
+                                                    <bdi
+                                                        dir="ltr"
+                                                        data-testid={`cheque-micr-${c.id}`}
+                                                        title={`${tl("routingNo")} · ${tl("accountNo")}`}
+                                                        className="block text-[10px] font-normal font-mono text-muted"
+                                                    >
+                                                        {c.routingNumber || "—"} · {c.draweeAccountNo || "—"}
+                                                    </bdi>
+                                                )}
                                             </td>
                                             <td className={`${td} tabular-nums`}>{fmtIsoDate(c.chequeDate ?? c.postingDate, locale)}</td>
                                             <td className={td}>{c.renterName || "—"}</td>

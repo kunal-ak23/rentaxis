@@ -528,6 +528,12 @@ public class PortfolioImportService {
                             "BookingDeposit_Date: " + DATE_HELP));
                 }
             }
+            // Changeset 210: the booking deposit is a cheque too, so it carries the MICR
+            // line's routing and account numbers.
+            if (allBd) {
+                ChequeMicrColumns.validate(row, hi, "Leases", rowNum, PortfolioImportPersistService.BOOKING_ROUTING,
+                        PortfolioImportPersistService.BOOKING_ACCOUNT, errors);
+            }
 
             // Populate leaseIndex for downstream Cheques-sheet validation when this row
             // has parseable dates and at least one rent value. Rows that are too broken
@@ -655,6 +661,10 @@ public class PortfolioImportService {
                         errors.add(new ImportErrorDTO("Cheques", rowNum, "UniqueId",
                                 "CHEQUE rows require UniqueId, ChequeOrPaymentDate, and Bank"));
                     }
+                    // Changeset 210 (7 Dec 2026 ruling): the MICR line's routing and
+                    // account numbers, on every cheque row.
+                    ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
+                            ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT, errors);
                     break;
                 case "BANK_TRANSFER":
                 case "ONLINE":

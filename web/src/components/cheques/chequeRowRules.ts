@@ -47,7 +47,11 @@ export type ChequeRowErrorCode =
     /** "a CASH receipt has no cheque number" */
     | "numberOnlyOnPdc"
     /** "cheque number 100041 is already used on this lease" */
-    | "numberTaken";
+    | "numberTaken"
+    /** ChequeMicr: "routing number must be exactly 9 digits" */
+    | "routingInvalid"
+    /** ChequeMicr: "account number must be 6 to 23 digits" */
+    | "accountInvalid";
 
 export type ChequeRowError = { code: ChequeRowErrorCode; number?: string };
 
@@ -60,7 +64,45 @@ export type ChequeRowLike = {
     amount?: number | null;
     chequeDate?: string | null;
     chequeNumber?: string | null;
+    /** Changeset 210: the MICR line's routing number (UAE: 9 digits). */
+    routingNumber?: string | null;
+    /** Changeset 208/210: the drawer's account number on the MICR line. */
+    draweeAccountNo?: string | null;
 };
+
+/**
+ * Changeset 210 — `ChequeMicr.java`. The MICR line's routing number (exactly 9
+ * digits) and the drawer's account number (6 to 23 digits). Spaces and hyphens are
+ * separators; leading zeros are kept. On the grid they are checked for form when
+ * typed and required before the contract is posted (`LeasePostingService`); the
+ * details dialog and the imports require them outright.
+ */
+export const ACCOUNT_MIN = 6;
+export const ACCOUNT_MAX = 23;
+
+/** `ChequeMicr.normalize`: separators dropped, blank is null. */
+export function normalizeMicr(s: string | null | undefined): string | null {
+    if (s == null) return null;
+    const v = s.trim().replace(/[\s-]+/g, "");
+    return v === "" ? null : v;
+}
+
+export function routingIsValid(s: string | null | undefined): boolean {
+    const v = normalizeMicr(s);
+    return v == null || /^\d{9}$/.test(v);
+}
+
+export function accountIsValid(s: string | null | undefined): boolean {
+    const v = normalizeMicr(s);
+    return v == null || new RegExp(`^\\d{${ACCOUNT_MIN},${ACCOUNT_MAX}}$`).test(v);
+}
+
+/** A cheque row the post will refuse for want of its MICR fields (`LeasePostingService`). */
+export function micrMissing(row: ChequeRowLike): boolean {
+    const mode: ChequeMode = row.mode ?? "PDC";
+    if (mode !== "PDC") return false;
+    return normalizeMicr(row.routingNumber) == null || normalizeMicr(row.draweeAccountNo) == null;
+}
 
 /** `ChequeRowRules.blankToNull` (:159-161). */
 function blankToNull(s: string | null | undefined): string | null {
@@ -136,6 +178,11 @@ function rowErrors(row: ChequeRowLike, taken: Set<string>, seen: Set<string>): C
         } else {
             seen.add(number);
         }
+    }
+
+    if (mode === "PDC") {
+        if (!routingIsValid(row.routingNumber)) errors.push({ code: "routingInvalid" });
+        if (!accountIsValid(row.draweeAccountNo)) errors.push({ code: "accountInvalid" });
     }
 
     return errors;

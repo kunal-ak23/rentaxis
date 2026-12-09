@@ -21,6 +21,25 @@ class AzureOpenAIChequeExtractorParseTest {
         assertThat(result.extracted().amount()).isEqualByComparingTo("15000");
     }
 
+    // Changeset 210: the MICR line's routing number, kept only when it is the 9 digits a
+    // UAE routing number is; anything else is dropped with a warning, for the operator.
+    @Test
+    void parsesTheRoutingNumberFromTheMicrLine() {
+        String json = "{\"chequeNumber\":\"000123\",\"bankName\":\"Emirates NBD\",\"payerName\":\"A\","
+                + "\"routingNumber\":\"302 620 122\",\"draweeAccountNo\":\"1012345678901\","
+                + "\"chequeDate\":null,\"amount\":null,\"confidence\":\"HIGH\",\"warnings\":[]}";
+        var result = extractor.parseResponse(json);
+        assertThat(result.extracted().routingNumber()).isEqualTo("302620122");
+        assertThat(result.extracted().draweeAccountNo()).isEqualTo("1012345678901");
+
+        String bad = json.replace("302 620 122", "30262");
+        var refused = extractor.parseResponse(bad);
+        assertThat(refused.extracted().routingNumber()).isNull();
+        assertThat(refused.warnings()).anySatisfy(w -> assertThat(w).contains("routing number"));
+        assertThat(AzureOpenAIChequeExtractor.SCHEMA).contains("\"routingNumber\"");
+        assertThat(AzureOpenAIChequeExtractor.SYSTEM_PROMPT).contains("routingNumber");
+    }
+
     @Test
     void toleratesNullAmount() {
         String json = "{\"chequeNumber\":\"CHQ-1\",\"bankName\":null,\"payerName\":null,\"chequeDate\":null,\"amount\":null,\"confidence\":\"LOW\",\"warnings\":[]}";

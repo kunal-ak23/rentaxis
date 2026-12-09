@@ -142,7 +142,7 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
         cheques.bounce(c2.id(), new ChequeActionRequest(c2.chequeDate(), null, ChequeFailureReason.BOUNCE, null));
         ReplaceChequeRequest replacement = new ReplaceChequeRequest(List.of(new ChequeRowInput(null, null, D("2026-12-05"),
                 "000399", D("2026-12-20"), "Emirates NBD", null, null, new BigDecimal("3120"), "Rent - 2nd (replacement)",
-                ChequeMode.PDC)), D("2026-12-05"), "replaced");
+                ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)), D("2026-12-05"), "replaced");
         // Posting starts the signed-contract job, which holds the contract's row for a moment; replace locks it NOWAIT.
         for (int attempt = 1; ; attempt++) {
             try {
@@ -469,7 +469,7 @@ class TenantStatementReportServiceIT extends AbstractPostgresIT {
 
     private static ChequeRowInput pdc(int seq, String number, String chequeDate, String narration) {
         return new ChequeRowInput(null, seq, CONTRACT, number, D(chequeDate), "Emirates NBD", null, null,
-                new BigDecimal("3120"), narration, ChequeMode.PDC);
+                new BigDecimal("3120"), narration, ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private static void sleep(long ms) {

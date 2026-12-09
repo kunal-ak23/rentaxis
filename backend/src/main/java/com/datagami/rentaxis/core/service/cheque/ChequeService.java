@@ -2041,6 +2041,7 @@ public class ChequeService {
         c.setMode(row.mode() == null ? ChequeMode.PDC : row.mode());
         c.setRowKind(row.rowKind());
         c.setStatus(ChequeStatus.DRAFT);
+        com.datagami.rentaxis.core.service.lease.ChequeGenerationService.applyMicr(c, row);
         // Left null when the caller named none: a cash row with no account clears
         // against the CASH role, which is the tenant-level default, and forcing the
         // property's bank onto it here would bank cash that never went to a bank.

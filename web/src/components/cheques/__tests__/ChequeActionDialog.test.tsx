@@ -112,9 +112,19 @@ describe("ChequeActionDialog — replace", () => {
         expect(drawee.value).toBe("0111222333");
         expect(screen.getByText(en.Leasing.draweeAccountNo)).toBeInTheDocument();
         fireEvent.change(drawee, { target: { value: " 0444-555666 " } });
-        fireEvent.click(screen.getByTestId("cheque-details-confirm"));
+        // Changeset 210: the routing number is asked for with it; the save waits for both.
+        const confirm = screen.getByTestId("cheque-details-confirm");
+        expect(confirm).toBeDisabled();
+        expect(screen.getByTestId("cheque-detail-micr-required")).toBeInTheDocument();
+        fireEvent.change(screen.getByTestId("cheque-detail-routing"), { target: { value: "03302001" } });
+        expect(confirm).toBeDisabled();
+        fireEvent.change(screen.getByTestId("cheque-detail-routing"), { target: { value: "033020010" } });
+        expect(confirm).not.toBeDisabled();
+        fireEvent.click(confirm);
         await waitFor(() => expect(api.updateDetails).toHaveBeenCalled());
-        expect(api.updateDetails.mock.calls[0][1]).toMatchObject({ draweeAccountNo: "0444-555666", chequeNumber: "100041" });
+        expect(api.updateDetails.mock.calls[0][1]).toMatchObject({
+            draweeAccountNo: "0444-555666", routingNumber: "033020010", chequeNumber: "100041",
+        });
         // Replace is a new instrument: its drawee account is not asked here.
         cleanup();
         renderDialog("replace");

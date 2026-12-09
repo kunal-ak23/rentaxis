@@ -1104,6 +1104,30 @@ public class LeasePostingService {
                 otherErrors.add("Cheque #" + c.getSeqNo() + " has no number; a post-dated cheque needs"
                         + " its number before the lease is posted.");
             }
+            // Changeset 210 (7 Dec 2026 meeting): a cheque carries its MICR line's routing
+            // and account numbers, for reconciliation, and staff cannot skip them. The draft
+            // grid saves without them (as it saves a PDC without its number); the post is
+            // where they are required, under the same flag and exemption as the number. An
+            // amendment (FOR_AMEND) does not ask, so a contract posted before is untouched.
+            // A transferred-in copy (S16) is the same paper the old contract registered, so it
+            // is not asked again: a contract posted before this rule transfers as it is.
+            if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC && !numberExempt.contains(c.getId())
+                    && c.getTransferredFromId() == null) {
+                String which = "Cheque #" + c.getSeqNo()
+                        + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");
+                if (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null) {
+                    otherErrors.add(which + " has no routing number; a cheque needs the routing and account"
+                            + " numbers from its MICR line before the contract is posted.");
+                }
+                if (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null) {
+                    otherErrors.add(which + " has no account number; a cheque needs the routing and account"
+                            + " numbers from its MICR line before the contract is posted.");
+                }
+                for (String p : com.datagami.rentaxis.core.service.cheque.ChequeMicr.problems(
+                        c.getRoutingNumber(), c.getDraweeAccountNo(), false)) {
+                    otherErrors.add(which + ": " + p + ".");
+                }
+            }
             if (c.getPostingDate() == null) {
                 otherErrors.add("Cheque " + label(c) + " has no posting date.");
             }

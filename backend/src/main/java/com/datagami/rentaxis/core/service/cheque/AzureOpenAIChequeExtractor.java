@@ -40,6 +40,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
             payerName is the drawer: the account holder who issues and signs the cheque, often printed under the signature line or as the account name. It is never the name on the "Pay" line, which is the payee (the landlord). Use null if unreadable.
             payeeName is the payee: the name written on the "Pay" / "Pay to the order of" / "ادفعوا لأمر" line, exactly as written (English or Arabic, do not translate or transliterate). It is never the drawer. Use null if unreadable.
             draweeAccountNo is the account the cheque is drawn on: the drawer's account number, printed on the cheque face (often labelled A/C or Account No.) or in the MICR line at the foot. Return its digits as printed, without the cheque number, the bank routing code or the IBAN. Use null if unreadable.
+            routingNumber is the bank routing number from the MICR line at the foot of the cheque: on a UAE cheque the MICR line reads the cheque number (6 digits), then the routing number (9 digits, identifying the bank and branch), then the account number. Return the 9 routing digits only, without separators. Use null if the MICR line is unreadable.
             """;
 
     static final String SCHEMA = """
@@ -52,6 +53,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                 "payerName": { "type": ["string", "null"] },
                 "payeeName": { "type": ["string", "null"] },
                 "draweeAccountNo": { "type": ["string", "null"] },
+                "routingNumber": { "type": ["string", "null"] },
                 "chequeDate": { "type": ["string", "null"] },
                 "amount": { "type": ["number", "null"] },
                 "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
@@ -60,7 +62,7 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                   "items": { "type": "string" }
                 }
               },
-              "required": ["chequeNumber", "bankName", "payerName", "payeeName", "draweeAccountNo", "chequeDate", "amount", "confidence", "warnings"]
+              "required": ["chequeNumber", "bankName", "payerName", "payeeName", "draweeAccountNo", "routingNumber", "chequeDate", "amount", "confidence", "warnings"]
             }
             """;
 
@@ -218,6 +220,15 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                 confidence = ExtractedChequeDTO.Confidence.valueOf(root.get("confidence").asText().toUpperCase());
             }
 
+            // Changeset 210: kept only when it is a routing number's 9 digits; a misread is
+            // dropped rather than offered, and the operator types it from the paper.
+            String routing = ChequeMicr.normalize(textOrNull(root, "routingNumber"));
+            if (routing != null && ChequeMicr.routingProblem(routing) != null) {
+                warnings.add("The routing number read from the MICR line (" + routing
+                        + ") is not 9 digits; type it from the cheque.");
+                routing = null;
+            }
+
             ExtractedChequeDTO dto = new ExtractedChequeDTO(
                     textOrNull(root, "chequeNumber"),
                     textOrNull(root, "bankName"),
@@ -226,7 +237,8 @@ public class AzureOpenAIChequeExtractor implements ChequeExtractor {
                     chequeDate,
                     amount,
                     confidence,
-                    com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(textOrNull(root, "draweeAccountNo"))
+                    com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(textOrNull(root, "draweeAccountNo")),
+                    routing
             );
             return new ExtractionResult(dto, warnings);
         } catch (Exception e) {
