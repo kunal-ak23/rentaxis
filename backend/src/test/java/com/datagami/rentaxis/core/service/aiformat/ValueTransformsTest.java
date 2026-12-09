@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class ValueTransformsTest {
 
@@ -60,10 +61,46 @@ class ValueTransformsTest {
             "1.234,56|1234.56",
             "(500)|-500",
             "60000 درهم|60000",
+            "1,500|1500",
+            "12,500.50|12500.5",
+            "1,234,567|1234567",
+            "999999999999999|999999999999999",
+            "0.05|0.05",
     })
     void amounts(String raw, String expected) {
         assertThat(ValueTransforms.amount(raw).value()).isEqualTo(expected);
         assertThat(ValueTransforms.amount(raw).ok()).isTrue();
+    }
+
+    /**
+     * PR #525 review: {@code 1E999999999} printed plainly is a billion digits — one cell
+     * would take the heap. Exponents are refused before anything is printed.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"1E999999999", "1e5", "-1E-999999999", "2.5E+3", "AED 1E10"})
+    void exponentNotationIsNeverAnAmountOrAWholeNumber(String raw) {
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () -> {
+            assertThat(ValueTransforms.amount(raw).ok()).isFalse();
+            assertThat(ValueTransforms.amount(raw).value()).isEqualTo(raw);
+            assertThat(ValueTransforms.integer(raw).ok()).isFalse();
+        });
+    }
+
+    @Test
+    void absurdlyLongOrPreciseNumbersAreRefusedBeforeTheyArePrinted() {
+        assertThat(ValueTransforms.amount("1" + "0".repeat(15)).ok()).as("16 integer digits").isFalse();
+        assertThat(ValueTransforms.amount("0." + "0".repeat(20) + "1").ok()).as("21 decimals").isFalse();
+        assertThat(ValueTransforms.integer("9".repeat(1999)).ok()).isFalse();
+    }
+
+    /** "1,50" could be one and a half or a typo for 1,500: left for a person, never guessed as 150. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"1,50", "1,5", "AED 60,00", "12,34"})
+    void aLoneCommaBeforeOneOrTwoDigitsIsAmbiguous(String raw) {
+        ValueTransforms.Result r = ValueTransforms.amount(raw);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.value()).isEqualTo(raw);
+        assertThat(r.problem()).contains("ambiguous");
     }
 
     @Test

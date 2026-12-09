@@ -43,12 +43,33 @@ function base64ToBlob(b64: string): Blob {
     return new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-async function errorMessage(res: Response): Promise<string | null> {
+/** Longest server detail shown; the sentence that matters is at the start. */
+const DETAIL_MAX = 500;
+
+/** The server's error codes, each with its own EN/AR sentence under AiImportFormat.errors. */
+const ERROR_KEYS = {
+    "aiFormat.badFile": "errors.badFile",
+    "aiFormat.unmappable": "errors.unmappable",
+    "aiFormat.aiFailed": "errors.aiFailed",
+    "aiFormat.notConfigured": "notConfigured",
+} as const;
+
+type PanelError = { message: string; detail: string | null };
+type ServerError = { code: string | null; detail: string | null };
+
+/**
+ * The response's code and its sentence. The sentence may quote the model (why it could
+ * not map the file), so it is only ever shown as a labelled detail, as plain text.
+ */
+async function readError(res: Response): Promise<ServerError> {
     try {
         const body = await res.json();
-        return typeof body?.error === "string" ? body.error : null;
+        const code = typeof body?.code === "string" ? body.code : null;
+        const raw = typeof body?.error === "string" ? body.error.trim() : "";
+        const detail = raw ? (raw.length > DETAIL_MAX ? `${raw.slice(0, DETAIL_MAX)}…` : raw) : null;
+        return { code, detail };
     } catch {
-        return null;
+        return { code: null, detail: null };
     }
 }
 
@@ -59,7 +80,7 @@ export function AiFormatPanel() {
     const [open, setOpen] = useState(false);
     const [file, setFile] = useState<File | null>(null);
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<PanelError | null>(null);
     const [result, setResult] = useState<AiFormatResult | null>(null);
     const [validating, setValidating] = useState(false);
     const [validation, setValidation] = useState<ValidationResult | null>(null);
@@ -89,8 +110,16 @@ export function AiFormatPanel() {
     const pick = (f: File | undefined | null) => {
         setError(null);
         if (!f) return;
-        if (f.size > MAX_BYTES) { setError(t("tooLarge")); return; }
+        if (f.size > MAX_BYTES) { setError({ message: t("tooLarge"), detail: null }); return; }
         setFile(f);
+    };
+
+    const failure = async (res: Response): Promise<PanelError> => {
+        const { code, detail } = await readError(res);
+        const key = code && code in ERROR_KEYS ? ERROR_KEYS[code as keyof typeof ERROR_KEYS] : null;
+        if (key) return { message: t(key), detail: key === "notConfigured" ? null : detail };
+        if (res.status === 503) return { message: t("notConfigured"), detail: null };
+        return { message: t("failed", { status: res.status }), detail };
     };
 
     const format = async () => {
@@ -104,13 +133,12 @@ export function AiFormatPanel() {
             form.append("file", file);
             const res = await fetch(BASE, { method: "POST", body: form });
             if (!res.ok) {
-                const msg = await errorMessage(res);
-                setError(res.status === 503 ? t("notConfigured") : (msg ?? t("failed", { status: res.status })));
+                setError(await failure(res));
                 return;
             }
             setResult(await res.json());
         } catch {
-            setError(t("networkError"));
+            setError({ message: t("networkError"), detail: null });
         } finally {
             setBusy(false);
         }
@@ -136,12 +164,12 @@ export function AiFormatPanel() {
             form.append("file", new File([base64ToBlob(result.workbookBase64)], result.fileName));
             const res = await fetch(`${BASE}/validate`, { method: "POST", body: form });
             if (!res.ok) {
-                setError((await errorMessage(res)) ?? t("failed", { status: res.status }));
+                setError(await failure(res));
                 return;
             }
             setValidation(await res.json());
         } catch {
-            setError(t("networkError"));
+            setError({ message: t("networkError"), detail: null });
         } finally {
             setValidating(false);
         }
@@ -224,7 +252,15 @@ export function AiFormatPanel() {
             {error && (
                 <div className="mt-4 flex items-start gap-2 bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-xs font-medium" role="alert" data-testid="ai-format-error">
                     <AlertCircle size={14} className="shrink-0 mt-0.5" />
-                    <span>{error}</span>
+                    <div className="min-w-0">
+                        <p data-testid="ai-format-error-message">{error.message}</p>
+                        {error.detail && (
+                            <p className="mt-1 font-normal text-foreground/80 break-words" data-testid="ai-format-error-detail">
+                                <span className="font-semibold">{t("errorDetail")}</span>{" "}
+                                <bdi>{error.detail}</bdi>
+                            </p>
+                        )}
+                    </div>
                 </div>
             )}
 

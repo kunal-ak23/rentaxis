@@ -103,6 +103,20 @@ class AiImportFormatControllerIT extends AbstractPostgresIT {
     }
 
     @Test
+    void aSuperAdminWithNoOrganisationSelectedIsA400OnEveryEndpoint() throws Exception {
+        User admin = user(UserRole.SUPER_ADMIN, null);
+        for (var c : new Object[][]{
+                {"GET", BASE + "/status", null},
+                {"POST", BASE, file("roll.csv", "Unit\nG01\n".getBytes(StandardCharsets.UTF_8))},
+                {"POST", BASE + "/validate", file("x.xlsx", workbookWithProperty(heldName))}}) {
+            @SuppressWarnings("unchecked")
+            MultiValueMap<String, Object> form = (MultiValueMap<String, Object>) c[2];
+            JsonNode body = body(call((String) c[0], (String) c[1], admin, form), HttpStatus.BAD_REQUEST);
+            assertThat(body.path("error").asText()).as((String) c[1]).isEqualTo(PortfolioImportController.NO_TENANT);
+        }
+    }
+
+    @Test
     void validationIsScopedToTheCallersOrganisationAndWritesNothing() throws Exception {
         byte[] workbook = workbookWithProperty(heldName);
 
@@ -175,9 +189,11 @@ class AiImportFormatControllerIT extends AbstractPostgresIT {
         RestClient.RequestBodySpec spec = (method.equals("GET") ? client.method(org.springframework.http.HttpMethod.GET)
                 : client.method(org.springframework.http.HttpMethod.POST)).uri(path)
                 .header("X-User-Id", caller.getId().toString())
-                .header("X-User-Role", caller.getRole().name())
-                .header("X-Tenant-Id", caller.getTenantId().toString())
-                .header("X-User-Tenant-Id", caller.getTenantId().toString());
+                .header("X-User-Role", caller.getRole().name());
+        if (caller.getTenantId() != null) {
+            spec = spec.header("X-Tenant-Id", caller.getTenantId().toString())
+                    .header("X-User-Tenant-Id", caller.getTenantId().toString());
+        }
         if (form != null) spec = spec.contentType(MediaType.MULTIPART_FORM_DATA).body(form);
         return spec.retrieve().onStatus(s -> true, (req, res) -> { }).toEntity(String.class);
     }

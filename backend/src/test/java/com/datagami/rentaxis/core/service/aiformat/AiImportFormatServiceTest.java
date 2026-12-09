@@ -93,12 +93,14 @@ class AiImportFormatServiceTest {
             XSSFSheet tenants = out.getSheet("Tenants");
             assertThat(tenants.getRow(1).getCell(1).getStringCellValue()).isEqualTo("عمر حداد");
 
-            // The guessed emirate is yellow; the plain property name is not.
+            // The guessed emirate is yellow, and so is the property name the AI typed in
+            // (a constant, not read from the file); a name read from the file is not.
             XSSFCell emirate = props.getRow(1).getCell(2);
             assertThat(emirate.getStringCellValue()).isEqualTo("DUBAI");
             assertThat(emirate.getCellStyle().getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
             assertThat(emirate.getCellStyle().getFillForegroundColor()).isEqualTo(IndexedColors.YELLOW.getIndex());
-            assertThat(props.getRow(1).getCell(0).getCellStyle().getFillPattern()).isEqualTo(FillPatternType.NO_FILL);
+            assertThat(props.getRow(1).getCell(0).getCellStyle().getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
+            assertThat(tenants.getRow(1).getCell(1).getCellStyle().getFillPattern()).isEqualTo(FillPatternType.NO_FILL);
 
             XSSFSheet notes = out.getSheet(TemplateWorkbookWriter.NOTES_SHEET);
             assertThat(notes.getRow(0).getCell(0).getStringCellValue()).contains("Rent Roll 2025.xlsx");
@@ -161,5 +163,33 @@ class AiImportFormatServiceTest {
         assertThatThrownBy(() -> service.format(ClientStyleFixture.workbook(), "roll.xlsx"))
                 .isInstanceOf(AiFormatException.class)
                 .satisfies(e -> assertThat(((AiFormatException) e).reason().status()).isEqualTo(422));
+    }
+
+    /**
+     * A source cell that looks like a formula ({@code =}, {@code +}, {@code -}, {@code @})
+     * is written as text: a STRING cell holding exactly those characters, never a formula
+     * that Excel would evaluate when the user opens the workbook.
+     */
+    @Test
+    void formulaLookingSourceCellsAreWrittenAsText() throws Exception {
+        String[] hostile = {"=HYPERLINK(\"http://evil.example\",\"click\")", "+971501234567", "-2+3", "@SUM(A1:A9)"};
+        StringBuilder csv = new StringBuilder("Name,Unit\n");
+        for (int i = 0; i < hostile.length; i++) {
+            csv.append('"').append(hostile[i].replace("\"", "\"\"")).append("\",U").append(i).append('\n');
+        }
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Tenants","sourceSheet":"roll","dedupeBy":[],"groups":[],"columns":[%s]}]}"""
+                .formatted(ClientStyleFixture.src("Name", "A"));
+        var result = new AiImportFormatService(templates, new FakeClient(plan), importService)
+                .format(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), "roll.csv");
+        try (XSSFWorkbook out = new XSSFWorkbook(new ByteArrayInputStream(result.workbook()))) {
+            XSSFSheet tenants = out.getSheet("Tenants");
+            for (int i = 0; i < hostile.length; i++) {
+                XSSFCell cell = tenants.getRow(i + 1).getCell(0);
+                assertThat(cell.getCellType()).as(hostile[i]).isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
+                assertThat(cell.getStringCellValue()).isEqualTo(hostile[i]);
+            }
+        }
     }
 }

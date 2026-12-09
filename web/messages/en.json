@@ -6895,6 +6895,12 @@
     "invalid": "{count, plural, one {# problem} other {# problems}} the import would reject. Fix them in the downloaded workbook before uploading:",
     "moreErrors": "{count} more",
     "warnings": "{count, plural, one {# warning} other {# warnings}} (the import still runs)",
+    "errorDetail": "Details from the server:",
+    "errors": {
+      "badFile": "This file could not be used. Check the details below, fix the file and try again.",
+      "unmappable": "AI could not map this file to the import template. Check that it holds a table of units, tenants or contracts, or fill in the template by hand.",
+      "aiFailed": "The AI service did not answer. Wait a minute and try again."
+    },
     "close": "Close"
   }
 }

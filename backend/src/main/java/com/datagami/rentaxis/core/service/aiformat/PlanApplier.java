@@ -36,13 +36,35 @@ public final class PlanApplier {
     public static final int MAX_NOTES = 5000;
 
     static final String REQUIRED_BLANK = "Required: fill this in";
+    static final String CONSTANT_FILLED = "Filled in by the AI, not read from your file";
+
+    /**
+     * The notes, stopping at {@link #MAX_NOTES}: past it a note is only counted, so a
+     * pathological file costs a counter rather than a list as long as its cells.
+     */
+    static final class Notes {
+        private final List<Note> list = new ArrayList<>();
+        private int dropped;
+
+        void add(Note n) {
+            if (list.size() < MAX_NOTES) list.add(n);
+            else dropped++;
+        }
+
+        List<Note> finish() {
+            if (dropped == 0) return list;
+            List<Note> out = new ArrayList<>(list);
+            out.add(new Note(NoteType.INFO, null, null, null, dropped + " more notes were not listed"));
+            return out;
+        }
+    }
 
     private PlanApplier() {
     }
 
     public static FormattedOutput apply(MappingPlan plan, List<String> repairs, TemplateSchema schema,
                                         List<SourceTable> tables) {
-        List<Note> notes = new ArrayList<>();
+        Notes notes = new Notes();
         for (String a : plan.assumptions()) notes.add(new Note(NoteType.ASSUMPTION, null, null, null, a));
         for (String r : repairs) notes.add(new Note(NoteType.PLAN_REPAIR, null, null, null, r));
 
@@ -123,19 +145,13 @@ public final class PlanApplier {
             }
         }
 
-        if (notes.size() > MAX_NOTES) {
-            int more = notes.size() - MAX_NOTES;
-            List<Note> capped = new ArrayList<>(notes.subList(0, MAX_NOTES));
-            capped.add(new Note(NoteType.INFO, null, null, null, more + " more notes were not listed"));
-            notes = capped;
-        }
-        return new FormattedOutput(rowsBySheet, notes);
+        return new FormattedOutput(rowsBySheet, notes.finish());
     }
 
     // ------------------------------------------------------------------ rows
 
     /** 0-based indexes of the data rows the plan covers; skipped ones become notes. */
-    private static List<Integer> dataRows(SourceTable table, SourceSpec spec, List<Note> notes) {
+    private static List<Integer> dataRows(SourceTable table, SourceSpec spec, Notes notes) {
         SourceSpec s = spec != null ? spec : new SourceSpec(table.name(), 1, 2, 0, List.of());
         int first = Math.max(1, s.firstDataRow()) - 1;
         int size = table.rows().size();
@@ -275,6 +291,11 @@ public final class PlanApplier {
         if (problem == null && m.confidence() == Confidence.LOW) {
             problem = "AI guess (low confidence)" + (m.note() == null || m.note().isBlank() ? "" : ": " + m.note());
         }
+        // A constant is the model's own value, not the file's: always checked by a person,
+        // however sure the model says it is.
+        if (problem == null && m.from() == MappingPlan.From.CONSTANT) {
+            problem = CONSTANT_FILLED + (m.note() == null || m.note().isBlank() ? "" : ": " + m.note());
+        }
         return new Value(v, problem, fromSourceCell);
     }
 
@@ -283,11 +304,13 @@ public final class PlanApplier {
     /**
      * Rows sharing the {@code dedupeBy} values become one: blanks are filled from later
      * rows, a disagreement keeps the first value and is highlighted. With no
-     * {@code dedupeBy}, only rows identical in every cell are collapsed.
+     * {@code dedupeBy}, only rows identical in every cell are collapsed — and each
+     * collapsed group gets a note, so no source row vanishes without a word.
      */
-    private static List<Row> dedupe(List<Row> rows, TemplateSchema.SheetSpec sheet, List<String> by, List<Note> notes) {
+    private static List<Row> dedupe(List<Row> rows, TemplateSchema.SheetSpec sheet, List<String> by, Notes notes) {
         List<Integer> keyCols = by.stream().map(b -> sheet.column(b).orElseThrow().index()).toList();
         Map<String, Row> kept = new LinkedHashMap<>();
+        Map<Row, List<Integer>> identical = new LinkedHashMap<>();
         List<Row> out = new ArrayList<>();
         for (Row row : rows) {
             String key;
@@ -313,6 +336,10 @@ public final class PlanApplier {
                 out.add(row);
                 continue;
             }
+            if (keyCols.isEmpty()) {
+                identical.computeIfAbsent(first, k -> new ArrayList<>()).add(row.sourceRow());
+                continue;
+            }
             for (TemplateSchema.ColumnSpec c : sheet.columns()) {
                 int i = c.index();
                 String a = first.values()[i], b = row.values()[i];
@@ -330,6 +357,16 @@ public final class PlanApplier {
                 }
             }
         }
+        for (Map.Entry<Row, List<Integer>> e : identical.entrySet()) {
+            Row first = e.getKey();
+            List<Integer> others = e.getValue();
+            String listed = others.stream().limit(20).map(String::valueOf).reduce((a, b) -> a + ", " + b).orElse("")
+                    + (others.size() > 20 ? " and " + (others.size() - 20) + " more" : "");
+            notes.add(new Note(NoteType.MERGED_ROWS, sheet.name(), null, null,
+                    "Row" + (others.size() == 1 ? " " : "s ") + listed + " of '" + first.sourceSheet()
+                            + "' gave exactly the same " + sheet.name() + " row as row " + first.sourceRow()
+                            + "; kept one"));
+        }
         return out;
     }
 
@@ -340,7 +377,7 @@ public final class PlanApplier {
     }
 
     private static void unmappedColumns(SourceTable table, SourceSpec spec, List<Integer> rows, Set<Integer> read,
-                                        List<Note> notes) {
+                                        Notes notes) {
         int headerRow = spec == null ? 0 : spec.headerRow() - 1;
         Set<Integer> withData = new TreeSet<>();
         for (int r : rows) {

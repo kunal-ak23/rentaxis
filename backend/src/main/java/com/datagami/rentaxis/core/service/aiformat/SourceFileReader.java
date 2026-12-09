@@ -3,8 +3,9 @@ package com.datagami.rentaxis.core.service.aiformat;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.WorkbookGuard;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.MemoryUsageSetting;
+import org.apache.pdfbox.io.RandomAccessReadBuffer;
 import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
@@ -20,7 +21,9 @@ import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -32,6 +35,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * Reads whatever the user uploaded into plain {@link SourceTable}s, deterministically
@@ -51,6 +56,28 @@ public final class SourceFileReader {
     public static final int MAX_TABLES = 20;
     public static final int MAX_PDF_PAGES = 40;
     public static final int MAX_CELL_CHARS = 2000;
+    /** Merged regions per sheet; a real rent roll has a handful. */
+    public static final int MAX_MERGED_REGIONS = 10_000;
+    /** Cells a sheet's merged regions may cover, all regions together (overlaps counted again). */
+    public static final int MAX_MERGED_FILL_CELLS = 500_000;
+
+    /** Parts in a .docx/.xlsx archive; real ones have tens. */
+    public static final int MAX_ZIP_ENTRIES = 1000;
+    /** What a .docx/.xlsx may unpack to, all parts together. */
+    public static final long MAX_ZIP_UNPACKED_BYTES = 100L * 1024 * 1024;
+    /** Unpacked-to-packed ratio past which a part is a bomb rather than repetitive XML. */
+    public static final int MAX_ZIP_RATIO = 100;
+    /** Below this a part is not judged by ratio: tiny parts compress absurdly well. */
+    static final long ZIP_RATIO_GRACE_BYTES = 10L * 1024 * 1024;
+
+    /** Text a PDF may yield, all pages together. */
+    public static final int MAX_PDF_TEXT_CHARS = 5_000_000;
+    /** Glyphs a PDF may hold; each costs a few hundred bytes while its page is read. */
+    public static final int MAX_PDF_GLYPHS = 300_000;
+    /** Main memory PDFBox's stream cache may use. */
+    static final long PDF_STREAM_CACHE_BYTES = 50L * 1024 * 1024;
+
+    static final String TOO_MUCH_DATA = "This file unpacks to far more data than a portfolio needs; save it again normally and retry";
 
     public static final String SUPPORTED = ".xlsx, .xls, .csv, .docx or .pdf";
 
@@ -59,10 +86,18 @@ public final class SourceFileReader {
     private static final byte[] PDF = {0x25, 0x50, 0x44, 0x46};
     private static final Pattern TEXT_SPLIT = Pattern.compile("\\t|\\s{2,}|\\s*\\|\\s*");
 
+    static {
+        // The process-wide POI zip limits, for every reader here — not only the .xlsx one
+        // that goes through WorkbookGuard (whose own static initialiser would otherwise be
+        // the only thing setting them, and only once some .xlsx had been read).
+        WorkbookGuard.applyLimits();
+    }
+
     private SourceFileReader() {
     }
 
     public static List<SourceTable> read(byte[] bytes, String filename) {
+        WorkbookGuard.applyLimits();
         if (bytes == null || bytes.length == 0) throw AiFormatException.badFile("The file is empty");
         if (bytes.length > MAX_FILE_BYTES) {
             throw AiFormatException.badFile("The file is larger than the 5 MB limit");
@@ -71,10 +106,14 @@ public final class SourceFileReader {
         List<SourceTable> tables = switch (ext) {
             case "xlsx", "xlsm" -> {
                 if (!starts(bytes, ZIP)) throw AiFormatException.badFile("This file is not a valid .xlsx workbook");
+                preScanZip(bytes);
                 yield readXlsx(bytes);
             }
             case "xls" -> {
-                if (starts(bytes, ZIP)) yield readXlsx(bytes); // an .xlsx saved with the old extension
+                if (starts(bytes, ZIP)) { // an .xlsx saved with the old extension
+                    preScanZip(bytes);
+                    yield readXlsx(bytes);
+                }
                 if (!starts(bytes, OLE)) throw AiFormatException.badFile("This file is not a valid .xls workbook");
                 yield readXls(bytes);
             }
@@ -86,10 +125,12 @@ public final class SourceFileReader {
             }
             case "docx" -> {
                 if (!starts(bytes, ZIP)) throw AiFormatException.badFile("This file is not a valid .docx document");
+                preScanZip(bytes);
                 yield readDocx(bytes, baseName(filename));
             }
             case "pdf" -> {
                 if (!starts(bytes, PDF)) throw AiFormatException.badFile("This file is not a valid PDF");
+                PdfGuard.preScan(bytes);
                 yield readPdf(bytes, baseName(filename));
             }
             default -> throw AiFormatException.badFile("Unsupported file type. Upload a " + SUPPORTED + " file");
@@ -131,6 +172,7 @@ public final class SourceFileReader {
 
     private static List<SourceTable> readWorkbook(Workbook wb) {
         List<SourceTable> out = new ArrayList<>();
+        int withData = 0;
         for (int s = 0; s < wb.getNumberOfSheets(); s++) {
             Sheet sheet = wb.getSheetAt(s);
             List<List<String>> rows = new ArrayList<>();
@@ -142,11 +184,23 @@ public final class SourceFileReader {
                     int lastCell = Math.min(row.getLastCellNum(), MAX_COLUMNS);
                     for (int c = 0; c < lastCell; c++) cells.add(clip(render(row.getCell(c))));
                 }
+                boolean blank = cells.stream().allMatch(String::isBlank);
+                // A data row past the cap refuses now, before the rest of the sheet is read;
+                // blank rows past it (formatting run to the bottom of the sheet) are not kept.
+                if (rows.size() > MAX_ROWS_PER_TABLE) {
+                    if (blank) continue;
+                    throw tooManyRows(sheet.getSheetName());
+                }
                 rows.add(cells);
             }
-            fillMergedRegions(sheet, rows);
+            // Limits first, then the merged-region fill — which is bounded on its own as well.
             trimTrailingBlankRows(rows);
             checkRows(sheet.getSheetName(), rows);
+            fillMergedRegions(sheet, rows);
+            trimTrailingBlankRows(rows);
+            if (!rows.isEmpty() && ++withData > MAX_TABLES) {
+                throw AiFormatException.badFile("The file has more than " + MAX_TABLES + " sheets or tables with data");
+            }
             out.add(new SourceTable(sheet.getSheetName(), rows));
         }
         return out;
@@ -157,6 +211,11 @@ public final class SourceFileReader {
      * top-left cell only; every row it covers means that value, so each gets it.
      */
     private static void fillMergedRegions(Sheet sheet, List<List<String>> rows) {
+        if (sheet.getNumMergedRegions() > MAX_MERGED_REGIONS) {
+            throw AiFormatException.badFile("'" + sheet.getSheetName() + "' has more than " + MAX_MERGED_REGIONS
+                    + " merged cell blocks; unmerge them and try again");
+        }
+        long filled = 0;
         for (CellRangeAddress region : sheet.getMergedRegions()) {
             int r0 = region.getFirstRow(), c0 = region.getFirstColumn();
             if (r0 >= rows.size() || c0 >= MAX_COLUMNS) continue;
@@ -166,6 +225,12 @@ public final class SourceFileReader {
             for (int r = r0; r <= Math.min(region.getLastRow(), rows.size() - 1); r++) {
                 List<String> row = rows.get(r);
                 for (int c = c0; c <= Math.min(region.getLastColumn(), MAX_COLUMNS - 1); c++) {
+                    // Every cell a region covers counts, filled or not: overlapping regions
+                    // would otherwise walk the same cells again and again for free.
+                    if (++filled > MAX_MERGED_FILL_CELLS) {
+                        throw AiFormatException.badFile("'" + sheet.getSheetName()
+                                + "' has too many merged cells; unmerge them and try again");
+                    }
                     while (row.size() <= c) row.add("");
                     if (row.get(c).isEmpty()) row.set(c, v);
                 }
@@ -311,22 +376,37 @@ public final class SourceFileReader {
     }
 
     private static List<SourceTable> readPdf(byte[] bytes, String name) {
-        try (PDDocument doc = Loader.loadPDF(bytes)) {
-            if (doc.getNumberOfPages() > MAX_PDF_PAGES) {
+        // A bounded stream cache rather than PDFBox's unlimited default; the decode bombs
+        // that cache does not see are refused by PdfGuard.preScan before this runs.
+        try (PDDocument doc = Loader.loadPDF(new RandomAccessReadBuffer(bytes), "", null, null,
+                MemoryUsageSetting.setupMainMemoryOnly(PDF_STREAM_CACHE_BYTES).streamCache)) {
+            int pages = doc.getNumberOfPages();
+            if (pages > MAX_PDF_PAGES) {
                 throw AiFormatException.badFile("The PDF has more than " + MAX_PDF_PAGES + " pages");
             }
-            PDFTextStripper stripper = new PDFTextStripper();
+            PdfGuard.BoundedTextStripper stripper = new PdfGuard.BoundedTextStripper(MAX_PDF_GLYPHS);
             stripper.setSortByPosition(true);
-            String text = stripper.getText(doc);
-            if (text == null || text.isBlank()) {
+            // Page by page, so the running total stops a runaway before the next page is read.
+            StringBuilder text = new StringBuilder();
+            for (int p = 1; p <= pages; p++) {
+                stripper.setStartPage(p);
+                stripper.setEndPage(p);
+                text.append(stripper.getText(doc));
+                if (text.length() > MAX_PDF_TEXT_CHARS) {
+                    throw AiFormatException.badFile(PdfGuard.TOO_MUCH_TEXT);
+                }
+            }
+            if (text.isEmpty() || text.toString().isBlank()) {
                 throw AiFormatException.badFile(
                         "No text was found in this PDF (a scanned PDF has none); upload the spreadsheet it came from");
             }
-            return List.of(linesToTable(name, Arrays.asList(text.split("\\R"))));
+            return List.of(linesToTable(name, Arrays.asList(text.toString().split("\\R"))));
         } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException e) {
             throw AiFormatException.badFile("This PDF is password protected");
         } catch (IOException e) {
             throw AiFormatException.badFile("This PDF could not be read");
+        } catch (PdfGuard.LimitExceeded e) {
+            throw AiFormatException.badFile(e.getMessage());
         }
     }
 
@@ -346,9 +426,78 @@ public final class SourceFileReader {
 
     private static void checkRows(String name, List<List<String>> rows) {
         // +1: the header row is not a data row.
-        if (rows.size() > MAX_ROWS_PER_TABLE + 1) {
-            throw AiFormatException.badFile("'" + name + "' has more than " + MAX_ROWS_PER_TABLE
-                    + " rows; split the file and format it in parts");
+        if (rows.size() > MAX_ROWS_PER_TABLE + 1) throw tooManyRows(name);
+    }
+
+    private static AiFormatException tooManyRows(String name) {
+        return AiFormatException.badFile("'" + name + "' has more than " + MAX_ROWS_PER_TABLE
+                + " rows; split the file and format it in parts");
+    }
+
+    /**
+     * A .docx or .xlsx is a zip, and POI inflates it in memory. Before POI sees it, every
+     * part is inflated here into nothing — counted, not kept — and the archive refused if it
+     * has too many parts, unpacks to too much in total, or a large part is packed far
+     * tighter than real XML ever is. POI's own ratio and size limits (applied above for
+     * every reader) are the second fence.
+     */
+    static void preScanZip(byte[] bytes) {
+        CountingInputStream counted = new CountingInputStream(new ByteArrayInputStream(bytes));
+        try (ZipInputStream zip = new ZipInputStream(counted)) {
+            byte[] buf = new byte[64 * 1024];
+            long total = 0;
+            int entries = 0;
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (++entries > MAX_ZIP_ENTRIES) {
+                    throw AiFormatException.badFile("This file has more than " + MAX_ZIP_ENTRIES + " internal parts");
+                }
+                long packedAtStart = counted.count;
+                long unpacked = 0;
+                int n;
+                while ((n = zip.read(buf)) > 0) {
+                    unpacked += n;
+                    total += n;
+                    if (total > MAX_ZIP_UNPACKED_BYTES) throw AiFormatException.badFile(TOO_MUCH_DATA);
+                    if (unpacked > ZIP_RATIO_GRACE_BYTES
+                            && unpacked / Math.max(1, counted.count - packedAtStart) > MAX_ZIP_RATIO) {
+                        throw AiFormatException.badFile(TOO_MUCH_DATA);
+                    }
+                }
+            }
+            if (entries == 0) throw AiFormatException.badFile("This file is not a readable Office document");
+        } catch (IOException | IllegalArgumentException e) {
+            throw AiFormatException.badFile("This file is not a readable Office document");
+        }
+    }
+
+    /** Bytes the zip reader has pulled from the upload so far: the packed side of the ratio. */
+    private static final class CountingInputStream extends FilterInputStream {
+        long count;
+
+        CountingInputStream(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0) count++;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) count += n;
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long k = super.skip(n);
+            count += k;
+            return k;
         }
     }
 

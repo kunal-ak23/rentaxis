@@ -101,13 +101,47 @@ describe("AiFormatPanel", () => {
         expect(screen.getByTestId("ai-format-unavailable")).toHaveTextContent(en.AiImportFormat.notConfigured);
     });
 
-    it("shows the server's reason when the file cannot be mapped", async () => {
-        formatResponse = { status: 422, body: { error: "The AI could not map this file to the import template: no table." } };
+    it("says what went wrong in its own words and shows the model's reason only as a labelled detail", async () => {
+        formatResponse = { status: 422, body: {
+            code: "aiFormat.unmappable",
+            error: "The AI could not map this file to the import template: <b>no table</b>." } };
         renderPanel();
         fireEvent.click(await screen.findByTestId("ai-format-open"));
         chooseFile();
         fireEvent.click(screen.getByTestId("ai-format-submit"));
-        expect(await screen.findByTestId("ai-format-error")).toHaveTextContent("no table");
+        expect(await screen.findByTestId("ai-format-error-message")).toHaveTextContent(en.AiImportFormat.errors.unmappable);
+        const detail = screen.getByTestId("ai-format-error-detail");
+        expect(detail).toHaveTextContent(en.AiImportFormat.errorDetail);
+        // Plain text: the model's markup is shown, never rendered.
+        expect(detail).toHaveTextContent("<b>no table</b>");
+        expect(detail.querySelector("b")).toBeNull();
+    });
+
+    it.each([
+        ["aiFormat.badFile", 400, "badFile"],
+        ["aiFormat.aiFailed", 502, "aiFailed"],
+    ] as const)("maps %s to its own message in English and Arabic", async (code, status, key) => {
+        formatResponse = { status, body: { code, error: "server sentence" } };
+        for (const locale of ["en", "ar"] as const) {
+            renderPanel(locale);
+            fireEvent.click(await screen.findByTestId("ai-format-open"));
+            chooseFile();
+            fireEvent.click(screen.getByTestId("ai-format-submit"));
+            const messages = locale === "en" ? en : ar;
+            expect(await screen.findByTestId("ai-format-error-message")).toHaveTextContent(messages.AiImportFormat.errors[key]);
+            expect(screen.getByTestId("ai-format-error-detail")).toHaveTextContent("server sentence");
+            cleanup();
+        }
+    });
+
+    it("falls back to the status when the response has no code", async () => {
+        formatResponse = { status: 400, body: { error: "Select an organisation first" } };
+        renderPanel();
+        fireEvent.click(await screen.findByTestId("ai-format-open"));
+        chooseFile();
+        fireEvent.click(screen.getByTestId("ai-format-submit"));
+        expect(await screen.findByTestId("ai-format-error-message")).toHaveTextContent("AI formatting failed (status 400)");
+        expect(screen.getByTestId("ai-format-error-detail")).toHaveTextContent("Select an organisation first");
     });
 
     it("refuses a file over 5 MB before uploading it", async () => {

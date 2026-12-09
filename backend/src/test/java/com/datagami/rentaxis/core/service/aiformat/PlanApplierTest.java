@@ -54,7 +54,10 @@ class PlanApplierTest {
     void aConstantIsFittedToTheDropdownAndAGuessIsHighlighted() {
         assertThat(cell("Properties", 0, "Emirate")).isEqualTo("DUBAI");
         assertThat(flag("Properties", 0, "Emirate")).startsWith("AI guess");
-        assertThat(flag("Properties", 0, "PropertyName")).isNull();
+        // MEDIUM confidence, but a constant is the model's value, not the file's: still yellow.
+        assertThat(flag("Properties", 0, "PropertyName")).startsWith(PlanApplier.CONSTANT_FILLED);
+        assertThat(flag("Units", 0, "PropertyName")).startsWith(PlanApplier.CONSTANT_FILLED);
+        assertThat(flag("Units", 0, "UnitNumber")).as("a value read from the file").isNull();
     }
 
     @Test
@@ -269,5 +272,68 @@ class PlanApplierTest {
         assertThat(o.rowCount("Units")).isEqualTo(600);
         int rent = schema.sheet("Units").orElseThrow().column("ExpectedRent").orElseThrow().index();
         assertThat(o.rowsBySheet().get("Units").get(599).values()[rent]).isEqualTo("1600");
+    }
+
+    @Test
+    void aHighConfidenceConstantIsStillHighlightedAndListed() {
+        SourceTable t = new SourceTable("S", List.of(List.of("Unit"), List.of("101")));
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Units","sourceSheet":"S","dedupeBy":[],"groups":[],"columns":[%s,%s]}]}"""
+                .formatted(ClientStyleFixture.constant("PropertyName", "One Tower", "HIGH"),
+                        ClientStyleFixture.src("UnitNumber", "A"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        int prop = schema.sheet("Units").orElseThrow().column("PropertyName").orElseThrow().index();
+        assertThat(o.rowsBySheet().get("Units").get(0).flags()[prop]).startsWith(PlanApplier.CONSTANT_FILLED);
+        assertThat(o.notes()).anySatisfy(n -> {
+            assertThat(n.type()).isEqualTo(NoteType.CHECK_CELL);
+            assertThat(n.column()).isEqualTo("PropertyName");
+            assertThat(n.detail()).startsWith(PlanApplier.CONSTANT_FILLED);
+        });
+    }
+
+    @Test
+    void identicalRowsCollapsedWithoutADedupeKeyAreNotedOncePerGroup() {
+        SourceTable t = new SourceTable("S", List.of(
+                List.of("Unit", "Rent"),
+                List.of("101", "5000"),
+                List.of("102", "6000"),
+                List.of("101", "5000"),
+                List.of("101", "5000"),
+                List.of("102", "6000")));
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Units","sourceSheet":"S","dedupeBy":[],"groups":[],"columns":[%s,%s]}]}"""
+                .formatted(ClientStyleFixture.src("UnitNumber", "A"),
+                        ClientStyleFixture.col("ExpectedRent", "SOURCE", "B", "", "AMOUNT", "AUTO", "", 0, "[]", "HIGH"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        assertThat(o.rowCount("Units")).isEqualTo(2);
+        List<Note> merged = o.notes().stream().filter(n -> n.type() == NoteType.MERGED_ROWS).toList();
+        assertThat(merged).hasSize(2);
+        assertThat(merged.get(0).detail()).contains("Rows 4, 5").contains("row 2");
+        assertThat(merged.get(1).detail()).contains("Row 6").contains("row 3");
+    }
+
+    @Test
+    void notesStopAtTheCapWithOneLineSayingHowManyMore() {
+        List<List<String>> rows = new java.util.ArrayList<>();
+        rows.add(List.of("Unit", "Start", "End"));
+        for (int i = 1; i <= 3000; i++) rows.add(List.of("U" + i, "not a date", "nor this"));
+        SourceTable t = new SourceTable("Big", rows);
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Tenancy Contracts","sourceSheet":"Big","dedupeBy":[],"groups":[],"columns":[%s,%s,%s]}]}"""
+                .formatted(ClientStyleFixture.src("UnitNumber", "A"),
+                        ClientStyleFixture.col("StartDate", "SOURCE", "B", "", "DATE", "DMY", "", 0, "[]", "HIGH"),
+                        ClientStyleFixture.col("EndDate", "SOURCE", "C", "", "DATE", "DMY", "", 0, "[]", "HIGH"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        assertThat(o.notes()).hasSize(PlanApplier.MAX_NOTES + 1);
+        Note last = o.notes().get(PlanApplier.MAX_NOTES);
+        assertThat(last.type()).isEqualTo(NoteType.INFO);
+        assertThat(last.detail()).matches("\\d+ more notes were not listed");
+        assertThat(Integer.parseInt(last.detail().split(" ")[0])).isGreaterThanOrEqualTo(1000);
     }
 }

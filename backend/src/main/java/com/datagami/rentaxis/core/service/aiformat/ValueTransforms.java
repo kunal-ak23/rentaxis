@@ -167,23 +167,53 @@ public final class ValueTransforms {
     private static final Pattern NOISE = Pattern.compile(
             "(?i)aed|dhs?\\.?|dirhams?|درهم|د\\.إ|[\\s\\u00A0'’]");
 
-    /** A plain decimal: currency words, spaces and thousands separators removed. */
+    /** Digits before the decimal point an amount may have: a trillion dirhams is already a typo. */
+    static final int MAX_INTEGER_DIGITS = 15;
+    /** Decimal places an amount may have. */
+    static final int MAX_SCALE = 20;
+
+    private static final Pattern AMBIGUOUS_COMMA = Pattern.compile("\\d,\\d{1,2}");
+
+    /**
+     * A plain decimal: currency words, spaces and thousands separators removed.
+     *
+     * <p>Exponent notation ({@code 1E999999999}) is refused outright: printing it plainly
+     * would allocate a billion digits, and no rent roll writes amounts that way. Anything
+     * with more than {@value #MAX_INTEGER_DIGITS} integer digits or {@value #MAX_SCALE}
+     * decimals is refused too, before it is printed. A lone comma followed by one or two
+     * digits ({@code 1,50}) could be a decimal comma or a typo for 1,500, so it is left for
+     * the user rather than guessed.</p>
+     */
     public static Result amount(String raw) {
         String v = NOISE.matcher(asciiDigits(raw == null ? "" : raw)).replaceAll("");
         if (v.isEmpty() || v.equals("-")) return Result.ok("");
+        if (v.indexOf('e') >= 0 || v.indexOf('E') >= 0) return Result.fail(raw, "\"" + raw + "\" is not an amount");
         boolean negative = v.startsWith("(") && v.endsWith(")");
         if (negative) v = v.substring(1, v.length() - 1);
         // "1.234,56" (European) vs "1,234.56": the last separator is the decimal one when 1-2 digits follow it.
         int lastDot = v.lastIndexOf('.'), lastComma = v.lastIndexOf(',');
-        if (lastComma > lastDot && v.length() - lastComma - 1 <= 2 && v.length() - lastComma - 1 >= 1 && lastDot >= 0) {
-            v = v.replace(".", "").replace(',', '.');
+        int afterComma = v.length() - lastComma - 1;
+        if (lastComma > lastDot && afterComma >= 1 && afterComma <= 2) {
+            if (lastDot < 0 && AMBIGUOUS_COMMA.matcher(v.substring(Math.max(0, lastComma - 1))).matches()) {
+                return Result.fail(raw, "\"" + raw + "\" is ambiguous: a decimal comma or a thousands separator?");
+            }
+            if (lastDot >= 0) {
+                v = v.replace(".", "").replace(',', '.');
+            } else {
+                v = v.replace(",", "");
+            }
         } else {
             v = v.replace(",", "");
         }
         try {
             BigDecimal n = new BigDecimal(v);
             if (negative) n = n.negate();
-            return Result.ok(n.stripTrailingZeros().toPlainString());
+            n = n.stripTrailingZeros();
+            // Checked before toPlainString, which is what would allocate.
+            if (n.precision() - n.scale() > MAX_INTEGER_DIGITS || Math.abs(n.scale()) > MAX_SCALE) {
+                return Result.fail(raw, "\"" + raw + "\" is too large or too precise to be an amount");
+            }
+            return Result.ok(n.toPlainString());
         } catch (NumberFormatException e) {
             return Result.fail(raw, "\"" + raw + "\" is not an amount");
         }
