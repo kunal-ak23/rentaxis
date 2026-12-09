@@ -112,7 +112,8 @@ class AiImportFormatControllerIT extends AbstractPostgresIT {
             @SuppressWarnings("unchecked")
             MultiValueMap<String, Object> form = (MultiValueMap<String, Object>) c[2];
             JsonNode body = body(call((String) c[0], (String) c[1], admin, form), HttpStatus.BAD_REQUEST);
-            assertThat(body.path("error").asText()).as((String) c[1]).isEqualTo(PortfolioImportController.NO_TENANT);
+            // OrganisationRequiredInterceptor answers before the controller's own check; same sentence.
+            assertThat(body.path("message").asText()).as((String) c[1]).isEqualTo(PortfolioImportController.NO_TENANT);
         }
     }
 
