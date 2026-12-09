@@ -194,7 +194,10 @@
     "selectProject": "Select Project",
     "selectRenter": "Select Tenant",
     "selectUnit": "Select Unit",
-    "sizeSqft": "Size (SqFt)",
+    "sizeSqft": "Size",
+    "areaUnit": "Area unit",
+    "areaUnitSQFT": "sq ft",
+    "areaUnitSQM": "sq m",
     "dewaPremiseNumber": "DEWA premise no.",
     "dewaPremiseHint": "6 to 12 digits. Optional.",
     "dewaEdit": "Edit DEWA premise number",
@@ -5786,6 +5789,8 @@
     "recognitionBehindDetail": "{amount} not yet recognised · oldest period {date}", "renewals": "Renewals due next month, not yet drafted"
   },
   "UnitBoard": {
+    "areaUnitSQFT": "sq ft",
+    "areaUnitSQM": "sq m",
     "title": "Unit Status",
     "subtitle": "Every unit of one property, floor by floor",
     "property": "Property",

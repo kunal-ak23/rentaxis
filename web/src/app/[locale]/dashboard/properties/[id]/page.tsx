@@ -20,6 +20,7 @@ import { NumberInput, MoneyTextInput, focusFirstInvalidMoney } from "@/component
 import { MONEY_MAX_12_2, moneyValueOrNull } from "@/lib/money";
 import { AccessDeniedState, LoadFailedState, NotFoundState } from "@/components/ui/PageStates";
 import { BUILDING_FLOORS_MAX, BUILDING_FLOORS_MIN, floorsInRange, refusalOf, sizeIsValid } from "@/lib/units/unitRules";
+import { AREA_UNITS, type AreaUnit, formatArea, toSqft } from "@/lib/units/area";
 import { useLatestRequest, type RequestTicket } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 import { Pagination } from "@/components/ui/Pagination";
@@ -758,7 +759,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
     const [file, setFile] = useState<File | null>(null);
     const [uploadBuildingId, setUploadBuildingId] = useState<string>("");
     const [unitForm, setUnitForm] = useState({
-        unitNumber: "", type: "STUDIO", sizeSqft: "", expectedRent: "", buildingId: ""
+        unitNumber: "", type: "STUDIO", sizeSqft: "", areaUnit: "SQFT" as AreaUnit, expectedRent: "", buildingId: ""
     });
 
     const unitTypes = ["STUDIO", "BHK1", "BHK2", "BHK3", "PENTHOUSE", "RETAIL", "OFFICE"];
@@ -777,7 +778,9 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
             const body: any = {
                 unitNumber: unitForm.unitNumber,
                 type: unitForm.type,
-                sizeSqft: unitForm.sizeSqft ? Number(unitForm.sizeSqft) : null,
+                // Changeset 209: sizeSqft is always square feet; areaUnit is what was typed.
+                sizeSqft: unitForm.sizeSqft ? toSqft(Number(unitForm.sizeSqft), unitForm.areaUnit) : null,
+                areaUnit: unitForm.areaUnit,
                 expectedRent: moneyValueOrNull(unitForm.expectedRent, { allowZero: true, max: MONEY_MAX_12_2 }),
                 status: "VACANT",
                 property: { id: propertyId },
@@ -792,7 +795,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
             });
             await throwIfNotOk(res);
             setShowForm(false);
-            setUnitForm({ unitNumber: "", type: "STUDIO", sizeSqft: "", expectedRent: "", buildingId: "" });
+            setUnitForm({ unitNumber: "", type: "STUDIO", sizeSqft: "", areaUnit: "SQFT", expectedRent: "", buildingId: "" });
             onUpdate();
         } catch (err) {
             // Break-it R3 ops3 F1: "Unit 101 already exists in Tower A", in the user's language.
@@ -930,7 +933,12 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("sizeSqft")}</label>
-                        <input type="number" min={0.01} step="any" className="w-full bg-input border border-border rounded-lg p-2 text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200" placeholder={t("sizeSqftPlaceholder")} value={unitForm.sizeSqft} onChange={e => setUnitForm({ ...unitForm, sizeSqft: e.target.value })} />
+                        <div className="flex gap-2">
+                            <input type="number" min={0.01} step="any" className="w-full min-w-0 bg-input border border-border rounded-lg p-2 text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200" placeholder={t("sizeSqftPlaceholder")} value={unitForm.sizeSqft} onChange={e => setUnitForm({ ...unitForm, sizeSqft: e.target.value })} />
+                            <select data-testid="unit-area-unit" aria-label={t("areaUnit")} className="bg-input border border-border rounded-lg p-2 text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={unitForm.areaUnit} onChange={e => setUnitForm({ ...unitForm, areaUnit: e.target.value as AreaUnit })}>
+                                {AREA_UNITS.map(au => <option key={au} value={au}>{t(`areaUnit${au}`)}</option>)}
+                            </select>
+                        </div>
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("expectedRent")}</label>
@@ -1025,7 +1033,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                                         {UNIT_STATUS_KEY[u.status] ? t(UNIT_STATUS_KEY[u.status]) : u.status}
                                     </span>
                                 </td>
-                                <td className="px-6 py-4 text-muted">{u.sizeSqft}</td>
+                                <td className="px-6 py-4 text-muted"><bdi dir="ltr">{formatArea(u.sizeSqft, u.areaUnit, au => t(`areaUnit${au}`))}</bdi></td>
                                 <td className="px-6 py-4 text-end font-bold">
                                     <ExpectedRentCell unitId={u.id} value={u.expectedRent} canEdit={canCreate} onSaved={() => onUpdate()} />
                                 </td>

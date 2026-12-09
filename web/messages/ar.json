@@ -194,7 +194,10 @@
     "selectProject": "اختر المشروع",
     "selectRenter": "اختر المستأجر",
     "selectUnit": "اختر الوحدة",
-    "sizeSqft": "المساحة (قدم مربع)",
+    "sizeSqft": "المساحة",
+    "areaUnit": "وحدة المساحة",
+    "areaUnitSQFT": "قدم²",
+    "areaUnitSQM": "م²",
     "dewaPremiseNumber": "رقم مبنى ديوا",
     "dewaPremiseHint": "من 6 إلى 12 رقمًا. اختياري.",
     "dewaEdit": "تعديل رقم مبنى ديوا",
@@ -5786,6 +5789,8 @@
     "recognitionBehindDetail": "{amount} لم يُعترف بها بعد · أقدم فترة {date}", "renewals": "تجديدات مستحقة الشهر القادم لم تُصغ بعد"
   },
   "UnitBoard": {
+    "areaUnitSQFT": "قدم²",
+    "areaUnitSQM": "م²",
     "title": "حالة الوحدات",
     "subtitle": "كل وحدات العقار، طابقاً بطابق",
     "property": "العقار",
