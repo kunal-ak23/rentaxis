@@ -415,3 +415,5 @@ databaseChangeLog:
       file: db/changelog/changesets/207-contract-handover-backfill.yaml
   - include:
       file: db/changelog/changesets/209-unit-area-unit.yaml
+  - include:
+      file: db/changelog/changesets/212-follow-up-due-notified.yaml

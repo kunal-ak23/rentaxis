@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
+import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { Link } from "@/i18n/routing";
-import { Building2, Home, FileText, ArrowLeft, Plus, MapPin, Upload, Calendar, DollarSign, Settings, Wrench, Zap, Hammer, Shield, Hospital, Pill, Siren, HelpCircle, Phone, Mail, Pencil, Trash2, Dumbbell, Car, BookOpen, TrendingUp, Download } from "lucide-react";
+import { Building2, Home, FileText, ArrowLeft, Plus, MapPin, Upload, Calendar, Banknote, Settings, Wrench, Zap, Hammer, Shield, Hospital, Pill, Siren, HelpCircle, Phone, Mail, Pencil, Trash2, Dumbbell, Car, BookOpen, TrendingUp, Download } from "lucide-react";
 import { AmenitiesTab } from "./_components/AmenitiesTab";
 import { ParkingTab } from "./_components/ParkingTab";
 import { OverviewCounts } from "./_components/OverviewCounts";
@@ -902,7 +903,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                             data-testid="units-bulk-rent"
                             className="flex items-center gap-2 bg-background text-foreground px-4 py-2 rounded-full text-xs font-bold hover:bg-input transition-all duration-200 cursor-pointer focus:ring-2 focus:ring-primary/30 focus:outline-none"
                         >
-                            <DollarSign size={14} /> {t("bulkEditRent")}
+                            <Banknote size={14} /> {t("bulkEditRent")}
                         </button>
                     </div>
                 )}
@@ -1054,6 +1055,7 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
 
 function LeasesTab({ propertyId }: { propertyId: string }) {
     const t = useTranslations("MasterData");
+    const locale = useLocale();
     const [leases, setLeases] = useState<any[]>([]);
     const [page, setPage] = useState(1);
     const [size, setSize] = useState(25);
@@ -1120,10 +1122,10 @@ function LeasesTab({ propertyId }: { propertyId: string }) {
                                 </td>
                                 <td className="px-6 py-4 text-muted text-xs flex items-center gap-1">
                                     <Calendar size={12} className="text-muted" />
-                                    {new Date(l.startDate).toLocaleDateString()} - {new Date(l.endDate).toLocaleDateString()}
+                                    {fmtIsoDate(l.startDate, locale)} - {fmtIsoDate(l.endDate, locale)}
                                 </td>
                                 <td className="px-6 py-4 text-end font-bold flex items-center justify-end gap-1">
-                                    <DollarSign size={12} className="text-muted" />
+                                    <Banknote size={12} className="text-muted" />
                                     {formatCurrencyCompact(l.rentAmount)}
                                 </td>
                             </tr>

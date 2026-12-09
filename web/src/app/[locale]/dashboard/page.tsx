@@ -45,6 +45,9 @@ type MonthlyPoint = {
   collected: number;
 };
 
+// "en" alone renders US-style MM/DD/YYYY; UAE wants DD/MM/YYYY.
+const dateTag = (locale: string) => (locale === "ar" ? "ar-AE" : "en-GB");
+
 // Takes the translator and locale rather than reaching for a hook: this is a
 // module-level helper, not a component.
 function formatTimeAgo(
@@ -63,7 +66,7 @@ function formatTimeAgo(
   if (diffMins < 60) return t("minutesAgo", { n: diffMins });
   if (diffHours < 24) return t("hoursAgo", { n: diffHours });
   if (diffDays < 7) return t("daysAgo", { n: diffDays });
-  return date.toLocaleDateString(locale);
+  return date.toLocaleDateString(dateTag(locale));
 }
 
 function Sparkline({ data, color }: { data: number[]; color: string }) {
@@ -187,7 +190,7 @@ function LimitedHome({ name }: { name?: string | null }) {
   const hour = now.getHours();
   const greetingKey = hour < 12 ? "greetingMorning" : hour < 18 ? "greetingAfternoon" : "greetingEvening";
   const firstName = name?.split(" ")[0] ?? "there";
-  const dayLabel = now.toLocaleDateString(locale, { weekday: "long", day: "2-digit", month: "short", year: "numeric" });
+  const dayLabel = now.toLocaleDateString(dateTag(locale), { weekday: "long", day: "2-digit", month: "short", year: "numeric" });
   return (
     <div className="flex flex-col gap-5" data-testid="home-limited">
       <div data-tour="dashboard-header">
@@ -320,7 +323,7 @@ export default function DashboardPage() {
   const greetingKey = hour < 12 ? "greetingMorning" : hour < 18 ? "greetingAfternoon" : "greetingEvening";
   // `undefined` here meant the browser's locale, not the app's, so an Arabic
   // page still rendered its dates in whatever the browser was set to (#177).
-  const dayLabel = now.toLocaleDateString(locale, {
+  const dayLabel = now.toLocaleDateString(dateTag(locale), {
     weekday: "long",
     day: "2-digit",
     month: "short",
@@ -369,7 +372,7 @@ export default function DashboardPage() {
           {/* The month is a label, not a picker: the tiles are always this month. */}
           <span className="flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface">
             <Calendar size={13} />
-            {now.toLocaleDateString(locale, { month: "short", year: "numeric" })}
+            {now.toLocaleDateString(dateTag(locale), { month: "short", year: "numeric" })}
           </span>
           {canManageLeases && (
           <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white">
