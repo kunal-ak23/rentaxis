@@ -499,8 +499,9 @@ public class ChequeGenerationService {
             c.setMode(mode);
             c.setPayeeBank(requestBank ? r.payeeBank() : keptBanks.get(i));
             c.setChequeNumber(keptNumbers.get(i));
-            c.setRoutingNumber(keptRouting.get(i));
-            c.setDraweeAccountNo(keptAccounts.get(i));
+            // Only a cheque carries them: a row regenerated as cash or transfer drops the pair.
+            c.setRoutingNumber(mode == ChequeMode.PDC ? keptRouting.get(i) : null);
+            c.setDraweeAccountNo(mode == ChequeMode.PDC ? keptAccounts.get(i) : null);
             c.setDebitAccount(r.debitAccountId() != null ? debitAccount : defaultFor(mode, lease, debitAccount));
             saved.add(c);
         }
@@ -917,18 +918,21 @@ public class ChequeGenerationService {
     /**
      * Changeset 210: the MICR line's routing and account numbers, as typed (already
      * format-checked by {@code ChequeRowRules}). Null leaves what the row has; blank
-     * clears it. A routing number belongs to a cheque only, so a row that is not a PDC
-     * keeps none.
+     * clears it. They belong to a cheque only ({@code ChequeMicr.forMode}), so a row that
+     * is not a PDC keeps neither: a row switched from PDC to cash or transfer drops both,
+     * and a later switch back asks for them again rather than reviving stale ones.
+     * Call it after the row's mode is set.
      */
     public static void applyMicr(Cheque c, ChequeRowInput row) {
-        if (row.draweeAccountNo() != null) {
-            c.setDraweeAccountNo(c.getMode() == ChequeMode.PDC
-                    ? com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.draweeAccountNo())
-                    : com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(row.draweeAccountNo()));
-        }
-        if (c.getMode() != ChequeMode.PDC) {
+        if (c.getMode() != null && c.getMode() != ChequeMode.PDC) {
             c.setRoutingNumber(null);
-        } else if (row.routingNumber() != null) {
+            c.setDraweeAccountNo(null);
+            return;
+        }
+        if (row.draweeAccountNo() != null) {
+            c.setDraweeAccountNo(com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.draweeAccountNo()));
+        }
+        if (row.routingNumber() != null) {
             c.setRoutingNumber(com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.routingNumber()));
         }
     }

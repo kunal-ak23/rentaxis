@@ -974,6 +974,9 @@ public class SettlementService {
                 null, null, request.date(), cheque ? request.chequeNumber().trim() : null, chequeDate,
                 request.bankName(), null, cheque ? null : request.accountId(),
                 amount, notes == null ? "Settlement payment" : "Settlement payment: " + notes, mode);
+        // Changeset 210 (9 Dec ruling): a cheque payment carries its MICR line's routing and
+        // account numbers; ChequeService refuses a PDC without them before anything is written.
+        if (cheque) payment = payment.withMicr(request.routingNumber(), request.accountNo());
         com.datagami.rentaxis.api.dto.cheque.ChequeDTO row = chequeService.carveSettlementBalance(
                 balanceRow.getId(), settlement.getId(), amount, payment, request.date(), notes);
         if (!cheque) {

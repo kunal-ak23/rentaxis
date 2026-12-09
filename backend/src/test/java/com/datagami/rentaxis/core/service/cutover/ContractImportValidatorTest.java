@@ -241,19 +241,35 @@ class ContractImportValidatorTest {
     }
 
     @Test
-    void excelNumbersInTheMicrColumnsAreReadBackOrRefusedWhenRounded() throws Exception {
+    void excelNumbersInTheMicrColumnsAreRefusedWithFormatAsText() throws Exception {
         try (Workbook wb = workbook(true)) {
             Row r = wb.getSheet("Cheques").getRow(1);
-            // Excel dropped the routing number's leading zero; it is padded back.
+            // A number cell may already have lost its leading zeros: refused in both
+            // columns, the message says to format the column as Text.
             r.getCell(14).setCellValue(30262012d);
             r.getCell(15).setCellValue(1012345678d);
-            assertThat(errors(wb)).isEmpty();
+            assertThat(errors(wb)).extracting(ImportErrorDTO::getField, ImportErrorDTO::getMessage).containsExactlyInAnyOrder(
+                    Tuple.tuple("RoutingNo", "RoutingNo is stored as a number in Excel, which drops leading zeros."
+                            + " Format the RoutingNo column as Text so leading zeros are kept, and type the routing number again"),
+                    Tuple.tuple("AccountNo", "AccountNo is stored as a number in Excel, which drops leading zeros."
+                            + " Format the AccountNo column as Text so leading zeros are kept, and type the account number again"));
+            // Even a 9-digit routing number with nothing lost: the column is the problem.
+            r.getCell(14).setCellValue(302620122d);
+            r.getCell(15).setCellValue("0101234567001");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("RoutingNo");
+                assertThat(e.getMessage()).contains("Format the RoutingNo column as Text so leading zeros are kept");
+            });
             // More than 15 digits as a number: the last ones are already rounded.
+            r.getCell(14).setCellValue("302620122");
             r.getCell(15).setCellValue(1234567890123456d);
             assertThat(errors(wb)).singleElement().satisfies(e -> {
                 assertThat(e.getField()).isEqualTo("AccountNo");
                 assertThat(e.getMessage()).contains("Format the column as Text");
             });
+            // Typed as text, both pass.
+            r.getCell(15).setCellValue("0101234567001");
+            assertThat(errors(wb)).isEmpty();
         }
     }
 

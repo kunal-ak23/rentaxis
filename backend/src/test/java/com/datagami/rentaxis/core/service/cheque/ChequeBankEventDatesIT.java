@@ -225,7 +225,7 @@ class ChequeBankEventDatesIT extends AbstractPostgresIT {
         PostLeaseResponse r = runningLease("301400");
         var row = new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, LocalDate.of(2099, 12, 31),
                 LeaseTestFixtures.nextChequeNumber(), TODAY.plusMonths(2), "Emirates NBD", null, null,
-                new java.math.BigDecimal("900"), null, null);
+                new java.math.BigDecimal("900"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         assertThatThrownBy(() -> cheques.addRowToPostedLease(r.lease().getId(), row))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode()).isEqualTo("posting.dateTooFarAhead"));

@@ -1086,7 +1086,7 @@ class OnlinePaymentServiceIT extends AbstractPostgresIT {
         List<ChequeDTO> replacements = chequeService.replace(bouncedId, new com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest(
                 List.of(new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, TODAY,
                         LeaseTestFixtures.nextChequeNumber(), replacementDate, "Emirates NBD", null, null,
-                        INSTALMENT, "Replacement", ChequeMode.PDC)), TODAY, "Replaced"));
+                        INSTALMENT, "Replacement", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)), TODAY, "Replaced"));
 
         List<RenterChequeDTO> rows = myPayments();
         assertThat(rows).extracting(RenterChequeDTO::id).doesNotContain(bouncedId);

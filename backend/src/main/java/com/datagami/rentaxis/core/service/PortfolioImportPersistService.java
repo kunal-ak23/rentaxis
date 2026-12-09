@@ -558,7 +558,14 @@ public class PortfolioImportPersistService {
             // it, so a row that does not post never shows as occupied.
             String label = unitNumber + " / " + renterEmail;
             if (wantsActive) {
-                if (gridProblem == null) {
+                if (gridProblem == null && chequeRows.isEmpty() && !generatedUnnumbered.isEmpty()) {
+                    // Changeset 210 (client ruling 9 Dec 2026): a cheque's number, routing and
+                    // account numbers are mandatory. With no Cheques-sheet rows the import
+                    // generated the cheque grid and none of them is known, so the contract is
+                    // not posted: it lands as a DRAFT, staff type the three on the grid, and
+                    // the post's own gate asks for them.
+                    allWarnings.add(new ImportErrorDTO("Leases", i + 1, "Status", SHEETLESS_DRAFT));
+                } else if (gridProblem == null) {
                     toPost.add(new PendingPost(savedLease.getId(), i + 1, label, Set.copyOf(generatedUnnumbered)));
                 } else {
                     allWarnings.add(importedAsDraft(i + 1, gridProblem));
@@ -636,12 +643,17 @@ public class PortfolioImportPersistService {
             details.setChequesWithoutNumber(unnumbered);
             warnings.add(ImportErrorDTO.file("Cheques", "UniqueId", unnumbered
                     + (unnumbered == 1 ? " cheque" : " cheques")
-                    + " imported without a number — add them in Cheque details"));
+                    + " imported without a cheque number, routing number or account number"
+                    + " — add them in Cheque details"));
         }
         details.setWarnings(warnings.isEmpty() ? null : warnings);
         writeDetails(job, details);
         importJobRepository.save(job);
     }
+
+    /** Changeset 210: a contract whose cheque grid the import had to generate is left a draft. */
+    static final String SHEETLESS_DRAFT = "Cheques sheet has no rows for this contract; it was created as a draft."
+            + " Enter cheque number, routing number and account number on the contract, then post.";
 
     /** "Imported as draft: <reason>", against the Leases row — never a silent DRAFT. */
     private static ImportErrorDTO importedAsDraft(int rowNum, String reason) {

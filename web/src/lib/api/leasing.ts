@@ -1260,6 +1260,10 @@ export type SettlementPaymentInput = {
   notes?: string | null;
   /** F14-20: cash or transfer, confirmed as not on an imported bank statement. */
   notOnStatement?: boolean;
+  /** Changeset 210 (9 Dec ruling): a cheque's MICR routing number, 9 digits. Required for PDC. */
+  routingNumber?: string | null;
+  /** Changeset 210 (9 Dec ruling): a cheque's MICR account number. Required for PDC. */
+  accountNo?: string | null;
 };
 
 /** Plan A7: RecognitionService.EndedLeaseRun. */

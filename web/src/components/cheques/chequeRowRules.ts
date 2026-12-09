@@ -51,7 +51,11 @@ export type ChequeRowErrorCode =
     /** ChequeMicr: "routing number must be exactly 9 digits" */
     | "routingInvalid"
     /** ChequeMicr: "account number must be 6 to 23 digits" */
-    | "accountInvalid";
+    | "accountInvalid"
+    /** LeaseChequeRegistrar.missingMicr: a new cheque on a posted contract needs its routing number */
+    | "routingRequired"
+    /** LeaseChequeRegistrar.missingMicr: a new cheque on a posted contract needs its account number */
+    | "accountRequired";
 
 export type ChequeRowError = { code: ChequeRowErrorCode; number?: string };
 
@@ -102,6 +106,37 @@ export function micrMissing(row: ChequeRowLike): boolean {
     const mode: ChequeMode = row.mode ?? "PDC";
     if (mode !== "PDC") return false;
     return normalizeMicr(row.routingNumber) == null || normalizeMicr(row.draweeAccountNo) == null;
+}
+
+/**
+ * Client ruling 9 Dec 2026 — `LeaseChequeRegistrar.missingMicr`: a cheque that
+ * registers the moment it is saved (an addendum's, an extension's, a credit
+ * addendum's replacement, a replacement, a settlement payment) needs both MICR
+ * numbers. The draft grid does not ask (the post does); these dialogs do.
+ */
+export function micrRequiredErrors(row: ChequeRowLike): ChequeRowError[] {
+    const mode: ChequeMode = row.mode ?? "PDC";
+    if (mode !== "PDC") return [];
+    const errors: ChequeRowError[] = [];
+    if (normalizeMicr(row.routingNumber) == null) errors.push({ code: "routingRequired" });
+    if (normalizeMicr(row.draweeAccountNo) == null) errors.push({ code: "accountRequired" });
+    return errors;
+}
+
+/** {@link chequeRowsErrors} plus {@link micrRequiredErrors}: rows that register at once. */
+export function newChequeRowsErrors(
+    rows: readonly ChequeRowLike[],
+    takenNumbers: Iterable<string> = [],
+): ChequeRowError[][] {
+    return chequeRowsErrors(rows, takenNumbers).map((errs, i) => [...errs, ...micrRequiredErrors(rows[i])]);
+}
+
+/** {@link chequeRowsAreValid} for rows that register at once: both MICR numbers on every cheque. */
+export function newChequeRowsAreValid(
+    rows: readonly ChequeRowLike[],
+    takenNumbers: Iterable<string> = [],
+): boolean {
+    return chequeRowsAreValid(rows, takenNumbers) && rows.every(r => micrRequiredErrors(r).length === 0);
 }
 
 /** `ChequeRowRules.blankToNull` (:159-161). */

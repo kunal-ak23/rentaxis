@@ -948,8 +948,9 @@ public class LeasePostingService {
      * refuses a PDC row without its number, so a batch never reaches here with one.
      *
      * The PORTFOLIO import keeps the rule too, with one narrow exemption: the
-     * rows the import itself GENERATED (deposit and fee rows, and with no Cheques
-     * sheet the whole grid) — passed by id, never "every row of this door" — have
+     * rows the import itself GENERATED (deposit and fee rows; a contract with no
+     * Cheques-sheet rows is left a draft by the import since changeset 210, so its
+     * generated grid never reaches here) — passed by id, never "every row of this door" — have
      * no number to give, and refusing would leave a running tenancy off the books
      * (gap #83), the worse error. The import result counts them so the numbers
      * are typed in afterwards (ChequeDetailsService, bulk attach). A row the

@@ -943,6 +943,9 @@ public class ChequeService {
         List<ChequeRowInput> rows = request.replacements();
         List<Cheque> register = chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId());
         ChequeRowRules.validateNewRows(rows, takenNumbers(register), "replacement");
+        // Changeset 210 (9 Dec ruling): a replacement is new paper, so a replacement
+        // cheque carries its MICR line's routing and account numbers as a first post's does.
+        requireMicr(LeaseChequeRegistrar.missingMicrs(rows, "replacement"));
 
         BigDecimal total = BigDecimal.ZERO;
         for (ChequeRowInput row : rows) {
@@ -1426,6 +1429,9 @@ public class ChequeService {
         }
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_CANCEL, on);
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, on);
+        // Changeset 210 (9 Dec ruling): a cheque payment is new paper and carries its MICR
+        // line's routing and account numbers; asked before the balance row's PDR is touched.
+        if (payment != null) requireMicr(LeaseChequeRegistrar.missingMicrs(List.of(payment), "payment"));
         String why = reasonOr(reason, payment == null ? "Deposit applied against the balance" : "Settlement payment");
         boolean full = amount.compareTo(row.getAmount()) == 0;
 
@@ -1563,12 +1569,17 @@ public class ChequeService {
         closure.closeIfFullyCollected(locked, reason);
     }
 
+    private static void requireMicr(List<String> problems) {
+        if (!problems.isEmpty()) throw new BusinessRuleViolationException(String.join(" ", problems));
+    }
+
     /** The shared body: validate against the register, register the row, post its PDR. */
     private ChequeDTO addRow(Lease lease, ChequeRowInput row) {
         // Read once: the numbers already taken and the last position come off the
         // same list, and a second query would be a second chance to disagree.
         List<Cheque> register = chequeRepository.findByLease_IdOrderBySeqNoAsc(lease.getId());
         ChequeRowRules.validateNewRows(List.of(row), takenNumbers(register), "row");
+        requireMicr(LeaseChequeRegistrar.missingMicrs(List.of(row), "row"));
         // Break-it R3 money3 sweep: the row's PDR posts on its posting date.
         manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_ROW, row.postingDate());
 

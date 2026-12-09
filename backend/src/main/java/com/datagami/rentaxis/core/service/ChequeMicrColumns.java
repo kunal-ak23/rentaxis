@@ -20,11 +20,11 @@ import java.util.List;
  * interactive post refuses.</p>
  *
  * <p>Excel stores a typed number as a double: leading zeros go and anything over
- * 15 digits is rounded. The template formats both columns as text. A numeric
- * routing cell is padded back to 9 digits (the only zeros it can have lost are
- * leading ones); a numeric account cell of more than 15 digits is refused, because
- * its last digits are already gone. Reconciliation compares account numbers
- * without leading zeros, so a shorter numeric account cell is taken as it reads.</p>
+ * 15 digits is rounded. The template formats both columns as text, and a cell Excel
+ * holds as a number is refused in either column (review of #526): the zeros it
+ * dropped cannot be told apart from a number that never had them, and the account
+ * number is compared as the bank prints it. The message says to format the column
+ * as Text and type the value again.</p>
  */
 public final class ChequeMicrColumns {
 
@@ -79,6 +79,8 @@ public final class ChequeMicrColumns {
         if (ChequeMicr.normalize(routing) == null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, routingHeader + " is required on a cheque row:"
                     + " the 9-digit bank and branch code on the cheque's MICR line"));
+        } else if (isNumeric(row, hi, routingHeader)) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, numericCell(routingHeader, "routing number")));
         } else if (ChequeMicr.routingProblem(routing) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader,
                     routingHeader + " '" + routing + "' must be exactly 9 digits"));
@@ -90,10 +92,18 @@ public final class ChequeMicrColumns {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " has more than 15 digits and"
                     + " Excel stored it as a number, which rounds the last digits. Format the column as Text and"
                     + " type the account number again"));
+        } else if (isNumeric(row, hi, accountHeader)) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, numericCell(accountHeader, "account number")));
         } else if (ChequeMicr.accountProblem(account) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " '" + account
                     + "' must be " + ChequeMicr.ACCOUNT_MIN + " to " + ChequeMicr.ACCOUNT_MAX + " digits"));
         }
+    }
+
+    /** A cell Excel holds as a number: its leading zeros may already be gone. */
+    static String numericCell(String header, String what) {
+        return header + " is stored as a number in Excel, which drops leading zeros. Format the " + header
+                + " column as Text so leading zeros are kept, and type the " + what + " again";
     }
 
     private static boolean isNumeric(Row row, SheetCells.HeaderIndex hi, String header) {

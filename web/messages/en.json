@@ -3349,7 +3349,9 @@
       "numberOnlyOnPdc": "Row {row}: only a post-dated cheque carries a cheque number",
       "numberTaken": "Row {row}: cheque number {number} is already used on this contract",
       "routingInvalid": "Row {row}: the routing number must be exactly 9 digits",
-      "accountInvalid": "Row {row}: the account number must be 6 to 23 digits"
+      "accountInvalid": "Row {row}: the account number must be 6 to 23 digits",
+      "routingRequired": "Row {row}: type the routing number from the cheque’s MICR line (9 digits)",
+      "accountRequired": "Row {row}: type the account number from the cheque’s MICR line"
     },
     "releaseOnline": "Release",
     "releaseOnlineHint": "The online payment session was never completed. Releasing puts the cheque back on the register as Registered, so it can be collected another way.",

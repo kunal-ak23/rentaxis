@@ -1091,6 +1091,8 @@ public class LeaseRenewalService {
         // post-dated cheque needs its number. LeaseChequeRegistrar.register refuses
         // one anyway; listing it here puts it beside every other problem at once.
         problems.addAll(LeaseChequeRegistrar.missingNumbers(newRows));
+        // Changeset 210 (9 Dec ruling): and its MICR line's routing and account numbers.
+        problems.addAll(LeaseChequeRegistrar.missingMicrs(newRows));
         // Sim r23 S23-02: on a CONTRACT-timing lease the extension's TCO declares its VAT at
         // once, so it issues a tax invoice exactly as an addendum does (S16-04), and needs the
         // supplier's TRN. A date in a filed VAT period is refused by the TCO's own journal lock.

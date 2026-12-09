@@ -70,7 +70,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>The workbook is the Al Waha Towers file from the live walk (clean variant):
  * one property, six units, four renters, three ACTIVE leases — 101 and 201 with a
  * Cheques sheet that states only the rent instalments, 301 with no sheet and a
- * MonthlyRent of 8,166.67 — and a DRAFT lease with a booking cheque. Before the
+ * MonthlyRent of 8,166.67 — and a DRAFT lease with a booking cheque. Since
+ * changeset 210 (client ruling 9 Dec 2026) 301 is not posted: with no Cheques-sheet
+ * rows its grid is generated without cheque, routing or account numbers, so it
+ * lands as a DRAFT with a warning naming what to enter. Before the
  * fix the three ACTIVE leases arrived ACTIVE with no TCO, DRAFT cheques covering
  * rent only, and a property with no ledger accounts.</p>
  */
@@ -133,16 +136,23 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(3);
-        // Nothing was left as a draft. The one warning is the count of generated
-        // rows that went on the books without a number (review I5): 101 and 201
-        // each have a deposit row and an admin-fee row; 301 has no Cheques sheet,
-        // so all twelve of its rows are generated. The sheet rows are not counted.
-        assertThat(details.getChequesWithoutNumber()).isEqualTo(16);
-        assertThat(details.getWarnings()).singleElement().satisfies(w -> {
-            assertThat(w.getSheet()).isEqualTo("Cheques");
-            assertThat(w.getMessage()).isEqualTo("16 cheques imported without a number — add them in Cheque details");
-        });
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
+        // The count of generated rows that went on the books without a number (review
+        // I5): 101 and 201 each have a deposit row and an admin-fee row. The sheet rows
+        // are not counted, and 301 (no Cheques-sheet rows) did not post.
+        assertThat(details.getChequesWithoutNumber()).isEqualTo(4);
+        assertThat(details.getWarnings()).filteredOn(w -> "Cheques".equals(w.getSheet())).singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).isEqualTo("4 cheques imported without a cheque number,"
+                        + " routing number or account number — add them in Cheque details"));
+        // Changeset 210: 301 has no Cheques-sheet rows, so it is a draft, and the row says why.
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet())).singleElement()
+                .satisfies(w -> {
+                    assertThat(w.getRow()).isEqualTo(4);
+                    assertThat(w.getMessage()).isEqualTo("Cheques sheet has no rows for this contract; it was created"
+                            + " as a draft. Enter cheque number, routing number and account number on the contract,"
+                            + " then post.");
+                });
+        assertThat(details.getWarnings()).hasSize(2);
 
         tx.executeWithoutResult(s -> {
             Property property = properties.findByTenantIdAndNameEnIn(tenantId, List.of("Al Waha Towers"))
@@ -158,7 +168,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
 
             Map<String, Lease> byUnit = leasesByUnit();
 
-            for (String unit : List.of("101", "201", "301")) {
+            for (String unit : List.of("101", "201")) {
                 Lease lease = byUnit.get(unit);
                 assertThat(lease.getStatus()).as(unit).isEqualTo(LeaseStatus.ACTIVE);
                 assertThat(lease.getPostedAt()).as(unit + " postedAt").isNotNull();
@@ -199,6 +209,23 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             Lease l301 = byUnit.get("301");
             assertThat(rentLine(l301).getNetAmount()).isEqualByComparingTo("98000.00");
             assertThat(l301.getRentAmount()).isEqualByComparingTo("98000.00");
+            // Changeset 210: its generated grid has no cheque, routing or account numbers, so
+            // nothing of it is on the books; staff fill the grid and the post asks for them.
+            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+            assertThat(l301.getPostedAt()).isNull();
+            assertThat(journals.findBySourceTypeAndSourceIdOrderByEntryDateAscCreatedAtAsc(
+                    JournalSourceType.LEASE, l301.getId())).isEmpty();
+            List<Cheque> g301 = cheques.findByLease_IdOrderBySeqNoAsc(l301.getId());
+            assertThat(g301).isNotEmpty().allSatisfy(c -> {
+                assertThat(c.getStatus()).isEqualTo(ChequeStatus.DRAFT);
+                assertThat(c.getPdrJournalId()).isNull();
+                assertThat(c.getChequeNumber()).isNull();
+                assertThat(c.getRoutingNumber()).isNull();
+                assertThat(c.getDraweeAccountNo()).isNull();
+            });
+            assertThat(g301.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .as("the generated grid still covers the contract").isEqualByComparingTo("108800.00");
+            assertThat(units.findById(l301.getUnit().getId()).orElseThrow().getStatus()).isEqualTo(UnitStatus.VACANT);
 
             // 102 stays DRAFT, with the booking cheque inside a grid that still adds up.
             Lease l102 = byUnit.get("102");
@@ -232,16 +259,17 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getLeasesPosted()).isEqualTo(2);
-        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()))
+        // 201 posts; 301 has no Cheques-sheet rows, so it is a draft (changeset 210).
+        assertThat(details.getLeasesPosted()).isEqualTo(1);
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && Integer.valueOf(2).equals(w.getRow()))
                 .singleElement().satisfies(w -> {
                     assertThat(w.getRow()).isEqualTo(2);
                     assertThat(w.getMessage()).isEqualTo("Imported as draft: Running tenancy with past-dated"
                             + " cheques — import it through the cut-over import (Contracts sheet), which"
                             + " records each cheque's status");
                 });
-        // 101's generated rows did not go on the books, so they are not counted.
-        assertThat(details.getChequesWithoutNumber()).isEqualTo(14);
+        // 101's (and 301's) generated rows did not go on the books, so they are not counted.
+        assertThat(details.getChequesWithoutNumber()).isEqualTo(2);
         tx.executeWithoutResult(s -> {
             Map<String, Lease> byUnit = leasesByUnit();
             Lease l101 = byUnit.get("101");
@@ -255,7 +283,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             assertThat(units.findById(l101.getUnit().getId()).orElseThrow().getStatus())
                     .isEqualTo(UnitStatus.VACANT);
             assertThat(byUnit.get("201").getStatus()).isEqualTo(LeaseStatus.ACTIVE);
-            assertThat(byUnit.get("301").getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(byUnit.get("301").getStatus()).isEqualTo(LeaseStatus.DRAFT);
         });
     }
 
@@ -319,7 +347,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(4);
+        // 101, 201 and G01; 301 has no Cheques-sheet rows, so it is a draft (changeset 210).
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(3);
         tx.executeWithoutResult(s -> {
             Lease office = leasesByUnit().get("G01");
             assertThat(office.getStatus()).isEqualTo(LeaseStatus.ACTIVE);

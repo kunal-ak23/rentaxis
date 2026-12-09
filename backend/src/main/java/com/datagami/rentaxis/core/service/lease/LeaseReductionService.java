@@ -312,6 +312,8 @@ public class LeaseReductionService {
                 : chequeGeneration.appendRows(lease, stripped, entryDate, List.of());
         problems.addAll(leasePostingService.periodLockErrors(entryDate, newRows));
         problems.addAll(LeaseChequeRegistrar.missingNumbers(newRows));
+        // Changeset 210 (9 Dec ruling): and its MICR line's routing and account numbers.
+        problems.addAll(LeaseChequeRegistrar.missingMicrs(newRows));
         if (!problems.isEmpty()) {
             throw new BusinessRuleViolationException(String.join(" ", problems));
         }

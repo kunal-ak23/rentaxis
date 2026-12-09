@@ -10,7 +10,7 @@ import { fmtAmount } from "@/lib/api/ledger";
 import { todayIso } from "@/components/leases/leaseMath";
 import { round2 } from "@/components/leases/leaseMath";
 import { ApiError, chequeApi, type Cheque, type ChequeMode, type ChequeRowInput } from "@/lib/api/leasing";
-import { TYPEABLE_MODES, chequeRowsAreValid } from "./chequeRowRules";
+import { TYPEABLE_MODES, accountIsValid, newChequeRowsAreValid, newChequeRowsErrors, routingIsValid } from "./chequeRowRules";
 import { chequeTitle } from "./chequeLabel";
 import { serverText } from "@/components/finance/bankrec/serverText";
 
@@ -19,7 +19,9 @@ import { serverText } from "@/components/finance/bankrec/serverText";
  * PACT's "Cheque Return / Replace"). ONLINE is not offered as a replacement
  * mode — `ChequeService#replace` refuses it — and the running total is
  * checked against the bounced amount client-side too, so the operator sees
- * why before the server 400s.
+ * why before the server 400s. A replacement cheque is new paper, so it carries
+ * the routing and account numbers from its MICR line (client ruling 9 Dec 2026;
+ * `LeaseChequeRegistrar.missingMicr`).
  */
 
 type ReplacementRow = {
@@ -31,6 +33,8 @@ type ReplacementRow = {
     debitAccountId: string | null;
     amount: number;
     narration: string;
+    routingNumber: string;
+    draweeAccountNo: string;
 };
 
 const REPLACEMENT_MODES: ChequeMode[] = TYPEABLE_MODES;
@@ -49,6 +53,8 @@ function blankRow(key: number, amount: number): ReplacementRow {
         debitAccountId: null,
         amount,
         narration: "",
+        routingNumber: "",
+        draweeAccountNo: "",
     };
 }
 
@@ -117,7 +123,11 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
         amount: r.amount || 0,
         narration: r.narration || null,
         mode: r.mode,
+        // Only a cheque carries the MICR pair.
+        routingNumber: r.mode === "PDC" ? r.routingNumber.trim() || null : null,
+        draweeAccountNo: r.mode === "PDC" ? r.draweeAccountNo.trim() || null : null,
     }));
+    const rowErrors = newChequeRowsErrors(replacements);
 
     const submit = async () => {
         setBusy(true);
@@ -144,7 +154,7 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
             confirmText={t("replace")}
             cancelText={tl("cancel")}
             busy={busy}
-            confirmDisabled={overBounced || mustMatch || total <= 0 || !chequeRowsAreValid(replacements)}
+            confirmDisabled={overBounced || mustMatch || total <= 0 || !newChequeRowsAreValid(replacements)}
             confirmTestId="replace-confirm"
             width="xl"
         >
@@ -192,6 +202,40 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
                                         className={field}
                                         value={r.chequeNumber}
                                         onChange={e => patch(r.key, { chequeNumber: e.target.value })}
+                                    />
+                                </div>
+                            )}
+                            {r.mode === "PDC" && (
+                                <div>
+                                    <label className={label} htmlFor={`replace-row-${i}-routing`}>{tl("routingNo")}</label>
+                                    <input
+                                        id={`replace-row-${i}-routing`}
+                                        data-testid={`replace-row-${i}-routing`}
+                                        dir="ltr"
+                                        inputMode="numeric"
+                                        maxLength={11}
+                                        placeholder={tl("micrRequired")}
+                                        aria-invalid={!routingIsValid(r.routingNumber) || undefined}
+                                        className={`${field} font-mono tabular-nums${routingIsValid(r.routingNumber) ? "" : " border-error"}`}
+                                        value={r.routingNumber}
+                                        onChange={e => patch(r.key, { routingNumber: e.target.value })}
+                                    />
+                                </div>
+                            )}
+                            {r.mode === "PDC" && (
+                                <div>
+                                    <label className={label} htmlFor={`replace-row-${i}-account`}>{tl("accountNo")}</label>
+                                    <input
+                                        id={`replace-row-${i}-account`}
+                                        data-testid={`replace-row-${i}-account`}
+                                        dir="ltr"
+                                        inputMode="numeric"
+                                        maxLength={30}
+                                        placeholder={tl("micrRequired")}
+                                        aria-invalid={!accountIsValid(r.draweeAccountNo) || undefined}
+                                        className={`${field} font-mono tabular-nums${accountIsValid(r.draweeAccountNo) ? "" : " border-error"}`}
+                                        value={r.draweeAccountNo}
+                                        onChange={e => patch(r.key, { draweeAccountNo: e.target.value })}
                                     />
                                 </div>
                             )}
@@ -294,6 +338,16 @@ export default function ReplaceChequeDialog({ cheque, propertyId, onClose, onDon
                         onChange={e => setNotes(e.target.value)}
                     />
                 </div>
+
+                {rowErrors.some(e => e.length > 0) && (
+                    <ul className="text-[11px] text-error space-y-0.5" data-testid="replace-row-errors">
+                        {rowErrors.flatMap((errs, i) =>
+                            errs.map(e => (
+                                <li key={`${i}-${e.code}`}>{t(`rowError.${e.code}`, { row: i + 1, number: e.number ?? "" })}</li>
+                            )),
+                        )}
+                    </ul>
+                )}
 
                 {error && (
                     <p className="text-[11px] text-error" data-testid="replace-error">{error}</p>
