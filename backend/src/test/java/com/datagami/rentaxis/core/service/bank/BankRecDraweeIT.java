@@ -148,7 +148,12 @@ class BankRecDraweeIT extends AbstractPostgresIT {
         Renter r = fx.createRenter("Renter " + unit);
         ChequeDTO c = fx.postedLease(u, r, AUG_1, AUG_1, LocalDate.of(2027, 7, 31), List.of(line("RENT", amount)), 1, number)
                 .cheques().get(0);
-        if (drawee == null) return c;
+        if (drawee == null) {
+            // A cheque stored before changeset 210, with no MICR details typed: the fixture's
+            // posted grid carries a pair, so it is taken off to keep this one legacy.
+            jdbc.update("update cheques set drawee_account_no = null, routing_number = null where id = ?", c.id());
+            return c;
+        }
         ChequeDTO typed = chequeDetails.updateDetails(c.id(), new ChequeRowInput(null, null, null, null, null, null, null,
                 null, null, null, null, null, null, drawee));
         assertThat(typed.draweeAccountNo()).isEqualTo(drawee);

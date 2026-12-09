@@ -239,7 +239,8 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
         assertThat(afterGrid).isGreaterThan(v).isEqualTo(dbVersion(id));
 
         assertThat(callList(HttpMethod.POST, "/api/v1/leases/" + id + "/cheques/numbers",
-                Map.of("startingNumber", "910001"), null).getStatusCode().value()).isEqualTo(200);
+                Map.of("startingNumber", "910001", "routingNumber", "302620122", "accountNo", "0101234567001"),
+                null).getStatusCode().value()).isEqualTo(200);
 
         assertChanged(call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", Map.of("version", v), null));
         assertThat(call(HttpMethod.POST, "/api/v1/leases/" + id + "/post", Map.of("version", afterGrid), null)

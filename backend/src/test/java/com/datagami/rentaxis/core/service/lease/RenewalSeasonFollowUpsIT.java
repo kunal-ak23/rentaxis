@@ -441,6 +441,10 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         assertThat(jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?", Integer.class, f.tenantId()))
                 .isEqualTo(journalsBefore);
 
+        // Changeset 210: the batch screen numbers cheques but takes no MICR details; a renewal's
+        // cheques are new paper, so their routing and account numbers are typed before the post.
+        jdbc.update("update cheques set routing_number = '302620122', drawee_account_no = '0101234567001'"
+                + " where lease_id in (?, ?) and mode = 'PDC'", a, b);
         posting.post(a);
         posting.post(b);
         assertThat(journals(a)).isNotEmpty().isEqualTo(journals(b));
