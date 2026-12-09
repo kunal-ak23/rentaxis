@@ -1,0 +1,22 @@
+# 7 Dec 2026 meeting: a follow-up date on a renewal interaction raises a bell and an
+# e-mail on the day it falls due. due_notified_at is the idempotency marker: the daily
+# job stamps it in the same transaction that writes the notification, so a re-run the
+# same day (or a second instance) finds nothing left to announce. Rescheduling the
+# follow-up clears it (LeaseInteractionService.update). Email event types are not
+# constrained in the database (email_outbox.event_type is a plain varchar), so no CHECK
+# needs extending for FOLLOW_UP_DUE.
+databaseChangeLog:
+  - changeSet:
+      id: 212-follow-up-due-notified
+      author: claude
+      changes:
+        - addColumn:
+            tableName: lease_interactions
+            columns:
+              - column: { name: due_notified_at, type: timestamptz }
+        - sql:
+            # The follow-ups that were already past due when this ships are not announced:
+            # the first run would otherwise bell every stale follow-up in every tenant.
+            # Strictly before today in Dubai (the job's zone; CURRENT_DATE is the server's,
+            # UTC), so the follow-ups due on deploy day are still announced that morning.
+            sql: UPDATE lease_interactions SET due_notified_at = now() WHERE follow_up_date IS NOT NULL AND follow_up_date < (now() AT TIME ZONE 'Asia/Dubai')::date

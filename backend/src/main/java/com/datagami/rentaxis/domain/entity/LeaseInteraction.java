@@ -49,6 +49,10 @@ public class LeaseInteraction extends BaseTenantEntity {
     @Column(name = "follow_up_date")
     private LocalDate followUpDate;
 
+    /** When the daily job announced this follow-up as due (bell + e-mail); null = not yet. */
+    @Column(name = "due_notified_at")
+    private Instant dueNotifiedAt;
+
     // Nullable since 79-account-deletion-detach — see GatePass.createdByUserId.
     @Column(name = "created_by")
     private UUID createdBy;
