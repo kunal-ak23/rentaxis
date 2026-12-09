@@ -208,6 +208,77 @@ class PortfolioImportExistingDataTest {
                 .noneSatisfy(w -> assertThat(w.getMessage()).contains("uses existing unit"));
     }
 
+    // PR #524 review: a reused unit marked anything but VACANT, with no open contract, is warned about.
+
+    @Test
+    void aReusedOccupiedUnitWithNoOpenContractIsWarnedAbout_notRefused() {
+        for (com.datagami.rentaxis.domain.entity.enums.UnitStatus status
+                : List.of(com.datagami.rentaxis.domain.entity.enums.UnitStatus.OCCUPIED,
+                          com.datagami.rentaxis.domain.entity.enums.UnitStatus.MAINTENANCE)) {
+            Property p = existingProperty("Marina Heights");
+            Unit u = existingUnit(p, "Tower A", "101");
+            u.setStatus(status);
+            lenient().when(leaseRepository.findWithRenterByTenantIdAndUnitIdInAndStatusIn(any(), anyCollection(), anyCollection()))
+                    .thenReturn(List.of());
+
+            PortfolioImportService.ValidationOutcome out = service.validateAll(buildLegacyWorkbook());
+
+            assertThat(out.errors()).as(status.name()).isEmpty();
+            assertThat(out.warnings()).as(status.name()).anySatisfy(w -> {
+                assertThat(w.getSheet()).isEqualTo("Units");
+                assertThat(w.getRow()).isEqualTo(2);
+                assertThat(w.getMessage()).isEqualTo("Existing unit 101 of 'Marina Heights' is marked " + status
+                        + " but has no open contract. It is used as it is; check its status");
+            });
+        }
+    }
+
+    @Test
+    void aReusedOccupiedUnitWithAnOpenContract_orAVacantOne_isNotWarnedAboutItsStatus() {
+        Property p = existingProperty("Marina Heights");
+        Unit u = existingUnit(p, "Tower A", "101");
+        u.setStatus(com.datagami.rentaxis.domain.entity.enums.UnitStatus.OCCUPIED);
+        existingLease(u, renter("Ahmed Ali", "ahmed@email.com"), "2025-01-01", "2025-12-31", LeaseStatus.ACTIVE);
+        assertThat(service.validateAll(buildLegacyWorkbook()).warnings())
+                .noneSatisfy(w -> assertThat(w.getMessage()).contains("is marked"));
+
+        u.setStatus(com.datagami.rentaxis.domain.entity.enums.UnitStatus.VACANT);
+        lenient().when(leaseRepository.findWithRenterByTenantIdAndUnitIdInAndStatusIn(any(), anyCollection(), anyCollection()))
+                .thenReturn(List.of());
+        assertThat(service.validateAll(buildLegacyWorkbook()).warnings())
+                .noneSatisfy(w -> assertThat(w.getMessage()).contains("is marked"));
+    }
+
+    // PR #524 review: an unpadded date that could be month-first is read day-first, with a row warning.
+
+    @Test
+    void anAmbiguousUnpaddedDateIsAWarningOnItsRow_notAnError() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "StartDate", "1/2/2026");
+        setCell(wb, "Leases", 1, "EndDate", "31/1/2027");
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(wb);
+
+        assertThat(out.errors()).isEmpty();
+        assertThat(out.warnings()).filteredOn(w -> w.getMessage().contains("day/month")).singleElement().satisfies(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getField()).isEqualTo("StartDate");
+            assertThat(w.getMessage()).isEqualTo("StartDate: 1/2/2026 read as 1 February 2026 (day/month)."
+                    + " Check it is not a US-style month/day date.");
+        });
+    }
+
+    @Test
+    void anUnpaddedTwoDigitYearIsRefused_withHelpThatSaysSo() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "StartDate", "1/1/26");
+        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> {
+            assertThat(e.getField()).isEqualTo("StartDate");
+            assertThat(e.getMessage()).contains("DD/MM/YY (a two-digit year is always 20YY");
+        });
+    }
+
     // ---- 3. existing renter ----
 
     @Test

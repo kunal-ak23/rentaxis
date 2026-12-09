@@ -103,6 +103,8 @@ public final class SheetCells {
     // 7 Dec 2026 meeting: the day and month may be typed without a leading zero (1/2/2026)
     // and the year with two digits (01/02/26 is 2026; a two-digit year is always 20yy).
     // Still day-first and still STRICT, so 12/31/2026 (month-first) and 31/2/26 are refused.
+    // PR #524 review: the two-digit year only as dd/MM/yy — 1/2/26 is refused, so the
+    // shortest form that can be read either way is at least written out in full.
     private static final List<DateTimeFormatter> DATE_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE,
             dayFirst('/', false), dayFirst('-', false),
@@ -110,18 +112,21 @@ public final class SheetCells {
 
     /** What {@link #parseDateOrNull} accepts, for the error a refused cell gets. */
     public static final String DATE_FORMATS_HELP =
-            "DD/MM/YYYY, D/M/YYYY, DD/MM/YY (= 20YY), the same with '-', YYYY-MM-DD, or an Excel date cell";
+            "DD/MM/YYYY, D/M/YYYY, DD/MM/YY (a two-digit year is always 20YY, and needs a two-digit day and month),"
+                    + " the same with '-', YYYY-MM-DD, or an Excel date cell";
 
     /**
      * Day, month, year, separated by {@code sep}: a day and a month of one or two digits
      * (never three: 001/02/2026 is not a date), then a four-digit year or, with
-     * {@code twoDigitYear}, exactly two digits read as 2000-2099.
+     * {@code twoDigitYear}, a two-digit day and month and exactly two year digits read
+     * as 2000-2099 ({@code dd/MM/yy}).
      */
     private static DateTimeFormatter dayFirst(char sep, boolean twoDigitYear) {
+        int minDigits = twoDigitYear ? 2 : 1;
         java.time.format.DateTimeFormatterBuilder b = new java.time.format.DateTimeFormatterBuilder()
-                .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, minDigits, 2, java.time.format.SignStyle.NOT_NEGATIVE)
                 .appendLiteral(sep)
-                .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, minDigits, 2, java.time.format.SignStyle.NOT_NEGATIVE)
                 .appendLiteral(sep);
         if (twoDigitYear) {
             b.appendValueReduced(java.time.temporal.ChronoField.YEAR, 2, 2, 2000);
@@ -143,6 +148,42 @@ public final class SheetCells {
             }
         }
         return null;
+    }
+
+    /** A text date with a one-digit day or month and a four-digit year: 3/4/2026, 3-04-2026. */
+    private static final java.util.regex.Pattern UNPADDED_DAY_FIRST =
+            java.util.regex.Pattern.compile("(\\d{1,2})([/-])(\\d{1,2})\\2(\\d{4})");
+
+    /**
+     * PR #524 review: the warning a text date gets when it could have been meant
+     * month-first, or null. Only the unpadded forms (3/4/2026) are flagged, and only
+     * when both the day and the month are 12 or under and differ: 13/4/2026 and
+     * 4/4/2026 read the same either way, and the padded 03/04/2026 is the form the
+     * client's PACT exports print, day-first. The date is still read day-first.
+     */
+    public static String ambiguousDateWarningOrNull(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String value = raw.trim();
+        java.util.regex.Matcher m = UNPADDED_DAY_FIRST.matcher(value);
+        if (!m.matches()) return null;
+        if (m.group(1).length() == 2 && m.group(3).length() == 2) return null;
+        int day = Integer.parseInt(m.group(1));
+        int month = Integer.parseInt(m.group(3));
+        if (day > 12 || month > 12 || day == month) return null;
+        LocalDate d = parseDateOrNull(value);
+        if (d == null) return null;
+        return value + " read as " + d.getDayOfMonth() + " "
+                + d.getMonth().getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH) + " " + d.getYear()
+                + " (day/month). Check it is not a US-style month/day date.";
+    }
+
+    /** Adds {@link #ambiguousDateWarningOrNull}'s warning for this cell to {@code warnings}, if it has one. */
+    public static void warnIfAmbiguousDate(String raw, String sheet, int rowNum, String field,
+                                           List<com.datagami.rentaxis.api.dto.ImportErrorDTO> warnings) {
+        String w = ambiguousDateWarningOrNull(raw);
+        if (w != null && warnings != null) {
+            warnings.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(sheet, rowNum, field, field + ": " + w));
+        }
     }
 
     /**

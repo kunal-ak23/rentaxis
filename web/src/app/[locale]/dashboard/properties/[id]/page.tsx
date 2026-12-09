@@ -740,8 +740,9 @@ function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
 
 // The bulk upload's column headers (read by name, any order; only UnitNumber is required).
 // Client demo 2026-12-01: Building, ParkingSpots and DewaPremiseNo are optional; the sample
-// CSV next to the upload shows every column.
-const UNIT_CSV_COLUMNS = "Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots, DewaPremiseNo";
+// CSV next to the upload shows every column. PR #524 review: AreaUnit (SQFT / SQM, blank
+// SQFT) says what Size is in; the older SizeSqft header is still read.
+const UNIT_CSV_COLUMNS = "Building, UnitNumber, UnitType, Size, AreaUnit, ExpectedRent, Status, ParkingSpots, DewaPremiseNo";
 const UNIT_STATUS_KEY: Record<string, string> = {
     VACANT: "vacant", OCCUPIED: "occupied", RESERVED: "reservedStatus", MAINTENANCE: "maintenanceStatus",
 };

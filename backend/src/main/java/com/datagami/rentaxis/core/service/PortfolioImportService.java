@@ -264,6 +264,7 @@ public class PortfolioImportService {
         Set<String> seenDewa = new HashSet<>();
         Map<String, Integer> dewaRows = new LinkedHashMap<>();
         Map<Integer, UUID> reusedUnitByRow = new HashMap<>();
+        Map<Integer, com.datagami.rentaxis.domain.entity.Unit> reusedUnits = new LinkedHashMap<>();
         // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
         UnitsSheetColumns cols = UnitsSheetColumns.of(sheet);
 
@@ -301,6 +302,7 @@ public class PortfolioImportService {
                     if (held != null) {
                         // 7 Dec 2026 meeting: the same unit, used rather than duplicated.
                         reusedUnitByRow.put(rowNum, held.getId());
+                        reusedUnits.put(rowNum, held);
                         warnings.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", "Unit " + unitNumber
                                 + (buildingName.isEmpty() ? "" : " (" + buildingName + ")") + " of '" + propertyName
                                 + "' uses existing unit " + held.getUnitNumber()
@@ -341,6 +343,31 @@ public class PortfolioImportService {
             if (dewaKey != null && UnitRules.dewaProblem(dewaKey).isEmpty()) dewaRows.putIfAbsent(dewaKey, rowNum);
         }
         flagDewaAlreadyHeld(dewaRows, reusedUnitByRow, errors);
+        flagStatusWithoutContract(reusedUnits, existing, warnings);
+    }
+
+    /**
+     * PR #524 review: an existing unit the sheet reuses that is marked OCCUPIED or
+     * MAINTENANCE (anything but VACANT) yet has no open contract ({@link PortfolioExisting#OPEN})
+     * gets a row warning naming it and its status. It is not refused: the status may be
+     * stale, or the unit really under maintenance, and the person importing can tell.
+     */
+    private void flagStatusWithoutContract(Map<Integer, com.datagami.rentaxis.domain.entity.Unit> reusedUnits,
+                                           PortfolioExisting existing, List<ImportErrorDTO> warnings) {
+        Map<Integer, com.datagami.rentaxis.domain.entity.Unit> notVacant = new LinkedHashMap<>();
+        reusedUnits.forEach((row, u) -> {
+            if (u.getId() != null && u.getStatus() != null && u.getStatus() != UnitStatus.VACANT) notVacant.put(row, u);
+        });
+        if (notVacant.isEmpty()) return;
+        Map<UUID, List<Lease>> open = existing.openLeases(leaseRepository,
+                notVacant.values().stream().map(com.datagami.rentaxis.domain.entity.Unit::getId).collect(Collectors.toSet()));
+        notVacant.forEach((row, u) -> {
+            if (!open.getOrDefault(u.getId(), List.of()).isEmpty()) return;
+            String property = u.getProperty() == null ? "" : " of '" + u.getProperty().getNameEn() + "'";
+            warnings.add(new ImportErrorDTO("Units", row, "UnitNumber", "Existing unit " + u.getUnitNumber()
+                    + property + " is marked " + u.getStatus() + " but has no open contract."
+                    + " It is used as it is; check its status"));
+        });
     }
 
     /**
@@ -462,7 +489,10 @@ public class PortfolioImportService {
                 startDate = parseDate(startDateStr);
                 if (startDate == null) {
                     errors.add(new ImportErrorDTO("Leases", rowNum, "StartDate", DATE_HELP));
-                } else if (!com.datagami.rentaxis.core.service.ledger.PostingService.isNumberable(startDate)) {
+                } else {
+                    SheetCells.warnIfAmbiguousDate(startDateStr, "Leases", rowNum, "StartDate", warnings);
+                }
+                if (startDate != null && !com.datagami.rentaxis.core.service.ledger.PostingService.isNumberable(startDate)) {
                     // Break-it R2 money2 review N2: the posted contract would be refused later.
                     errors.add(new ImportErrorDTO("Leases", rowNum, "StartDate",
                             com.datagami.rentaxis.core.service.ledger.PostingService.outOfRangeSentence("StartDate", startDate)));
@@ -474,7 +504,10 @@ public class PortfolioImportService {
                 endDate = parseDate(endDateStr);
                 if (endDate == null) {
                     errors.add(new ImportErrorDTO("Leases", rowNum, "EndDate", DATE_HELP));
-                } else if (!com.datagami.rentaxis.core.service.ledger.PostingService.isNumberable(endDate)) {
+                } else {
+                    SheetCells.warnIfAmbiguousDate(endDateStr, "Leases", rowNum, "EndDate", warnings);
+                }
+                if (endDate != null && !com.datagami.rentaxis.core.service.ledger.PostingService.isNumberable(endDate)) {
                     errors.add(new ImportErrorDTO("Leases", rowNum, "EndDate",
                             com.datagami.rentaxis.core.service.ledger.PostingService.outOfRangeSentence("EndDate", endDate)));
                 }
@@ -573,6 +606,8 @@ public class PortfolioImportService {
             if (!agreementDate.isEmpty()) {
                 if (parseDate(agreementDate) == null) {
                     errors.add(new ImportErrorDTO("Leases", rowNum, "AgreementDate", "AgreementDate: " + DATE_HELP));
+                } else {
+                    SheetCells.warnIfAmbiguousDate(agreementDate, "Leases", rowNum, "AgreementDate", warnings);
                 }
             }
 
@@ -603,6 +638,8 @@ public class PortfolioImportService {
                 if (parseDate(bdDate) == null) {
                     errors.add(new ImportErrorDTO("Leases", rowNum, "BookingDeposit_Date",
                             "BookingDeposit_Date: " + DATE_HELP));
+                } else {
+                    SheetCells.warnIfAmbiguousDate(bdDate, "Leases", rowNum, "BookingDeposit_Date", warnings);
                 }
             }
 
@@ -842,7 +879,10 @@ public class PortfolioImportService {
                 LocalDate dd = parseDate(dueDate);
                 if (dd == null) {
                     errors.add(new ImportErrorDTO("Cheques", rowNum, "DueDate", "DueDate: " + DATE_HELP));
-                } else if (dd.isBefore(lease.startDate()) || dd.isAfter(lease.endDate())) {
+                } else {
+                    SheetCells.warnIfAmbiguousDate(dueDate, "Cheques", rowNum, "DueDate", warnings);
+                }
+                if (dd != null && (dd.isBefore(lease.startDate()) || dd.isAfter(lease.endDate()))) {
                     warnings.add(new ImportErrorDTO("Cheques", rowNum, "DueDate",
                             "DueDate " + dd + " is outside lease period "
                                     + lease.startDate() + ".." + lease.endDate()));
@@ -853,6 +893,8 @@ public class PortfolioImportService {
             if (!chequeOrPaymentDate.isEmpty() && parseDate(chequeOrPaymentDate) == null) {
                 errors.add(new ImportErrorDTO("Cheques", rowNum, "ChequeOrPaymentDate",
                         "ChequeOrPaymentDate: " + DATE_HELP));
+            } else {
+                SheetCells.warnIfAmbiguousDate(chequeOrPaymentDate, "Cheques", rowNum, "ChequeOrPaymentDate", warnings);
             }
         }
 

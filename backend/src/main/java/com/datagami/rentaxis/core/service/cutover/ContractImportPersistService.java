@@ -405,7 +405,8 @@ public class ContractImportPersistService {
             u.setStatus(UnitStatus.VACANT);
             if (!unitType.isEmpty()) u.setType(enumOf(UnitType.class, unitType));
             // Always square feet in size_sqft; the unit it was typed in kept for display.
-            u.setSizeSqft(cols.sizeSqft(cells, "Units", i + 1, new ArrayList<>()));
+            // Rounded to 0.01 the way the validator rounded it (PR #524 review), not dropped.
+            u.setSizeSqft(cols.sizeSqft(cells, "Units", i + 1, new ArrayList<>(), new ArrayList<>()));
             u.setAreaUnit(com.datagami.rentaxis.core.service.UnitsSheetColumns.areaUnit(cells));
             if (!expectedRent.isEmpty()) u.setExpectedRent(new BigDecimal(expectedRent));
             u.setDewaPremiseNumber(com.datagami.rentaxis.core.service.UnitRules.normaliseDewa(dewaPremiseNo));

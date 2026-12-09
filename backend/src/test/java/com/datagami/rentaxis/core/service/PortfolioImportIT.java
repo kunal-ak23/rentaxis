@@ -399,12 +399,19 @@ class PortfolioImportIT extends AbstractPostgresIT {
         PortfolioImportServiceTest.setCell(more, "Units", 2, "AreaUnit", "SQM");
         PortfolioImportServiceTest.writeRow(more.getSheet("Renters"), 2, "Sara Khan", "", "sara@email.com", "+971509876543");
         PortfolioImportServiceTest.writeRow(more.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "sara@email.com",
-                "1/3/26", "28/2/2027", "60000", "5000", "12", "CHEQUE", "EJ-2026-002");
+                "1/3/2026", "28/2/2027", "60000", "5000", "12", "CHEQUE", "EJ-2026-002");
         ImportJob second = upload(more, "more.xlsx");
         assertThat(second.getStatus()).as(second.getErrors()).isEqualTo("COMPLETED");
         assertThat(second.getPropertiesCreated()).isZero();
         assertThat(second.getUnitsCreated()).isEqualTo(1);
         assertThat(second.getLeasesCreated()).isEqualTo(1);
+        // PR #524 review: 1/3/2026 could be read month-first; it is read day-first, and the row says so.
+        assertThat(new ObjectMapper().readValue(second.getErrors(), PortfolioImportJobDetailsDTO.class).getWarnings())
+                .anySatisfy(w -> {
+                    assertThat(w.getSheet()).isEqualTo("Leases");
+                    assertThat(w.getField()).isEqualTo("StartDate");
+                    assertThat(w.getMessage()).contains("1/3/2026 read as 1 March 2026 (day/month)");
+                });
         com.datagami.rentaxis.domain.entity.Unit added = unitRepository.findAll().stream()
                 .filter(u -> tenantId.equals(u.getTenantId()) && "102".equals(u.getUnitNumber())).findFirst().orElseThrow();
         assertThat(added.getProperty().getId()).isEqualTo(propertyId);

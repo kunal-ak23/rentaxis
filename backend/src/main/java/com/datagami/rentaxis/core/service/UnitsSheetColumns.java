@@ -91,6 +91,18 @@ public record UnitsSheetColumns(int property, int building, int unitNumber, int 
      * returned. Blank size is null with no error.
      */
     public BigDecimal sizeSqft(Cells c, String sheet, int rowNum, List<ImportErrorDTO> errors) {
+        return sizeSqft(c, sheet, rowNum, errors, null);
+    }
+
+    /**
+     * The same, but a size typed with more than two decimals is rounded half-up to two
+     * and {@code warnings} told, instead of refused (PR #524 review, the cut-over: a size
+     * pasted from a PACT export or a calculator is not worth a refused workbook). A
+     * non-numeric or non-positive size is still refused. A null {@code warnings} is the
+     * strict reading above.
+     */
+    public BigDecimal sizeSqft(Cells c, String sheet, int rowNum, List<ImportErrorDTO> errors,
+                               List<ImportErrorDTO> warnings) {
         AreaUnit unit = AreaUnit.parseOrNull(c.areaUnit());
         if (unit == null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, AREA_UNIT,
@@ -103,6 +115,12 @@ public record UnitsSheetColumns(int property, int building, int unitNumber, int 
         } catch (NumberFormatException e) {
             errors.add(new ImportErrorDTO(sheet, rowNum, sizeHeader, "Size must be numeric"));
             return null;
+        }
+        if (warnings != null && typed.signum() > 0 && typed.stripTrailingZeros().scale() > 2) {
+            BigDecimal rounded = typed.setScale(2, java.math.RoundingMode.HALF_UP);
+            warnings.add(new ImportErrorDTO(sheet, rowNum, sizeHeader, "Size " + c.size().trim()
+                    + " has more than two decimals; it is imported as " + rounded.toPlainString()));
+            typed = rounded;
         }
         String problem = UnitRules.sizeProblem(typed);
         if (problem == null && unit != null) problem = UnitRules.sizeProblem(unit.toSqft(typed));

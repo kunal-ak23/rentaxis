@@ -94,7 +94,7 @@ class UnitControllerBulkUploadTest {
         assertThat(body.get("message")).isEqualTo("CSV contains invalid rows");
         assertThat(body.get("errors")).isEqualTo(List.of(
                 "Row 2: Invalid unit type 'BHK4'",
-                "Row 3: Invalid SizeSqft 'not-a-number'",
+                "Row 3: Invalid Size 'not-a-number'",
                 "Row 4: Invalid status 'SOMEDAY'"));
         verify(service, never()).bulkCreateUnits(any(), any(), any(), any());
     }

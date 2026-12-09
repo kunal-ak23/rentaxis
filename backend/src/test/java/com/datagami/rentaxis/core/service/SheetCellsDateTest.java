@@ -51,15 +51,52 @@ class SheetCellsDateTest {
         assertThat(SheetCells.parseDateOrNull("5/11/2026")).isEqualTo(LocalDate.of(2026, 11, 5));
         assertThat(SheetCells.parseDateOrNull("01/02/26")).isEqualTo(LocalDate.of(2026, 2, 1));
         assertThat(SheetCells.parseDateOrNull("31-12-26")).isEqualTo(LocalDate.of(2026, 12, 31));
-        assertThat(SheetCells.parseDateOrNull("1/2/26")).isEqualTo(LocalDate.of(2026, 2, 1));
         assertThat(SheetCells.parseDateOrNull("29/02/28")).isEqualTo(LocalDate.of(2028, 2, 29));
     }
 
     /** Still strict, and month-first is still refused wherever it cannot be day-first. */
     @ParameterizedTest
     @ValueSource(strings = {"12/31/2026", "2/30/2026", "31/2/26", "29/2/27", "1/13/2026", "12/31/26",
-            "1/2/202", "1/2/2", "001/02/2026", "1//2026", "1/2/-26"})
+            "1/2/202", "1/2/2", "001/02/2026", "1//2026", "1/2/-26",
+            // PR #524 review: a two-digit year only as dd/MM/yy.
+            "1/2/26", "01/2/26", "1/02/26", "1-2-26"})
     void unpaddedAndShortYearFormsStayStrict(String raw) {
         assertThat(SheetCells.parseDateOrNull(raw)).as(raw).isNull();
+    }
+
+    /** PR #524 review: an unpadded date that reads differently month-first gets a warning, and is still read day-first. */
+    @Test
+    void anUnpaddedDateThatCouldBeMonthFirstIsWarnedAbout() {
+        assertThat(SheetCells.ambiguousDateWarningOrNull("3/4/2026"))
+                .isEqualTo("3/4/2026 read as 3 April 2026 (day/month). Check it is not a US-style month/day date.");
+        assertThat(SheetCells.ambiguousDateWarningOrNull(" 3-04-2026 ")).startsWith("3-04-2026 read as 3 April 2026");
+        assertThat(SheetCells.ambiguousDateWarningOrNull("12/1/2027")).startsWith("12/1/2027 read as 12 January 2027");
+        assertThat(SheetCells.parseDateOrNull("3/4/2026")).isEqualTo(LocalDate.of(2026, 4, 3));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"13/4/2026", "4/13/2026", "4/4/2026", "03/04/2026", "03-04-2026", "2026-04-03",
+            "03/04/26", "31/2/2026", "", "garbage"})
+    void unambiguousPaddedOrUnreadableDatesAreNotWarnedAbout(String raw) {
+        assertThat(SheetCells.ambiguousDateWarningOrNull(raw)).as(raw).isNull();
+    }
+
+    @Test
+    void theWarningIsAddedForTheRowAndField() {
+        java.util.List<com.datagami.rentaxis.api.dto.ImportErrorDTO> warnings = new java.util.ArrayList<>();
+        SheetCells.warnIfAmbiguousDate("5/6/2026", "Leases", 3, "StartDate", warnings);
+        SheetCells.warnIfAmbiguousDate("25/6/2026", "Leases", 3, "EndDate", warnings);
+        assertThat(warnings).singleElement().satisfies(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(3);
+            assertThat(w.getField()).isEqualTo("StartDate");
+            assertThat(w.getMessage()).isEqualTo(
+                    "StartDate: 5/6/2026 read as 5 June 2026 (day/month). Check it is not a US-style month/day date.");
+        });
+    }
+
+    @Test
+    void theHelpSaysATwoDigitYearIs20YY() {
+        assertThat(SheetCells.DATE_FORMATS_HELP).contains("DD/MM/YY").contains("20YY");
     }
 }
