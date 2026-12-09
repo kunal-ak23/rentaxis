@@ -11,6 +11,7 @@ import ActionsMenu from "@/components/ui/ActionsMenu";
 import { useSession } from "next-auth/react";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
+import { AiFormatPanel } from "@/components/import/AiFormatPanel";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
@@ -842,6 +843,9 @@ function PropertiesPageInner() {
                                         {portfolioUploading ? <><Loader2 size={14} className="animate-spin" /> {t("uploading")}</> : <>{t("uploadAndImport")}</>}
                                     </button>
                                 </div>
+
+                                {/* 9 Dec: any file in, this template out — the user reviews and uploads it above. */}
+                                <AiFormatPanel />
                             </div>
                         )}
 

@@ -84,6 +84,10 @@ beforeEach(() => {
         if (url.includes("/v1/import/portfolio/template")) {
             return portfolioTemplateResponse as unknown as Response;
         }
+        // The AI-format panel's availability probe is not a job poll.
+        if (url.includes("/v1/import/portfolio/ai-format/status")) {
+            return { ok: true, status: 200, json: async () => ({ available: false }) } as unknown as Response;
+        }
         if (url.includes("/v1/import/portfolio") && url.includes("/status")) {
             return portfolioStatusResponse as unknown as Response;
         }
@@ -198,7 +202,7 @@ describe("PropertiesPage enum options", () => {
 describe("PropertiesPage portfolio import", () => {
     const statusCallCount = () =>
         (global.fetch as ReturnType<typeof vi.fn>).mock.calls
-            .filter((c) => String(c[0]).includes("/status")).length;
+            .filter((c) => String(c[0]).includes("/status") && !String(c[0]).includes("/ai-format/")).length;
 
     async function openPortfolioModalAndUpload() {
         render(<PropertiesPage />);

@@ -1,0 +1,325 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, ShieldCheck, Sparkles, Upload, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
+
+/**
+ * "Have your own file? Let AI format it" — inside the Import portfolio dialog.
+ *
+ * Any spreadsheet goes up; the server asks AI for a mapping, applies it to every row
+ * and answers with the portfolio template filled in. Nothing is imported here: the
+ * user downloads the workbook, checks the yellow cells, and uploads it through the
+ * ordinary import above. "Validate now" runs that import's own validation as a dry run.
+ */
+
+const BASE = "/api/proxy/v1/import/portfolio/ai-format";
+const ACCEPT = ".xlsx,.xls,.csv,.docx,.pdf";
+const MAX_BYTES = 5 * 1024 * 1024;
+const NOTES_SHOWN = 20;
+const ERRORS_SHOWN = 50;
+
+export type AiFormatNote = { type: string; sheet: string | null; row: number | null; column: string | null; detail: string };
+
+export type AiFormatResult = {
+    fileName: string;
+    workbookBase64: string;
+    rowsPerSheet: Record<string, number>;
+    flaggedCells: number;
+    noteCount: number;
+    notes: AiFormatNote[];
+    assumptions: string[];
+};
+
+type ValidationRow = { sheet: string; row: number | null; field: string | null } & CodedMessage;
+type ValidationResult = { valid: boolean; errors: ValidationRow[]; warnings: ValidationRow[] };
+
+function base64ToBlob(b64: string): Blob {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+async function errorMessage(res: Response): Promise<string | null> {
+    try {
+        const body = await res.json();
+        return typeof body?.error === "string" ? body.error : null;
+    } catch {
+        return null;
+    }
+}
+
+export function AiFormatPanel() {
+    const t = useTranslations("AiImportFormat");
+    const tImportErr = useTranslations("ImportErrors");
+    const [available, setAvailable] = useState<boolean | null>(null);
+    const [open, setOpen] = useState(false);
+    const [file, setFile] = useState<File | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [result, setResult] = useState<AiFormatResult | null>(null);
+    const [validating, setValidating] = useState(false);
+    const [validation, setValidation] = useState<ValidationResult | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        fetch(`${BASE}/status`)
+            .then(async (res) => {
+                if (cancelled) return;
+                if (!res.ok) { setAvailable(false); return; }
+                const body = await res.json().catch(() => null);
+                setAvailable(body?.available === true);
+            })
+            .catch(() => { if (!cancelled) setAvailable(false); });
+        return () => { cancelled = true; };
+    }, []);
+
+    const reset = () => {
+        setFile(null);
+        setError(null);
+        setResult(null);
+        setValidation(null);
+        setBusy(false);
+        setValidating(false);
+    };
+
+    const pick = (f: File | undefined | null) => {
+        setError(null);
+        if (!f) return;
+        if (f.size > MAX_BYTES) { setError(t("tooLarge")); return; }
+        setFile(f);
+    };
+
+    const format = async () => {
+        if (!file) return;
+        setBusy(true);
+        setError(null);
+        setResult(null);
+        setValidation(null);
+        try {
+            const form = new FormData();
+            form.append("file", file);
+            const res = await fetch(BASE, { method: "POST", body: form });
+            if (!res.ok) {
+                const msg = await errorMessage(res);
+                setError(res.status === 503 ? t("notConfigured") : (msg ?? t("failed", { status: res.status })));
+                return;
+            }
+            setResult(await res.json());
+        } catch {
+            setError(t("networkError"));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const download = () => {
+        if (!result) return;
+        const url = URL.createObjectURL(base64ToBlob(result.workbookBase64));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = result.fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const validate = async () => {
+        if (!result) return;
+        setValidating(true);
+        setValidation(null);
+        setError(null);
+        try {
+            const form = new FormData();
+            form.append("file", new File([base64ToBlob(result.workbookBase64)], result.fileName));
+            const res = await fetch(`${BASE}/validate`, { method: "POST", body: form });
+            if (!res.ok) {
+                setError((await errorMessage(res)) ?? t("failed", { status: res.status }));
+                return;
+            }
+            setValidation(await res.json());
+        } catch {
+            setError(t("networkError"));
+        } finally {
+            setValidating(false);
+        }
+    };
+
+    if (available === null) return null;
+
+    if (!open) {
+        return (
+            <div className="mt-6 rounded-xl border border-border bg-surface px-4 py-3 flex items-center justify-between gap-3" data-testid="ai-format-teaser">
+                <div className="flex items-center gap-2 text-xs">
+                    <Sparkles size={14} className="text-primary shrink-0" />
+                    <span className="font-semibold text-foreground">{t("teaser")}</span>
+                </div>
+                <button
+                    type="button"
+                    data-testid="ai-format-open"
+                    disabled={!available}
+                    title={available ? undefined : t("notConfigured")}
+                    onClick={() => setOpen(true)}
+                    className={cn(
+                        "cursor-pointer shrink-0 px-4 py-2 rounded-lg text-xs font-bold border border-primary/30 text-primary hover:bg-primary/10 transition-colors focus:ring-2 focus:ring-primary/30 focus:outline-none",
+                        !available && "opacity-50 cursor-not-allowed hover:bg-transparent"
+                    )}
+                >
+                    {t("open")}
+                </button>
+                {!available && <span className="sr-only" data-testid="ai-format-unavailable">{t("notConfigured")}</span>}
+            </div>
+        );
+    }
+
+    return (
+        <div className="mt-6 rounded-xl border border-primary/30 bg-primary/5 p-5 relative" data-testid="ai-format-panel">
+            <button type="button" onClick={() => { reset(); setOpen(false); }} aria-label={t("close")}
+                className="cursor-pointer absolute end-3 top-3 p-1.5 text-muted hover:text-foreground rounded-lg focus:ring-2 focus:ring-primary/30 focus:outline-none">
+                <X size={14} />
+            </button>
+            <div className="flex items-center gap-2 mb-1">
+                <Sparkles size={16} className="text-primary" />
+                <h3 className="text-sm font-bold">{t("title")}</h3>
+            </div>
+            <p className="text-xs text-muted mb-4">{t("intro")}</p>
+
+            {!result && (
+                <>
+                    <label className={cn(
+                        "block border-2 border-dashed rounded-xl p-6 text-center transition-colors cursor-pointer",
+                        file ? "border-primary/40 bg-surface" : "border-border hover:border-primary/30"
+                    )}>
+                        {file ? (
+                            <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                                <FileSpreadsheet size={16} className="text-primary" />
+                                <bdi>{file.name}</bdi>
+                            </span>
+                        ) : (
+                            <span className="flex flex-col items-center gap-2">
+                                <Upload size={22} className="text-muted" />
+                                <span className="text-xs text-muted font-medium">{t("choose")}</span>
+                                <span className="text-[10px] text-muted/70">{t("accepted")}</span>
+                            </span>
+                        )}
+                        <input type="file" accept={ACCEPT} className="hidden" data-testid="ai-format-file"
+                            onChange={(e) => pick(e.target.files?.[0])} />
+                    </label>
+
+                    <div className="flex justify-end mt-4">
+                        <button type="button" data-testid="ai-format-submit" onClick={format} disabled={!file || busy}
+                            className={cn(
+                                "cursor-pointer px-6 py-2.5 bg-primary text-primary-foreground rounded-xl text-xs font-bold flex items-center gap-2 focus:ring-2 focus:ring-primary/30 focus:outline-none",
+                                (!file || busy) && "opacity-50 cursor-not-allowed"
+                            )}>
+                            {busy ? <><Loader2 size={14} className="animate-spin" /> {t("working")}</> : <><Sparkles size={14} /> {t("format")}</>}
+                        </button>
+                    </div>
+                    {busy && <p className="text-[11px] text-muted mt-2 text-end" role="status">{t("workingHint")}</p>}
+                </>
+            )}
+
+            {error && (
+                <div className="mt-4 flex items-start gap-2 bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-xs font-medium" role="alert" data-testid="ai-format-error">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                </div>
+            )}
+
+            {result && (
+                <div data-testid="ai-format-result">
+                    <div className="flex items-start gap-2 bg-warning/10 border border-warning/30 rounded-xl px-4 py-3 text-xs mb-4">
+                        <AlertCircle size={14} className="shrink-0 mt-0.5 text-warning" />
+                        <span>{t("reviewWarning")}</span>
+                    </div>
+
+                    <h4 className="text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-2">{t("rowsPerSheet")}</h4>
+                    <table className="w-full text-xs mb-3">
+                        <tbody>
+                            {Object.entries(result.rowsPerSheet).map(([sheet, count]) => (
+                                <tr key={sheet} className="border-b border-border/50">
+                                    <td className="py-1.5 text-start">{sheet}</td>
+                                    <td className="py-1.5 text-end font-mono" data-testid={`ai-format-count-${sheet}`}>{count}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {result.flaggedCells > 0 && (
+                        <p className="text-xs mb-3"><span className="inline-block w-3 h-3 align-middle me-1.5 bg-yellow-300 border border-yellow-500 rounded-sm" />{t("flagged", { count: result.flaggedCells })}</p>
+                    )}
+
+                    {result.assumptions.length > 0 && (
+                        <div className="mb-3">
+                            <h4 className="text-xs font-semibold mb-1">{t("assumptions")}</h4>
+                            <ul className="list-disc ps-5 text-xs space-y-0.5">
+                                {result.assumptions.map((a, i) => <li key={i}>{a}</li>)}
+                            </ul>
+                        </div>
+                    )}
+
+                    {result.notes.length > 0 && (
+                        <details className="mb-4">
+                            <summary className="text-xs font-semibold cursor-pointer">{t("notes", { count: result.noteCount })}</summary>
+                            <ul className="mt-2 space-y-1 max-h-48 overflow-y-auto">
+                                {result.notes.slice(0, NOTES_SHOWN).map((n, i) => (
+                                    <li key={i} className="text-[11px] bg-surface border border-border rounded-lg px-3 py-1.5">
+                                        <span className="font-mono text-muted me-2">{n.type}</span>
+                                        {n.sheet && <span className="font-semibold me-1"><bdi>{n.sheet}</bdi>{n.row != null ? ` ${n.row}` : ""}{n.column ? ` · ${n.column}` : ""}:</span>}
+                                        <bdi>{n.detail}</bdi>
+                                    </li>
+                                ))}
+                            </ul>
+                            {result.noteCount > NOTES_SHOWN && (
+                                <p className="text-[11px] text-muted mt-1">{t("moreNotes", { count: result.noteCount - NOTES_SHOWN })}</p>
+                            )}
+                        </details>
+                    )}
+
+                    <div className="flex flex-wrap justify-end gap-3">
+                        <button type="button" onClick={reset} className="cursor-pointer px-4 py-2.5 text-xs font-bold text-muted rounded-lg focus:ring-2 focus:ring-primary/30 focus:outline-none">{t("another")}</button>
+                        <button type="button" data-testid="ai-format-validate" onClick={validate} disabled={validating}
+                            className={cn("cursor-pointer px-4 py-2.5 border border-primary/30 text-primary rounded-xl text-xs font-bold flex items-center gap-2 focus:ring-2 focus:ring-primary/30 focus:outline-none", validating && "opacity-50 cursor-not-allowed")}>
+                            {validating ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {validating ? t("validating") : t("validate")}
+                        </button>
+                        <button type="button" data-testid="ai-format-download" onClick={download}
+                            className="cursor-pointer px-5 py-2.5 bg-primary text-primary-foreground rounded-xl text-xs font-bold flex items-center gap-2 focus:ring-2 focus:ring-primary/30 focus:outline-none">
+                            <Download size={14} /> {t("download")}
+                        </button>
+                    </div>
+
+                    {validation && (
+                        <div className="mt-4" data-testid="ai-format-validation">
+                            {validation.valid ? (
+                                <div className="flex items-start gap-2 bg-success/10 border border-success/30 text-success rounded-xl px-4 py-3 text-xs font-medium">
+                                    <CheckCircle2 size={14} className="shrink-0 mt-0.5" />
+                                    <span>{t("valid")}</span>
+                                </div>
+                            ) : (
+                                <div className="bg-error/5 border border-error/20 rounded-xl px-4 py-3">
+                                    <p className="text-xs font-semibold text-error mb-2">{t("invalid", { count: validation.errors.length })}</p>
+                                    <ul className="space-y-1 max-h-56 overflow-y-auto">
+                                        {validation.errors.slice(0, ERRORS_SHOWN).map((e, i) => (
+                                            <li key={i} className="text-[11px]">
+                                                <span className="font-semibold me-1"><bdi>{e.sheet}</bdi>{e.row != null ? ` ${e.row}` : ""}{e.field ? ` · ${e.field}` : ""}:</span>
+                                                <bdi>{importErrorText(tImportErr, e)}</bdi>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    {validation.errors.length > ERRORS_SHOWN && (
+                                        <p className="text-[11px] text-muted mt-1">{t("moreErrors", { count: validation.errors.length - ERRORS_SHOWN })}</p>
+                                    )}
+                                </div>
+                            )}
+                            {validation.warnings.length > 0 && (
+                                <p className="text-[11px] text-muted mt-2">{t("warnings", { count: validation.warnings.length })}</p>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
