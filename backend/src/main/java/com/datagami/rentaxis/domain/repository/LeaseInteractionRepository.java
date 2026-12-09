@@ -64,6 +64,21 @@ public interface LeaseInteractionRepository extends JpaRepository<LeaseInteracti
     List<LeaseInteraction> findStillOverdue(@Param("tenantId") UUID tenantId,
                                             @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /**
+     * Stamps the due marker on follow-ups the daily job has just announced: only that column,
+     * only rows of {@code tenantId}, only where the follow-up date is still the one announced
+     * and the marker is still unset. A reschedule committed since the job read the row keeps
+     * it unstamped, so it is announced on its new date.
+     */
+    @Modifying
+    @Query("""
+        UPDATE LeaseInteraction i SET i.dueNotifiedAt = :now
+        WHERE i.tenantId = :tenantId AND i.id IN :ids
+          AND i.followUpDate = :date AND i.dueNotifiedAt IS NULL
+    """)
+    int markDueNotified(@Param("tenantId") UUID tenantId, @Param("ids") java.util.Collection<UUID> ids,
+                        @Param("date") LocalDate date, @Param("now") java.time.Instant now);
+
     @Modifying
     @Query("UPDATE LeaseInteraction i SET i.createdBy = NULL WHERE i.createdBy = :userId")
     void detachCreatedBy(@Param("userId") UUID userId);

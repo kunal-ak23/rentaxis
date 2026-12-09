@@ -1,5 +1,7 @@
 package com.datagami.rentaxis.core.service.renewal;
 
+import com.datagami.rentaxis.api.dto.UpdateInteractionRequest;
+import com.datagami.rentaxis.core.service.LeaseInteractionService;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.LandlordOrg;
 import com.datagami.rentaxis.domain.entity.User;
@@ -14,10 +16,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,12 +37,14 @@ class FollowUpDueJobIT extends AbstractPostgresIT {
     @Autowired UserRepository userRepo;
     @Autowired com.datagami.rentaxis.core.service.TenantFeatureService features;
     @Autowired JdbcTemplate jdbc;
+    @Autowired LeaseInteractionService interactionService;
 
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 10);
 
     @AfterEach
     void tearDown() {
         TenantContextHolder.clear();
+        SecurityContextHolder.clearContext();
     }
 
     record Org(UUID tenantId, UUID admin, UUID manager, UUID property, UUID lease) {}
@@ -170,5 +178,86 @@ class FollowUpDueJobIT extends AbstractPostgresIT {
         // The next day the future one falls due.
         job.runFor(TODAY.plusDays(1));
         assertThat(bells(a.manager())).isEqualTo(1);
+    }
+
+    @Test
+    void aCreatorFromAnotherOrganisationIsNotToldAndThisOrganisationsAdminIs() {
+        Org a = org("X"), b = org("Y");
+        // B's property manager, with no membership of A, somehow named on A's follow-up.
+        interaction(a, b.manager(), TODAY, null);
+
+        job.runFor(TODAY);
+
+        assertThat(bells(b.manager())).isZero();
+        assertThat(mails(b.manager())).isZero();
+        assertThat(bells(a.admin())).isEqualTo(1);
+        assertThat(mails(a.admin())).isEqualTo(1);
+    }
+
+    @Test
+    void aCreatorWhoIsAMemberOfThisOrganisationIsToldThoughTheirHomeIsAnother() {
+        Org a = org("M"), b = org("N");
+        jdbc.update("INSERT INTO user_tenant_memberships (user_id, tenant_id) VALUES (?,?)", b.manager(), a.tenantId());
+        interaction(a, b.manager(), TODAY, null);
+
+        job.runFor(TODAY);
+
+        assertThat(bells(b.manager())).isEqualTo(1);
+        assertThat(bells(a.admin())).isZero();
+    }
+
+    @Test
+    void aCreatorWhoseRoleCannotOpenTheInteractionsFallsBackToTheAdmin() {
+        Org a = org("R");
+        UUID accountant = user(a.tenantId(), UserRole.ACCOUNTANT, UserStatus.ACTIVE);
+        interaction(a, accountant, TODAY, null);
+
+        job.runFor(TODAY);
+
+        assertThat(bells(accountant)).isZero();
+        assertThat(bells(a.admin())).isEqualTo(1);
+    }
+
+    @Test
+    void aFollowUpRescheduledThroughTheServiceIsAnnouncedAgainOnItsNewDate() {
+        Org a = org("Q");
+        UUID id = interaction(a, a.manager(), TODAY, null);
+        job.runFor(TODAY);
+        assertThat(bells(a.manager())).isEqualTo(1);
+
+        // The real reschedule path, as the tenant admin.
+        TenantContextHolder.setTenantId(a.tenantId());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                a.admin().toString(), null, List.of(new SimpleGrantedAuthority("ROLE_TENANT_ADMIN"))));
+        interactionService.update(a.lease(), id, new UpdateInteractionRequest(null, null, TODAY.plusDays(3)));
+        TenantContextHolder.clear();
+        SecurityContextHolder.clearContext();
+        assertThat(jdbc.queryForObject("SELECT due_notified_at FROM lease_interactions WHERE id = ?",
+                java.sql.Timestamp.class, id)).isNull();
+
+        job.runFor(TODAY.plusDays(1));
+        assertThat(bells(a.manager())).isEqualTo(1);
+
+        job.runFor(TODAY.plusDays(3));
+        assertThat(bells(a.manager())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT due_notified_at FROM lease_interactions WHERE id = ?",
+                java.sql.Timestamp.class, id)).isNotNull();
+    }
+
+    @Test
+    void aSingleFollowUpDigestOpensItsContractAndABlankNoteLeavesNoDanglingColon() {
+        Org a = org("C");
+        UUID id = interaction(a, a.manager(), TODAY, null);
+        jdbc.update("UPDATE lease_interactions SET summary = '' WHERE id = ?", id);
+
+        job.runFor(TODAY);
+
+        assertThat(jdbc.queryForObject("SELECT message FROM notifications WHERE user_id = ? AND type = 'FOLLOW_UP_DUE'",
+                String.class, a.manager())).isEqualTo("Follow-up due for unit U-C");
+        String body = jdbc.queryForObject("SELECT body_html FROM email_outbox WHERE recipient_user_id = ?",
+                String.class, a.manager());
+        assertThat(body).contains("/dashboard/leases/" + a.lease()).contains("Open contract");
+        assertThat(jdbc.queryForObject("SELECT subject FROM email_outbox WHERE recipient_user_id = ?",
+                String.class, a.manager())).contains("need attention").doesNotContain("today");
     }
 }

@@ -79,7 +79,8 @@ public class PayloadVarsExtractor {
                     -> prefix + "/leases/" + str(vars, "leaseId");
             case LEASE_RENEWAL_REMINDER -> prefix + "/leases/" + str(vars, "leaseId");
             case RENEWAL_INTENT_CAPTURED -> prefix + "/leases/" + str(vars, "leaseId");
-            case FOLLOW_UP_DUE -> prefix;
+            // One contract: open it. Several: the dashboard, whose Today list holds the follow-ups.
+            case FOLLOW_UP_DUE -> vars.get("leaseId") != null ? prefix + "/leases/" + str(vars, "leaseId") : prefix;
             case CHEQUE_RECEIVED, CHEQUE_DEPOSITED, CHEQUE_CLEARED, CHEQUE_BOUNCED,
                  PAYMENT_DUE_REMINDER, PAYMENT_OVERDUE, ONLINE_PAYMENT_RECEIVED, ONLINE_PAYMENT_FAILED,
                  PENALTY_INCURRED, PENALTY_CLEARED, PENALTY_WAIVED
