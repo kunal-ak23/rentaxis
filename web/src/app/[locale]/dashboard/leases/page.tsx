@@ -5,7 +5,7 @@ import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import { useSearchParams } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
-import { Plus, X, FileText, Calendar, DollarSign, Home, CheckCircle, Ban, AlertCircle, LayoutGrid, Columns3, Download, Sparkles, Loader2, RefreshCw, Pencil, List, Eye, Search, Upload, Trash2 } from "lucide-react";
+import { Plus, X, FileText, Calendar, Banknote, Home, CheckCircle, Ban, AlertCircle, LayoutGrid, Columns3, Download, Sparkles, Loader2, RefreshCw, Pencil, List, Eye, Search, Upload, Trash2 } from "lucide-react";
 import LeaseWizard from "./LeaseWizard";
 import { Link, useRouter } from "@/i18n/routing";
 import { Pagination } from "@/components/ui/Pagination";
@@ -784,7 +784,7 @@ function LeasesList() {
                 <div className={cn("space-y-3", compact ? "mb-3" : "mb-6")}>
                     <div className={cn("flex justify-between items-center bg-input/70 rounded-xl border border-border", compact ? "p-2" : "p-3")}>
                         <div className="flex items-center gap-2">
-                            <DollarSign size={14} className="text-muted" />
+                            <Banknote size={14} className="text-muted" />
                             <span className="text-[10px] font-semibold text-muted uppercase tracking-[0.15em]">{t("rentSummary")}</span>
                         </div>
                         <span className={cn("font-bold text-foreground text-right tabular-nums", compact ? "text-[10px]" : "text-xs")}>
