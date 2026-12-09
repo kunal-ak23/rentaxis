@@ -57,7 +57,7 @@ describe("Units tab — sample CSV", () => {
         await openUpload(en);
         const link = await screen.findByTestId("units-download-sample");
         expect(link).toHaveTextContent(en.MasterData.downloadSampleCsv);
-        expect(screen.getByText(/Building, UnitNumber, UnitType, SizeSqft, ExpectedRent, Status, ParkingSpots, DewaPremiseNo/))
+        expect(screen.getByText(/Building, UnitNumber, UnitType, Size, AreaUnit, ExpectedRent, Status, ParkingSpots, DewaPremiseNo/))
             .toBeInTheDocument();
         expect(screen.getByTestId("units-csv-help")).toHaveTextContent(en.MasterData.unitCsvHelp);
 

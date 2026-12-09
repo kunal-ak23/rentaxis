@@ -270,7 +270,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         wb.getSheet("Cheques").getRow(6).getCell(8).setCellValue("35999.99");
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).isEqualTo("VALIDATION_FAILED");
-        assertThat(job.getErrors()).contains("Sum of cheques (71999.99) does not match lease total rent (72000)");
+        assertThat(job.getErrors()).contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
     }
 
     /**

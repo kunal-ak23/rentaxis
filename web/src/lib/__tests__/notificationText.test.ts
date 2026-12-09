@@ -59,6 +59,15 @@ describe("notificationText", () => {
         expect(bare(text.body)).toBe(`ألغى Omar الاجتماع: ${ar.Meetings.purposeLabel.LEASE_RENEWAL}`);
     });
 
+    it("ends a follow-up without a note at the date, with no dangling colon", () => {
+        const withNote = row("FOLLOW_UP_DUE", { unit: "101", property: "Palm", date: "2026-12-10", note: "Call back" });
+        expect(bare(notificationText(withNote, enT, "en").body)).toMatch(/^Follow-up due for unit 101 at Palm \(.+\): Call back$/);
+        // The server leaves a blank note out; the shorter sentence is used in both languages.
+        const noNote = row("FOLLOW_UP_DUE", { unit: "101", property: "Palm", date: "2026-12-10" });
+        expect(bare(notificationText(noNote, enT, "en").body)).toMatch(/^Follow-up due for unit 101 at Palm \(.+\)\.$/);
+        expect(bare(notificationText(noNote, arT, "ar").body)).toMatch(/^متابعة مستحقة للوحدة 101 في Palm \(.+\)\.$/);
+    });
+
     it("carries a meeting's free-text cancellation reason as typed", () => {
         const text = notificationText(
             row("MEETING_CANCELLED_REASON", { name: "Omar", title: "Key handover", note: "Office closed" }),

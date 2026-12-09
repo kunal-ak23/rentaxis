@@ -34,6 +34,9 @@ public enum EmailEventType {
     LEASE_RENEWAL_REMINDER  (TRANSACTIONAL, NONE,       EnumSet.of(RENTER)),
     RENEWAL_INTENT_CAPTURED (TRANSACTIONAL, NONE,       EnumSet.of(TENANT_ADMIN, PROPERTY_MANAGER)),
 
+    // Renewal follow-ups: one digest per staff user per day (FollowUpDueJob).
+    FOLLOW_UP_DUE           (TRANSACTIONAL, NONE,       EnumSet.of(USER)),
+
     // Cheque & Payment
     CHEQUE_RECEIVED         (TRANSACTIONAL, NONE,       EnumSet.of(RENTER, PROPERTY_MANAGER)),
     CHEQUE_DEPOSITED        (TRANSACTIONAL, NONE,       EnumSet.of(RENTER, PROPERTY_MANAGER)),
