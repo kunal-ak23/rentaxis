@@ -378,6 +378,104 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(schedule.split("Cash", -1)).hasSize(3);
     }
 
+    /**
+     * Review of #527: with the deposit unfolded (paid in cash beside cheque rent) the
+     * generator writes the rent instalments first and the deposit last. The booking
+     * cheque used to be taken off rent cheque 1 — 20,000 of PDC, a 5,000 cash
+     * deposit and the 5,000 booking cheque — so the rent rows came to 95,000 against
+     * 100,000 of rent and the deposit rows to 10,000 against a 5,000 deposit. It
+     * comes off the deposit row now.
+     */
+    @Test
+    void aBookingChequeBesideACashDeposit_isTakenOffTheDepositNotRentChequeOne() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        String today = today().toString();
+        LocalDate start = nextMonth();
+        addRow(wb.getSheet("Renters"), "Renter Five", "", "five@alwaha-sim.invalid", "+971501230006");
+        addRow(wb.getSheet("Leases"), "Al Waha Towers", "Tower 1", "202", "five@alwaha-sim.invalid",
+                start.toString(), start.plusYears(1).minusDays(1).toString(), "100000", "5000", "4", "CHEQUE", "",
+                "", "", "", "", "", "", "", "CASH", today, "ACTIVE", "5000", "BD-AW-02", today, "Emirates NBD");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        tx.executeWithoutResult(s -> {
+            Lease l202 = leasesByUnit().get("202");
+            assertThat(l202.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(l202.getPostedAt()).isNotNull();
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l202.getId());
+            assertThat(kindTotal(grid, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT))
+                    .as("RENT rows = the rent").isEqualByComparingTo("100000");
+            assertThat(kindTotal(grid, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT))
+                    .as("DEPOSIT rows = the deposit").isEqualByComparingTo("5000");
+            // Four whole rent cheques, rent cheque 1 untouched.
+            assertThat(grid).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT)
+                    .hasSize(4).allSatisfy(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("25000");
+                        assertThat(c.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+                    });
+            // The booking cheque paid the whole deposit: the cash deposit row is gone
+            // and the deposit is the booking cheque alone.
+            assertThat(grid).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getChequeNumber()).isEqualTo("BD-AW-02");
+                        assertThat(c.getAmount()).isEqualByComparingTo("5000");
+                    });
+            assertThat(grid).noneMatch(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+            BigDecimal contract = leaseLines.findByLease_IdOrderBySeqNoAsc(l202.getId()).stream()
+                    .map(LeaseLine::getNetAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            assertThat(contract).isEqualByComparingTo("105000");
+            assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .as("cheques = contract").isEqualByComparingTo(contract);
+            assertTrialBalanceBalances();
+        });
+    }
+
+    /**
+     * Review of #527: when the deposit is paid the same way as the rent the grid is
+     * what it was before #527 — the deposit and fees folded into a MIXED cheque 1 —
+     * and a booking cheque still comes off that cheque 1.
+     */
+    @Test
+    void sameModeForDepositAndRent_keepsTheFoldedChequeOne_andTheBookingComesOffIt() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        // 102 pays its deposit by cheque like its rent (the workbook says BANK_TRANSFER).
+        wb.getSheet("Leases").getRow(4).getCell(18).setCellValue("CHEQUE");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        tx.executeWithoutResult(s -> {
+            Map<String, Lease> byUnit = leasesByUnit();
+            // 301, no Cheques sheet: twelve PDCs, the 9,800 deposit and 1,000 fee in cheque 1.
+            List<Cheque> g301 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("301").getId());
+            assertThat(g301).hasSize(12)
+                    .allSatisfy(c -> assertThat(c.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC));
+            assertThat(g301.getFirst().getRowKind()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED);
+            assertThat(g301.subList(1, 12)).allSatisfy(c -> assertThat(c.getRowKind())
+                    .isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT));
+            assertThat(g301.getFirst().getAmount().subtract(g301.get(1).getAmount()))
+                    .isGreaterThanOrEqualTo(new BigDecimal("10800"));
+            assertThat(g301.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .isEqualByComparingTo("108800");
+
+            // 102: 4 × 13,000 of rent, cheque 1 folding the 5,200 deposit and 1,000
+            // fee less the 5,000 booking cheque, which stands last.
+            List<Cheque> g102 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("102").getId());
+            assertThat(g102).extracting(Cheque::getAmount).usingElementComparator(BigDecimal::compareTo)
+                    .containsExactly(new BigDecimal("14200"), new BigDecimal("13000"), new BigDecimal("13000"),
+                            new BigDecimal("13000"), new BigDecimal("5000"));
+            assertThat(g102).extracting(Cheque::getRowKind).containsExactly(
+                    com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED,
+                    com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT,
+                    com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT,
+                    com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT,
+                    com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+            assertThat(g102.getLast().getChequeNumber()).isEqualTo("BD-AW-01");
+        });
+    }
+
+    private static BigDecimal kindTotal(List<Cheque> grid, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind kind) {
+        return grid.stream().filter(c -> c.getRowKind() == kind).map(Cheque::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     /** What the pre-fix import left behind — ACTIVE, never posted — is refused by name. */
     @Test
     void anActiveLeaseThatWasNeverPosted_isRefusedClearly() throws Exception {

@@ -716,12 +716,18 @@ public class ContractGenerationService {
         values.put("TERMS_TABLE", termsTable);
         values.put("FORM_GRACE_ROW", graceFormRow(lease));
         values.put("SCHEDULE_GRACE_ROW", graceScheduleRow(lease));
-        String parking = parkingText(attachedBays(lease, unit));
+        List<ParkingSpot> bays = attachedBays(lease, unit);
+        String parking = parkingText(bays);
+        // The form is bilingual: the Arabic on its own line under the English, as the
+        // mode of payment does (review of #527). Bay numbers and plates stay as typed.
+        String parkingAr = "<div style=\"direction:rtl; text-align:left;\">" + parkingTextAr(bays) + "</div>";
         values.put("FORM_PARKING_ROW", parking.isEmpty() ? ""
-                : "<tr><td class=\"k\">Parking</td><td class=\"v\" colspan=\"4\">" + parking
+                : "<tr><td class=\"k\">Parking</td><td class=\"v\" colspan=\"4\">" + parking + parkingAr
                         + "</td><td class=\"ka\">موقف السيارات</td></tr>");
         values.put("SCHEDULE_PARKING_ROW", parking.isEmpty() ? ""
-                : "<tr><td class=\"period-lbl\" colspan=\"8\">Parking : " + parking + "</td></tr>");
+                : "<tr><td class=\"period-lbl\" colspan=\"8\">Parking : " + parking
+                        + "<div style=\"direction:rtl; text-align:left;\">موقف السيارات : " + parkingTextAr(bays)
+                        + "</div></td></tr>");
         values.putAll(tenancyFormValues(lease, unit, property, cheques));
 
         return substituteAll(template, values);
@@ -826,12 +832,19 @@ public class ContractGenerationService {
         return new RentRow("Annual Rent", "الإيجار السنوي", annualRent(lease, lines));
     }
 
-    /** "82 days" in Arabic, the noun agreeing with the count. */
+    /**
+     * "82 days" in Arabic, the noun agreeing with the count. Past 100 the noun
+     * follows the last two digits (review of #527): 103–110 take the plural
+     * (105 أيام), 111–199 the accusative singular (111 يوماً), and 100–102 and
+     * every whole hundred the genitive singular (200 يوم).
+     */
     static String daysAr(long n) {
         if (n == 1) return "يوم واحد";
         if (n == 2) return "يومان";
-        if (n <= 10) return n + " أيام";
-        return n + " يوماً";
+        long r = n % 100;
+        if (r >= 3 && r <= 10) return n + " أيام";
+        if (r >= 11) return n + " يوماً";
+        return n + " يوم";
     }
 
     /**
@@ -1118,6 +1131,15 @@ public class ContractGenerationService {
                         + (b.getVehiclePlate() == null || b.getVehiclePlate().isBlank() ? ""
                                 : " (Vehicle: " + escapeUserText(b.getVehiclePlate().strip()) + ")"))
                 .collect(Collectors.joining(", "));
+    }
+
+    /** {@link #parkingText} in Arabic: "موقف P-12 (المركبة: Dubai A 12345)، موقف P-13". */
+    static String parkingTextAr(List<ParkingSpot> bays) {
+        return bays.stream()
+                .map(b -> "موقف " + escapeUserText(b.getSpotNumber())
+                        + (b.getVehiclePlate() == null || b.getVehiclePlate().isBlank() ? ""
+                                : " (المركبة: " + escapeUserText(b.getVehiclePlate().strip()) + ")"))
+                .collect(Collectors.joining("، "));
     }
 
     /** Lease schedule, section 2: "Grace period from .. to ..", or nothing. */

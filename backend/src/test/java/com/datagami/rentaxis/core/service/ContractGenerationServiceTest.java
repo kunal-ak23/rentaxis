@@ -1324,4 +1324,77 @@ class ContractGenerationServiceTest {
         String none = renderedHtml(svc, lease);
         assertThat(none).doesNotContain("Bay ").doesNotContain("Vehicle:").doesNotContain("{{");
     }
+
+    /**
+     * Review of #527: the rent label turns at 360 days — the window {@code annualise}
+     * treats as a year. 359 days is a short term; 360 is a year.
+     */
+    @Test
+    void theRentLabelTurnsAnnualAt360Days() {
+        UUID tenantId = UUID.randomUUID();
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Lease lease = buildLease(tenantId, buildUnit(tenantId, property), buildRenter(tenantId), false);
+        List<LeaseLine> lines = List.of(leaseLine(1, "Rent", ChargeBehaviour.RENT, new BigDecimal("59000"), false));
+        lease.setStartDate(LocalDate.of(2027, 1, 1));
+
+        lease.setEndDate(LocalDate.of(2027, 1, 1).plusDays(358)); // 359 days
+        var shortTerm = ContractGenerationService.rentRow(lease, lines);
+        assertThat(shortTerm.labelEn()).isEqualTo("Total Rent (359 days)");
+        assertThat(shortTerm.labelAr()).isEqualTo("إجمالي الإيجار (359 يوماً)");
+        assertThat(shortTerm.amount()).isEqualByComparingTo("59000");
+
+        lease.setEndDate(LocalDate.of(2027, 1, 1).plusDays(359)); // 360 days
+        var year = ContractGenerationService.rentRow(lease, lines);
+        assertThat(year.labelEn()).isEqualTo("Annual Rent");
+        assertThat(year.labelAr()).isEqualTo("الإيجار السنوي");
+    }
+
+    /** Review of #527: the Arabic noun agrees with the last two digits past 100 too. */
+    @Test
+    void daysInArabicAgreeWithTheCount() {
+        assertThat(ContractGenerationService.daysAr(1)).isEqualTo("يوم واحد");
+        assertThat(ContractGenerationService.daysAr(2)).isEqualTo("يومان");
+        assertThat(ContractGenerationService.daysAr(3)).isEqualTo("3 أيام");
+        assertThat(ContractGenerationService.daysAr(10)).isEqualTo("10 أيام");
+        assertThat(ContractGenerationService.daysAr(11)).isEqualTo("11 يوماً");
+        assertThat(ContractGenerationService.daysAr(82)).isEqualTo("82 يوماً");
+        assertThat(ContractGenerationService.daysAr(99)).isEqualTo("99 يوماً");
+        assertThat(ContractGenerationService.daysAr(100)).isEqualTo("100 يوم");
+        assertThat(ContractGenerationService.daysAr(102)).isEqualTo("102 يوم");
+        assertThat(ContractGenerationService.daysAr(105)).isEqualTo("105 أيام");
+        assertThat(ContractGenerationService.daysAr(111)).isEqualTo("111 يوماً");
+        assertThat(ContractGenerationService.daysAr(200)).isEqualTo("200 يوم");
+        assertThat(ContractGenerationService.daysAr(359)).isEqualTo("359 يوماً");
+    }
+
+    /**
+     * Review of #527: the parking row's Arabic side reads in Arabic — "موقف" and
+     * "المركبة" — on page 1 and in the schedule; bay and plate as typed, escaped.
+     */
+    @Test
+    void theParkingRowHasAnArabicLine() throws Exception {
+        assertThat(ContractGenerationService.parkingTextAr(List.of(bay("P-12", " Dubai A 12345 "), bay("P<13", null))))
+                .isEqualTo("موقف P-12 (المركبة: Dubai A 12345)، موقف P&lt;13");
+        assertThat(ContractGenerationService.parkingTextAr(List.of())).isEmpty();
+
+        UUID tenantId = UUID.randomUUID();
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        unit.setId(UUID.randomUUID());
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        lease.setContractNumber(9L);
+        ContractGenerationService svc = buildSpyForFullFlow(lease, buildLandlordOrg(tenantId), buildRegister(),
+                buildLines(false), 8L, Files.createTempDirectory("contract-test-"));
+        com.datagami.rentaxis.domain.repository.ParkingSpotRepository spots =
+                mock(com.datagami.rentaxis.domain.repository.ParkingSpotRepository.class);
+        when(spots.findActiveAttachedTo(tenantId, List.of(unit.getId())))
+                .thenReturn(List.of(bay("P-12", "Dubai A 12345")));
+        svc.setParkingSpots(spots);
+
+        String html = renderedHtml(svc, lease);
+        String ar = "موقف P-12 (المركبة: Dubai A 12345)";
+        // Page 1's value cell and the schedule's row each carry the Arabic line.
+        assertThat(html.split(java.util.regex.Pattern.quote(ar), -1)).hasSize(3);
+        assertThat(html).contains("موقف السيارات : " + ar);
+    }
 }
