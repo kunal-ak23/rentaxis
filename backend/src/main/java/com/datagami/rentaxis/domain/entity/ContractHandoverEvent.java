@@ -61,6 +61,15 @@ public class ContractHandoverEvent extends BaseTenantEntity {
     @Column(name = "checked_items", columnDefinition = "jsonb", nullable = false)
     private List<String> checkedItems = new ArrayList<>();
 
+    /**
+     * Changeset 211: the optional checklist keys this move marked "Not applicable" (today only
+     * {@code THIRD_PARTY_DECLARATION}). Never also in {@link #checkedItems}; empty on every
+     * older event.
+     */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "not_applicable_items", columnDefinition = "jsonb", nullable = false)
+    private List<String> notApplicableItems = new ArrayList<>();
+
     @Column(name = "moved_by")
     private UUID movedBy;
 

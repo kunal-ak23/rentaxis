@@ -483,10 +483,14 @@ public class PortfolioImportPersistService {
             boolean canGenerate = !chequeRows.isEmpty()
                     || (savedLease.getPaymentTerms() != null && savedLease.getPaymentTerms() >= 1);
             if (canGenerate) {
+                // Client, 7 Dec 2026: a deposit paid another way than the rent (cash
+                // beside cheques) is a row of its own. Folded into cheque 1 it took
+                // the rent's mode, and the contract printed cash as a cheque.
+                Boolean fold = signingMode == leaseMode ? null : Boolean.FALSE;
                 ChequeGenerationService.Proposal proposal = chequeGenerationService.proposeForSystemImport(
                         savedLease,
                         new GenerateChequesRequest(savedLease.getPaymentTerms(), startDate,
-                                null, null, null, null, null),
+                                null, null, null, fold, null),
                         chequeRows.isEmpty());
                 if (proposal.problem() != null) {
                     gridProblem = proposal.problem();
@@ -494,7 +498,9 @@ public class PortfolioImportPersistService {
                     // Rent instalments take the lease's method; the rows due at
                     // signing (deposit, fees) take DepositPaymentMethod when given.
                     for (ChequeGenerationService.Row r : proposal.rows()) {
-                        boolean atSigning = !chequeRows.isEmpty() || !r.narration().startsWith("Rent");
+                        boolean atSigning = !chequeRows.isEmpty()
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE;
                         // The generator's own VAT for the row (review P2-3): a deposit
                         // row it wrote carries none, and must not be handed the rent's
                         // VAT by the pro-rata default.

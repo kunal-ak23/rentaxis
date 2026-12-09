@@ -413,3 +413,5 @@ databaseChangeLog:
       file: db/changelog/changesets/202-contract-handover.yaml
   - include:
       file: db/changelog/changesets/207-contract-handover-backfill.yaml
+  - include:
+      file: db/changelog/changesets/211-parking-plate-handover-na.yaml

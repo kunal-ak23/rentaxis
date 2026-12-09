@@ -16,7 +16,7 @@ export type HandoverTeam = "LEASING" | "ACCOUNTS";
 export const HANDOVER_CHECKLIST_ITEMS = [
     "SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS",
     "LEDGER_CHECKED", "DOCUMENTS_COMPLETE", "CHEQUE_COUNT_MATCHES",
-    "CHEQUES_SCANNED", "CHEQUES_SENT_TO_BANK", "FILE_ARCHIVED",
+    "CHEQUES_SCANNED", "CHEQUES_SENT_TO_BANK", "FILE_ARCHIVED", "THIRD_PARTY_DECLARATION",
 ] as const;
 
 export type HandoverEvent = {
@@ -31,6 +31,8 @@ export type HandoverEvent = {
     movedAt: string;
     /** A reserved key for an entry no person made (FILED_BEFORE_TRACKING: filed when tracking went live); null otherwise. */
     systemNote?: string | null;
+    /** Changeset 211: optional items this move marked "Not applicable"; absent from older servers. */
+    notApplicableItems?: string[];
 };
 
 export type ContractHandover = {
@@ -44,6 +46,8 @@ export type ContractHandover = {
     otherInstalmentCount: number;
     stageSince: string | null;
     history: HandoverEvent[];
+    /** Checklist items that may be marked "Not applicable" instead of ticked (the third-party declaration). */
+    optionalItems?: string[];
 };
 
 export type HandoverRow = {
@@ -73,7 +77,11 @@ const ADVANCE_PATH: Record<Exclude<HandoverStage, "WITH_LEASING">, string> = {
     FILED: "file",
 };
 
-export type HandoverMove = { fromStage: HandoverStage; checkedItems?: string[]; note?: string | null };
+export type HandoverMove = {
+    fromStage: HandoverStage; checkedItems?: string[]; note?: string | null;
+    /** Optional items marked "Not applicable" (only those in `optionalItems`). */
+    notApplicableItems?: string[];
+};
 
 export const handoverApi = {
     get: (leaseId: string) => apiGet<ContractHandover>(`/leases/${leaseId}/handover`),

@@ -1153,4 +1153,175 @@ class ContractGenerationServiceTest {
         // initial seen U+FEB3 and the lam-alef ligature U+FEFC — not isolated letters.
         assertThat(nameGlyphs).contains(0xFEB3, 0xFEFC);
     }
+
+    // ------------------------------------------------------------------
+    // Client meeting 7 Dec 2026: total rent on a short term, cash as cash,
+    // the unit's parking bays and vehicles on the contract.
+    // ------------------------------------------------------------------
+
+    /** The rendered contract HTML for {@code lease} with these lines and this register. */
+    private String renderedHtml(ContractGenerationService svc, Lease lease) {
+        ArgumentCaptor<String> htmlCaptor = ArgumentCaptor.forClass(String.class);
+        svc.previewContract(lease.getId());
+        verify(svc).renderPdf(htmlCaptor.capture());
+        return htmlCaptor.getValue();
+    }
+
+    private static String pdfText(ContractGenerationService svc, String html) throws Exception {
+        org.mockito.Mockito.doCallRealMethod().when(svc).renderPdf(any(String.class));
+        byte[] pdf = svc.renderPdf(html);
+        try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            // Whitespace folded: a narrow cell may wrap its words onto two lines.
+            return new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
+        }
+    }
+
+    /**
+     * Client meeting, 7 Dec: an 82-day cut-off contract's page 1 said "Annual Rent". A term
+     * shorter than a year states the rent it charges, with the term, in both
+     * languages; the figure is that rent, not a per-year figure nobody pays.
+     */
+    @Test
+    void aShortTermStatesTheTotalRentForTheTermNotAnAnnualRent() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        LandlordOrg landlord = buildLandlordOrg(tenantId);
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        lease.setStartDate(LocalDate.of(2026, 10, 1));
+        lease.setEndDate(LocalDate.of(2026, 12, 21)); // 82 days
+        lease.setContractNumber(77L);
+        List<LeaseLine> lines = List.of(leaseLine(1, "Rent", ChargeBehaviour.RENT, new BigDecimal("12350"), false));
+        ContractGenerationService svc = buildSpyForFullFlow(
+                lease, landlord, List.of(), lines, 76L, Files.createTempDirectory("contract-test-"));
+
+        var v = svc.tenancyFormValues(lease, unit, property, List.of());
+        assertThat(v.get("FORM_RENT_LABEL")).isEqualTo("Total Rent (82 days)");
+        assertThat(v.get("FORM_RENT_LABEL_AR")).isEqualTo("إجمالي الإيجار (82 يوماً)");
+        assertThat(v.get("FORM_ANNUAL_RENT")).startsWith("12,350.00 AED");
+
+        String html = renderedHtml(svc, lease);
+        // The label cell (clause 42 of the terms speaks of "Annual Rent" as a measure, and stays).
+        assertThat(html).contains("<td class=\"k\">Total Rent (82 days)</td>")
+                .doesNotContain(">Annual Rent<").doesNotContain("الإيجار السنوي");
+        assertThat(pdfText(svc, html)).contains("Total Rent (82 days)");
+    }
+
+    /** A twelve-month term keeps "Annual Rent" and its figure. */
+    @Test
+    void aTwelveMonthTermKeepsTheAnnualRent() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false); // 24 Apr 2026 - 23 Apr 2027
+        ContractGenerationService svc = buildSpyForFullFlow(lease, buildLandlordOrg(tenantId), List.of(),
+                buildLines(false), 1L, Files.createTempDirectory("contract-test-"));
+
+        var v = svc.tenancyFormValues(lease, unit, property, List.of());
+        assertThat(v.get("FORM_RENT_LABEL")).isEqualTo("Annual Rent");
+        assertThat(v.get("FORM_RENT_LABEL_AR")).isEqualTo("الإيجار السنوي");
+        assertThat(v.get("FORM_ANNUAL_RENT")).startsWith("55,000.00 AED");
+    }
+
+    /**
+     * Client meeting, 7 Dec: cash must show as cash. One PDC, one rent instalment in cash and a
+     * deposit paid in cash: Section 4 names each cash row Cash, and page 1 states the
+     * deposit's own mode beside its amount and counts the cash in the mode of payment.
+     */
+    @Test
+    void cashRentAndACashDepositPrintAsCashAndTheDepositStatesItsMode() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        LandlordOrg landlord = buildLandlordOrg(tenantId);
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        lease.setContractNumber(500L);
+        List<LeaseLine> lines = List.of(
+                leaseLine(1, "Rent", ChargeBehaviour.RENT, new BigDecimal("55000"), false),
+                leaseLine(2, "Security Deposit", ChargeBehaviour.DEPOSIT, new BigDecimal("3000"), false));
+        Cheque pdc = chq(1, LocalDate.of(2026, 4, 24), "300101", "Specimen Bank", new BigDecimal("27500"), "Rent - 1st");
+        pdc.setRowKind(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+        Cheque cashRent = chq(2, LocalDate.of(2026, 10, 24), null, null, new BigDecimal("27500"), "Rent - 2nd");
+        cashRent.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        cashRent.setRowKind(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+        Cheque cashDeposit = chq(3, LocalDate.of(2026, 4, 20), null, null, new BigDecimal("3000"), "Security Deposit");
+        cashDeposit.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        cashDeposit.setRowKind(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+        List<Cheque> register = List.of(pdc, cashRent, cashDeposit);
+        ContractGenerationService svc = buildSpyForFullFlow(
+                lease, landlord, register, lines, 499L, Files.createTempDirectory("contract-test-"));
+
+        String html = renderedHtml(svc, lease);
+        assertThat(html).contains("3,000.00 AED (Cash)").contains("1 cheque + Cash");
+        String[] rows = svc.buildSection4Rows(lease, register, landlord.getName()).split("</tr>");
+        assertThat(rows[0]).contains("<td>300101</td>");
+        assertThat(rows[1]).contains("<td>Cash</td>").contains("27,500.00");
+        assertThat(rows[2]).contains("<td>Cash</td>").contains("3,000.00");
+
+        String text = pdfText(svc, html);
+        assertThat(text).contains("3,000.00 AED (Cash)").contains("1 cheque + Cash");
+        String schedule = text.substring(text.indexOf("Payment Details"));
+        assertThat(schedule.split("Cash", -1)).hasSize(3);
+    }
+
+    /** A deposit paid by cheque says so too; a register with no deposit row adds nothing. */
+    @Test
+    void theDepositModeComesFromItsOwnRows() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        ContractGenerationService svc = buildSpyForFullFlow(lease, buildLandlordOrg(tenantId), List.of(),
+                buildLines(false), 1L, Files.createTempDirectory("contract-test-"));
+        Cheque deposit = chq(1, LocalDate.of(2026, 4, 20), "1", "B", new BigDecimal("3000"), "Security Deposit");
+        deposit.setRowKind(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+
+        assertThat(svc.tenancyFormValues(lease, unit, property, List.of(deposit)).get("FORM_DEPOSIT"))
+                .startsWith("3,000.00 AED (Cheque)");
+        assertThat(svc.tenancyFormValues(lease, unit, property, List.of()).get("FORM_DEPOSIT"))
+                .isEqualTo("3,000.00 AED");
+    }
+
+    private static com.datagami.rentaxis.domain.entity.ParkingSpot bay(String number, String plate) {
+        com.datagami.rentaxis.domain.entity.ParkingSpot s = new com.datagami.rentaxis.domain.entity.ParkingSpot();
+        s.setId(UUID.randomUUID());
+        s.setSpotNumber(number);
+        s.setVehiclePlate(plate);
+        return s;
+    }
+
+    /**
+     * Client meeting, 7 Dec: the unit's parking on the contract. Every bay attached to the unit,
+     * with the vehicle plate when one is recorded, on page 1 and in the schedule;
+     * nothing at all when the unit has no bay. The bays are read for the lease's own
+     * organisation.
+     */
+    @Test
+    void theUnitsAttachedBaysAndVehiclesPrintOnTheContract() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        Property property = buildProperty(tenantId, PropertyType.RESIDENTIAL);
+        Unit unit = buildUnit(tenantId, property);
+        unit.setId(UUID.randomUUID());
+        Lease lease = buildLease(tenantId, unit, buildRenter(tenantId), false);
+        lease.setContractNumber(9L);
+        ContractGenerationService svc = buildSpyForFullFlow(lease, buildLandlordOrg(tenantId), buildRegister(),
+                buildLines(false), 8L, Files.createTempDirectory("contract-test-"));
+        com.datagami.rentaxis.domain.repository.ParkingSpotRepository spots =
+                mock(com.datagami.rentaxis.domain.repository.ParkingSpotRepository.class);
+        when(spots.findActiveAttachedTo(tenantId, List.of(unit.getId())))
+                .thenReturn(List.of(bay("P-12", "Dubai A 12345"), bay("P-13", null)));
+        svc.setParkingSpots(spots);
+
+        String html = renderedHtml(svc, lease);
+        String parking = "Bay P-12 (Vehicle: Dubai A 12345), Bay P-13";
+        assertThat(html.split(java.util.regex.Pattern.quote(parking), -1)).hasSize(3);
+        String text = pdfText(svc, html);
+        assertThat(text).contains("Bay P-12 (Vehicle: Dubai A 12345)");
+
+        when(spots.findActiveAttachedTo(tenantId, List.of(unit.getId()))).thenReturn(List.of());
+        org.mockito.Mockito.clearInvocations(svc);
+        doReturn(STUB_PDF_BYTES).when(svc).renderPdf(any(String.class));
+        String none = renderedHtml(svc, lease);
+        assertThat(none).doesNotContain("Bay ").doesNotContain("Vehicle:").doesNotContain("{{");
+    }
 }

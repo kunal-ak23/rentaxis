@@ -335,6 +335,49 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         });
     }
 
+    @Autowired ContractGenerationService contracts;
+
+    /**
+     * Client, 7 Dec 2026: "a payment received in cash did not show as cash on the
+     * contract". 301 has no Cheques sheet and pays rent by cheque but its deposit in
+     * cash (DepositPaymentMethod CASH). The generated grid used to fold the deposit
+     * and the admin fee into cheque 1, a PDC, so the contract printed the cash as a
+     * cheque. They are rows of their own now, in cash, and the contract says so.
+     */
+    @Test
+    void aCashDepositBesideChequeRentIsACashRowAndTheContractSaysCash() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        wb.getSheet("Leases").getRow(3).getCell(18).setCellValue("CASH");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        UUID leaseId = tx.execute(s -> {
+            Lease l301 = leasesByUnit().get("301");
+            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l301.getId());
+            // 12 rent cheques, and the 9,800 deposit and 1,000 admin fee taken in cash.
+            assertThat(grid).filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
+                    .hasSize(12).allSatisfy(c -> assertThat(c.getRowKind())
+                            .isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT));
+            assertThat(grid).filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH)
+                    .extracting(Cheque::getAmount).usingElementComparator(BigDecimal::compareTo)
+                    .containsExactlyInAnyOrder(new BigDecimal("9800"), new BigDecimal("1000"));
+            assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .isEqualByComparingTo("108800.00");
+            assertTrialBalanceBalances();
+            return l301.getId();
+        });
+
+        byte[] pdf = contracts.previewContract(leaseId);
+        String text;
+        try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            // Whitespace folded: a narrow cell may wrap its words onto two lines.
+            text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
+        }
+        assertThat(text).contains("9,800.00 AED (Cash)").contains("12 cheques + Cash");
+        String schedule = text.substring(text.indexOf("Payment Details"));
+        assertThat(schedule.split("Cash", -1)).hasSize(3);
+    }
+
     /** What the pre-fix import left behind — ACTIVE, never posted — is refused by name. */
     @Test
     void anActiveLeaseThatWasNeverPosted_isRefusedClearly() throws Exception {

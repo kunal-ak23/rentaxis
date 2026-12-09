@@ -716,6 +716,12 @@ public class ContractGenerationService {
         values.put("TERMS_TABLE", termsTable);
         values.put("FORM_GRACE_ROW", graceFormRow(lease));
         values.put("SCHEDULE_GRACE_ROW", graceScheduleRow(lease));
+        String parking = parkingText(attachedBays(lease, unit));
+        values.put("FORM_PARKING_ROW", parking.isEmpty() ? ""
+                : "<tr><td class=\"k\">Parking</td><td class=\"v\" colspan=\"4\">" + parking
+                        + "</td><td class=\"ka\">موقف السيارات</td></tr>");
+        values.put("SCHEDULE_PARKING_ROW", parking.isEmpty() ? ""
+                : "<tr><td class=\"period-lbl\" colspan=\"8\">Parking : " + parking + "</td></tr>");
         values.putAll(tenancyFormValues(lease, unit, property, cheques));
 
         return substituteAll(template, values);
@@ -741,11 +747,24 @@ public class ContractGenerationService {
         // Annual rent is the contract's own rent line (not addendum or extension
         // lines), stated per year when its window is not a year (annualRent). Contract
         // value is every rent line over the term, as the client's contracts state it.
-        BigDecimal annual = annualRent(lease, chargeLines(lease));
-        v.put("FORM_ANNUAL_RENT", moneyWithWords(annual));
+        RentRow rentRow = rentRow(lease, chargeLines(lease));
+        v.put("FORM_RENT_LABEL", rentRow.labelEn());
+        v.put("FORM_RENT_LABEL_AR", rentRow.labelAr());
+        v.put("FORM_ANNUAL_RENT", moneyWithWords(rentRow.amount()));
         v.put("FORM_CONTRACT_VALUE", moneyWithWords(rent));
-        v.put("FORM_DEPOSIT", deposit.signum() == 0 ? "&#160;" : formatAmount(deposit) + " AED");
         List<Cheque> standing = cheques == null ? List.of() : printableCheques(lease, cheques);
+        // Client, 7 Dec 2026: the deposit states how it is paid, from its own register
+        // rows — a deposit taken in cash beside rent paid by cheque read as a cheque.
+        // One mode only: a deposit split over several modes is listed in Section 4.
+        List<com.datagami.rentaxis.domain.entity.enums.ChequeMode> depositModes = standing.stream()
+                .filter(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                .map(Cheque::getMode).filter(java.util.Objects::nonNull).distinct().toList();
+        String depositText = deposit.signum() == 0 ? "&#160;" : formatAmount(deposit) + " AED";
+        if (deposit.signum() != 0 && depositModes.size() == 1) {
+            depositText += " (" + modeLabelEn(depositModes.get(0)) + ")"
+                    + "<div style=\"direction:rtl; text-align:left;\">" + modeLabelAr(depositModes.get(0)) + "</div>";
+        }
+        v.put("FORM_DEPOSIT", depositText);
         long chequeCount = standing.stream().filter(ContractGenerationService::isCheque).count();
         List<com.datagami.rentaxis.domain.entity.enums.ChequeMode> others = standing.stream().map(Cheque::getMode)
                 .filter(m -> m != null && m != com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
@@ -772,6 +791,47 @@ public class ContractGenerationService {
                 : unit.getSizeSqft().multiply(SQFT_TO_SQM).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
         v.put("FORM_LANDLORD_EMAIL", "&#160;");
         return v;
+    }
+
+    /** Page 1's rent row: its label in English and Arabic, and its figure. */
+    record RentRow(String labelEn, String labelAr, BigDecimal amount) {
+    }
+
+    /**
+     * Client, 7 Dec 2026: an 82-day cut-off contract said "Annual Rent". A term
+     * shorter than a year (under 360 days, the window {@link #annualise} already
+     * treats as a year) states the rent it charges over the term, "Total Rent
+     * (82 days)": a per-year figure for a term nobody pays a year of was read as
+     * the contract's rent. A year, or longer, keeps "Annual Rent", per year, as the
+     * DLD form states it; the Contract Value row beside it carries the total.
+     */
+    static RentRow rentRow(Lease lease, List<LeaseLine> lines) {
+        LeaseLine rentLine = LeaseService.contractRentLine(lease, lines);
+        long days = rentLine == null && (lease.getStartDate() == null || lease.getEndDate() == null)
+                ? 0 : LeaseService.rentWindowDays(lease, rentLine);
+        if (days > 0 && days < 360) {
+            BigDecimal total = BigDecimal.ZERO;
+            if (rentLine != null) {
+                total = nz(rentLine.getNetAmount());
+            } else {
+                for (LeaseLine l : lines) {
+                    if (l.getChargeType() != null && l.getChargeType().getBehaviour() == ChargeBehaviour.RENT) {
+                        total = total.add(nz(l.getNetAmount()));
+                    }
+                }
+            }
+            return new RentRow("Total Rent (" + days + (days == 1 ? " day)" : " days)"),
+                    "إجمالي الإيجار (" + daysAr(days) + ")", total);
+        }
+        return new RentRow("Annual Rent", "الإيجار السنوي", annualRent(lease, lines));
+    }
+
+    /** "82 days" in Arabic, the noun agreeing with the count. */
+    static String daysAr(long n) {
+        if (n == 1) return "يوم واحد";
+        if (n == 2) return "يومان";
+        if (n <= 10) return n + " أيام";
+        return n + " يوماً";
     }
 
     /**
@@ -1029,6 +1089,35 @@ public class ContractGenerationService {
         return "<tr><td class=\"k\">Grace Period: From</td><td class=\"v\">" + formatDate(lease.getGraceStartDate())
                 + "</td><td class=\"ka\">فترة السماح: من</td><td class=\"k\">To</td><td class=\"v\">"
                 + formatDate(lease.getGraceEndDate()) + "</td><td class=\"ka\">إلى</td></tr>";
+    }
+
+    private com.datagami.rentaxis.domain.repository.ParkingSpotRepository parkingSpots;
+
+    /** Absent in unit tests built by hand, which then print no parking. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setParkingSpots(com.datagami.rentaxis.domain.repository.ParkingSpotRepository parkingSpots) {
+        this.parkingSpots = parkingSpots;
+    }
+
+    /**
+     * Client, 7 Dec 2026: the parking bays attached to the contract's unit (changeset
+     * 175), read for the lease's own organisation. The attachment is the unit's, so
+     * the contract prints what the unit has when it is generated.
+     */
+    List<ParkingSpot> attachedBays(Lease lease, Unit unit) {
+        if (parkingSpots == null || unit == null || unit.getId() == null || lease.getTenantId() == null) {
+            return List.of();
+        }
+        return parkingSpots.findActiveAttachedTo(lease.getTenantId(), List.of(unit.getId()));
+    }
+
+    /** "Bay P-12 (Vehicle: Dubai A 12345), Bay P-13", escaped; "" with no bay. */
+    static String parkingText(List<ParkingSpot> bays) {
+        return bays.stream()
+                .map(b -> "Bay " + escapeUserText(b.getSpotNumber())
+                        + (b.getVehiclePlate() == null || b.getVehiclePlate().isBlank() ? ""
+                                : " (Vehicle: " + escapeUserText(b.getVehiclePlate().strip()) + ")"))
+                .collect(Collectors.joining(", "));
     }
 
     /** Lease schedule, section 2: "Grace period from .. to ..", or nothing. */
