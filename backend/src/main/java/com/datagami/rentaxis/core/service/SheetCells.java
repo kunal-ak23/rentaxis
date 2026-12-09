@@ -82,8 +82,7 @@ public final class SheetCells {
     /**
      * The formats a date cell may be typed in.
      *
-     * <p>ISO is what the template emits and what every error message names. The two
-     * day-first forms are there because the client's own PACT exports print
+     * <p>ISO is one form every error message names. The day-first forms are there because the client's own PACT exports print
      * {@code 28-08-2025} (see the General Ledger exports), and an accountant
      * assembling a cut-over workbook pastes from those. A pasted column that is a
      * hard error on every row is a workbook nobody can import, and the alternative —
@@ -99,11 +98,38 @@ public final class SheetCells {
      */
     // Break-it R3 data3 F3: STRICT resolution for every form (ISO_LOCAL_DATE already is).
     // A SMART day-first pattern turned 31/11/2026 into 2026-11-30 and posted a lease on
-    // a date nobody typed; the bank-statement importer's strict formatter is reused.
+    // a date nobody typed.
+    //
+    // 7 Dec 2026 meeting: the day and month may be typed without a leading zero (1/2/2026)
+    // and the year with two digits (01/02/26 is 2026; a two-digit year is always 20yy).
+    // Still day-first and still STRICT, so 12/31/2026 (month-first) and 31/2/26 are refused.
     private static final List<DateTimeFormatter> DATE_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE,
-            com.datagami.rentaxis.core.service.bank.StatementValues.formatter("dd-MM-uuuu"),
-            com.datagami.rentaxis.core.service.bank.StatementValues.formatter("dd/MM/uuuu"));
+            dayFirst('/', false), dayFirst('-', false),
+            dayFirst('/', true), dayFirst('-', true));
+
+    /** What {@link #parseDateOrNull} accepts, for the error a refused cell gets. */
+    public static final String DATE_FORMATS_HELP =
+            "DD/MM/YYYY, D/M/YYYY, DD/MM/YY (= 20YY), the same with '-', YYYY-MM-DD, or an Excel date cell";
+
+    /**
+     * Day, month, year, separated by {@code sep}: a day and a month of one or two digits
+     * (never three: 001/02/2026 is not a date), then a four-digit year or, with
+     * {@code twoDigitYear}, exactly two digits read as 2000-2099.
+     */
+    private static DateTimeFormatter dayFirst(char sep, boolean twoDigitYear) {
+        java.time.format.DateTimeFormatterBuilder b = new java.time.format.DateTimeFormatterBuilder()
+                .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendLiteral(sep)
+                .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendLiteral(sep);
+        if (twoDigitYear) {
+            b.appendValueReduced(java.time.temporal.ChronoField.YEAR, 2, 2, 2000);
+        } else {
+            b.appendValue(java.time.temporal.ChronoField.YEAR, 4, 4, java.time.format.SignStyle.NOT_NEGATIVE);
+        }
+        return b.toFormatter(Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT);
+    }
 
     /** The date this cell holds, or null when it is blank or in none of {@link #DATE_FORMATS}. */
     public static LocalDate parseDateOrNull(String raw) {

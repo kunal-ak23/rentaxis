@@ -433,14 +433,18 @@ public class ContractImportValidator {
         Set<String> keys = new LinkedHashSet<>();
         Set<String> seenDewa = new HashSet<>();
         Map<String, Integer> dewaRows = new LinkedHashMap<>();
+        // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
+        com.datagami.rentaxis.core.service.UnitsSheetColumns cols =
+                com.datagami.rentaxis.core.service.UnitsSheetColumns.of(sheet);
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || SheetCells.isRowEmpty(row)) continue;
             int rowNum = i + 1;
 
-            String propertyName = SheetCells.getCellString(row, 0);
-            String buildingName = SheetCells.getCellString(row, 1);
-            String unitNumber = SheetCells.getCellString(row, 2);
+            com.datagami.rentaxis.core.service.UnitsSheetColumns.Cells cells = cols.read(row);
+            String propertyName = cells.property();
+            String buildingName = cells.building();
+            String unitNumber = cells.unitNumber();
 
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName", "PropertyName is required"));
@@ -454,11 +458,11 @@ public class ContractImportValidator {
                 errors.add(new ImportErrorDTO("Units", rowNum, "UnitNumber",
                         "Unit '" + unitNumber + "' of '" + propertyName + "' is listed twice on this sheet"));
             }
-            enumCell(SheetCells.getCellString(row, 3), UnitType.class, false,
+            enumCell(cells.unitType(), UnitType.class, false,
                     "Units", rowNum, "UnitType", errors);
-            numericCell(SheetCells.getCellString(row, 4), "Units", rowNum, "SizeSqft", errors);
-            numericCell(SheetCells.getCellString(row, 5), "Units", rowNum, "ExpectedRent", errors);
-            String dewa = SheetCells.getCellString(row, 6);
+            cols.sizeSqft(cells, "Units", rowNum, errors);
+            numericCell(cells.expectedRent(), "Units", rowNum, "ExpectedRent", errors);
+            String dewa = cells.dewa();
             com.datagami.rentaxis.core.service.UnitRules.dewaProblem(dewa).ifPresent(msg ->
                     errors.add(new ImportErrorDTO("Units", rowNum, "DewaPremiseNo", msg)));
             String dewaKey = com.datagami.rentaxis.core.service.UnitRules.normaliseDewa(dewa);
@@ -1124,7 +1128,8 @@ public class ContractImportValidator {
         LocalDate d = SheetCells.parseDateOrNull(raw);
         if (d == null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, field,
-                    field + " '" + raw.trim() + "' is not a date; use YYYY-MM-DD"));
+                    field + " '" + raw.trim() + "' is not a date; use "
+                            + com.datagami.rentaxis.core.service.SheetCells.DATE_FORMATS_HELP));
         } else if (!com.datagami.rentaxis.core.service.ledger.PostingService.isNumberable(d)) {
             // Break-it R2 money2 review N2: caught at preview, not as posting.dateOutOfRange at bulk post.
             errors.add(new ImportErrorDTO(sheet, rowNum, field,

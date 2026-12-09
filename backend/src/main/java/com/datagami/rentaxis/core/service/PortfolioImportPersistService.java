@@ -160,11 +160,36 @@ public class PortfolioImportPersistService {
         Sheet rentersSheet = PortfolioSheets.tenants(workbook);
         Sheet leasesSheet = PortfolioSheets.contracts(workbook);
 
-        // 1. Create Properties
+        // 7 Dec 2026 meeting: what the organisation already holds of the properties this
+        // workbook names — the same answer the validator acted on (PortfolioExisting).
+        UUID tenantId = com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId();
+        Set<String> sheetPropertyNames = new LinkedHashSet<>();
+        for (int i = 1; i <= propertiesSheet.getLastRowNum(); i++) {
+            Row row = propertiesSheet.getRow(i);
+            if (row != null && !isRowEmpty(row) && !getCellString(row, 0).isEmpty()) {
+                sheetPropertyNames.add(getCellString(row, 0));
+            }
+        }
+        PortfolioExisting existing = PortfolioExisting.load(tenantId, propertyRepository, unitRepository,
+                sheetPropertyNames);
+
+        // 1. Create Properties — or use the organisation's own, untouched.
         Map<String, Property> propertyMap = new LinkedHashMap<>();
+        Set<UUID> heldPropertyIds = new HashSet<>();
+        int propertiesCreated = 0;
         for (int i = 1; i <= propertiesSheet.getLastRowNum(); i++) {
             Row row = propertiesSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+
+            Property held = existing.property(getCellString(row, 0));
+            if (held != null) {
+                // Its fields are not overwritten. Its ledger leaves are made if missing,
+                // as for a new one: the leases about to be written post against them.
+                propertyAccountService.generateMissing(held.getId());
+                propertyMap.put(getCellString(row, 0).toLowerCase(), held);
+                heldPropertyIds.add(held.getId());
+                continue;
+            }
 
             Property p = new Property();
             p.setNameEn(getCellString(row, 0));
@@ -185,11 +210,20 @@ public class PortfolioImportPersistService {
             // credit account from the property's mapping when it is applied.
             propertyAccountService.generateMissing(saved.getId());
             propertyMap.put(p.getNameEn().toLowerCase(), saved);
+            propertiesCreated++;
         }
-        job.setPropertiesCreated(propertyMap.size());
+        job.setPropertiesCreated(propertiesCreated);
 
-        // 2. Create Buildings (deduplicate by property + buildingName)
+        // 2. Create Buildings (deduplicate by property + buildingName). An existing
+        // property's own buildings are used by name (case ignored).
         Map<String, Building> buildingMap = new LinkedHashMap<>(); // "propertyName|buildingName" -> Building
+        for (Map.Entry<String, Property> e : propertyMap.entrySet()) {
+            if (!heldPropertyIds.contains(e.getValue().getId())) continue;
+            for (Building b : buildingRepository.findByPropertyId(e.getValue().getId())) {
+                if (b.getNameEn() == null) continue;
+                buildingMap.putIfAbsent(e.getKey() + "|" + b.getNameEn().trim().toLowerCase(), b);
+            }
+        }
         int buildingsCreated = 0;
         for (int i = 1; i <= unitsSheet.getLastRowNum(); i++) {
             Row row = unitsSheet.getRow(i);
@@ -211,19 +245,31 @@ public class PortfolioImportPersistService {
         }
         job.setBuildingsCreated(buildingsCreated);
 
-        // 3. Create Units
+        // 3. Create Units — or use the existing property's own, untouched.
         Map<String, Unit> unitMap = new LinkedHashMap<>(); // "propertyName|buildingName|unitNumber" -> Unit
+        Set<UUID> heldUnitIds = new HashSet<>();
+        int unitsCreated = 0;
+        // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
+        UnitsSheetColumns unitCols = UnitsSheetColumns.of(unitsSheet);
         for (int i = 1; i <= unitsSheet.getLastRowNum(); i++) {
             Row row = unitsSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
 
-            String propertyName = getCellString(row, 0);
-            String buildingName = getCellString(row, 1);
-            String unitNumber = getCellString(row, 2);
-            String unitType = getCellString(row, 3);
-            String sizeSqft = getCellString(row, 4);
-            String expectedRent = getCellString(row, 5);
-            String dewaPremiseNo = getCellString(row, 6);
+            UnitsSheetColumns.Cells cells = unitCols.read(row);
+            String propertyName = cells.property();
+            String buildingName = cells.building();
+            String unitNumber = cells.unitNumber();
+            String unitType = cells.unitType();
+            String expectedRent = cells.expectedRent();
+            String dewaPremiseNo = cells.dewa();
+            String unitKey = propertyName.toLowerCase() + "|" + buildingName.toLowerCase() + "|" + unitNumber.toLowerCase();
+
+            Unit held = existing.unit(propertyName, buildingName, unitNumber);
+            if (held != null) {
+                unitMap.put(unitKey, held);
+                heldUnitIds.add(held.getId());
+                continue;
+            }
 
             Property property = propertyMap.get(propertyName.toLowerCase());
             Unit u = new Unit();
@@ -237,23 +283,37 @@ public class PortfolioImportPersistService {
             if (!unitType.isEmpty()) {
                 u.setType(UnitType.valueOf(unitType.toUpperCase()));
             }
-            if (!sizeSqft.isEmpty()) {
-                u.setSizeSqft(new BigDecimal(sizeSqft));
-            }
+            // Always square feet in size_sqft; the unit it was typed in kept for display.
+            u.setSizeSqft(unitCols.sizeSqft(cells, "Units", i + 1, new ArrayList<>()));
+            u.setAreaUnit(UnitsSheetColumns.areaUnit(cells));
             if (!expectedRent.isEmpty()) {
                 u.setExpectedRent(new BigDecimal(expectedRent));
             }
             u.setDewaPremiseNumber(UnitRules.normaliseDewa(dewaPremiseNo));
 
-            unitMap.put(propertyName.toLowerCase() + "|" + buildingName.toLowerCase() + "|" + unitNumber.toLowerCase(), unitRepository.save(u));
+            unitMap.put(unitKey, unitRepository.save(u));
+            unitsCreated++;
         }
-        job.setUnitsCreated(unitMap.size());
+        job.setUnitsCreated(unitsCreated);
 
-        // 4. Create Renters
+        // 4. Create Renters — or use the organisation's one renter of that email, untouched.
+        List<String> sheetEmails = new ArrayList<>();
+        for (int i = 1; i <= rentersSheet.getLastRowNum(); i++) {
+            Row row = rentersSheet.getRow(i);
+            if (row != null && !isRowEmpty(row)) sheetEmails.add(getCellString(row, 2));
+        }
+        Map<String, List<Renter>> heldRenters = existing.renters(renterRepository, sheetEmails);
         Map<String, Renter> renterMap = new LinkedHashMap<>(); // email -> Renter
+        int rentersCreated = 0;
         for (int i = 1; i <= rentersSheet.getLastRowNum(); i++) {
             Row row = rentersSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+
+            List<Renter> held = heldRenters.get(getCellString(row, 2).trim().toLowerCase(Locale.ROOT));
+            if (held != null && held.size() == 1) {
+                renterMap.put(getCellString(row, 2).toLowerCase(), held.get(0));
+                continue;
+            }
 
             Renter r = new Renter();
             r.setNameEn(getCellString(row, 0));
@@ -262,8 +322,13 @@ public class PortfolioImportPersistService {
             r.setPhone(com.datagami.rentaxis.core.util.PhoneNumbers.forTenant(getCellString(row, 3)));
 
             renterMap.put(r.getEmail().toLowerCase(), renterRepository.save(r));
+            rentersCreated++;
         }
-        job.setRentersCreated(renterMap.size());
+        job.setRentersCreated(rentersCreated);
+
+        // The leases already on the units this workbook re-uses: a row that is one of them
+        // again (the same file uploaded twice) is skipped, as the validator said it would be.
+        Map<UUID, List<Lease>> openOnHeldUnits = existing.openLeases(leaseRepository, heldUnitIds);
 
         // 5. Pre-read the optional Cheques sheet, keyed by lease.
         Map<String, List<ChequeRow>> chequesByLeaseKey = readChequesSheet(workbook);
@@ -319,6 +384,20 @@ public class PortfolioImportPersistService {
                 throw new IllegalStateException(
                         "Renter not found during persist for email: " + renterEmail +
                         " — this indicates a validation bug, please report it");
+            }
+            if (unit.getId() != null && heldUnitIds.contains(unit.getId())) {
+                List<Lease> overlapping = new ArrayList<>();
+                for (Lease l : openOnHeldUnits.getOrDefault(unit.getId(), List.of())) {
+                    if (PortfolioExisting.overlapping(List.of(l), startDate, endDate) != null) overlapping.add(l);
+                }
+                if (overlapping.stream().anyMatch(l -> PortfolioExisting.sameContract(l, renterEmail, startDate, endDate))) {
+                    continue; // already imported; the validator's warning says so
+                }
+                if (!overlapping.isEmpty()) {
+                    // Taken since validation ran (somebody let the unit meanwhile).
+                    throw new ImportRowRefusedException(new ImportErrorDTO("Leases", i + 1, "UnitNumber",
+                            PortfolioExisting.contractSentence(unitNumber, propertyName, overlapping.get(0))));
+                }
             }
 
             // Compute monthlyRent + totalRent. Fixes the prior bug where monthlyRent

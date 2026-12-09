@@ -36,6 +36,7 @@ public class PortfolioImportService {
     private final PropertyRepository propertyRepository;
     private final RenterRepository renterRepository;
     private final com.datagami.rentaxis.domain.repository.UnitRepository unitRepository;
+    private final LeaseRepository leaseRepository;
     private final PortfolioImportPersistService persistService;
     private final ContractImportValidator contractValidator;
     private final ContractImportPersistService contractPersistService;
@@ -80,29 +81,34 @@ public class PortfolioImportService {
         Set<String> propertyNames = new HashSet<>();
         Map<String, Set<String>> unitsByProperty = new HashMap<>(); // propertyName -> set of "buildingName|unitNumber" composite keys
         Set<String> renterEmails = new HashSet<>();
+        Map<String, String> renterNames = new HashMap<>(); // lower-cased email -> the sheet's Name
+        Map<String, Integer> renterRows = new HashMap<>();
         Map<String, LeaseRowSummary> leaseIndex = new LinkedHashMap<>();
 
+        // 7 Dec 2026 meeting: what the organisation already holds of the properties this
+        // sheet names — used, not refused (PortfolioExisting).
+        PortfolioExisting existing = PortfolioExisting.load(TenantContextHolder.getTenantId(),
+                propertyRepository, unitRepository, sheetPropertyNames(propertiesSheet));
+
         // Validate Properties sheet
-        validatePropertiesSheet(propertiesSheet, errors, propertyNames);
+        validatePropertiesSheet(propertiesSheet, errors, warnings, propertyNames, existing);
 
         // Validate Units sheet
-        validateUnitsSheet(unitsSheet, errors, propertyNames, unitsByProperty);
+        validateUnitsSheet(unitsSheet, errors, warnings, propertyNames, unitsByProperty, existing);
 
         // Validate Renters sheet
-        validateRentersSheet(rentersSheet, errors, renterEmails);
+        validateRentersSheet(rentersSheet, errors, renterEmails, renterNames, renterRows);
+        existingRenters(existing, renterNames, renterRows, errors, warnings);
 
         // Validate Leases sheet (cross-sheet refs)
-        validateLeasesSheet(leasesSheet, errors, propertyNames, unitsByProperty, renterEmails, leaseIndex,
-                commercialProperties(propertiesSheet));
+        validateLeasesSheet(leasesSheet, errors, warnings, propertyNames, unitsByProperty, renterEmails, leaseIndex,
+                commercialProperties(propertiesSheet, existing), existing);
 
         // Validate optional Cheques sheet against the lease index
         Sheet chequesSheet = workbook.getSheet("Cheques");
         if (chequesSheet != null) {
             validateChequesSheet(chequesSheet, leaseIndex, errors, warnings);
         }
-
-        // Check DB conflicts
-        validateDbConflicts(propertyNames, renterEmails, errors);
 
         // Optional Parking sheet (changeset 175)
         validateParkingSheet(workbook, errors);
@@ -152,9 +158,21 @@ public class PortfolioImportService {
     /** Summary of a Leases row, captured during validation, used by the Cheques-sheet checks. */
     record LeaseRowSummary(String paymentMethod, BigDecimal totalRent,
                            LocalDate startDate, LocalDate endDate,
-                           BigDecimal monthlyRent, long months, boolean rentVat) {
+                           BigDecimal monthlyRent, long months, boolean rentVat,
+                           BigDecimal deposit, String label, int leaseRow) {
         LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate) {
             this(paymentMethod, totalRent, startDate, endDate, null, 0, false);
+        }
+
+        LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate,
+                        BigDecimal monthlyRent, long months, boolean rentVat) {
+            this(paymentMethod, totalRent, startDate, endDate, monthlyRent, months, rentVat, null, null, 0);
+        }
+
+        /** "unit 101 / ahmed@email.com (Leases row 2)", or "this lease" for a summary built without one. */
+        String describe() {
+            if (label == null) return "this lease";
+            return leaseRow > 0 ? label + " (Leases row " + leaseRow + ")" : label;
         }
     }
 
@@ -162,11 +180,18 @@ public class PortfolioImportService {
      * Lower-cased names of the sheet's COMMERCIAL properties — where
      * RentVatApplicable defaults to true, as the persist phase reads it.
      */
-    private Set<String> commercialProperties(Sheet sheet) {
+    private Set<String> commercialProperties(Sheet sheet, PortfolioExisting existing) {
         Set<String> out = new HashSet<>();
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+            // An existing property's own type, not the row's: the persist phase reads the
+            // property it uses, and the sheet's fields for it are ignored (7 Dec 2026).
+            Property held = existing.property(getCellString(row, 0));
+            if (held != null) {
+                if (held.getType() == PropertyType.COMMERCIAL) out.add(getCellString(row, 0).toLowerCase());
+                continue;
+            }
             if ("COMMERCIAL".equals(getCellString(row, 4).trim().toUpperCase().replace(" ", "_"))) {
                 out.add(getCellString(row, 0).toLowerCase());
             }
@@ -174,7 +199,20 @@ public class PortfolioImportService {
         return out;
     }
 
-    private void validatePropertiesSheet(Sheet sheet, List<ImportErrorDTO> errors, Set<String> propertyNames) {
+    /** The non-blank names in the Properties sheet's first column. */
+    private static Set<String> sheetPropertyNames(Sheet sheet) {
+        Set<String> out = new LinkedHashSet<>();
+        for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+            Row row = sheet.getRow(i);
+            if (row == null || SheetCells.isRowEmpty(row)) continue;
+            String name = SheetCells.getCellString(row, 0);
+            if (!name.isEmpty()) out.add(name);
+        }
+        return out;
+    }
+
+    private void validatePropertiesSheet(Sheet sheet, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings,
+                                         Set<String> propertyNames, PortfolioExisting existing) {
         Set<String> validEmirates = Arrays.stream(Emirate.values()).map(Enum::name).collect(Collectors.toSet());
         Set<String> validTypes = Arrays.stream(PropertyType.values()).map(Enum::name).collect(Collectors.toSet());
 
@@ -191,6 +229,18 @@ public class PortfolioImportService {
                 errors.add(new ImportErrorDTO("Properties", rowNum, "PropertyName", "Property name is required"));
             } else if (!propertyNames.add(nameEn)) {
                 errors.add(new ImportErrorDTO("Properties", rowNum, "PropertyName", "Duplicate property name: " + nameEn));
+            } else if (existing.propertiesNamed(nameEn) > 1) {
+                errors.add(new ImportErrorDTO("Properties", rowNum, "PropertyName", existing.propertiesNamed(nameEn)
+                        + " properties of this organisation are named '" + nameEn + "', so the sheet cannot say which"
+                        + " one it adds to. Rename one of them first."));
+                continue;
+            } else if (existing.property(nameEn) != null) {
+                // 7 Dec 2026 meeting: used, not refused. Its own fields are not touched, so
+                // its Emirate and Type need not be on the row at all.
+                warnings.add(new ImportErrorDTO("Properties", rowNum, "PropertyName",
+                        "'" + nameEn + "' uses existing property '" + existing.property(nameEn).getNameEn()
+                                + "': the sheet's units are added to it, and its details are not changed"));
+                continue;
             }
 
             if (emirate.isEmpty()) {
@@ -207,23 +257,28 @@ public class PortfolioImportService {
         }
     }
 
-    private void validateUnitsSheet(Sheet sheet, List<ImportErrorDTO> errors, Set<String> propertyNames, Map<String, Set<String>> unitsByProperty) {
+    private void validateUnitsSheet(Sheet sheet, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings,
+                                    Set<String> propertyNames, Map<String, Set<String>> unitsByProperty,
+                                    PortfolioExisting existing) {
         Set<String> validUnitTypes = Arrays.stream(UnitType.values()).map(Enum::name).collect(Collectors.toSet());
         Set<String> seenDewa = new HashSet<>();
         Map<String, Integer> dewaRows = new LinkedHashMap<>();
+        Map<Integer, UUID> reusedUnitByRow = new HashMap<>();
+        // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
+        UnitsSheetColumns cols = UnitsSheetColumns.of(sheet);
 
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
             int rowNum = i + 1;
 
-            String propertyName = getCellString(row, 0);
-            String buildingName = getCellString(row, 1);
-            String unitNumber = getCellString(row, 2);
-            String unitType = getCellString(row, 3);
-            String sizeSqft = getCellString(row, 4);
-            String expectedRent = getCellString(row, 5);
-            String dewaPremiseNo = getCellString(row, 6);
+            UnitsSheetColumns.Cells c = cols.read(row);
+            String propertyName = c.property();
+            String buildingName = c.building();
+            String unitNumber = c.unitNumber();
+            String unitType = c.unitType();
+            String expectedRent = c.expectedRent();
+            String dewaPremiseNo = c.dewa();
 
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName", "Property name is required"));
@@ -241,6 +296,16 @@ public class PortfolioImportService {
                 Set<String> units = unitsByProperty.computeIfAbsent(propertyName.toLowerCase(), k -> new HashSet<>());
                 if (!units.add(compositeKey)) {
                     errors.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", "Duplicate unit number '" + unitNumber + "' in building '" + buildingName + "' of property '" + propertyName + "'"));
+                } else {
+                    com.datagami.rentaxis.domain.entity.Unit held = existing.unit(propertyName, buildingName, unitNumber);
+                    if (held != null) {
+                        // 7 Dec 2026 meeting: the same unit, used rather than duplicated.
+                        reusedUnitByRow.put(rowNum, held.getId());
+                        warnings.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", "Unit " + unitNumber
+                                + (buildingName.isEmpty() ? "" : " (" + buildingName + ")") + " of '" + propertyName
+                                + "' uses existing unit " + held.getUnitNumber()
+                                + ": its details (type, size, rent, DEWA number) are not changed"));
+                    }
                 }
             }
 
@@ -248,12 +313,9 @@ public class PortfolioImportService {
                 errors.add(new ImportErrorDTO("Units", rowNum, "UnitType", "Invalid unit type: " + unitType + ". Valid: " + validUnitTypes));
             }
 
-            java.math.BigDecimal size = null;
-            if (!sizeSqft.isEmpty()) {
-                try { size = new java.math.BigDecimal(sizeSqft.trim()); } catch (NumberFormatException e) {
-                    errors.add(new ImportErrorDTO("Units", rowNum, "SizeSqft", "Size must be numeric"));
-                }
-            }
+            // Size and AreaUnit (changeset 209): numeric, positive, and the square feet it
+            // comes to within what size_sqft holds.
+            cols.sizeSqft(c, "Units", rowNum, errors);
 
             java.math.BigDecimal rent = null;
             if (!expectedRent.isEmpty()) {
@@ -265,9 +327,6 @@ public class PortfolioImportService {
             // Break-it R3 ops3 F2: the field rules Add Unit applies (negative, 3 decimals, too large).
             if (!unitNumber.isEmpty() && UnitRules.numberProblem(unitNumber) != null) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", UnitRules.numberProblem(unitNumber)));
-            }
-            if (UnitRules.sizeProblem(size) != null) {
-                errors.add(new ImportErrorDTO("Units", rowNum, "SizeSqft", UnitRules.sizeProblem(size)));
             }
             if (UnitRules.rentProblem(rent) != null) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "ExpectedRent", UnitRules.rentProblem(rent)));
@@ -281,11 +340,15 @@ public class PortfolioImportService {
             }
             if (dewaKey != null && UnitRules.dewaProblem(dewaKey).isEmpty()) dewaRows.putIfAbsent(dewaKey, rowNum);
         }
-        flagDewaAlreadyHeld(dewaRows, errors);
+        flagDewaAlreadyHeld(dewaRows, reusedUnitByRow, errors);
     }
 
-    /** One tenant-scoped query for every DEWA number on the Units sheet: a number already on a unit is a row error. */
-    private void flagDewaAlreadyHeld(Map<String, Integer> dewaRows, List<ImportErrorDTO> errors) {
+    /**
+     * One tenant-scoped query for every DEWA number on the Units sheet: a number already on a unit is a row error —
+     * unless that unit is the very one the row uses (an existing unit re-listed; its number is not changed).
+     */
+    private void flagDewaAlreadyHeld(Map<String, Integer> dewaRows, Map<Integer, UUID> reusedUnitByRow,
+                                     List<ImportErrorDTO> errors) {
         if (dewaRows.isEmpty()) return;
         UUID tenantId = TenantContextHolder.getTenantId();
         if (tenantId == null) {
@@ -295,13 +358,15 @@ public class PortfolioImportService {
                 : unitRepository.findByTenantIdAndDewaPremiseNumberIn(tenantId, dewaRows.keySet())) {
             Integer row = dewaRows.get(held.getDewaPremiseNumber());
             if (row == null) continue;
+            if (held.getId() != null && held.getId().equals(reusedUnitByRow.get(row))) continue;
             errors.add(new ImportErrorDTO("Units", row, "DewaPremiseNo",
                     "DEWA premise number " + held.getDewaPremiseNumber() + " is already on unit "
                             + held.getUnitNumber() + " of " + held.getProperty().getNameEn()));
         }
     }
 
-    private void validateRentersSheet(Sheet sheet, List<ImportErrorDTO> errors, Set<String> renterEmails) {
+    private void validateRentersSheet(Sheet sheet, List<ImportErrorDTO> errors, Set<String> renterEmails,
+                                      Map<String, String> renterNames, Map<String, Integer> renterRows) {
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
@@ -320,6 +385,9 @@ public class PortfolioImportService {
                 errors.add(new ImportErrorDTO("Renters", rowNum, "Email", "Invalid email format: " + email));
             } else if (!renterEmails.add(email.toLowerCase())) {
                 errors.add(new ImportErrorDTO("Renters", rowNum, "Email", "Duplicate email: " + email));
+            } else {
+                renterNames.put(email.trim().toLowerCase(Locale.ROOT), name);
+                renterRows.put(email.trim().toLowerCase(Locale.ROOT), rowNum);
             }
             // Client request 2026-10-29: a tenant needs a mobile, in the import as on the form.
             String phone = com.datagami.rentaxis.core.util.PhoneNumbers.forTenant(getCellString(row, 3));
@@ -332,12 +400,14 @@ public class PortfolioImportService {
         }
     }
 
-    private void validateLeasesSheet(Sheet sheet, List<ImportErrorDTO> errors,
+    private void validateLeasesSheet(Sheet sheet, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings,
                                      Set<String> propertyNames, Map<String, Set<String>> unitsByProperty,
                                      Set<String> renterEmails,
                                      Map<String, LeaseRowSummary> leaseIndex,
-                                     Set<String> commercialProperties) {
+                                     Set<String> commercialProperties,
+                                     PortfolioExisting existing) {
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
+        ContractClashes clashes = new ContractClashes(existing, sheet, hi);
 
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
@@ -411,6 +481,13 @@ public class PortfolioImportService {
             }
             if (startDate != null && endDate != null && !endDate.isAfter(startDate)) {
                 errors.add(new ImportErrorDTO("Leases", rowNum, "EndDate", "End date must be after start date"));
+            }
+            // 7 Dec 2026 meeting: one contract per unit at a time — against the leases the
+            // unit already has, and against the sheet's own earlier rows.
+            if (startDate != null && endDate != null && endDate.isAfter(startDate) && !unitNumber.isEmpty()
+                    && propertyNames.contains(propertyName)) {
+                clashes.check(rowNum, propertyName, buildingName, unitNumber, renterEmail, startDate, endDate,
+                        errors, warnings);
             }
             // Break round 1: the same 50-year cap as the wizard and LeaseService.
             String tooLong = LeaseService.termTooLongMessage(startDate, endDate);
@@ -547,10 +624,81 @@ public class PortfolioImportService {
                     if (!monthlyRentStr.isEmpty()) {
                         try { monthly = new BigDecimal(monthlyRentStr); } catch (NumberFormatException ignored) { }
                     }
+                    BigDecimal deposit = null;
+                    if (!depositStr.isEmpty()) {
+                        try { deposit = new BigDecimal(depositStr); } catch (NumberFormatException ignored) { }
+                    }
                     leaseIndex.put(key, new LeaseRowSummary(method, totalRent, startDate, endDate, monthly,
-                            PortfolioImportPersistService.monthsInclusive(startDate, endDate), rentVat));
+                            PortfolioImportPersistService.monthsInclusive(startDate, endDate), rentVat,
+                            deposit, "unit " + unitNumber + " / " + renterEmail, rowNum));
                 }
             }
+        }
+    }
+
+    /**
+     * 7 Dec 2026 meeting: one contract per unit at a time, asked of the leases the unit
+     * already has ({@link PortfolioExisting#OPEN}, overlapping the row's term) and of the
+     * sheet's own earlier rows. A lease already there that IS this row — same renter, same
+     * dates: the same file uploaded again — is not a refusal: the row is skipped, and says
+     * so, so a second upload of one file creates nothing. Any other overlap is refused with
+     * the existing contract's dates.
+     */
+    private final class ContractClashes {
+        private record SheetLease(int row, LocalDate start, LocalDate end) {}
+
+        private final PortfolioExisting existing;
+        private final Map<UUID, List<Lease>> open;
+        private final Map<String, List<SheetLease>> onSheet = new HashMap<>();
+
+        ContractClashes(PortfolioExisting existing, Sheet sheet, SheetCells.HeaderIndex hi) {
+            this.existing = existing;
+            Set<UUID> unitIds = new HashSet<>();
+            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+                Row row = sheet.getRow(i);
+                if (row == null || isRowEmpty(row)) continue;
+                com.datagami.rentaxis.domain.entity.Unit u = existing.unit(cell(row, hi, "PropertyName"),
+                        cell(row, hi, "BuildingName"), cell(row, hi, "UnitNumber"));
+                if (u != null && u.getId() != null) unitIds.add(u.getId());
+            }
+            this.open = existing.openLeases(leaseRepository, unitIds);
+        }
+
+        void check(int rowNum, String propertyName, String buildingName, String unitNumber, String renterEmail,
+                   LocalDate start, LocalDate end, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+            String place = propertyName.trim().toLowerCase(Locale.ROOT) + "|"
+                    + buildingName.trim().toLowerCase(Locale.ROOT) + "|" + UnitRules.normalise(unitNumber);
+            List<SheetLease> earlier = onSheet.computeIfAbsent(place, k -> new ArrayList<>());
+            for (SheetLease o : earlier) {
+                if (!o.start().isAfter(end) && !o.end().isBefore(start)) {
+                    errors.add(new ImportErrorDTO("Leases", rowNum, "UnitNumber", "Unit " + unitNumber + " in "
+                            + propertyName + " is let from " + PortfolioExisting.dmy(o.start()) + " to "
+                            + PortfolioExisting.dmy(o.end()) + " by Leases row " + o.row() + " of this sheet, and this"
+                            + " row's term (" + PortfolioExisting.dmy(start) + " to " + PortfolioExisting.dmy(end)
+                            + ") overlaps it: one unit has one contract at a time"));
+                    return;
+                }
+            }
+            earlier.add(new SheetLease(rowNum, start, end));
+
+            com.datagami.rentaxis.domain.entity.Unit u = existing.unit(propertyName, buildingName, unitNumber);
+            if (u == null) return;
+            List<Lease> overlapping = open.getOrDefault(u.getId(), List.of()).stream()
+                    .filter(l -> PortfolioExisting.overlapping(List.of(l), start, end) != null).toList();
+            if (overlapping.isEmpty()) return;
+            Lease same = overlapping.stream()
+                    .filter(l -> PortfolioExisting.sameContract(l, renterEmail, start, end)).findFirst().orElse(null);
+            if (same != null) {
+                warnings.add(new ImportErrorDTO("Leases", rowNum, "UnitNumber",
+                        PortfolioExisting.contractSentence(unitNumber, propertyName, same)
+                                + ". It is this row's contract, so it is not imported again (nor its Cheques rows)"));
+                return;
+            }
+            errors.add(new ImportErrorDTO("Leases", rowNum, "UnitNumber",
+                    PortfolioExisting.contractSentence(unitNumber, propertyName, overlapping.get(0))
+                            + ". This row's term (" + PortfolioExisting.dmy(start) + " to " + PortfolioExisting.dmy(end)
+                            + ") overlaps it, so the row is refused: end or terminate that contract first,"
+                            + " or correct this row's dates"));
         }
     }
 
@@ -594,7 +742,7 @@ public class PortfolioImportService {
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
 
         // Per-lease state: installments seen (for dup detection) and running sum (for total check).
-        Map<String, Set<Integer>> seenInstallments = new HashMap<>();
+        Map<String, Map<Integer, Integer>> seenInstallments = new HashMap<>(); // lease -> InstallmentNo -> first row
         Map<String, BigDecimal> sumByLease = new HashMap<>();
         Set<String> chequedLeases = new LinkedHashSet<>();
 
@@ -626,10 +774,11 @@ public class PortfolioImportService {
                         "InstallmentNo must be a positive integer"));
                 continue;
             }
-            Set<Integer> seen = seenInstallments.computeIfAbsent(key, k -> new HashSet<>());
-            if (!seen.add(ino)) {
+            Integer firstRow = seenInstallments.computeIfAbsent(key, k -> new HashMap<>()).putIfAbsent(ino, rowNum);
+            if (firstRow != null) {
                 errors.add(new ImportErrorDTO("Cheques", rowNum, "InstallmentNo",
-                        "Duplicate InstallmentNo " + ino + " for this lease"));
+                        "Duplicate InstallmentNo " + ino + " for the lease of " + lease.describe()
+                                + ": already used on Cheques row " + firstRow));
             }
 
             // Method (defaults to lease's PaymentMethod).
@@ -718,7 +867,7 @@ public class PortfolioImportService {
             BigDecimal sum = sumByLease.getOrDefault(key, BigDecimal.ZERO);
             String problem = sheetTotalProblem(sum, leaseIndex.get(key));
             if (problem != null) {
-                errors.add(ImportErrorDTO.file("Cheques", "Amount", problem + " for " + key));
+                errors.add(ImportErrorDTO.file("Cheques", "Amount", problem));
             }
         }
     }
@@ -740,68 +889,82 @@ public class PortfolioImportService {
     static String sheetTotalProblem(BigDecimal sum, LeaseRowSummary lease) {
         String incl = lease.rentVat() ? " incl. 5% VAT on rent" : "";
         BigDecimal net = PortfolioImportPersistService.rentFromSheet(sum, lease.rentVat());
+        BigDecimal expected = gross(lease.totalRent(), lease.rentVat());
         if (lease.monthlyRent() != null && lease.months() > 0) {
-            BigDecimal expected = gross(lease.totalRent(), lease.rentVat());
             if (net == null || net.divide(BigDecimal.valueOf(lease.months()), 2, RoundingMode.HALF_UP)
                     .compareTo(lease.monthlyRent()) != 0) {
-                return "Sum of cheques (" + sum + ") does not match lease total rent (" + expected + incl
-                        + ": MonthlyRent " + lease.monthlyRent() + " × " + lease.months() + " months)";
+                return totalMismatch(sum, expected, incl + ": MonthlyRent " + lease.monthlyRent() + " × "
+                        + lease.months() + " months", lease);
             }
             return null;
         }
-        BigDecimal expected = gross(lease.totalRent(), lease.rentVat());
         if (sum.compareTo(expected) != 0) {
-            return "Sum of cheques (" + sum + ") does not match lease total rent (" + expected + incl + ")";
+            return totalMismatch(sum, expected, incl, lease);
         }
         return null;
+    }
+
+    /**
+     * 7 Dec 2026 meeting: the refusal states the rent the Cheques rows must add up to,
+     * what they do add up to and the difference — and, when the difference is the
+     * deposit, where the deposit goes instead (the client added it as a Cheques row).
+     * The match stays exact: it is the posting's own control.
+     */
+    private static String totalMismatch(BigDecimal sum, BigDecimal expected, String basis, LeaseRowSummary lease) {
+        BigDecimal diff = sum.subtract(expected);
+        String msg = "The Cheques rows for " + lease.describe() + " do not match its rent: rent total "
+                + money(expected) + basis + ", Cheques rows add up to " + money(sum) + ", difference "
+                + money(diff.abs()) + (diff.signum() > 0 ? " over" : " short") + ".";
+        if (diff.signum() > 0 && lease.deposit() != null && lease.deposit().signum() > 0
+                && diff.compareTo(lease.deposit()) == 0) {
+            msg += " The security deposit goes in Leases › DepositAmount / DepositPaymentMethod, not in Cheques.";
+        }
+        return msg;
+    }
+
+    private static String money(BigDecimal v) {
+        return String.format(Locale.ROOT, "%,.2f", v);
     }
 
     private static BigDecimal gross(BigDecimal rent, boolean vat) {
         return rent.add(LeaseVat.vatOfNet(rent, vat, ChargeBehaviour.RENT));
     }
 
-    private void validateDbConflicts(Set<String> propertyNames, Set<String> renterEmails, List<ImportErrorDTO> errors) {
-        // Tenant-scoped existence checks. Previously these used
-        // findByNameEnIn / findByEmailIn which rely on the Hibernate
-        // tenantFilter being enabled by TenantAspect — fragile under
-        // @Async where AOP + ThreadLocal propagation isn't guaranteed and
-        // a missing filter would leak cross-tenant existence to users.
-        // The explicit findByTenantIdAndXxxIn variants are tenant-scoped
-        // at the SQL level and stay correct regardless of filter state.
-        UUID tenantId = TenantContextHolder.getTenantId();
-        if (tenantId == null) {
-            // Should never happen — the async dispatcher sets the context
-            // before this method runs. Fail loudly rather than silently
-            // running an unscoped query.
-            throw new IllegalStateException(
-                    "validateDbConflicts called without a tenant context; refusing to run unscoped queries");
-        }
-
-        // Check existing properties by name, scoped to THIS tenant only.
-        List<Property> existingProperties = propertyRepository.findByTenantIdAndNameEnIn(tenantId, propertyNames);
-        Set<String> existingPropertyNames = existingProperties.stream()
-                .map(Property::getNameEn)
-                .collect(Collectors.toSet());
-
-        for (String name : propertyNames) {
-            if (existingPropertyNames.contains(name)) {
-                // Wording updated: "in this tenant" is accurate; the old
-                // "in the system" was misleading regardless of which path
-                // produced it.
-                errors.add(ImportErrorDTO.file("Properties", "PropertyName", "Property '" + name + "' already exists in this tenant"));
+    /**
+     * 7 Dec 2026 meeting: a renter the organisation already holds under the row's email is
+     * used, not refused (it used to be "Renter with email … already exists in this tenant").
+     * The cut-over's rules where they fit ({@code CutoverRenterMatcher}): the email compared
+     * trimmed and case-insensitive, and only when exactly one renter holds it —
+     * {@code renters.email} is not unique, and a contract is never attached to a guess. A
+     * different name is a warning, not a refusal (the meeting's call for v1): the existing
+     * renter is used and is not renamed.
+     */
+    private void existingRenters(PortfolioExisting existing, Map<String, String> renterNames,
+                                 Map<String, Integer> renterRows, List<ImportErrorDTO> errors,
+                                 List<ImportErrorDTO> warnings) {
+        Map<String, List<Renter>> held = existing.renters(renterRepository, renterNames.keySet());
+        for (Map.Entry<String, String> e : renterNames.entrySet()) {
+            List<Renter> matches = held.get(e.getKey());
+            if (matches == null || matches.isEmpty()) continue;
+            Integer rowNum = renterRows.get(e.getKey());
+            if (matches.size() > 1) {
+                errors.add(new ImportErrorDTO("Renters", rowNum, "Email", matches.size()
+                        + " renters of this organisation share the email '" + e.getKey() + "' ("
+                        + matches.stream().map(Renter::getNameEn).collect(Collectors.joining(", "))
+                        + "), so this row cannot be attached to one of them; give this renter an email of their own."));
+                continue;
             }
-        }
-
-        // Check existing renters by email, scoped to THIS tenant.
-        List<Renter> existingRenters = renterRepository.findByTenantIdAndEmailIn(tenantId, renterEmails);
-        Set<String> existingEmails = existingRenters.stream()
-                .filter(r -> r.getEmail() != null)
-                .map(r -> r.getEmail().toLowerCase())
-                .collect(Collectors.toSet());
-
-        for (String email : renterEmails) {
-            if (existingEmails.contains(email.toLowerCase())) {
-                errors.add(ImportErrorDTO.file("Renters", "Email", "Renter with email '" + email + "' already exists in this tenant"));
+            Renter r = matches.get(0);
+            String sheetName = e.getValue();
+            if (sheetName != null && !sheetName.isBlank()
+                    && !com.datagami.rentaxis.core.service.cutover.CutoverRenterMatcher.sameName(r.getNameEn(), sheetName)) {
+                warnings.add(new ImportErrorDTO("Renters", rowNum, "Name", "The email '" + e.getKey()
+                        + "' belongs to the existing renter '" + r.getNameEn() + "', but this row names '"
+                        + sheetName.trim() + "'. The existing renter is used and is not changed;"
+                        + " if this is somebody else, give them an email of their own."));
+            } else {
+                warnings.add(new ImportErrorDTO("Renters", rowNum, "Email", "'" + e.getKey()
+                        + "' uses existing renter '" + r.getNameEn() + "': their details are not changed"));
             }
         }
     }
@@ -983,7 +1146,8 @@ public class PortfolioImportService {
         return SheetCells.parseDateOrNull(value);
     }
 
-    static final String DATE_HELP = "Invalid date. Use YYYY-MM-DD or DD/MM/YYYY (or an Excel date cell)";
+    static final String DATE_HELP = "Invalid date. Use " + SheetCells.DATE_FORMATS_HELP
+            + ". Day first: 03/04/2026 is 3 April";
 
     // The three readers and the header index now live in SheetCells, so the
     // cut-over validator in core.service.cutover reads the identical cell the
