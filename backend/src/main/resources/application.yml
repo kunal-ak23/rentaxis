@@ -123,6 +123,8 @@ azure:
     endpoint: ${AZURE_OPENAI_ENDPOINT:}
     api-key: ${AZURE_OPENAI_API_KEY:}
     deployment: ${AZURE_OPENAI_CHEQUE_DEPLOYMENT:gpt-4o}
+    # "Let AI format it" (portfolio import): blank = use the cheque deployment above.
+    import-format-deployment: ${AZURE_OPENAI_IMPORT_FORMAT_DEPLOYMENT:}
     api-version: "2024-10-21"
 
 firebase:

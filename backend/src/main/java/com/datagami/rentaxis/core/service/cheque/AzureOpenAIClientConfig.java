@@ -45,6 +45,20 @@ public class AzureOpenAIClientConfig {
         return new UnavailableChequeExtractor();
     }
 
+    /** "Let AI format it" on the portfolio import: the same resource, its own (fallback) deployment. */
+    @Bean
+    @ConditionalOnBean(OpenAIClient.class)
+    public com.datagami.rentaxis.core.service.aiformat.ImportPlanClient azureImportPlanClient(
+            OpenAIClient client, AzureOpenAIConfig cfg) {
+        return new com.datagami.rentaxis.core.service.aiformat.AzureOpenAIImportPlanClient(client, cfg);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(com.datagami.rentaxis.core.service.aiformat.ImportPlanClient.class)
+    public com.datagami.rentaxis.core.service.aiformat.ImportPlanClient unavailableImportPlanClient() {
+        return new com.datagami.rentaxis.core.service.aiformat.UnavailableImportPlanClient();
+    }
+
     private static OpenAIServiceVersion parseVersion(String v) {
         if (v == null || v.isBlank()) {
             return OpenAIServiceVersion.getLatest();
