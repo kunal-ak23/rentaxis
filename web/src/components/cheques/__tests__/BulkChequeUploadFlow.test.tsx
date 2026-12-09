@@ -122,6 +122,42 @@ describe("BulkChequeUploadFlow", () => {
     expect(body.items.map((i: { chequeId: string }) => i.chequeId).sort()).toEqual(["s1", "s2"]);
   });
 
+  it("prefills the routing number read from the MICR line and approves only once the account number is typed", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
+          extracted: { routingNumber: "033020010", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", chequeDate: "2026-06-04", confidence: "HIGH" },
+          warnings: [],
+        }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ cheques: [] }) });
+    global.fetch = fetchMock;
+
+    const onSuccess = vi.fn();
+    render(<BulkChequeUploadFlow leaseId="L1" rows={rows} onSuccess={onSuccess} onClose={() => {}} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [makeFile("c1.png")], configurable: true });
+    fireEvent.change(input);
+    fireEvent.click(screen.getByText("continueToExtract"));
+    await waitFor(() => screen.getByText("colChequeNumber"));
+
+    const routing = document.querySelector('[data-testid^="routing-"]') as HTMLInputElement;
+    const account = document.querySelector('[data-testid^="drawee-"]') as HTMLInputElement;
+    expect(routing.value).toBe("033020010");
+    expect(account).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(/^approveAll/).closest("button")).toBeDisabled();
+
+    fireEvent.change(account, { target: { value: "0190000000001" } });
+    const approve = screen.getByText(/^approveAll/).closest("button")!;
+    await waitFor(() => expect(approve).not.toBeDisabled());
+    fireEvent.click(approve);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    const body = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(body.items[0]).toMatchObject({ routingNumber: "033020010", draweeAccountNo: "0190000000001" });
+  });
+
   it("matches scans by each row's chequeDate, not the shared v2 postingDate (#62)", async () => {
     // Accounting v2: every wizard row carries the same contract postingDate;
     // only chequeDate distinguishes them.

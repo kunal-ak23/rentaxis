@@ -5,6 +5,10 @@ import {
     chequeRowIsValid,
     chequeRowsAreValid,
     chequeRowsErrors,
+    accountIsValid,
+    micrMissing,
+    normalizeMicr,
+    routingIsValid,
 } from "../chequeRowRules";
 
 /**
@@ -87,5 +91,39 @@ describe("chequeRowsErrors", () => {
 
     it("refuses an empty payload — the server requires at least one row", () => {
         expect(chequeRowsAreValid([])).toBe(false);
+    });
+});
+
+/** Changeset 210: the client mirror of `ChequeMicr` (routing 9 digits, account 6 to 23). */
+describe("cheque MICR fields", () => {
+    it("normalises separators away and keeps leading zeros", () => {
+        expect(normalizeMicr(" 033-020 010 ")).toBe("033020010");
+        expect(normalizeMicr("  ")).toBeNull();
+    });
+
+    it("takes a routing number of exactly nine digits", () => {
+        expect(routingIsValid("033020010")).toBe(true);
+        expect(routingIsValid("03302001")).toBe(false);
+        expect(routingIsValid("0330200101")).toBe(false);
+        expect(routingIsValid("03302001A")).toBe(false);
+    });
+
+    it("takes an account number of six to twenty-three digits", () => {
+        expect(accountIsValid("012345")).toBe(true);
+        expect(accountIsValid("01234")).toBe(false);
+        expect(accountIsValid("1".repeat(23))).toBe(true);
+        expect(accountIsValid("1".repeat(24))).toBe(false);
+    });
+
+    it("flags a malformed value on a PDC row only, and a missing pair only on a PDC row", () => {
+        expect(chequeRowErrors({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", routingNumber: "123" })
+            .map(e => e.code)).toContain("routingInvalid");
+        expect(chequeRowErrors({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", draweeAccountNo: "12" })
+            .map(e => e.code)).toContain("accountInvalid");
+        expect(chequeRowErrors({ mode: "CASH", amount: 1000, chequeDate: "2026-06-01", routingNumber: "123" }))
+            .toEqual([]);
+        expect(micrMissing({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", routingNumber: "033020010" }))
+            .toBe(true);
+        expect(micrMissing({ mode: "CASH", amount: 1000, chequeDate: "2026-06-01" })).toBe(false);
     });
 });
