@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useEffect, useRef } from "react";
 import { useTranslations, useLocale } from "next-intl";
-import { Plus, MapPin, Building2, Hash, ArrowRight, X, Users, DollarSign, PieChart, Activity, List, LayoutGrid, Search, AlertCircle, RefreshCw, Upload, FileSpreadsheet, CheckCircle2, Loader2, Download } from "lucide-react";
+import { Plus, MapPin, Building2, Hash, ArrowRight, X, Users, Banknote, PieChart, Activity, List, LayoutGrid, Search, AlertCircle, RefreshCw, Upload, FileSpreadsheet, CheckCircle2, Loader2, Download } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
 import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
@@ -589,7 +589,7 @@ function PropertiesPageInner() {
                                     { id: "project", label: t("addProject"), testId: "properties-add-project", icon: Plus, onSelect: () => { setProjectFormError(null); setShowProjectForm(true); } },
                                     { id: "import", label: t("importProperty"), testId: "properties-import", icon: Upload, onSelect: () => setShowImportForm(true) },
                                     { id: "portfolio", label: t("importPortfolio"), testId: "properties-import-portfolio", icon: FileSpreadsheet, onSelect: () => setShowPortfolioImport(true) },
-                                    ...(stats.length > 0 ? [{ id: "bulk-rent", label: t("bulkEditRent"), testId: "properties-bulk-rent", icon: DollarSign, onSelect: () => setShowBulkRent(true) }] : []),
+                                    ...(stats.length > 0 ? [{ id: "bulk-rent", label: t("bulkEditRent"), testId: "properties-bulk-rent", icon: Banknote, onSelect: () => setShowBulkRent(true) }] : []),
                                 ]}
                             />
                         </>
