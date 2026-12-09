@@ -60,7 +60,11 @@ public class LeaseInteractionService {
         }
         if (req.summary() != null) i.setSummary(req.summary());
         if (req.outcome() != null) i.setOutcome(req.outcome());
-        if (req.followUpDate() != null) i.setFollowUpDate(req.followUpDate());
+        if (req.followUpDate() != null) {
+            // A rescheduled follow-up is announced again on its new date.
+            if (!req.followUpDate().equals(i.getFollowUpDate())) i.setDueNotifiedAt(null);
+            i.setFollowUpDate(req.followUpDate());
+        }
         return toDTO(repo.save(i));
     }
 

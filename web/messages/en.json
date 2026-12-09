@@ -4410,6 +4410,7 @@
       "BOOKING_APPROVED_FEE": {"title": "Booking update", "body": "Your booking request for {resource} has been approved. The fee is {amount} including VAT. Pay it in Payments.", "bodyShort": "Your booking request has been approved. The fee is {amount} including VAT. Pay it in Payments."},
       "BOOKING_REJECTED": {"title": "Booking update", "body": "Your booking request for {resource} has been rejected.", "bodyShort": "Your booking request has been rejected."},
       "BOOKING_RELEASED": {"title": "Booking update", "body": "Your parking booking for {resource} has been released.", "bodyShort": "Your parking booking has been released."},
+      "FOLLOW_UP_DUE": {"title": "Follow-up due", "body": "Follow-up due for unit {unit} at {property} ({date}): {note}"},
       "RENEWAL_INTENT": {"title": "Tenant responded to renewal reminder", "body": "{renterName} chose to {intent} for unit {unit}"},
       "LEASE_RENEWAL_REMINDER": {"title": "Your contract ends in {days, plural, one {# day} other {# days}}", "body": "Your contract ends {date}. Choose your renewal option on the Renewals page."},
       "PENALTY_INCURRED": {"title": "Penalty incurred", "body": "A penalty of {amount} has been added ({reason}). Please clear it via bank transfer, cheque, or cash."},
