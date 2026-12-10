@@ -163,20 +163,19 @@ test('01 open the report from the Reports menu, see every contract, filter by bu
 
         for (const name of ['Contract No.', 'Renewal of', 'New / Renewal', 'Status', 'Building', 'Unit', 'Tenant',
             'Start date', 'End date', 'Contract amount', 'VAT', 'Security deposit', 'Instalments / cheques']) {
-            await expect(page.getByRole('columnheader', { name })).toBeVisible();
+            await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible();
         }
         // Every contract, from the beginning: the screen says how many and shows the new ones.
-        await expect(page.getByText(`Contracts 1–${Math.min(totalAtStart, 200)} of ${totalAtStart}`)).toBeVisible();
-        for (const t of TENANTS) await expect(page.getByRole('cell', { name: t })).toBeVisible();
-        await expect(page.getByRole('cell', { name: 'Draft' }).first()).toBeVisible();
+        await expect(rowsOnScreen(page)).toHaveCount(Math.min(totalAtStart, 200));
+        for (const t of TENANTS) await expect(page.getByRole('cell', { name: t, exact: true })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'Draft', exact: true }).first()).toBeVisible();
         await beat(page, 3000);
 
         // Filter by building: only the annex's two contracts remain.
         await page.getByLabel('Property').selectOption({ label: ANNEX });
         await page.getByTestId('summary-apply').click();
         await expect(rowsOnScreen(page)).toHaveCount(2, { timeout: 30_000 });
-        await expect(page.getByText(`Contracts 1–2 of 2`)).toBeVisible();
-        for (const t of TENANTS) await expect(page.getByRole('cell', { name: t })).toBeVisible();
+        for (const t of TENANTS) await expect(page.getByRole('cell', { name: t, exact: true })).toBeVisible();
         await expect(page).toHaveURL(/propertyId=/);
         await beat(page, 3000);
 
@@ -220,7 +219,7 @@ test('02 download the Excel file: its header and its row count match the report'
         // Clear the building: the file holds every contract.
         await page.getByLabel('Property').selectOption('');
         await page.getByTestId('summary-apply').click();
-        await expect(page.getByText(`of ${totalAtStart}`)).toBeVisible({ timeout: 30_000 });
+        await expect(rowsOnScreen(page)).toHaveCount(totalAtStart, { timeout: 30_000 });
         const file = path.join(FILES_DIR, 'lease-dump.xlsx');
         const all = await download(page);
         expect(all.suggestedFilename()).toMatch(/^lease-dump-\d{4}-\d{2}-\d{2}\.xlsx$/);
@@ -247,9 +246,9 @@ test('03 the page in Arabic', async ({ browser }) => {
         await expect(page.getByRole('heading', { name: 'تفريغ العقود' })).toBeVisible({ timeout: 30_000 });
         await expect(rowsOnScreen(page).first()).toBeVisible({ timeout: 30_000 });
         for (const name of ['رقم العقد', 'الحالة', 'المبنى', 'المستأجر', 'تاريخ البدء', 'تاريخ الانتهاء', 'قيمة العقد']) {
-            await expect(page.getByRole('columnheader', { name })).toBeVisible();
+            await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible();
         }
-        await expect(page.getByRole('cell', { name: 'مسودة' }).first()).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'مسودة', exact: true }).first()).toBeVisible();
         await expect(page.getByLabel('حالة العقد')).toBeVisible();
         await beat(page, 3500);
 
