@@ -75,6 +75,7 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
     @Autowired ChequeGenerationService chequeGeneration;
     @Autowired LeasePostingService leasePosting;
     @Autowired UserPropertyAssignmentRepository assignmentRepo;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private CrossTenantHttp http;
     private UUID tenant;
@@ -83,6 +84,8 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
     private Property marina;
     private Property palm;
     private UUID otherOrgProperty;
+    private UUID marinaLease;
+    private UUID palmLease;
 
     @BeforeEach
     void setUp() {
@@ -92,10 +95,10 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
                 .withLeaseServices(leaseService, chequeGeneration, leasePosting);
         tenant = fx.tenantId();
         marina = fx.property();
-        fx.postedLease(LocalDate.of(2026, 9, 16), LocalDate.of(2026, 10, 2), LocalDate.of(2027, 10, 1),
-                List.of(line("RENT", "12000")), 4, null);
+        marinaLease = fx.postedLease(LocalDate.of(2026, 9, 16), LocalDate.of(2026, 10, 2), LocalDate.of(2027, 10, 1),
+                List.of(line("RENT", "12000")), 4, null).lease().getId();
         palm = fx.createProperty("PALM");
-        fx.draftLease(fx.createUnit(palm, "901"), fx.createRenter("Palm Tenant"), LocalDate.of(2026, 9, 16),
+        palmLease = fx.draftLease(fx.createUnit(palm, "901"), fx.createRenter("Palm Tenant"), LocalDate.of(2026, 9, 16),
                 LocalDate.of(2026, 10, 2), LocalDate.of(2027, 10, 1), List.of(line("RENT", "7000")));
 
         http = new CrossTenantHttp(port, orgRepo, userRepo, accountService, propertyAccountService, propertyService);
@@ -153,6 +156,18 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
         assertThat(http.status(manager, GET, BASE + "?propertyId=" + marina.getId())).isEqualTo(200);
     }
 
+    /** A contract that follows one in a building the manager does not manage never prints that contract's number. */
+    @Test
+    void aManagerNeverSeesThePredecessorNumberOfAnotherBuilding() {
+        jdbc.update("update leases set contract_number = 4242 where id = ?", palmLease);
+        jdbc.update("update leases set transferred_from_lease_id = ? where id = ?", palmLease, marinaLease);
+        ReportGridDTO viaAccountant = json(accountant, "");
+        assertThat(previous(viaAccountant, "Test Renter")).endsWith("/4242");
+        ReportGridDTO viaManager = json(manager, "");
+        assertThat(previous(viaManager, "Test Renter")).isNull();
+        assertThat(texts(viaManager)).noneMatch(s -> s.contains("/4242"));
+    }
+
     @Test
     void aManagerAssignedToNothingGetsAnEmptyReport() {
         User idle = http.user(tenant, PROPERTY_MANAGER);
@@ -207,6 +222,13 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
     private ResponseEntity<byte[]> file(User caller, String suffix) {
         return http.request(caller, GET, BASE + suffix).retrieve().onStatus(s -> true, (req, res) -> { })
                 .toEntity(byte[].class);
+    }
+
+    private static String previous(ReportGridDTO g, String tenant) {
+        for (ReportGridDTO.Item i : g.items()) {
+            if (i.type().equals("row") && tenant.equals(i.cells().get("tenant"))) return i.cells().get("renewalOf");
+        }
+        throw new AssertionError("no row for " + tenant);
     }
 
     private static List<String> tenants(ReportGridDTO g) {

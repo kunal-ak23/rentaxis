@@ -157,8 +157,15 @@ public class LeaseDumpReportService {
             Map<UUID, String> users = users(t, raws);
             Map<UUID, String> numbers = new HashMap<>();
             raws.forEach(r -> numbers.put(r.id(), r.contractNo() != null ? r.contractNo() : l.get("leaseDump.noNumber")));
+            // A predecessor the filter left out is named by one batched read, inside the viewer's whole scope.
+            Set<UUID> missing = new java.util.HashSet<>();
             for (Raw r : raws) {
-                rows.add(row(r, numbers, users, ar, l));
+                UUID prev = r.renewedFrom() != null ? r.renewedFrom() : r.transferredFrom();
+                if (prev != null && !numbers.containsKey(prev)) missing.add(prev);
+            }
+            Map<UUID, String> others = otherContracts(t, missing, propertyScope.requireSelection(null), l);
+            for (Raw r : raws) {
+                rows.add(row(r, numbers, others, users, ar, l));
             }
         }
         ReportMeta meta = new ReportMeta(KEY, "leaseDump.title", names.orgName(t).orElse(null), filters, null, null,
@@ -167,7 +174,7 @@ public class LeaseDumpReportService {
         return ReportSheet.flat(KEY, meta, COLUMNS, HIDEABLE, rows);
     }
 
-    private ReportSheet.Row row(Raw r, Map<UUID, String> numbers, Map<UUID, String> users, boolean ar,
+    private ReportSheet.Row row(Raw r, Map<UUID, String> numbers, Map<UUID, String> others, Map<UUID, String> users, boolean ar,
                                 ReportLabels.Bound l) {
         Map<String, Object> c = new LinkedHashMap<>();
         BigDecimal contractAmount = r.rent().add(r.otherCharges()).subtract(r.discounts());
@@ -175,7 +182,7 @@ public class LeaseDumpReportService {
         c.put("contractNo", r.contractNo() != null ? r.contractNo() : l.get("leaseDump.noNumber"));
         c.put("externalRef", blankToNull(r.externalRef()));
         UUID predecessor = r.renewedFrom() != null ? r.renewedFrom() : r.transferredFrom();
-        c.put("renewalOf", predecessor == null ? null : numbers.containsKey(predecessor) ? numbers.get(predecessor) : otherContract(predecessor, l.lang()));
+        c.put("renewalOf", predecessor == null ? null : numbers.containsKey(predecessor) ? numbers.get(predecessor) : others.get(predecessor));
         c.put("kind", l.get(r.renewedFrom() != null ? "leaseKind.RENEWAL"
                 : r.transferredFrom() != null ? "leaseKind.TRANSFER" : "leaseKind.NEW"));
         c.put("status", l.get("leaseStatus." + r.status()));
@@ -213,21 +220,31 @@ public class LeaseDumpReportService {
         return new ReportSheet.Row(c, Map.of("leaseId", r.id()));
     }
 
-    /** A predecessor the filter left out of the report (another building, another status): named by its own number. */
-    private String otherContract(UUID id, String lang) {
-        UUID t = Search.requireTenant();
-        List<String> found = jdbc.query("""
-                select l.contract_number, l.external_contract_ref, p.code
+    /**
+     * Predecessors the filter left out of the report (another building, another status), named by their own
+     * number in one query. One outside the viewer's buildings is left out of the map, so its cell stays blank.
+     */
+    private Map<UUID, String> otherContracts(UUID t, Set<UUID> ids, PropertyScope.Selection scope,
+                                             ReportLabels.Bound l) {
+        Map<UUID, String> out = new HashMap<>();
+        if (ids.isEmpty() || scope.empty()) {
+            return out;
+        }
+        jdbc.query("""
+                select l.id, l.contract_number, l.external_contract_ref, p.code
                 from leases l
                 left join units u on u.id = l.unit_id and u.tenant_id = :t
                 left join properties p on p.id = u.property_id and p.tenant_id = :t
-                where l.tenant_id = :t and l.id = :id""",
-                new MapSqlParameterSource("t", t).addValue("id", id), (rs, i) -> {
+                where l.tenant_id = :t and l.id in (:ids)
+                  and (:unrestricted or u.property_id in (:propertyIds))""",
+                new MapSqlParameterSource("t", t).addValue("ids", ids)
+                        .addValue("unrestricted", scope.unrestricted()).addValue("propertyIds", scope.sqlIds()), rs -> {
                     long n = rs.getLong("contract_number");
-                    return rs.wasNull() ? blankToNull(rs.getString("external_contract_ref"))
+                    String number = rs.wasNull() ? blankToNull(rs.getString("external_contract_ref"))
                             : LeaseService.displayContractNumber(rs.getString("code"), n);
+                    out.put(uuid(rs, "id"), number != null ? number : l.get("leaseDump.noNumber"));
                 });
-        return found.isEmpty() || found.get(0) == null ? labels.get("leaseDump.noNumber", lang) : found.get(0);
+        return out;
     }
 
     // ------------------------------------------------------------------ reading
@@ -284,7 +301,15 @@ public class LeaseDumpReportService {
                     from cheques c
                     where c.tenant_id = :t and c.lease_id = l.id
                       and c.status not in ('CANCELLED', 'REPLACED', 'RETURNED', 'TRANSFERRED')
-                      and (c.row_kind is null or c.row_kind <> 'DEPOSIT')) ch on true
+                      and (c.row_kind <> 'DEPOSIT'
+                           -- before changeset 108 a row has no kind: a deposit row says so in its narration
+                           -- and carries the amount of a deposit line (the rule InstalmentVat applies)
+                           or (c.row_kind is null and not (
+                               lower(coalesce(c.narration, '')) like '%deposit%'
+                               and exists (select 1 from lease_lines d
+                                           join charge_types dct on dct.id = d.charge_type_id and dct.tenant_id = :t
+                                           where d.tenant_id = :t and d.lease_id = l.id
+                                             and dct.behaviour = 'DEPOSIT' and d.net_amount = c.amount))))) ch on true
                 left join lateral (
                     select string_agg(s.spot_number, ', ' order by s.spot_number) as bays
                     from parking_spots s
@@ -294,7 +319,18 @@ public class LeaseDumpReportService {
                     from lease_events e
                     where e.tenant_id = :t and e.lease_id = l.id
                     order by e.created_at, e.id
-                    limit 1) ev on true
+                    limit 1) ev0 on true
+                -- An imported contract has no creation event: the import batch that made it says who and when.
+                left join lateral (
+                    select b.created_at, j.created_by
+                    from import_batch_leases bl
+                    join import_batches b on b.id = bl.batch_id and b.tenant_id = :t
+                    left join import_jobs j on j.id = b.import_job_id and j.tenant_id = :t
+                    where bl.lease_id = l.id
+                    order by b.created_at, b.id
+                    limit 1) ib on ev0.created_at is null
+                cross join lateral (select coalesce(ev0.created_at, ib.created_at) as created_at,
+                                           coalesce(ev0.created_by, ib.created_by) as created_by) ev
                 where l.tenant_id = :t
                   and (:unrestricted or u.property_id in (:propertyIds))
                   and (:allStatuses or l.status in (:statuses))
@@ -336,7 +372,7 @@ public class LeaseDumpReportService {
         if (ids.isEmpty()) {
             return out;
         }
-        jdbc.query("select id, name, email from users where tenant_id = :t and id in (:ids)",
+        jdbc.query("select id, name, email from users where (tenant_id = :t or tenant_id is null) and id in (:ids)",
                 new MapSqlParameterSource("t", t).addValue("ids", ids), rs -> {
                     String name = rs.getString("name");
                     out.put(uuid(rs, "id"), name != null && !name.isBlank() ? name : rs.getString("email"));

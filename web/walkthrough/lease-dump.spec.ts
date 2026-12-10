@@ -161,7 +161,7 @@ test('01 open the report from the Reports menu, see every contract, filter by bu
         await expect(page.getByRole('heading', { name: 'Contract Dump' })).toBeVisible({ timeout: 30_000 });
         await expect(rowsOnScreen(page).first()).toBeVisible({ timeout: 30_000 });
 
-        for (const name of ['Contract No.', 'Renewal of', 'New / Renewal', 'Status', 'Building', 'Unit', 'Tenant',
+        for (const name of ['Contract No.', 'Previous contract', 'New / Renewal', 'Status', 'Building', 'Unit', 'Tenant',
             'Start date', 'End date', 'Contract amount', 'VAT', 'Security deposit', 'Instalments / cheques']) {
             await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible();
         }
@@ -225,7 +225,7 @@ test('02 download the Excel file: its header and its row count match the report'
         expect(all.suggestedFilename()).toMatch(/^lease-dump-\d{4}-\d{2}-\d{2}\.xlsx$/);
         await all.saveAs(file);
         const book = readXlsx(file, 'Contract No.', 'Tenant');
-        expect(book.header.slice(0, 5)).toEqual(['Contract No.', 'Previous system ref.', 'Renewal of', 'New / Renewal', 'Status']);
+        expect(book.header.slice(0, 5)).toEqual(['Contract No.', 'Previous system ref.', 'Previous contract', 'New / Renewal', 'Status']);
         expect(book.header).toContain('Total contract value');
         expect(book.header).toContain('Ejari / DLD ref.');
         expect(book.rtl).toBe(false);

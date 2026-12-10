@@ -216,6 +216,73 @@ class LeaseDumpReportIT extends AbstractPostgresIT {
         assertThat(rows(two)).extracting(r -> r.get("status")).containsExactlyInAnyOrder("Active", "Terminated");
     }
 
+    /** A status filter that leaves the predecessor out still names it, from one batched read. */
+    @Test
+    void aFilterThatLeavesThePredecessorOutStillNamesIt() {
+        ReportGridDTO all = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        String origNo = row(rows(all), active, all).get("contractNo");
+        ReportGridDTO drafts = json(service.leaseDump(new Filter(null, Set.of(LeaseStatus.DRAFT), "en"), "it"));
+        assertThat(row(rows(drafts), renewalDraft, drafts).get("renewalOf")).isEqualTo(origNo);
+    }
+
+    /** A transfer fills the same column; its label is "Previous contract", the one name for both kinds. */
+    @Test
+    void thePredecessorColumnIsLabelledPreviousContract() {
+        ReportGridDTO g = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        assertThat(g.columns()).anyMatch(c -> "Previous contract".equals(c.label()));
+        ReportGridDTO ar = json(service.leaseDump(new Filter(null, null, "ar"), "it"));
+        assertThat(ar.columns()).anyMatch(c -> "العقد السابق".equals(c.label()));
+    }
+
+    /** Created by and posted by name a super admin too: that user row has no organisation. */
+    @Test
+    void aSuperAdminCreatorIsNamed() {
+        UUID admin = jdbc.queryForObject("select id from users where tenant_id = ? limit 1", UUID.class, fx.tenantId());
+        String expected = jdbc.queryForObject("select coalesce(nullif(name, ''), email) from users where id = ?",
+                String.class, admin);
+        jdbc.update("update users set tenant_id = null where id = ?", admin);
+        jdbc.update("update lease_events set created_by = ? where lease_id = ?", admin, active);
+        jdbc.update("update leases set posted_by = ? where id = ?", admin, active);
+        ReportGridDTO g = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        Map<String, String> a = row(rows(g), active, g);
+        assertThat(a.get("createdBy")).isEqualTo(expected).isNotBlank();
+        assertThat(a.get("postedBy")).isEqualTo(expected);
+    }
+
+    /** An imported contract has no creation event: the import batch and its job say who made it and when. */
+    @Test
+    void anImportedContractIsCreditedToItsImportBatch() {
+        UUID importer = jdbc.queryForObject("select id from users where tenant_id = ? limit 1", UUID.class, fx.tenantId());
+        String expected = jdbc.queryForObject("select coalesce(nullif(name, ''), email) from users where id = ?",
+                String.class, importer);
+        UUID job = UUID.randomUUID();
+        UUID batch = UUID.randomUUID();
+        jdbc.update("insert into import_jobs (id, tenant_id, created_by, created_at) values (?, ?, ?, '2026-05-03 09:00:00+04')",
+                job, fx.tenantId(), importer);
+        jdbc.update("insert into import_batches (id, tenant_id, status, import_job_id, created_at)"
+                + " values (?, ?, 'POSTED', ?, '2026-05-03 09:30:00+04')", batch, fx.tenantId(), job);
+        jdbc.update("insert into import_batch_leases (batch_id, lease_id) values (?, ?)", batch, terminated);
+        jdbc.update("delete from lease_events where lease_id = ?", terminated);
+        ReportGridDTO g = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        Map<String, String> t = row(rows(g), terminated, g);
+        assertThat(t.get("createdBy")).isEqualTo(expected);
+        assertThat(t.get("createdAt")).isEqualTo("2026-05-03");
+        // A contract with a creation event keeps it.
+        assertThat(row(rows(g), active, g).get("createdAt")).isNotEqualTo("2026-05-03");
+    }
+
+    /** A cheque saved before row kinds existed: the deposit one (narration and amount) is not an instalment. */
+    @Test
+    void aDepositChequeWithoutARowKindIsNotCountedAsAnInstalment() {
+        ReportGridDTO before = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        int n = Integer.parseInt(row(rows(before), active, before).get("instalments"));
+        UUID depositCheque = jdbc.queryForObject("select id from cheques where lease_id = ? and row_kind = 'DEPOSIT'"
+                + " limit 1", UUID.class, active);
+        jdbc.update("update cheques set row_kind = null, narration = 'Security Deposit' where id = ?", depositCheque);
+        ReportGridDTO after = json(service.leaseDump(new Filter(null, null, "en"), "it"));
+        assertThat(Integer.parseInt(row(rows(after), active, after).get("instalments"))).isEqualTo(n);
+    }
+
     /** Another organisation's contracts, tenants and buildings never show, and its building id is a 404. */
     @Test
     void anotherOrganisationsContractsNeverAppear() {
