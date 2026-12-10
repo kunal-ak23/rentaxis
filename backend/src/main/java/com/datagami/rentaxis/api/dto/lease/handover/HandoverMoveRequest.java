@@ -13,9 +13,15 @@ import java.util.List;
  *                     (409), so two people acting on the same file cannot both move it
  * @param checkedItems the checklist keys ticked (forward moves: every item of the stage is required)
  * @param note         optional on a forward move, required on a return
+ * @param notApplicableItems optional items marked "Not applicable" instead of ticked (changeset 211)
  */
 public record HandoverMoveRequest(
         @NotNull HandoverStage fromStage,
         @Size(max = 20) List<@Size(max = 40) String> checkedItems,
-        @Size(max = 1000) String note) {
+        @Size(max = 1000) String note,
+        @Size(max = 20) List<@Size(max = 40) String> notApplicableItems) {
+
+    public HandoverMoveRequest(HandoverStage fromStage, List<String> checkedItems, String note) {
+        this(fromStage, checkedItems, note, null);
+    }
 }

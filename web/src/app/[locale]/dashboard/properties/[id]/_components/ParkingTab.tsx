@@ -72,6 +72,9 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
     const [buildingIds, setBuildingIds] = useState<string[]>([]);
     // The unit the bay is attached to ("" = not attached, i.e. bookable).
     const [attachedUnitId, setAttachedUnitId] = useState("");
+    // Client meeting 7 Dec 2026 (changeset 211): the vehicle using an attached bay, printed
+    // on the unit's contract. Edited with the attachment; a new unit starts with none.
+    const [vehiclePlate, setVehiclePlate] = useState("");
     const [propertyUnits, setPropertyUnits] = useState<PropertyUnitRow[]>([]);
     const [unitsError, setUnitsError] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -124,6 +127,7 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
             setActive(m.spot.active);
             setBuildingIds(m.spot.buildingIds);
             setAttachedUnitId(m.spot.attachedUnitId ?? "");
+            setVehiclePlate(m.spot.vehiclePlate ?? "");
         } else {
             setSpotNumber("");
             setBulkInput("");
@@ -135,6 +139,7 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
             setActive(true);
             setBuildingIds([]);
             setAttachedUnitId("");
+            setVehiclePlate("");
         }
     };
 
@@ -189,6 +194,8 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                     feeAmount: feeType === "FREE" ? null : feeAmount,
                     ...(incomeAccountTouched ? (incomeAccountId ? { incomeAccountId } : { clearIncomeAccount: true }) : {}),
                     ...(changed ? { setAttachment: true, attachedUnitId: attachedUnitId || null } : {}),
+                    // Only an attached bay has a plate ("" clears it); detaching clears it on the server.
+                    ...(attachedUnitId ? { vehiclePlate: vehiclePlate.trim() } : {}),
                 });
                 setMode(null);
                 // Editing doesn't change row order — stay on the current page.
@@ -407,7 +414,13 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                     <td className="px-6 py-4 text-muted text-xs font-medium">{towerLabel(s)}</td>
                                     <td className="px-6 py-4 text-xs font-medium text-foreground" data-testid={`spot-attached-${s.id}`}>
                                         {s.attachedUnitId ? (
-                                            <span>{t("attachedTo")} <span dir="ltr" className="font-bold">{attachedLabel(s)}</span></span>
+                                            <span>{t("attachedTo")} <span dir="ltr" className="font-bold">{attachedLabel(s)}</span>
+                                                {s.vehiclePlate && (
+                                                    <span className="block text-muted" data-testid={`spot-plate-${s.id}`}>
+                                                        {t("vehicle")} <span dir="ltr">{s.vehiclePlate}</span>
+                                                    </span>
+                                                )}
+                                            </span>
                                         ) : (
                                             <span className="text-muted">—</span>
                                         )}
@@ -629,7 +642,14 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                     id="spot-attached-unit"
                                     data-testid="spot-attached-unit"
                                     value={attachedUnitId}
-                                    onChange={e => setAttachedUnitId(e.target.value)}
+                                    onChange={e => {
+                                        setAttachedUnitId(e.target.value);
+                                        // Another unit's vehicle: the plate does not carry over.
+                                        if (mode.kind === "edit") {
+                                            setVehiclePlate(e.target.value === (mode.spot.attachedUnitId ?? "")
+                                                ? mode.spot.vehiclePlate ?? "" : "");
+                                        }
+                                    }}
                                     className="w-full bg-input border border-border rounded-lg p-2 text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200"
                                 >
                                     <option value="">{t("notAttachedOption")}</option>
@@ -653,6 +673,23 @@ export function ParkingTab({ propertyId, buildings, canManage }: ParkingTabProps
                                 )}
                                 {unitsError && <p className="text-[10px] font-semibold text-error mt-1">{t("unitsLoadError")}</p>}
                             </div>
+                            {mode.kind === "edit" && attachedUnitId && (
+                                <div>
+                                    <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1" htmlFor="spot-vehicle-plate">{t("vehiclePlate")}</label>
+                                    <input
+                                        id="spot-vehicle-plate"
+                                        data-testid="spot-vehicle-plate"
+                                        type="text"
+                                        dir="ltr"
+                                        maxLength={32}
+                                        value={vehiclePlate}
+                                        onChange={e => setVehiclePlate(e.target.value)}
+                                        placeholder={t("vehiclePlatePlaceholder")}
+                                        className="w-full bg-input border border-border rounded-lg p-2 text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200"
+                                    />
+                                    <p className="text-[10px] text-muted mt-1">{t("vehiclePlateHint")}</p>
+                                </div>
+                            )}
                             <div>
                                 <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1">{t("towers")}</label>
                                 <p className="text-[10px] text-muted mb-2">{t("towersHint")}</p>

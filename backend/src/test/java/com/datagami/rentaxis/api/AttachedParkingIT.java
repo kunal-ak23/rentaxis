@@ -78,6 +78,7 @@ class AttachedParkingIT extends AbstractPostgresIT {
     @Autowired ChequeGenerationService chequeGeneration;
     @Autowired LeasePostingService posting;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.core.service.ContractGenerationService contracts;
 
     private final LocalDate today = LocalDate.now(ZoneId.of("Asia/Dubai"));
 
@@ -90,6 +91,7 @@ class AttachedParkingIT extends AbstractPostgresIT {
     private Unit unitTwo;
     private Unit otherTowerUnit;
     private ParkingSpot bay;
+    private UUID leaseOneId;
 
     @BeforeEach
     void setUp() {
@@ -119,8 +121,8 @@ class AttachedParkingIT extends AbstractPostgresIT {
         renterTwo = userRepo.findById(r2.getUserId()).orElseThrow();
         LocalDate start = today.minusDays(30);
         LocalDate end = today.plusDays(300);
-        fx.postedLease(unitOne, r1, start.minusDays(5), start, end, List.of(line("RENT", "60000")), 1,
-                LeaseTestFixtures.nextChequeNumber());
+        leaseOneId = fx.postedLease(unitOne, r1, start.minusDays(5), start, end, List.of(line("RENT", "60000")), 1,
+                LeaseTestFixtures.nextChequeNumber()).lease().getId();
         fx.postedLease(unitTwo, r2, start.minusDays(5), start, end, List.of(line("RENT", "60000")), 1,
                 LeaseTestFixtures.nextChequeNumber());
 
@@ -443,5 +445,71 @@ class AttachedParkingIT extends AbstractPostgresIT {
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("fk_spot_attached_unit");
         assertThat(spotRepo.findById(theirBayId).orElseThrow().getAttachedUnitId()).isNull();
+    }
+
+    // ---------------------------------------------------------------- vehicle plate (changeset 211)
+
+    private ResponseEntity<Map> edit(User caller, UUID spotId, Map<String, Object> body) {
+        return http.call(caller, HttpMethod.PUT, "/api/v1/parking-spots/" + spotId, body);
+    }
+
+    private String contractText(UUID leaseId) throws Exception {
+        TenantContextHolder.setTenantId(fx.tenantId());
+        try {
+            byte[] pdf = contracts.previewContract(leaseId);
+            try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+                return new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
+            }
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
+    /**
+     * Client meeting 7 Dec 2026: an attached bay carries the vehicle's plate, set with the
+     * attachment in one edit; the unit's contract prints the bay and the plate. A bay with
+     * no unit has no plate; detaching clears it; another organisation cannot touch it.
+     */
+    @Test
+    void anAttachedBayCarriesAVehiclePlateThatTheUnitsContractPrints() throws Exception {
+        Map<String, Object> plateOnFree = new HashMap<>();
+        plateOnFree.put("vehiclePlate", "Dubai A 12345");
+        ResponseEntity<Map> refused = edit(admin, bay.getId(), plateOnFree);
+        assertThat(refused.getStatusCode().value()).isEqualTo(400);
+        assertThat(code(refused)).isEqualTo("parking.plateNeedsUnit");
+        assertThat(spotRepo.findById(bay.getId()).orElseThrow().getVehiclePlate()).isNull();
+
+        Map<String, Object> attachWithPlate = new HashMap<>();
+        attachWithPlate.put("setAttachment", true);
+        attachWithPlate.put("attachedUnitId", unitOne.getId().toString());
+        attachWithPlate.put("vehiclePlate", "  Dubai A 12345 ");
+        ResponseEntity<Map> saved = edit(admin, bay.getId(), attachWithPlate);
+        assertThat(saved.getStatusCode().value()).isEqualTo(200);
+        assertThat(saved.getBody().get("vehiclePlate")).isEqualTo("Dubai A 12345");
+
+        assertThat(contractText(leaseOneId)).contains("Bay P-1 (Vehicle: Dubai A 12345)");
+
+        // Another organisation can neither change nor read it.
+        UUID tenantB = http.tenant("Park-Plate-");
+        User adminB = http.admin(tenantB);
+        TenantContextHolder.clear();
+        Map<String, Object> theirs = new HashMap<>();
+        theirs.put("vehiclePlate", "");
+        assertThat(edit(adminB, bay.getId(), theirs).getStatusCode().value()).isEqualTo(404);
+        assertThat(spotRepo.findById(bay.getId()).orElseThrow().getVehiclePlate()).isEqualTo("Dubai A 12345");
+
+        // Moving the bay to the next unit leaves the first unit's vehicle behind.
+        Map<String, Object> move = new HashMap<>();
+        move.put("setAttachment", true);
+        move.put("attachedUnitId", unitTwo.getId().toString());
+        assertThat(edit(admin, bay.getId(), move).getBody().get("vehiclePlate")).isNull();
+        assertThat(contractText(leaseOneId)).doesNotContain("Bay P-1");
+
+        // A plate again, then detach: the plate goes with the attachment.
+        Map<String, Object> plate = new HashMap<>();
+        plate.put("vehiclePlate", "Sharjah 3 4567");
+        assertThat(edit(admin, bay.getId(), plate).getBody().get("vehiclePlate")).isEqualTo("Sharjah 3 4567");
+        assertThat(attach(admin, bay.getId(), null).getStatusCode().value()).isEqualTo(200);
+        assertThat(spotRepo.findById(bay.getId()).orElseThrow().getVehiclePlate()).isNull();
     }
 }

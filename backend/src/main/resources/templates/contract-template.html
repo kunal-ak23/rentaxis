@@ -401,6 +401,7 @@
     <tr><td class="k">Building Name</td><td class="v">{{FORM_BUILDING}}</td><td class="ka">اسم المبنى</td><td class="k">Property No.</td><td class="v">{{FLAT_NUMBER}}</td><td class="ka">رقم العقار</td></tr>
     <tr><td class="k">Property Type</td><td class="v">{{FORM_UNIT_TYPE}}</td><td class="ka">نوع الوحدة</td><td class="k">Property Area (sq.m)</td><td class="v">{{FORM_AREA_SQM}}</td><td class="ka">المساحة (متر مربع)</td></tr>
     <tr><td class="k">Location</td><td class="v">{{FORM_LOCATION}}</td><td class="ka">الموقع</td><td class="k">Premises No. (DEWA)</td><td class="v">{{FORM_DEWA}}</td><td class="ka">رقم المبنى (ديوا)</td></tr>
+    {{FORM_PARKING_ROW}}
 </table>
 
 <table class="tc-band"><tr><td>Contract Information</td><td class="ar">معلومات العقد</td></tr></table>
@@ -408,7 +409,7 @@
     <colgroup><col style="width:14%"/><col style="width:24%"/><col style="width:12%"/><col style="width:14%"/><col style="width:24%"/><col style="width:12%"/></colgroup>
     <tr><td class="k">Contract Period: From</td><td class="v">{{LEASE_START_DATE}}</td><td class="ka">فترة العقد: من</td><td class="k">To</td><td class="v">{{LEASE_END_DATE}}</td><td class="ka">إلى</td></tr>
     {{FORM_GRACE_ROW}}
-    <tr><td class="k">Annual Rent</td><td class="v" colspan="4">{{FORM_ANNUAL_RENT}}</td><td class="ka">الإيجار السنوي</td></tr>
+    <tr><td class="k">{{FORM_RENT_LABEL}}</td><td class="v" colspan="4">{{FORM_ANNUAL_RENT}}</td><td class="ka">{{FORM_RENT_LABEL_AR}}</td></tr>
     <tr><td class="k">Contract Value</td><td class="v" colspan="4">{{FORM_CONTRACT_VALUE}}</td><td class="ka">قيمة العقد</td></tr>
     <tr><td class="k">Security Deposit</td><td class="v">{{FORM_DEPOSIT}}</td><td class="ka">مبلغ التأمين</td><td class="k">Mode of Payment</td><td class="v">{{FORM_PAYMENT_MODE}}</td><td class="ka">طريقة الدفع</td></tr>
 </table>
@@ -526,6 +527,7 @@
         <td>{{FORM_UNIT_TYPE}}</td>
     </tr>
     {{SCHEDULE_GRACE_ROW}}
+    {{SCHEDULE_PARKING_ROW}}
 </table>
 
 <!-- Section 3: Property Information -->

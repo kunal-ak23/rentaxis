@@ -224,7 +224,7 @@ public class ParkingSpotController {
                 s.getCreatedAt(), s.getUpdatedAt(), s.getFeeType(), s.getFeeAmount(),
                 s.getAttachedUnitId(), unit == null ? null : unit.unitNumber(),
                 unit == null ? null : unit.buildingName(), s.getIncomeAccountId(),
-                s.isHandicap(), s.isVisitor(), s.isEvCharging());
+                s.isHandicap(), s.isVisitor(), s.isEvCharging(), s.getVehiclePlate());
     }
 
     private List<String> photoUrls(String raw) {

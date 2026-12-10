@@ -18,6 +18,9 @@ import java.util.UUID;
  *
  * <p>Bay types (changeset 198): null {@code handicap}, {@code visitor} or {@code evCharging}
  * = unchanged.</p>
+ *
+ * <p>Vehicle plate (changeset 211): null = unchanged, blank = cleared. Only an attached
+ * bay carries one; it is printed on the attached unit's contract.</p>
  */
 public record ParkingSpotUpdateRequest(
         @Size(max = 32) String spotNumber,
@@ -33,13 +36,21 @@ public record ParkingSpotUpdateRequest(
         Boolean clearIncomeAccount,
         /* changeset 198: bay types, null = unchanged */ Boolean handicap,
         Boolean visitor,
-        Boolean evCharging) {
+        Boolean evCharging,
+        /* changeset 211: null = unchanged, blank = clear; only on an attached bay */ @Size(max = 32) String vehiclePlate) {
+    public ParkingSpotUpdateRequest(String spotNumber, String level, Boolean covered, Boolean active,
+                                    List<UUID> buildingIds, String feeType, java.math.BigDecimal feeAmount,
+                                    Boolean setAttachment, UUID attachedUnitId, UUID incomeAccountId,
+                                    Boolean clearIncomeAccount, Boolean handicap, Boolean visitor, Boolean evCharging) {
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId,
+                incomeAccountId, clearIncomeAccount, handicap, visitor, evCharging, null);
+    }
     public ParkingSpotUpdateRequest(String spotNumber, String level, Boolean covered, Boolean active,
                                     List<UUID> buildingIds, String feeType, java.math.BigDecimal feeAmount,
                                     Boolean setAttachment, UUID attachedUnitId, UUID incomeAccountId,
                                     Boolean clearIncomeAccount) {
         this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId,
-                incomeAccountId, clearIncomeAccount, null, null, null);
+                incomeAccountId, clearIncomeAccount, null, null, null, null);
     }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
@@ -50,7 +61,7 @@ public record ParkingSpotUpdateRequest(
         java.math.BigDecimal feeAmount,
         Boolean setAttachment,
         UUID attachedUnitId) {
-        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId, null, null, null, null, null);
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, setAttachment, attachedUnitId, null, null, null, null, null, null);
     }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
@@ -59,14 +70,14 @@ public record ParkingSpotUpdateRequest(
         List<UUID> buildingIds,
         String feeType,
         java.math.BigDecimal feeAmount) {
-        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, null, null, null, null, null, null, null);
+        this(spotNumber, level, covered, active, buildingIds, feeType, feeAmount, null, null, null, null, null, null, null, null);
     }
     public ParkingSpotUpdateRequest(@Size(max = 32) String spotNumber,
         @Size(max = 32) String level,
         Boolean covered,
         Boolean active,
         List<UUID> buildingIds) {
-        this(spotNumber, level, covered, active, buildingIds, null, null, null, null, null, null, null, null, null);
+        this(spotNumber, level, covered, active, buildingIds, null, null, null, null, null, null, null, null, null, null);
     }
 
 }

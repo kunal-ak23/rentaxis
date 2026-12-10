@@ -562,10 +562,14 @@ public class PortfolioImportPersistService {
             boolean canGenerate = !chequeRows.isEmpty()
                     || (savedLease.getPaymentTerms() != null && savedLease.getPaymentTerms() >= 1);
             if (canGenerate) {
+                // Client, 7 Dec 2026: a deposit paid another way than the rent (cash
+                // beside cheques) is a row of its own. Folded into cheque 1 it took
+                // the rent's mode, and the contract printed cash as a cheque.
+                Boolean fold = signingMode == leaseMode ? null : Boolean.FALSE;
                 ChequeGenerationService.Proposal proposal = chequeGenerationService.proposeForSystemImport(
                         savedLease,
                         new GenerateChequesRequest(savedLease.getPaymentTerms(), startDate,
-                                null, null, null, null, null),
+                                null, null, null, fold, null),
                         chequeRows.isEmpty());
                 if (proposal.problem() != null) {
                     gridProblem = proposal.problem();
@@ -573,7 +577,9 @@ public class PortfolioImportPersistService {
                     // Rent instalments take the lease's method; the rows due at
                     // signing (deposit, fees) take DepositPaymentMethod when given.
                     for (ChequeGenerationService.Row r : proposal.rows()) {
-                        boolean atSigning = !chequeRows.isEmpty() || !r.narration().startsWith("Rent");
+                        boolean atSigning = !chequeRows.isEmpty()
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE;
                         // The generator's own VAT for the row (review P2-3): a deposit
                         // row it wrote carries none, and must not be handed the rent's
                         // VAT by the pro-rata default.
@@ -734,16 +740,34 @@ public class PortfolioImportPersistService {
     }
 
     /**
-     * Take a booking cheque off the rows the import generated, first row first; a
-     * row brought to zero is dropped.
+     * Take a booking cheque off the rows the import generated: the deposit rows
+     * first, then the fee rows, then the rest in order; a row brought to zero is
+     * dropped.
+     *
+     * <p>A booking cheque is paid toward what is due at signing. Folded (one MIXED
+     * cheque 1 and the rent instalments) that is cheque 1, first in the list. Unfolded
+     * — a deposit paid another way than the rent (PR #527) — the generator writes
+     * the rent instalments first and the deposit and fees last, so walking the list
+     * in order took the booking off rent cheque 1 and left the deposit whole: rent
+     * rows short of the rent and deposit rows over the deposit (review of #527).</p>
      *
      * @return why it could not be placed, or null. It can only fail when the booking
      *         cheque is worth more than everything the import generated — with a
      *         Cheques sheet, more than the deposit and fees together.
      */
     static String takeBookingOff(List<ChequeRowInput> generated, BigDecimal booking) {
+        List<Integer> order = new ArrayList<>();
+        for (ChequeRowKind kind : List.of(ChequeRowKind.DEPOSIT, ChequeRowKind.FEE)) {
+            for (int k = 0; k < generated.size(); k++) {
+                if (generated.get(k).rowKind() == kind) order.add(k);
+            }
+        }
+        for (int k = 0; k < generated.size(); k++) {
+            if (!order.contains(k)) order.add(k);
+        }
         BigDecimal left = booking;
-        for (int k = 0; k < generated.size() && left.signum() > 0; k++) {
+        for (int idx = 0; idx < order.size() && left.signum() > 0; idx++) {
+            int k = order.get(idx);
             ChequeRowInput r = generated.get(k);
             BigDecimal take = r.amount().min(left);
             left = left.subtract(take);
