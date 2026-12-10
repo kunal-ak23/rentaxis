@@ -45,6 +45,26 @@ public class AzureOpenAIClientConfig {
         return new UnavailableChequeExtractor();
     }
 
+    /**
+     * "Let AI format it" on the portfolio import: the same resource, its own (fallback)
+     * deployment — and its own client, so its timeout and single retry leave cheque OCR's
+     * shared client exactly as it was.
+     */
+    @Bean
+    @ConditionalOnBean(OpenAIClient.class)
+    public com.datagami.rentaxis.core.service.aiformat.ImportPlanClient azureImportPlanClient(AzureOpenAIConfig cfg) {
+        var timeout = com.datagami.rentaxis.core.service.aiformat.AzureOpenAIImportPlanClient.RESPONSE_TIMEOUT;
+        OpenAIClient client = com.datagami.rentaxis.core.service.aiformat.AzureOpenAIImportPlanClient.buildClient(cfg,
+                new OkHttpAsyncHttpClientBuilder().responseTimeout(timeout).readTimeout(timeout).build());
+        return new com.datagami.rentaxis.core.service.aiformat.AzureOpenAIImportPlanClient(client, cfg);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(com.datagami.rentaxis.core.service.aiformat.ImportPlanClient.class)
+    public com.datagami.rentaxis.core.service.aiformat.ImportPlanClient unavailableImportPlanClient() {
+        return new com.datagami.rentaxis.core.service.aiformat.UnavailableImportPlanClient();
+    }
+
     private static OpenAIServiceVersion parseVersion(String v) {
         if (v == null || v.isBlank()) {
             return OpenAIServiceVersion.getLatest();
