@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from "lucide-react";
-import { revenueRecognitionApi, type RevenueTieOut, type SummaryQuery } from "@/lib/api/reports";
+import { revenueRecognitionApi, type RevenueBuildingTie, type RevenueTieOut, type SummaryQuery } from "@/lib/api/reports";
 import { fmtReportDate } from "@/lib/reports/format";
 
 /** Amounts print with Latin digits in both languages, like the grid's. */
@@ -20,13 +20,14 @@ type Loaded = { key: string; tie: RevenueTieOut | null };
  */
 export function RevenueTieOutPanel({ query, run }: { query: SummaryQuery; run: number }) {
     const t = useTranslations("Reports");
-    const key = JSON.stringify([query.from, query.to, query.propertyId, query.search, run]);
+    const locale = useLocale();
+    const key = JSON.stringify([query.from, query.to, query.propertyId, query.search, locale, run]);
     const [loaded, setLoaded] = useState<Loaded | null>(null);
 
     useEffect(() => {
         if (!query.from || !query.to) return;
         const ctrl = new AbortController();
-        revenueRecognitionApi.tieOut(query, ctrl.signal).then(
+        revenueRecognitionApi.tieOut(query, locale, ctrl.signal).then(
             tie => { if (!ctrl.signal.aborted) setLoaded({ key, tie }); },
             () => { if (!ctrl.signal.aborted) setLoaded({ key, tie: null }); },
         );
@@ -56,7 +57,11 @@ export function RevenueTieOutPanel({ query, run }: { query: SummaryQuery; run: n
                     <TieCard testId="rr-tie-deferred" title={t("rrTieDeferred")} report={tie.deferredAtEnd}
                         ledger={tie.glDeferredAtEnd} ties={tie.deferredTies} difference={tie.deferredDifference} />
                 </div>
-            ) : (
+            ) : null}
+            {tie.applicable && query.groupBy === "building" && tie.buildings.length > 0 && (
+                <BuildingTies buildings={tie.buildings} />
+            )}
+            {tie.applicable ? null : (
                 <p className="flex items-center gap-2 text-xs text-muted" data-testid="rr-tie-not-applicable">
                     <Info size={14} aria-hidden />
                     {t("rrTieNotApplicable")}
@@ -100,6 +105,53 @@ function TieCard({ testId, title, report, ledger, ties, difference }: {
                 {ties ? <CheckCircle2 size={14} aria-hidden /> : <AlertTriangle size={14} aria-hidden />}
                 {ties ? t("rrTiesYes") : t("rrTiesNo", { amount: money(difference) })}
             </p>
+        </div>
+    );
+}
+
+/** The two tie-outs per building, one line each, when the table is grouped by building. */
+function BuildingTies({ buildings }: { buildings: RevenueBuildingTie[] }) {
+    const t = useTranslations("Reports");
+    const th = "px-3 py-2 text-[10px] font-semibold text-muted uppercase tracking-wider";
+    const num = "px-3 py-2 text-end tabular-nums";
+    const status = (ties: boolean, difference: number) => (
+        <span className={`inline-flex items-center gap-1 font-bold ${ties ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
+            {ties ? <CheckCircle2 size={12} aria-hidden /> : <AlertTriangle size={12} aria-hidden />}
+            {ties ? t("rrTiesYes") : t("rrTiesNo", { amount: money(difference) })}
+        </span>
+    );
+    return (
+        <div className="rounded-xl border border-border bg-surface shadow-sm overflow-x-auto" data-testid="rr-building-ties">
+            <table className="w-full text-xs">
+                <caption className="text-start px-3 pt-3 text-[10px] font-semibold text-muted uppercase tracking-wider">
+                    {t("rrBuildingTies")}
+                </caption>
+                <thead>
+                    <tr className="border-b border-border">
+                        <th scope="col" className={`${th} text-start`}>{t("rrBuilding")}</th>
+                        <th scope="col" className={`${th} text-end`}>{t("rrRevenueReport")}</th>
+                        <th scope="col" className={`${th} text-end`}>{t("rrRevenueGl")}</th>
+                        <th scope="col" className={`${th} text-start`}>{t("rrRevenueTie")}</th>
+                        <th scope="col" className={`${th} text-end`}>{t("rrRraReport")}</th>
+                        <th scope="col" className={`${th} text-end`}>{t("rrRraGl")}</th>
+                        <th scope="col" className={`${th} text-start`}>{t("rrRraTie")}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {buildings.map(b => (
+                        <tr key={b.propertyId ?? "none"} className="border-b border-border last:border-0"
+                            data-testid={`rr-building-tie-${b.propertyId ?? "none"}`}>
+                            <th scope="row" className="px-3 py-2 text-start font-medium">{b.building ?? t("rrNoBuilding")}</th>
+                            <td className={num} dir="ltr">{money(b.recognisedInPeriod)}</td>
+                            <td className={num} dir="ltr">{money(b.glIncomeInPeriod)}</td>
+                            <td className="px-3 py-2">{status(b.incomeTies, b.incomeDifference)}</td>
+                            <td className={num} dir="ltr">{money(b.deferredAtEnd)}</td>
+                            <td className={num} dir="ltr">{money(b.glDeferredAtEnd)}</td>
+                            <td className="px-3 py-2">{status(b.deferredTies, b.deferredDifference)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
         </div>
     );
 }

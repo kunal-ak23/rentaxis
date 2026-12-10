@@ -40,6 +40,10 @@ interface ReportConfig {
     onlyWithBalance: boolean;
     /** A free-text contract search (contract number, tenant, unit). */
     search?: boolean;
+    /** A year picker and a one-click "calendar year" (1 Jan – 31 Dec of the picked year) beside the period. */
+    yearPreset?: boolean;
+    /** A "group by building" switch: a band, Sub Total and tie-outs per building (`groupBy=building`). */
+    groupByBuilding?: boolean;
     /** The columns a viewer may hide (mirrors the sheet's `hideable` in ReceivablesReportService). */
     hideable: readonly string[];
     /** What the page counter counts: rows of a flat report, or its groups. */
@@ -61,12 +65,24 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     // General Ledger (backend: RevenueRecognitionReportController); its hideable mirrors RevenueRecognitionReportService.HIDEABLE.
     "revenue-recognition": { title: "revenueRecognition", desc: "descRevenueRecognition", permission: "canAccessFinance",
         dates: "period", fromLabel: "periodFrom", property: true, onlyWithBalance: false, search: true,
-        hideable: ["building", "contractRent", "recognisedBefore", "status"], count: "sumRows" },
+        yearPreset: true, groupByBuilding: true,
+        hideable: ["leaseType", "unitType", "building", "contractRent", "recognisedBefore", "status"], count: "sumRows" },
 };
 
 /** The first day of the month `iso` falls in. */
 function monthStart(iso: string): string {
     return `${iso.slice(0, 8)}01`;
+}
+
+/** The calendar years the picker offers: five back from next year, newest first. */
+export function pickerYears(today = businessTodayIso()): number[] {
+    const next = Number(today.slice(0, 4)) + 1;
+    return Array.from({ length: 7 }, (_, i) => next - i);
+}
+
+/** 1 Jan – 31 Dec of `year`. */
+export function calendarYear(year: number): { from: string; to: string } {
+    return { from: `${year}-01-01`, to: `${year}-12-31` };
 }
 
 /** The filter the URL names, with the report's defaults (today; this month) for what it leaves out. */
@@ -83,6 +99,7 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     if (sp.get("onlyWithBalance") === "true") q.onlyWithBalance = true;
     const search = sp.get("search")?.trim();
     if (search) q.search = search;
+    if (sp.get("groupBy") === "building") q.groupBy = "building";
     return q;
 }
 
@@ -90,7 +107,8 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
 function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> {
     return {
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
-        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined, page: undefined,
+        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined,
+        groupBy: q.groupBy || undefined, page: undefined,
     };
 }
 
@@ -154,6 +172,7 @@ function SummaryReport({ report, summary }: {
     const [page, setPage] = useState(() => Math.max(0, Number(searchParams?.get("page") ?? 0) || 0));
     // Bumped by Apply and Retry, so re-running the same filter fetches again.
     const [run, setRun] = useState(0);
+    const [year, setYear] = useState(() => Number((draft.from ?? businessTodayIso()).slice(0, 4)));
     const [result, setResult] = useState<Result | null>(null);
 
     const key = allowed ? JSON.stringify([report, applied, page, locale, run]) : null;
@@ -176,8 +195,8 @@ function SummaryReport({ report, summary }: {
     const grid = current?.grid ?? null;
     const state: ReportState = !current ? "loading" : current.error !== null ? "error" : grid && isEmpty(grid) ? "empty" : "ready";
 
-    const onApply = () => {
-        apply();
+    const onApply = (next?: SummaryQuery) => {
+        apply(next);
         setPage(0);
         setRun(r => r + 1);
     };
@@ -236,6 +255,22 @@ function SummaryReport({ report, summary }: {
                                     <input id="sr-to" type="date" className={field} value={draft.to ?? ""}
                                         onChange={ev => setDraft({ ...draft, to: ev.target.value })} />
                                 </div>
+                                {cfg.yearPreset && (
+                                    <div>
+                                        <label className={label} htmlFor="sr-year">{t("year")}</label>
+                                        <div className="flex items-center gap-2">
+                                            <select id="sr-year" className={field} value={year} data-testid="summary-year"
+                                                onChange={ev => setYear(Number(ev.target.value))}>
+                                                {pickerYears().map(y => <option key={y} value={y}>{y}</option>)}
+                                            </select>
+                                            <button type="button" data-testid="summary-calendar-year"
+                                                onClick={() => onApply({ ...draft, ...calendarYear(year) })}
+                                                className="px-3 py-2 rounded-lg border border-border bg-surface text-foreground text-xs font-semibold cursor-pointer hover:bg-primary/5 focus:ring-2 focus:ring-primary/20 focus:outline-none">
+                                                {t("calendarYear")}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </>
                         )}
                         {cfg.property && (
@@ -261,6 +296,14 @@ function SummaryReport({ report, summary }: {
                                 </div>
                             </div>
                         )}
+                        {cfg.groupByBuilding && (
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
+                                <input type="checkbox" className="accent-primary" data-testid="summary-group-building"
+                                    checked={draft.groupBy === "building"}
+                                    onChange={ev => setDraft({ ...draft, groupBy: ev.target.checked ? "building" : undefined })} />
+                                {t("groupByBuilding")}
+                            </label>
+                        )}
                         {cfg.onlyWithBalance && (
                             <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
                                 <input type="checkbox" className="accent-primary" checked={!!draft.onlyWithBalance}
@@ -268,7 +311,7 @@ function SummaryReport({ report, summary }: {
                                 {t("tlOnlyWithBalance")}
                             </label>
                         )}
-                        <button type="button" onClick={onApply} data-testid="summary-apply"
+                        <button type="button" onClick={() => onApply()} data-testid="summary-apply"
                             className="ms-auto flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold cursor-pointer focus:ring-2 focus:ring-primary/20 focus:outline-none">
                             <Filter size={13} aria-hidden />
                             {tLedger("apply")}

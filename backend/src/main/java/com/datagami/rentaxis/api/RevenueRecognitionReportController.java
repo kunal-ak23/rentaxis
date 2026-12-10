@@ -26,7 +26,8 @@ import java.util.UUID;
 /**
  * Accounting › General Ledger › Revenue recognition reconciliation: per contract, the rent recognised before, in and
  * to the end of a period and what is still deferred, against the per-day rule, with the two tie-outs to the general
- * ledger. A JSON endpoint for one screen page, one for the tie-outs, and {@code /revenue-recognition.{format}} for
+ * ledger ({@code groupBy=building}: a band, Sub Total and tie-outs per building). A JSON endpoint for one screen
+ * page, one for the tie-outs (whole book and per building), and {@code /revenue-recognition.{format}} for
  * the xlsx, pdf and csv files ({@code hide} names the columns hidden on screen, left out of the file). Read-only.
  *
  * <p>Finance roles only, as the AR reports of #508, with an explicit {@code @PreAuthorize} on every method: a
@@ -58,9 +59,10 @@ public class RevenueRecognitionReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID propertyId,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String groupBy,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "en") String lang) {
-        ReportSheet sheet = service.sheet(new Filter(from, to, propertyId, search, lang), callerName());
+        ReportSheet sheet = service.sheet(new Filter(from, to, propertyId, search, lang, groupBy), callerName());
         return sheet.json(labels, page, caps.screenPageRows());
     }
 
@@ -70,8 +72,9 @@ public class RevenueRecognitionReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID propertyId,
-            @RequestParam(required = false) String search) {
-        return service.tieOut(new Filter(from, to, propertyId, search, "en"));
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "en") String lang) {
+        return service.tieOut(new Filter(from, to, propertyId, search, lang));
     }
 
     @GetMapping("/revenue-recognition.{format:xlsx|pdf|csv}")
@@ -82,10 +85,11 @@ public class RevenueRecognitionReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID propertyId,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String groupBy,
             @RequestParam(required = false) List<String> hide,
             @RequestParam(defaultValue = "en") String lang) {
         ExportFormat f = ExportFormat.of(format);
-        ReportSheet sheet = service.sheet(new Filter(from, to, propertyId, search, lang), callerName());
+        ReportSheet sheet = service.sheet(new Filter(from, to, propertyId, search, lang, groupBy), callerName());
         caps.requireWithin(f, sheet.totalRows());
         return ReportFiles.response(sheet.file(f, labels, caps.maxRows(f), hide == null ? List.of() : hide), f,
                 sheet.filename(f));

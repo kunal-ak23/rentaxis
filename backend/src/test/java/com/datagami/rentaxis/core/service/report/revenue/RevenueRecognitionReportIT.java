@@ -380,6 +380,9 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         TieOut after = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
         assertThat(after.glIncomeInPeriod()).isEqualByComparingTo(before.glIncomeInPeriod());
         assertThat(after.glDeferredAtEnd()).isEqualByComparingTo(before.glDeferredAtEnd());
+        assertThat(after.buildings()).isEqualTo(before.buildings());
+        assertThat(after.buildings()).extracting(RevenueRecognitionReportService.BuildingTie::propertyId)
+                .containsExactly(gla.getId(), twr.getId());
         assertThat(byLease(json(sheet(APR_1, APR_30, null, "Other Org")))).isEmpty();
         assertThatThrownBy(() -> sheet(APR_1, APR_30, foreignProperty, null)).isInstanceOf(NotFoundException.class);
 
@@ -400,6 +403,135 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> sheet(APR_1, APR_30, gla.getId(), null)).isInstanceOf(NotFoundException.class);
     }
 
+    // ------------------------------------------------------------------ the accountant's sheet: days, type, year
+
+    /**
+     * The accountant's day columns on April: a contract that started before the period, a terminated one and one not
+     * yet started. The RRA is the day rate × the days after the period end, as the accountant's sheet computes it.
+     */
+    @Test
+    void dayCountsForAContractStartedBeforeThePeriodATerminatedOneAndOneNotStarted() {
+        jdbc.update("update units set type = 'OFFICE' where id = (select unit_id from leases where id = ?)", later);
+        Map<UUID, Map<String, String>> rows = byLease(json(sheet(APR_1, APR_30, null, null)));
+
+        // Started 1 Jan, before the period: 365 days, 30 of them in April, 245 after it (1 May – 31 Dec).
+        assertThat(rows.get(steady)).containsEntry("termDays", "365").containsEntry("periodDays", "30")
+                .containsEntry("rraDays", "245").containsEntry("deferred", "24500.00")
+                .containsEntry("leaseType", "Residential").containsEntry("unitType", "1 BHK");
+        assertThat(new BigDecimal(rows.get(steady).get("deferred")))
+                .isEqualByComparingTo(new BigDecimal("100").multiply(new BigDecimal(rows.get(steady).get("rraDays"))));
+
+        // Terminated on 15 Apr: the term stays 365 days (the day rate's divisor), the period has 15 of them and
+        // nothing runs after it, so no RRA.
+        assertThat(rows.get(early)).containsEntry("termDays", "365").containsEntry("periodDays", "15")
+                .containsEntry("rraDays", "0").containsEntry("deferred", "0.00")
+                .containsEntry("recognisedInPeriod", "3000.00");
+
+        // Not started: no day in April, every day after it.
+        assertThat(rows.get(later)).containsEntry("termDays", "365").containsEntry("periodDays", "0")
+                .containsEntry("rraDays", "365").containsEntry("deferred", "36500.00")
+                .containsEntry("leaseType", "Commercial").containsEntry("unitType", "Office");
+    }
+
+    /**
+     * The calendar-year preset (1 Jan – 31 Dec) with the year recognised: a contract straddling the year end shows the
+     * accountant's split (184 revenue days in 2026, 181 RRA days in 2027), its revenue and RRA are the day rate × those
+     * days, and both totals tie to the general ledger.
+     */
+    @Test
+    void aCalendarYearSplitsAContractStraddlingTheYearEndAndTies() {
+        recognition.runTo(D("2026-12-31"), false);
+        LocalDate jan1 = D("2026-01-01");
+        LocalDate dec31 = D("2026-12-31");
+        Map<UUID, Map<String, String>> rows = byLease(json(sheet(jan1, dec31, null, null)));
+
+        assertThat(rows.get(later)).containsEntry("termStart", "2026-07-01").containsEntry("termEnd", "2027-06-30")
+                .containsEntry("termDays", "365").containsEntry("periodDays", "184")
+                .containsEntry("recognisedInPeriod", "18400.00").containsEntry("rraDays", "181")
+                .containsEntry("deferred", "18100.00").containsEntry("check", "OK");
+        assertThat(rows.get(steady)).containsEntry("periodDays", "365").containsEntry("recognisedInPeriod", "36500.00")
+                .containsEntry("rraDays", "0").containsEntry("deferred", "0.00");
+        assertThat(rows.get(early)).containsEntry("periodDays", "105").containsEntry("recognisedInPeriod", "21000.00")
+                .containsEntry("rraDays", "0").containsEntry("status", "Terminated 15/04/2026");
+        // The contract that ran out with 2025 is not in 2026: it started before the year and nothing of it is left.
+        assertThat(rows).doesNotContainKey(oldRenew);
+
+        TieOut year = service.tieOut(new Filter(jan1, dec31, null, null, "en"), LATER);
+        assertThat(year.incomeTies()).isTrue();
+        assertThat(year.deferredTies()).isTrue();
+        assertThat(year.glIncomeInPeriod()).isEqualByComparingTo(rentalIncomeMovement(jan1, dec31, null));
+        assertThat(year.glDeferredAtEnd()).isEqualByComparingTo(advanceRentBalance(dec31, null));
+        assertThat(year.deferredAtEnd()).isEqualByComparingTo("18100.00");      // only the straddling contract
+        assertThat(year.flagged()).isZero();
+        assertThat(xlsxTitle(sheet(jan1, dec31, null, null))).contains("01/01/2026", "31/12/2026",
+                "RRA (rent received in advance) at period end vs advance rent in the GL: Ties to GL: yes (GL 18,100.00)");
+    }
+
+    /**
+     * Grouped by building (a building has no landlord company in the model; the organisation is the company): a band
+     * and a Sub Total per building, each band carrying the building's own two tie-outs, which add up to the whole
+     * book's. A journal on one building without a contract breaks that building's tie only.
+     */
+    @Test
+    void groupedByBuildingEachBuildingHasItsSubTotalAndItsOwnTieOuts() {
+        ReportSheet grouped = service.sheet(new Filter(APR_1, APR_30, null, null, "en", "building"), "it", LATER);
+        ReportGridDTO g = json(grouped);
+        List<ReportGridDTO.Item> bands = g.items().stream().filter(i -> i.type().equals("band")).toList();
+        assertThat(bands).hasSize(2);
+        assertThat(bands.get(0).label()).startsWith(gla.getNameEn())
+                .contains("revenue: Ties to GL: yes (GL 9,600.00)", "RRA: Ties to GL: yes (GL 69,200.00)");
+        assertThat(bands.get(1).label()).startsWith(twr.getNameEn())
+                .contains("revenue: Ties to GL: yes (GL 6,000.00)", "RRA: Ties to GL: yes (GL 61,000.00)");
+        List<ReportGridDTO.Item> subs = g.items().stream().filter(i -> i.type().equals("subtotal")).toList();
+        assertThat(subs).hasSize(2);
+        assertThat(subs.get(0).cells()).containsEntry("recognisedInPeriod", "9600.00").containsEntry("deferred", "69200.00");
+        assertThat(subs.get(1).cells()).containsEntry("recognisedInPeriod", "6000.00").containsEntry("deferred", "61000.00");
+        assertThat(total(g)).containsEntry("recognisedInPeriod", "15600.00").containsEntry("deferred", "130200.00");
+        assertThat(byLease(g)).hasSize(6);
+
+        TieOut t = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
+        assertThat(t.buildings()).extracting(RevenueRecognitionReportService.BuildingTie::propertyId)
+                .containsExactly(gla.getId(), twr.getId());
+        for (RevenueRecognitionReportService.BuildingTie b : t.buildings()) {
+            assertThat(b.glIncomeInPeriod()).as(b.building())
+                    .isEqualByComparingTo(rentalIncomeMovement(APR_1, APR_30, b.propertyId()));
+            assertThat(b.glDeferredAtEnd()).as(b.building())
+                    .isEqualByComparingTo(advanceRentBalance(APR_30, b.propertyId()));
+            assertThat(b.incomeTies()).isTrue();
+            assertThat(b.deferredTies()).isTrue();
+        }
+        assertThat(t.buildings().stream().map(RevenueRecognitionReportService.BuildingTie::glIncomeInPeriod)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(t.glIncomeInPeriod());
+        assertThat(t.buildings().stream().map(RevenueRecognitionReportService.BuildingTie::glDeferredAtEnd)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(t.glDeferredAtEnd());
+
+        // Rental income on GLA with no contract: GLA no longer ties, TWR still does.
+        UUID income = tx.execute(s -> resolver.resolve(AccountRole.RENTAL_INCOME, gla.getId()).getId());
+        UUID receivable = tx.execute(s -> resolver.resolve(AccountRole.RENT_RECEIVABLE, gla.getId()).getId());
+        postingService.post(new PostingRequest(JournalDocType.JV, D("2026-04-21"), "TEST unassigned rent",
+                PostingRequest.Dimensions.ofProperty(gla.getId()), JournalSourceType.MANUAL, null, null,
+                List.of(PostingRequest.dr(receivable, new BigDecimal("40")),
+                        PostingRequest.cr(income, new BigDecimal("40")))));
+        TieOut after = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
+        assertThat(after.buildings().get(0).incomeTies()).isFalse();
+        assertThat(after.buildings().get(0).incomeDifference()).isEqualByComparingTo("-40.00");
+        assertThat(after.buildings().get(1).incomeTies()).isTrue();
+        assertThat(json(service.sheet(new Filter(APR_1, APR_30, null, null, "en", "building"), "it", LATER)).items()
+                .stream().filter(i -> i.type().equals("band")).findFirst().orElseThrow().label())
+                .contains("revenue: Ties to GL: no, difference -40.00");
+
+        // The workbook: one sheet, the "Grouped by" line in the title band, a band and a Sub Total per building.
+        List<String> firstColumn = xlsxFirstColumn(service.sheet(new Filter(APR_1, APR_30, null, null, "en", "building"),
+                "it", LATER));
+        assertThat(firstColumn.get(0)).contains("Grouped by: Building");
+        assertThat(firstColumn).filteredOn(c -> c.startsWith(gla.getNameEn()) || c.startsWith(twr.getNameEn()))
+                .hasSize(2);
+        assertThat(firstColumn).filteredOn("Sub Total"::equals).hasSize(2);
+
+        assertThatThrownBy(() -> new Filter(APR_1, APR_30, null, null, "en", "company"))
+                .hasMessageContaining("groups by building only");
+    }
+
     // ------------------------------------------------------------------ files
 
     @Test
@@ -412,14 +544,18 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         }
         ReportSheet s = sheet(APR_1, APR_30, null, null);
         String csv = new String(s.file(ExportFormat.CSV, labels, 50_000, List.of("building")), StandardCharsets.UTF_8);
-        assertThat(csv).contains("Recognised in period", "Deferred at period end", "Expected recognised to date",
-                "Tenant Steady").doesNotContain("Building");
+        assertThat(csv).contains("Recognised in period", "RRA (rent received in advance)", "Expected recognised to date",
+                "Total days", "Revenue days (in period)", "RRA days (after period end)", "Tenant Steady")
+                .doesNotContain("Building").doesNotContain("Deferred at period end");
         assertThat(xlsxTitle(s)).contains("Revenue recognition reconciliation", "01/04/2026",
                 "Recognised in period vs rental income in the GL: Ties to GL: yes (GL 15,600.00)",
-                "Deferred at period end vs advance rent in the GL: Ties to GL: yes (GL 130,200.00)");
+                "RRA (rent received in advance) at period end vs advance rent in the GL: Ties to GL: yes (GL 130,200.00)");
         assertThat(s.filename(ExportFormat.XLSX)).isEqualTo("revenue-recognition-2026-04-01-2026-04-30.xlsx");
         ReportGridDTO ar = json(service.sheet(new Filter(APR_1, APR_30, null, null, "ar"), "it", LATER));
-        assertThat(ar.columns()).extracting(ReportGridDTO.Column::label).contains("المؤجل في نهاية الفترة");
+        assertThat(ar.columns()).extracting(ReportGridDTO.Column::label)
+                .contains("الإيجار المقبوض مقدمًا (RRA)", "إجمالي الأيام", "أيام الإيراد (في الفترة)")
+                .doesNotContain("المؤجل في نهاية الفترة");
+        assertThat(byLease(ar).get(steady)).containsEntry("leaseType", "سكني");
         assertThat(byLease(ar).get(later)).containsEntry("status", "لم يبدأ");
     }
 
@@ -501,6 +637,22 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
                 new java.io.ByteArrayInputStream(s.file(ExportFormat.XLSX, labels, 50_000, List.of())))) {
             return wb.getSheetAt(0).getRow(0).getCell(0).getStringCellValue();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** The workbook's first column, top to bottom (blank for an empty cell). */
+    private List<String> xlsxFirstColumn(ReportSheet s) {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                new java.io.ByteArrayInputStream(s.file(ExportFormat.XLSX, labels, 50_000, List.of())))) {
+            assertThat(wb.getNumberOfSheets()).isEqualTo(1);
+            List<String> out = new ArrayList<>();
+            for (org.apache.poi.ss.usermodel.Row r : wb.getSheetAt(0)) {
+                org.apache.poi.ss.usermodel.Cell c = r.getCell(0);
+                out.add(c == null ? "" : new org.apache.poi.ss.usermodel.DataFormatter().formatCellValue(c));
+            }
+            return out;
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }

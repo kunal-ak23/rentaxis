@@ -49,7 +49,8 @@ public class RevenueRecognitionQueries {
                               LocalDate incomeFromDate, LocalDate acquiredOn, BigDecimal contractRent,
                               UUID renterId, String renterName, String renterNameAr, UUID unitId, String unitNumber,
                               UUID propertyId, String propertyName, String propertyNameAr, String propertyCode,
-                              BigDecimal recognisedBefore, BigDecimal recognisedInPeriod, BigDecimal deferred) {}
+                              BigDecimal recognisedBefore, BigDecimal recognisedInPeriod, BigDecimal deferred,
+                              String unitType, String propertyType) {}
 
     /**
      * Every contract on the caller's properties with a line on a rental-income or advance-rent leaf dated on or
@@ -91,8 +92,8 @@ public class RevenueRecognitionQueries {
                        ls.terminated_on, ls.status, ls.contract_date, ls.income_from_date, ls.acquired_on,
                        coalesce(ls.current_rent_amount, ls.rent_amount) as contract_rent,
                        r.id as renter_id, r.name_en as renter_name, r.name_ar as renter_name_ar,
-                       u.id as unit_id, u.unit_number, pr.id as property_id, pr.name_en, pr.name_ar, pr.code,
-                       s.before_period, s.in_period, s.deferred
+                       u.id as unit_id, u.unit_number, u.type as unit_type, pr.id as property_id, pr.name_en,
+                       pr.name_ar, pr.code, pr.type as property_type, s.before_period, s.in_period, s.deferred
                 from sums s
                 join leases ls on ls.id = s.lease_id and ls.tenant_id = :t
                 left join renters r on r.id = ls.renter_id and r.tenant_id = :t
@@ -113,7 +114,8 @@ public class RevenueRecognitionQueries {
                 uuid(rs, "renter_id"), rs.getString("renter_name"), rs.getString("renter_name_ar"),
                 uuid(rs, "unit_id"), rs.getString("unit_number"), uuid(rs, "property_id"), rs.getString("name_en"),
                 rs.getString("name_ar"), rs.getString("code"), rs.getBigDecimal("before_period"),
-                rs.getBigDecimal("in_period"), rs.getBigDecimal("deferred")));
+                rs.getBigDecimal("in_period"), rs.getBigDecimal("deferred"), rs.getString("unit_type"),
+                rs.getString("property_type")));
     }
 
     /**
@@ -178,6 +180,47 @@ public class RevenueRecognitionQueries {
                   and a.report_line in ('RENTAL_INCOME', 'ADVANCE_RENT')
                   and (:unrestricted or l.property_id in (:propertyIds))
                 """, p, (rs, i) -> new GlTotals(rs.getBigDecimal("income"), rs.getBigDecimal("deferred")));
+    }
+
+    /**
+     * {@link #gl} per building: the same leaves and the same rule (a line counts under its own property dimension),
+     * one entry per property with a line on them, plus one with a {@code null} property for lines that carry none
+     * (only when the caller sees every building, as the whole-book figure counts them). The entries add up to
+     * {@link #gl} for the same filter.
+     */
+    public record GlByProperty(UUID propertyId, String name, String nameAr, String code, BigDecimal incomeInPeriod,
+                               BigDecimal deferredAtEnd) {}
+
+    public List<GlByProperty> glByProperty(UUID tenantId, LocalDate from, LocalDate to,
+                                           PropertyScope.Selection selection) {
+        if (selection.empty()) {
+            return List.of();
+        }
+        MapSqlParameterSource p = new MapSqlParameterSource("t", tenantId)
+                .addValue("from", from)
+                .addValue("to", to)
+                .addValue("unrestricted", selection.unrestricted())
+                .addValue("propertyIds", selection.sqlIds());
+        return jdbc.query("""
+                select l.property_id, pr.name_en, pr.name_ar, pr.code,
+                       coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.entry_date >= :from
+                                         then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as income,
+                       coalesce(sum(case when a.report_line = 'ADVANCE_RENT'
+                                         then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as deferred
+                from journal_lines l
+                join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
+                join accounts a on a.id = l.account_id and a.tenant_id = :t
+                left join properties pr on pr.id = l.property_id and pr.tenant_id = :t
+                where l.tenant_id = :t
+                  and e.entry_date <= :to
+                  and e.doc_type <> 'YEC'
+                  and a.is_group = false
+                  and a.report_line in ('RENTAL_INCOME', 'ADVANCE_RENT')
+                  and (:unrestricted or l.property_id in (:propertyIds))
+                group by l.property_id, pr.name_en, pr.name_ar, pr.code
+                """, p, (rs, i) -> new GlByProperty(uuid(rs, "property_id"), rs.getString("name_en"),
+                rs.getString("name_ar"), rs.getString("code"), rs.getBigDecimal("income"),
+                rs.getBigDecimal("deferred")));
     }
 
     // ------------------------------------------------------------------

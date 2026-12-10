@@ -4,11 +4,14 @@ import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.LeaseService;
+import com.datagami.rentaxis.core.service.report.grid.Band;
 import com.datagami.rentaxis.core.service.report.grid.ReportColumn;
 import com.datagami.rentaxis.core.service.report.grid.ReportFilter;
 import com.datagami.rentaxis.core.service.report.grid.ReportLabels;
 import com.datagami.rentaxis.core.service.report.grid.ReportMeta;
+import com.datagami.rentaxis.core.service.report.grid.TotalRule;
 import com.datagami.rentaxis.core.service.report.receivables.ReportSheet;
+import com.datagami.rentaxis.core.service.report.revenue.RevenueRecognitionQueries.GlByProperty;
 import com.datagami.rentaxis.core.service.report.revenue.RevenueRecognitionQueries.GlTotals;
 import com.datagami.rentaxis.core.service.report.revenue.RevenueRecognitionQueries.LeaseLedger;
 import com.datagami.rentaxis.core.service.report.revenue.RevenueRecognitionQueries.Segment;
@@ -83,13 +86,36 @@ public class RevenueRecognitionReportService {
         this.clock = clock;
     }
 
-    /** The report's filter: the period, the building ({@code null}: all) and a contract search ({@code null}: none). */
-    public record Filter(LocalDate from, LocalDate to, UUID propertyId, String search, String lang) {
+    /**
+     * The report's filter: the period, the building ({@code null}: all), a contract search ({@code null}: none) and
+     * the grouping ({@code null}: one list; {@link #GROUP_BY_BUILDING}: a band and Sub Total per building, each with
+     * its own tie-outs).
+     */
+    public record Filter(LocalDate from, LocalDate to, UUID propertyId, String search, String lang, String groupBy) {
         public Filter {
             lang = ReportLabels.lang(lang);
             search = search == null || search.isBlank() ? null : search.strip();
+            groupBy = groupBy == null || groupBy.isBlank() ? null : groupBy.strip();
+            if (groupBy != null && !GROUP_BY_BUILDING.equals(groupBy)) {
+                throw new BusinessRuleViolationException("The report groups by building only");
+            }
+        }
+
+        public Filter(LocalDate from, LocalDate to, UUID propertyId, String search, String lang) {
+            this(from, to, propertyId, search, lang, null);
+        }
+
+        boolean grouped() {
+            return groupBy != null;
         }
     }
+
+    /**
+     * The only grouping. A building does not belong to a landlord company in the model (the company is the
+     * organisation itself, {@code landlord_org}), so the accountant's one-sheet-per-company becomes one export per
+     * organisation, and the grouping inside it is by building.
+     */
+    public static final String GROUP_BY_BUILDING = "building";
 
     /**
      * The two tie-outs and the counts the page shows above the table. {@code applicable} is false while a contract
@@ -98,34 +124,62 @@ public class RevenueRecognitionReportService {
     public record TieOut(LocalDate from, LocalDate to, LocalDate expectedThrough, int contracts, int flagged,
                          BigDecimal recognisedInPeriod, BigDecimal glIncomeInPeriod, BigDecimal incomeDifference,
                          boolean incomeTies, BigDecimal deferredAtEnd, BigDecimal glDeferredAtEnd,
-                         BigDecimal deferredDifference, boolean deferredTies, boolean applicable) {}
+                         BigDecimal deferredDifference, boolean deferredTies, boolean applicable,
+                         List<BuildingTie> buildings) {}
 
+    /**
+     * One building's share of the two tie-outs: its contracts' sums against the general ledger's lines carrying its
+     * property dimension. {@code propertyId} is {@code null} for the lines that carry no building (no contract row
+     * can hold them, so that entry never ties unless they net to zero). The entries add up to the whole-book tie-out.
+     */
+    public record BuildingTie(UUID propertyId, String building, int contracts, BigDecimal recognisedInPeriod,
+                              BigDecimal glIncomeInPeriod, BigDecimal incomeDifference, boolean incomeTies,
+                              BigDecimal deferredAtEnd, BigDecimal glDeferredAtEnd, BigDecimal deferredDifference,
+                              boolean deferredTies) {}
+
+    /**
+     * The accountant's sheet's columns, in its order where it has them: the day counts sit beside the amounts they
+     * explain (term days by the rent, the period's days by the revenue, the days after the period by the RRA), so
+     * rent ÷ term days × days can be checked on the row. The tenant has no number or code in the model, so the
+     * sheet's "Tenant Number" has no column.
+     */
     static final List<ReportColumn> COLUMNS = List.of(
             ReportColumn.idText("contract", "col.contract", 18, "lease"),
             ReportColumn.text("tenant", "col.tenant", 26),
+            ReportColumn.text("leaseType", "col.leaseType", 13),
+            ReportColumn.text("unitType", "col.unitType", 11),
             ReportColumn.idText("unit", "col.unit", 12),
             ReportColumn.text("building", "col.building", 22),
             ReportColumn.date("termStart", "col.termStart", 12, DAY),
             ReportColumn.date("termEnd", "col.termEnd", 12, DAY),
             ReportColumn.money("contractRent", "col.contractRent", 15),
+            ReportColumn.integer("termDays", "col.termDays", 9, TotalRule.NONE),
             ReportColumn.money("recognisedBefore", "col.recognisedBefore", 15),
+            ReportColumn.integer("periodDays", "col.periodDays", 9, TotalRule.NONE),
             ReportColumn.money("recognisedInPeriod", "col.recognisedInPeriod", 15),
             ReportColumn.money("recognisedToDate", "col.recognisedToDate", 15),
+            ReportColumn.integer("rraDays", "col.rraDays", 9, TotalRule.NONE),
             ReportColumn.money("deferred", "col.deferredAtEnd", 15),
             ReportColumn.money("expected", "col.expectedToDate", 15),
             ReportColumn.money("difference", "col.difference", 14),
             ReportColumn.text("check", "col.recognitionCheck", 14),
             ReportColumn.text("status", "col.contractStatus", 20));
 
-    static final Set<String> HIDEABLE = Set.of("building", "contractRent", "recognisedBefore", "status");
+    static final Set<String> HIDEABLE = Set.of("leaseType", "unitType", "building", "contractRent",
+            "recognisedBefore", "status");
 
-    /** One contract's line, before it is printed. */
+    /**
+     * One contract's line, before it is printed. The day counts are calendar facts of its term: {@code termDays}
+     * from its start to its end (the per-day rule's divisor), {@code periodDays} the days of its term in the period
+     * and {@code rraDays} the days of its term after the period end, both counted to the termination day when it was
+     * cut short.
+     */
     record Line(LeaseLedger lease, String contract, BigDecimal recognisedToDate, BigDecimal expected,
-                BigDecimal difference) {}
+                BigDecimal difference, long termDays, long periodDays, long rraDays) {}
 
     /** The prepared run: the rows, the general ledger's own figures and the names to print them with. */
     private record Run(UUID tenantId, Filter filter, LocalDate expectedThrough, List<Line> lines, GlTotals gl,
-                       List<ReportFilter> filters, String orgName) {}
+                       List<GlByProperty> glByProperty, List<ReportFilter> filters, String orgName) {}
 
     private Run run(Filter f, LocalDate today) {
         UUID t = Search.requireTenant();
@@ -166,15 +220,22 @@ public class RevenueRecognitionReportService {
             if (!overlaps && !moved && !deferred && difference.signum() == 0) {
                 continue;
             }
+            LocalDate end = effectiveEnd(l);
             lines.add(new Line(l, LeaseService.displayContractNumber(l.propertyCode(), l.contractNumber()),
-                    toDate, expected, difference));
+                    toDate, expected, difference, daysBetween(l.startDate(), l.endDate()),
+                    daysBetween(max(l.startDate(), f.from()), min(end, f.to())),
+                    daysBetween(max(l.startDate(), f.to().plusDays(1)), end)));
         }
         lines.sort(Comparator.comparing((Line x) -> lower(pick(ar, x.lease().propertyName(), x.lease().propertyNameAr())))
                 .thenComparing(x -> naturalKey(x.lease().unitNumber()))
                 .thenComparing(x -> x.lease().startDate())
                 .thenComparing(x -> x.lease().leaseId().toString()));
         GlTotals gl = queries.gl(t, f.from(), f.to(), selection);
-        return new Run(t, f, through, lines, gl, filters, names.orgName(t).orElse(null));
+        List<GlByProperty> glByProperty = queries.glByProperty(t, f.from(), f.to(), selection);
+        if (f.grouped()) {
+            filters.add(new ReportFilter("filter.groupBy", labels.bind(f.lang()).get("revrec.groupBy.building")));
+        }
+        return new Run(t, f, through, lines, gl, glByProperty, filters, names.orgName(t).orElse(null));
     }
 
     /** The report as a sheet for the screen and the files: the rows, then the tie-outs in the title band. */
@@ -186,6 +247,7 @@ public class RevenueRecognitionReportService {
         Run r = run(f, today);
         ReportLabels.Bound l = labels.bind(f.lang());
         boolean ar = "ar".equals(f.lang());
+        Map<UUID, List<ReportSheet.Row>> byBuilding = new LinkedHashMap<>();
         List<ReportSheet.Row> rows = new ArrayList<>(r.lines().size());
         for (Line x : r.lines()) {
             LeaseLedger le = x.lease();
@@ -193,14 +255,20 @@ public class RevenueRecognitionReportService {
             cells.put("contract", x.contract() != null ? x.contract()
                     : le.externalRef() != null && !le.externalRef().isBlank() ? le.externalRef().strip() : null);
             cells.put("tenant", Objects.toString(pick(ar, le.renterName(), le.renterNameAr()), ""));
+            String leaseType = leaseType(le.unitType(), le.propertyType());
+            cells.put("leaseType", leaseType == null ? null : l.get("revrec.leaseType." + leaseType));
+            cells.put("unitType", le.unitType() == null ? null : l.get("unitType." + le.unitType()));
             cells.put("unit", le.unitNumber() == null ? null : le.unitNumber().strip());
             cells.put("building", buildingName(le, ar));
             cells.put("termStart", le.startDate());
             cells.put("termEnd", le.endDate());
             cells.put("contractRent", nz(le.contractRent()).setScale(2, RoundingMode.HALF_UP));
+            cells.put("termDays", x.termDays());
             cells.put("recognisedBefore", nz(le.recognisedBefore()));
+            cells.put("periodDays", x.periodDays());
             cells.put("recognisedInPeriod", nz(le.recognisedInPeriod()));
             cells.put("recognisedToDate", x.recognisedToDate());
+            cells.put("rraDays", x.rraDays());
             cells.put("deferred", nz(le.deferred()));
             cells.put("expected", x.expected());
             cells.put("difference", x.difference());
@@ -208,7 +276,9 @@ public class RevenueRecognitionReportService {
             cells.put("status", status(le, f.to(), l));
             Map<String, UUID> refs = new LinkedHashMap<>();
             refs.put("leaseId", le.leaseId());
-            rows.add(new ReportSheet.Row(cells, refs));
+            ReportSheet.Row row = new ReportSheet.Row(cells, refs);
+            rows.add(row);
+            byBuilding.computeIfAbsent(le.propertyId(), k -> new ArrayList<>()).add(row);
         }
         TieOut tie = tieOut(r);
         List<ReportFilter> lines = new ArrayList<>(r.filters());
@@ -223,7 +293,25 @@ public class RevenueRecognitionReportService {
         }
         ReportMeta meta = new ReportMeta(KEY, "revrec.title", r.orgName(), lines, f.from(), f.to(), null,
                 ZonedDateTime.now(clock).withZoneSameInstant(DUBAI), generatedBy, f.lang());
-        return ReportSheet.flat(KEY, meta, COLUMNS, HIDEABLE, rows);
+        if (!f.grouped()) {
+            return ReportSheet.flat(KEY, meta, COLUMNS, HIDEABLE, rows);
+        }
+        // One band per building (the rows are already in building order), its Sub Total, and its own two tie-outs
+        // in the band, so every format carries them; the whole-book tie-outs stay in the title band.
+        Map<UUID, BuildingTie> ties = new LinkedHashMap<>();
+        for (BuildingTie b : tie.buildings()) {
+            ties.put(b.propertyId(), b);
+        }
+        List<ReportSheet.Group> groups = new ArrayList<>(byBuilding.size());
+        for (Map.Entry<UUID, List<ReportSheet.Row>> e : byBuilding.entrySet()) {
+            BuildingTie b = ties.get(e.getKey());
+            String name = Objects.toString(e.getValue().get(0).cells().get("building"), "");
+            String label = !tie.applicable() || b == null ? name : l.get("revrec.buildingBand", name,
+                    tieText(l, b.incomeTies(), b.incomeDifference(), b.glIncomeInPeriod()),
+                    tieText(l, b.deferredTies(), b.deferredDifference(), b.glDeferredAtEnd()));
+            groups.add(new ReportSheet.Group(label, e.getValue()));
+        }
+        return new ReportSheet(KEY, meta, COLUMNS, HIDEABLE, Band.GROUP, false, groups, "report.subTotal");
     }
 
     /** The tie-outs alone, for the page's summary above the table. */
@@ -254,7 +342,58 @@ public class RevenueRecognitionReportService {
         BigDecimal deferredDiff = deferred.subtract(glDeferred);
         return new TieOut(r.filter().from(), r.filter().to(), r.expectedThrough(), r.lines().size(), flagged,
                 inPeriod, glIncome, incomeDiff, incomeDiff.signum() == 0, deferred, glDeferred, deferredDiff,
-                deferredDiff.signum() == 0, r.filter().search() == null);
+                deferredDiff.signum() == 0, r.filter().search() == null, buildingTies(r));
+    }
+
+    /**
+     * The tie-outs per building: each building's rows against the general ledger's lines on its property, the
+     * buildings in the rows' order, then any building with ledger lines but no row, then the lines on no building.
+     */
+    private static List<BuildingTie> buildingTies(Run r) {
+        boolean ar = "ar".equals(r.filter().lang());
+        Map<UUID, BigDecimal[]> sums = new LinkedHashMap<>();       // income, deferred, contracts
+        Map<UUID, String> names = new LinkedHashMap<>();
+        for (Line x : r.lines()) {
+            LeaseLedger le = x.lease();
+            BigDecimal[] s = sums.computeIfAbsent(le.propertyId(),
+                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+            s[0] = s[0].add(nz(le.recognisedInPeriod()));
+            s[1] = s[1].add(nz(le.deferred()));
+            s[2] = s[2].add(BigDecimal.ONE);
+            names.putIfAbsent(le.propertyId(), buildingName(le, ar));
+        }
+        Map<UUID, GlByProperty> gl = new LinkedHashMap<>();
+        for (GlByProperty g : r.glByProperty()) {
+            gl.put(g.propertyId(), g);
+            if (!sums.containsKey(g.propertyId())) {
+                sums.put(g.propertyId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                names.put(g.propertyId(), g.propertyId() == null ? null
+                        : buildingName(pick(ar, g.name(), g.nameAr()), g.code()));
+            }
+        }
+        List<BuildingTie> out = new ArrayList<>(sums.size());
+        List<BuildingTie> unassigned = new ArrayList<>(1);
+        for (Map.Entry<UUID, BigDecimal[]> e : sums.entrySet()) {
+            GlByProperty g = gl.get(e.getKey());
+            BigDecimal inPeriod = e.getValue()[0].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal deferred = e.getValue()[1].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal glIncome = (g == null ? BigDecimal.ZERO : nz(g.incomeInPeriod())).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal glDeferred = (g == null ? BigDecimal.ZERO : nz(g.deferredAtEnd())).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal incomeDiff = inPeriod.subtract(glIncome);
+            BigDecimal deferredDiff = deferred.subtract(glDeferred);
+            BuildingTie b = new BuildingTie(e.getKey(), names.get(e.getKey()), e.getValue()[2].intValue(), inPeriod,
+                    glIncome, incomeDiff, incomeDiff.signum() == 0, deferred, glDeferred, deferredDiff,
+                    deferredDiff.signum() == 0);
+            if (e.getKey() == null) {
+                if (incomeDiff.signum() != 0 || deferredDiff.signum() != 0) {
+                    unassigned.add(b);
+                }
+            } else {
+                out.add(b);
+            }
+        }
+        out.addAll(unassigned);
+        return List.copyOf(out);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -293,8 +432,37 @@ public class RevenueRecognitionReportService {
     }
 
     private static String buildingName(LeaseLedger l, boolean ar) {
-        String name = Objects.toString(pick(ar, l.propertyName(), l.propertyNameAr()), "");
-        return l.propertyCode() == null || l.propertyCode().isBlank() ? name : name + " (" + l.propertyCode() + ")";
+        return buildingName(pick(ar, l.propertyName(), l.propertyNameAr()), l.propertyCode());
+    }
+
+    private static String buildingName(String name, String code) {
+        String n = Objects.toString(name, "");
+        return code == null || code.isBlank() ? n : n + " (" + code + ")";
+    }
+
+    /**
+     * The sheet's "lease type": commercial when the unit is an office or a shop, or when its building is commercial
+     * and the unit says nothing more specific (a new unit is a 1 BHK until someone sets it); else residential.
+     * {@code null} when neither the unit nor the building says.
+     */
+    static String leaseType(String unitType, String propertyType) {
+        if ("OFFICE".equals(unitType) || "RETAIL".equals(unitType) || "COMMERCIAL".equals(propertyType)) {
+            return "COMMERCIAL";
+        }
+        return unitType != null || propertyType != null ? "RESIDENTIAL" : null;
+    }
+
+    /** Days from {@code from} to {@code to}, both counted; 0 when {@code to} is before {@code from}. */
+    static long daysBetween(LocalDate from, LocalDate to) {
+        return from == null || to == null || to.isBefore(from) ? 0 : to.toEpochDay() - from.toEpochDay() + 1;
+    }
+
+    private static LocalDate max(LocalDate a, LocalDate b) {
+        return a.isAfter(b) ? a : b;
+    }
+
+    private static LocalDate min(LocalDate a, LocalDate b) {
+        return a.isBefore(b) ? a : b;
     }
 
     /** "2" before "10": a unit number's digits compare as a number, padded. */

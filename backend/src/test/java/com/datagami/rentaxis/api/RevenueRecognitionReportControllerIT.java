@@ -115,7 +115,8 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
 
     @Test
     void financeRolesOnlyEveryHandler() {
-        List<String> paths = List.of(Q, "/tie-out" + Q, ".xlsx" + Q, ".csv" + Q, ".pdf" + Q);
+        List<String> paths = List.of(Q, "/tie-out" + Q, ".xlsx" + Q, ".csv" + Q, ".pdf" + Q,
+                Q + "&groupBy=building", ".xlsx" + Q + "&groupBy=building");
         for (UserRole ok : List.of(SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT)) {
             User caller = http.user(tenant, ok);
             for (String p : paths) {
@@ -143,6 +144,16 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
         assertThat(((Number) body.get("glIncomeInPeriod")).doubleValue()).isEqualTo(3000.0);
         assertThat(((Number) body.get("deferredAtEnd")).doubleValue()).isEqualTo(24500.0);
         assertThat(((Number) body.get("glDeferredAtEnd")).doubleValue()).isEqualTo(24500.0);
+        List<Map> buildings = (List<Map>) body.get("buildings");
+        assertThat(buildings).hasSize(1);
+        assertThat(buildings.get(0)).containsEntry("incomeTies", true).containsEntry("deferredTies", true)
+                .containsEntry("contracts", 1);
+        assertThat(((Number) buildings.get(0).get("glDeferredAtEnd")).doubleValue()).isEqualTo(24500.0);
+    }
+
+    @Test
+    void anUnknownGroupingIsRefused() {
+        assertThat(http.status(accountant, GET, BASE + Q + "&groupBy=company")).isEqualTo(400);
     }
 
     @Test
@@ -154,7 +165,8 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
         ReportGridDTO.Item row = g.items().stream().filter(i -> i.type().equals("row")).findFirst().orElseThrow();
         assertThat(row.refs()).containsEntry("leaseId", leaseId.toString());
         assertThat(row.cells()).containsEntry("recognisedBefore", "9000.00").containsEntry("recognisedInPeriod", "3000.00")
-                .containsEntry("deferred", "24500.00").containsEntry("expected", "12000.00").containsEntry("check", "OK");
+                .containsEntry("deferred", "24500.00").containsEntry("expected", "12000.00").containsEntry("check", "OK")
+                .containsEntry("termDays", "365").containsEntry("periodDays", "30").containsEntry("rraDays", "245");
     }
 
     @Test
@@ -169,17 +181,23 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
         assertThat(title).contains("Revenue recognition reconciliation", "Ties to GL: yes (GL 3,000.00)",
                 "Ties to GL: yes (GL 24,500.00)");
         List<String> headers = texts(s.getRow(1));
-        assertThat(headers).containsSubsequence("Contract", "Tenant", "Unit", "Building", "Term start", "Term end",
-                "Contract rent", "Recognised before period", "Recognised in period", "Recognised to period end",
-                "Deferred at period end", "Expected recognised to date", "Difference", "Recognition check", "Status");
+        assertThat(headers).containsSubsequence("Contract", "Tenant", "Lease type", "Unit type", "Unit", "Building",
+                "Term start", "Term end", "Contract rent", "Total days", "Recognised before period",
+                "Revenue days (in period)", "Recognised in period", "Recognised to period end",
+                "RRA days (after period end)", "RRA (rent received in advance)", "Expected recognised to date",
+                "Difference", "Recognition check", "Status");
+        assertThat(headers).doesNotContain("Deferred at period end");
         XSSFRow data = s.getRow(2);
         assertThat(data.getCell(headers.indexOf("Recognised in period")).getNumericCellValue()).isEqualTo(3000.0);
-        assertThat(data.getCell(headers.indexOf("Deferred at period end")).getNumericCellValue()).isEqualTo(24500.0);
+        assertThat(data.getCell(headers.indexOf("RRA (rent received in advance)")).getNumericCellValue())
+                .isEqualTo(24500.0);
+        assertThat(data.getCell(headers.indexOf("Total days")).getNumericCellValue()).isEqualTo(365.0);
+        assertThat(data.getCell(headers.indexOf("RRA days (after period end)")).getNumericCellValue()).isEqualTo(245.0);
         assertThat(data.getCell(headers.indexOf("Recognition check")).getStringCellValue()).isEqualTo("OK");
 
         XSSFSheet ar = sheet(file(".xlsx" + Q + "&lang=ar").getBody());
         assertThat(ar.isRightToLeft()).isTrue();
-        assertThat(texts(ar.getRow(1))).contains("المُثبت في الفترة");
+        assertThat(texts(ar.getRow(1))).contains("المُثبت في الفترة", "الإيجار المقبوض مقدمًا (RRA)");
     }
 
     @Test

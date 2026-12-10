@@ -147,6 +147,8 @@ export interface SummaryQuery {
     propertyId?: string;
     onlyWithBalance?: boolean;
     search?: string;
+    /** `building`: a band, Sub Total and tie-outs per building (the revenue recognition reconciliation). */
+    groupBy?: "building";
 }
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
@@ -158,6 +160,7 @@ export function summaryParams(q: SummaryQuery) {
         propertyId: q.propertyId || undefined,
         onlyWithBalance: q.onlyWithBalance ? true : undefined,
         search: q.search?.trim() || undefined,
+        groupBy: q.groupBy || undefined,
     };
 }
 
@@ -191,12 +194,28 @@ export interface RevenueTieOut {
     deferredDifference: number;
     deferredTies: boolean;
     applicable: boolean;
+    /** The same two tie-outs per building (`propertyId` null: GL lines on no building); they add up to the above. */
+    buildings: RevenueBuildingTie[];
+}
+
+export interface RevenueBuildingTie {
+    propertyId: string | null;
+    building: string | null;
+    contracts: number;
+    recognisedInPeriod: number;
+    glIncomeInPeriod: number;
+    incomeDifference: number;
+    incomeTies: boolean;
+    deferredAtEnd: number;
+    glDeferredAtEnd: number;
+    deferredDifference: number;
+    deferredTies: boolean;
 }
 
 export const revenueRecognitionApi = {
-    tieOut: (q: SummaryQuery, signal?: AbortSignal) =>
+    tieOut: (q: SummaryQuery, lang: string, signal?: AbortSignal) =>
         apiGet<RevenueTieOut>(`/finance/reports/revenue-recognition/tie-out${qs({
             from: q.from || undefined, to: q.to || undefined, propertyId: q.propertyId || undefined,
-            search: q.search?.trim() || undefined,
+            search: q.search?.trim() || undefined, lang,
         })}`, signal),
 };

@@ -320,17 +320,17 @@ test('01 an accountant opens November: each contract from the ledger, both total
         expect(amt(amal['Recognised before period'])).toBe(30_400);
         expect(amt(amal['Recognised in period'])).toBe(3_000);
         expect(amt(amal['Recognised to period end'])).toBe(33_400);
-        expect(amt(amal['Deferred at period end'])).toBe(3_100);
+        expect(amt(amal['RRA (rent received in advance)'])).toBe(3_100);
         expect(amt(amal['Expected recognised to date'])).toBe(33_400);
         expect(amt(amal['Difference'])).toBe(0);
         expect(amal['Recognition check']).toBe('OK');
         expect(amal['Status']).toBe('Active');
         const badr = rowOf(g, U.badr);
-        expect([amt(badr['Recognised before period']), amt(badr['Recognised in period']), amt(badr['Deferred at period end'])])
+        expect([amt(badr['Recognised before period']), amt(badr['Recognised in period']), amt(badr['RRA (rent received in advance)'])])
             .toEqual([6_150, 1_500, 10_600]);
         const dana = rowOf(g, U.dana);
         expect(dana['Status']).toBe('Not started');
-        expect([amt(dana['Recognised in period']), amt(dana['Deferred at period end'])]).toEqual([0, 36_500]);
+        expect([amt(dana['Recognised in period']), amt(dana['RRA (rent received in advance)'])]).toEqual([0, 36_500]);
         await page.getByTestId('grid-total').scrollIntoViewIfNeeded();
         await hold(page, 2000);
     });
@@ -423,7 +423,7 @@ test('04 in Arabic: right to left, every label translated, the same figures', as
         await expect(page.getByTestId('rr-tie-deferred-gl')).toHaveText(money(53_300));
         const body = page.locator('body');
         for (const text of [ar.Reports.rrTieIncome, ar.Reports.rrTieDeferred, ar.Reports.periodFrom, ar.Reports.contractSearch,
-            'المُثبت في الفترة', 'المؤجل في نهاية الفترة', 'لم يبدأ']) {
+            'المُثبت في الفترة', 'الإيجار المقبوض مقدمًا (RRA)', 'لم يبدأ']) {
             await expect(body).toContainText(text);
         }
         const RAW_KEY = /\b(Reports|Ledger|AccountingNav|Common|Navigation|revrec|col|leaseStatus)\.[a-zA-Z]/;
