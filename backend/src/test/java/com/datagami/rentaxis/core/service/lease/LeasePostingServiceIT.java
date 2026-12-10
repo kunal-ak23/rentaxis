@@ -1090,16 +1090,27 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     /**
      * The portfolio import's exemption is per row (PR #344 review I5): the rows the
      * import generated may post unnumbered, and the numbers are filled in
-     * afterwards on the REGISTERED rows.
+     * afterwards on the REGISTERED rows. The exemption is for the number only: the
+     * MICR pair is asked of them like of any PDC (changeset 210, 9 Dec 2026 ruling).
      */
     @Test
     void thePortfolioImportDoorPostsTheRowsItGeneratedUnnumbered() {
         UUID leaseId = draft();
         List<ChequeDTO> generated = cheques.generate(leaseId,
                 new GenerateChequesRequest(4, START, null, "Emirates NBD", null, false, null));
+        java.util.Set<UUID> exempt = generated.stream().map(ChequeDTO::id)
+                .collect(java.util.stream.Collectors.toSet());
 
-        posting.postForPortfolioImport(leaseId,
-                generated.stream().map(ChequeDTO::id).collect(java.util.stream.Collectors.toSet()));
+        assertThatThrownBy(() -> posting.postForPortfolioImport(leaseId, exempt))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque #1 has no routing number")
+                .hasMessageContaining("Cheque #1 has no account number")
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("has no number"));
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+
+        jdbc.update("UPDATE cheques SET routing_number = ?, drawee_account_no = ? WHERE lease_id = ? AND mode = 'PDC'",
+                LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT, leaseId);
+        posting.postForPortfolioImport(leaseId, exempt);
 
         assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
     }

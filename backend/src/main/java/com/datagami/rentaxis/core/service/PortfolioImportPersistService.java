@@ -554,7 +554,7 @@ public class PortfolioImportPersistService {
             ChequeMode signingMode = depMethod.isEmpty() ? leaseMode : chequeMode(depMethod);
             List<ChequeRowInput> sheetRows = new ArrayList<>();
             for (ChequeRow ch : chequeRows) {
-                sheetRows.add(chequeInput(ch, savedLease));
+                sheetRows.add(chequeInput(ch, savedLease, paymentMethodStr));
             }
             if (!chequeRows.isEmpty()) {
                 savedLease.setPaymentTerms(chequeRows.size());
@@ -954,8 +954,8 @@ public class PortfolioImportPersistService {
      * reference, not a cheque number — so a sheet that put a reference in the
      * UniqueID column of a CASH row has it dropped rather than the lease refused.</p>
      */
-    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease) {
-        ChequeMode mode = chequeMode(ch.method());
+    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease, String leasePaymentMethod) {
+        ChequeMode mode = chequeMode(resolvedMethod(ch.method(), leasePaymentMethod));
         LocalDate chequeDate = ch.chequeOrPaymentDate() != null ? ch.chequeOrPaymentDate() : ch.dueDate();
         return new ChequeRowInput(
                 null, null,
@@ -973,6 +973,23 @@ public class PortfolioImportPersistService {
 
     private static String blankOrNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /**
+     * A Cheques-sheet row's Method: blank takes the lease's PaymentMethod, itself CHEQUE
+     * when blank. The validator ({@code PortfolioImportService}) and this persist read it
+     * through here alike, so a row the validator took for a transfer is never written as
+     * a cheque that skipped the MICR check (review of #526).
+     */
+    static String resolvedMethod(String rowMethod, String leasePaymentMethod) {
+        if (rowMethod != null && !rowMethod.isBlank()) return rowMethod.trim().toUpperCase(Locale.ROOT);
+        return leasePaymentMethod == null || leasePaymentMethod.isBlank()
+                ? "CHEQUE" : leasePaymentMethod.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /** Whether a resolved Method is written as a post-dated cheque, so carries the MICR pair. */
+    static boolean isPdcMethod(String resolvedMethod) {
+        return chequeMode(resolvedMethod) == ChequeMode.PDC;
     }
 
     /** The sheet's PaymentMethod vocabulary as register modes. ONLINE is never typed in. */

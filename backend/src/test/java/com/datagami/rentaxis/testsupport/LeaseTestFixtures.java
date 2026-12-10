@@ -319,6 +319,18 @@ public class LeaseTestFixtures {
                 installments, firstDueDate, null, "Emirates NBD", null, false, null));
     }
 
+    /**
+     * The fixture pair ({@link #ROUTING}/{@link #ACCOUNT}) written on every row of a draft
+     * grid, numbers left as they are: what a register looks like when the MICR line was
+     * typed in but the cheque numbers are still to come.
+     */
+    public List<ChequeDTO> micrOnEveryRow(UUID leaseId, List<ChequeDTO> grid) {
+        requireLeaseServices();
+        return chequeGeneration.saveRows(leaseId, grid.stream().map(c -> new ChequeRowInput(c.id(), c.seqNo(),
+                c.postingDate(), c.chequeNumber(), c.chequeDate(), c.payeeBank(), c.payerName(), c.debitAccountId(),
+                c.amount(), c.narration(), c.mode(), c.vatAmount(), c.rowKind(), ACCOUNT, ROUTING)).toList());
+    }
+
     /** Number the PDC rows from {@code startingNumber}, so refusals can name them. */
     public List<ChequeDTO> numberGrid(UUID leaseId, String startingNumber) {
         requireLeaseServices();
@@ -361,7 +373,9 @@ public class LeaseTestFixtures {
                                                    List<LeaseLineInput> lines, int installments) {
         requireLeaseServices();
         UUID leaseId = draftLease(unit, renter, contractDate, start, end, lines);
-        List<ChequeDTO> grid = unnumberedGrid(leaseId, installments, start);
+        // Changeset 210 (9 Dec 2026 ruling): the MICR pair is asked of every PDC, the
+        // import's generated rows included; only the number may be filled in later.
+        List<ChequeDTO> grid = micrOnEveryRow(leaseId, unnumberedGrid(leaseId, installments, start));
         // Every row stands for one the import generated, so every row is exempt.
         return leasePosting.postForPortfolioImport(leaseId,
                 grid.stream().map(ChequeDTO::id).collect(java.util.stream.Collectors.toSet()));

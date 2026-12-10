@@ -388,6 +388,65 @@ class PortfolioImportServiceTest {
                         org.assertj.core.groups.Tuple.tuple(3, "AccountNo"));
     }
 
+    /**
+     * Review of #526: a blank Method takes the lease's PaymentMethod in the validator and
+     * the persist alike, and every row that resolves to a cheque is asked for the pair.
+     */
+    @Test
+    void chequesSheet_blankMethodResolvesLikeThePersist_andAChequeRowIsAskedForTheMicrPair() {
+        assertThat(PortfolioImportPersistService.resolvedMethod("", "")).isEqualTo("CHEQUE");
+        assertThat(PortfolioImportPersistService.resolvedMethod(null, "bank_transfer")).isEqualTo("BANK_TRANSFER");
+        assertThat(PortfolioImportPersistService.resolvedMethod(" cash ", "CHEQUE")).isEqualTo("CASH");
+        assertThat(PortfolioImportPersistService.isPdcMethod("CHEQUE")).isTrue();
+        assertThat(PortfolioImportPersistService.isPdcMethod("BANK_TRANSFER")).isFalse();
+        assertThat(PortfolioImportPersistService.isPdcMethod("CASH")).isFalse();
+
+        // A cheque lease: the blank-Method row is a cheque, so its missing pair is refused.
+        Workbook wb = buildLegacyWorkbook();
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "");
+        setCell(wb, "Cheques", 1, "RoutingNo", "");
+        setCell(wb, "Cheques", 1, "AccountNo", "");
+        assertThat(service.validateAll(wb).errors()).filteredOn(e -> "Cheques".equals(e.getSheet()))
+                .extracting(ImportErrorDTO::getField).contains("RoutingNo", "AccountNo");
+
+        // A transfer lease: the blank-Method row is a transfer, which carries no MICR line.
+        Workbook transfer = buildLegacyWorkbook();
+        setCell(transfer, "Leases", 1, "PaymentMethod", "BANK_TRANSFER");
+        addChequesSheet(transfer);
+        addChequeRow(transfer, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "", "Emirates NBD", "60000", "");
+        setCell(transfer, "Cheques", 1, "RoutingNo", "");
+        setCell(transfer, "Cheques", 1, "AccountNo", "");
+        assertThat(service.validateAll(transfer).errors()).extracting(ImportErrorDTO::getField)
+                .doesNotContain("RoutingNo", "AccountNo");
+    }
+
+    /**
+     * Review of #526: a routing or account cell Excel holds as a number is refused with
+     * the format-as-Text message, never padded back to 9 digits and accepted.
+     */
+    @Test
+    void chequesSheet_numericMicrCellsAreRefusedNotPadded() {
+        Workbook wb = buildLegacyWorkbook();
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+        Row row = wb.getSheet("Cheques").getRow(1);
+        row.getCell(10).setCellValue(30262012d);      // 302620122 typed as an 8-digit number
+        row.getCell(11).setCellValue(101234567001d);  // the account's leading zero gone
+
+        assertThat(ChequeMicrColumns.routing(row, 10)).as("no guessed leading zero").isEqualTo("30262012");
+        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        assertThat(errors).filteredOn(e -> "Cheques".equals(e.getSheet()) && "RoutingNo".equals(e.getField()))
+                .singleElement().satisfies(e -> assertThat(e.getMessage())
+                        .contains("Format the RoutingNo column as Text so leading zeros are kept"));
+        assertThat(errors).filteredOn(e -> "Cheques".equals(e.getSheet()) && "AccountNo".equals(e.getField()))
+                .singleElement().satisfies(e -> assertThat(e.getMessage())
+                        .contains("Format the AccountNo column as Text so leading zeros are kept"));
+    }
+
     @Test
     void chequesSheet_fromTheOldTemplate_refusesEachChequeRowAndNamesTheNewTemplate() {
         Workbook wb = buildLegacyWorkbook();

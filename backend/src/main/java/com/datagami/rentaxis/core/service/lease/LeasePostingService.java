@@ -1112,7 +1112,10 @@ public class LeasePostingService {
             // amendment (FOR_AMEND) does not ask, so a contract posted before is untouched.
             // A transferred-in copy (S16) is the same paper the old contract registered, so it
             // is not asked again: a contract posted before this rule transfers as it is.
-            if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC && !numberExempt.contains(c.getId())
+            // Unlike the number rule above, the import's own generated rows (numberExempt) are
+            // asked too (9 Dec ruling: MICR is mandatory on every PDC). Such a lease fails the
+            // post and the portfolio import keeps it as a DRAFT with the reason.
+            if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC
                     && c.getTransferredFromId() == null) {
                 String which = "Cheque #" + c.getSeqNo()
                         + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");

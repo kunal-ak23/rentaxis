@@ -41,19 +41,18 @@ public final class ChequeMicrColumns {
                 + " and fill in both columns for every cheque.";
     }
 
-    /** The routing cell as text, a numeric cell padded back to 9 digits. "" when absent or blank. */
+    /**
+     * The routing cell as text, as the cell holds it. "" when absent or blank. A numeric
+     * cell is not padded back to 9 digits: {@link #validate} refuses it before anything
+     * reads it, so a guessed leading zero never reaches a cheque (review of #526).
+     */
     public static String routing(Row row, SheetCells.HeaderIndex hi, String header) {
         return routing(row, hi.col(header));
     }
 
     /** The same, by column index (-1 = absent), for a sheet read with another header index. */
     public static String routing(Row row, int col) {
-        if (col < 0) return "";
-        String v = SheetCells.getCellString(row, col);
-        if (!v.isEmpty() && isNumeric(row, col) && v.matches("\\d{1,8}")) {
-            v = "0".repeat(9 - v.length()) + v;
-        }
-        return v;
+        return col < 0 ? "" : SheetCells.getCellString(row, col);
     }
 
     public static String account(Row row, SheetCells.HeaderIndex hi, String header) {
@@ -76,24 +75,25 @@ public final class ChequeMicrColumns {
         }
         String routing = routing(row, hi, routingHeader);
         String account = account(row, hi, accountHeader);
-        if (ChequeMicr.normalize(routing) == null) {
+        // A number cell is refused first, whatever it holds: its leading zeros may be gone.
+        if (isNumeric(row, hi, routingHeader)) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, numericCell(routingHeader, "routing number")));
+        } else if (ChequeMicr.normalize(routing) == null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, routingHeader + " is required on a cheque row:"
                     + " the 9-digit bank and branch code on the cheque's MICR line"));
-        } else if (isNumeric(row, hi, routingHeader)) {
-            errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, numericCell(routingHeader, "routing number")));
         } else if (ChequeMicr.routingProblem(routing) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader,
                     routingHeader + " '" + routing + "' must be exactly 9 digits"));
         }
-        if (ChequeMicr.normalize(account) == null) {
-            errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " is required on a cheque row:"
-                    + " the drawer's account number on the cheque's MICR line"));
-        } else if (isNumeric(row, hi, accountHeader) && account.length() > 15) {
+        if (isNumeric(row, hi, accountHeader) && account.length() > 15) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " has more than 15 digits and"
                     + " Excel stored it as a number, which rounds the last digits. Format the column as Text and"
                     + " type the account number again"));
         } else if (isNumeric(row, hi, accountHeader)) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, numericCell(accountHeader, "account number")));
+        } else if (ChequeMicr.normalize(account) == null) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " is required on a cheque row:"
+                    + " the drawer's account number on the cheque's MICR line"));
         } else if (ChequeMicr.accountProblem(account) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " '" + account
                     + "' must be " + ChequeMicr.ACCOUNT_MIN + " to " + ChequeMicr.ACCOUNT_MAX + " digits"));

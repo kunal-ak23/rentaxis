@@ -337,7 +337,9 @@ class ChequeDetailsServiceBulkAttachIT extends AbstractPostgresIT {
         });
         assertThat(after.get(0).getRoutingNumber()).isEqualTo("033020010");
         assertThat(after.get(0).getDraweeAccountNo()).isEqualTo("0190000000001");
-        assertThat(after.get(1).getRoutingNumber()).isNull();
+        // The mobile item sent neither, so the row keeps what it had (the fixture's pair).
+        assertThat(after.get(1).getRoutingNumber()).isEqualTo(com.datagami.rentaxis.testsupport.LeaseTestFixtures.ROUTING);
+        assertThat(after.get(1).getDraweeAccountNo()).isEqualTo(com.datagami.rentaxis.testsupport.LeaseTestFixtures.ACCOUNT);
     }
 
     // ------------------------------------------------------------------

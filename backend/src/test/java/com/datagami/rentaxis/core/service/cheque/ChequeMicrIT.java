@@ -231,6 +231,32 @@ class ChequeMicrIT extends AbstractPostgresIT {
         assertThat(saved.draweeAccountNo()).isEqualTo(ACCOUNT);
     }
 
+    /** Review of #526: the web dialog sends null for a MICR field the user did not change. */
+    @Test
+    void aDetailsEditThatSendsNeitherFieldLeavesThePairAloneAndSucceeds() {
+        UUID legacy = legacyPostedLease();
+        UUID legacyId = grid.list(legacy).get(0).id();
+        ChequeDTO edited = details.updateDetails(legacyId, new ChequeRowInput(null, null, null, "100009",
+                START.plusDays(3), "Mashreq", null, null, null, null, null));
+        assertThat(edited.chequeNumber()).isEqualTo("100009");
+        assertThat(edited.chequeDate()).isEqualTo(START.plusDays(3));
+        assertThat(edited.routingNumber()).as("a legacy cheque stays without them").isNull();
+        assertThat(edited.draweeAccountNo()).isNull();
+    }
+
+    @Test
+    void aDetailsEditThatSendsNeitherFieldKeepsAStoredPair() {
+        UUID current = draft();
+        grid.saveRows(current, List.of(pdc("200001", START, "24000").withMicr(ROUTING, ACCOUNT)));
+        leasePosting.post(current);
+        UUID currentId = grid.list(current).get(0).id();
+        ChequeDTO dated = details.updateDetails(currentId, new ChequeRowInput(null, null, null, null,
+                START.plusDays(1), null, null, null, null, null, null));
+        assertThat(dated.chequeDate()).isEqualTo(START.plusDays(1));
+        assertThat(dated.routingNumber()).as("a stored pair is kept").isEqualTo(ROUTING);
+        assertThat(dated.draweeAccountNo()).isEqualTo(ACCOUNT);
+    }
+
     // ------------------------------------------------------------------
     // Client ruling 9 Dec 2026: every door that registers a new cheque on a posted
     // contract asks for the pair, as the first post does.

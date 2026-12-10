@@ -199,6 +199,11 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
     const replaceMustMatch = action === "replace" && cheque.status !== "BOUNCED"
         && Math.abs((amount || 0) - cheque.amount) > 0.005;
 
+    // A MICR field counts as changed when it differs from what the cheque has stored.
+    const accountChanged = draweeAccountNo.trim() !== (cheque.draweeAccountNo ?? "").trim();
+    const routingChanged = routingNumber.trim() !== (cheque.routingNumber ?? "").trim();
+    const micrChanged = accountChanged || routingChanged;
+
     const submit = async () => {
         setBusy(true);
         setError(null);
@@ -241,10 +246,12 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                         amount: cheque.amount,
                         narration: cheque.narration,
                         mode: cheque.mode,
-                        // "" clears a number typed by mistake; the server keeps null as "leave it".
-                        draweeAccountNo: draweeAccountNo.trim(),
-                        // Changeset 210: sent with the account number; the server requires both on a cheque.
-                        routingNumber: routingNumber.trim(),
+                        // Only a MICR field the user changed is sent: null tells the server
+                        // "leave it", so a date or bank edit on a cheque stored without the
+                        // numbers saves as it did. "" clears a stored number typed by mistake.
+                        // Changeset 210: when either is sent the server requires both on a PDC.
+                        draweeAccountNo: accountChanged ? draweeAccountNo.trim() : null,
+                        routingNumber: routingChanged ? routingNumber.trim() : null,
                     });
                     break;
                 case "replace":
@@ -284,8 +291,10 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
     const bankDateAfterToday = BANK_EVENTS.has(action) && isAfterBusinessToday(date);
     // Changeset 210 (ChequeDetailsService): saving a cheque's details asks for both MICR
     // fields, well formed. A cash or transfer receipt has no MICR line.
+    // Asked only when the user changed a MICR field: a legacy cheque stored without them
+    // can still have its date, bank or number edited (the server leaves them alone).
     const micrApplies = action === "details" && cheque.mode === "PDC";
-    const micrIncomplete = micrApplies && (
+    const micrIncomplete = micrApplies && micrChanged && (
         normalizeMicr(routingNumber) == null || normalizeMicr(draweeAccountNo) == null
         || !routingIsValid(routingNumber) || !accountIsValid(draweeAccountNo));
 

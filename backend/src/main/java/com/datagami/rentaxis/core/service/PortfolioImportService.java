@@ -825,8 +825,7 @@ public class PortfolioImportService {
             }
 
             // Method (defaults to lease's PaymentMethod).
-            String method = cell(row, hi, "Method").toUpperCase();
-            if (method.isEmpty()) method = lease.paymentMethod();
+            String method = PortfolioImportPersistService.resolvedMethod(cell(row, hi, "Method"), lease.paymentMethod());
             if (!VALID_PAYMENT_METHODS.contains(method)) {
                 errors.add(new ImportErrorDTO("Cheques", rowNum, "Method",
                         "Method must be one of " + VALID_PAYMENT_METHODS));
@@ -847,10 +846,6 @@ public class PortfolioImportService {
                         errors.add(new ImportErrorDTO("Cheques", rowNum, "UniqueId",
                                 "CHEQUE rows require UniqueId, ChequeOrPaymentDate, and Bank"));
                     }
-                    // Changeset 210 (7 Dec 2026 ruling): the MICR line's routing and
-                    // account numbers, on every cheque row.
-                    ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
-                            ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT, errors);
                     break;
                 case "BANK_TRANSFER":
                 case "ONLINE":
@@ -862,6 +857,13 @@ public class PortfolioImportService {
                 case "CASH":
                     // amount + due date only; nothing else required.
                     break;
+            }
+            // Changeset 210 (9 Dec 2026 ruling): the MICR line's routing and account numbers,
+            // on every row the persist writes as a post-dated cheque — the same resolved
+            // Method it reads, so a blank Method on a cheque lease is asked too.
+            if (PortfolioImportPersistService.isPdcMethod(method)) {
+                ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
+                        ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT, errors);
             }
 
             // Amount.

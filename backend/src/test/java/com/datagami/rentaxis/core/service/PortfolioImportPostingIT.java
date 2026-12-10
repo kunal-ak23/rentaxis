@@ -136,23 +136,21 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
-        // The count of generated rows that went on the books without a number (review
-        // I5): 101 and 201 each have a deposit row and an admin-fee row. The sheet rows
-        // are not counted, and 301 (no Cheques-sheet rows) did not post.
-        assertThat(details.getChequesWithoutNumber()).isEqualTo(4);
-        assertThat(details.getWarnings()).filteredOn(w -> "Cheques".equals(w.getSheet())).singleElement()
-                .satisfies(w -> assertThat(w.getMessage()).isEqualTo("4 cheques imported without a cheque number,"
-                        + " routing number or account number — add them in Cheque details"));
-        // Changeset 210: 301 has no Cheques-sheet rows, so it is a draft, and the row says why.
-        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet())).singleElement()
+        // 201 posts. 101's generated deposit cheque has no MICR numbers, so it is a draft
+        // (the next test); 301 has no Cheques-sheet rows, so it is a draft too.
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(1);
+        // Every generated PDC lacks the MICR pair, so none goes on the books unnumbered.
+        assertThat(details.getChequesWithoutNumber()).isNull();
+        assertThat(details.getWarnings()).filteredOn(w -> "Cheques".equals(w.getSheet())).isEmpty();
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && w.getRow() == 4).singleElement()
                 .satisfies(w -> {
-                    assertThat(w.getRow()).isEqualTo(4);
                     assertThat(w.getMessage()).isEqualTo("Cheques sheet has no rows for this contract; it was created"
                             + " as a draft. Enter cheque number, routing number and account number on the contract,"
                             + " then post.");
                 });
         assertThat(details.getWarnings()).hasSize(2);
+        assertThat(details.getWarnings()).filteredOn(w -> w.getRow() == 2).singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).startsWith("Imported as draft: "));
 
         tx.executeWithoutResult(s -> {
             Property property = properties.findByTenantIdAndNameEnIn(tenantId, List.of("Al Waha Towers"))
@@ -168,7 +166,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
 
             Map<String, Lease> byUnit = leasesByUnit();
 
-            for (String unit : List.of("101", "201")) {
+            for (String unit : List.of("201")) {
                 Lease lease = byUnit.get(unit);
                 assertThat(lease.getStatus()).as(unit).isEqualTo(LeaseStatus.ACTIVE);
                 assertThat(lease.getPostedAt()).as(unit + " postedAt").isNotNull();
@@ -181,7 +179,9 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                         .singleElement().satisfies(e -> assertThat(e.getId()).isEqualTo(lease.getPostingJournalId()));
 
                 List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(lease.getId());
-                assertThat(grid).as(unit).allSatisfy(c -> {
+                // The rent cheques; the deposit and fee are cash (changeset 210, above).
+                assertThat(grid).as(unit).filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
+                        .hasSize(2).allSatisfy(c -> {
                     assertThat(c.getStatus()).isEqualTo(ChequeStatus.REGISTERED);
                     assertThat(c.getPdrJournalId()).isNotNull();
                 });
@@ -194,8 +194,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                         .isEqualTo(UnitStatus.OCCUPIED);
             }
 
-            // 101: the sheet's four rent cheques keep their numbers; the deposit and
-            // the admin fee are rows of their own, dated the contract date (today —
+            // 101 (a draft): the sheet's four rent cheques keep their numbers; the deposit
+            // and the admin fee are rows of their own, dated the contract date (today —
             // not before it, so the running-tenancy rule lets them through) and
             // unnumbered — 38,000 + 3,800 + 1,000.
             List<Cheque> g101 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("101").getId());
@@ -243,6 +243,45 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
     }
 
     /**
+     * Review of #526 (9 Dec 2026 ruling: MICR is mandatory on every PDC): 101 has
+     * Cheques-sheet rows, and the import generates its deposit and admin-fee rows as
+     * cheques (DepositPaymentMethod CHEQUE) with no routing or account numbers. The
+     * post refuses it, and the import keeps it as a draft that names what is missing.
+     * The rest of the workbook still imports.
+     */
+    @Test
+    void aChequesSheetLeaseWithAGeneratedDepositCheque_landsDraftNamingTheMissingNumbers() throws Exception {
+        ImportJob job = runImport(alWahaWorkbook(nextMonth()));
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        PortfolioImportJobDetailsDTO details = new ObjectMapper()
+                .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && w.getRow() == 2)
+                .singleElement().satisfies(w -> assertThat(w.getMessage())
+                        .startsWith("Imported as draft: ")
+                        .contains("has no routing number").contains("has no account number")
+                        .contains("MICR line"));
+        tx.executeWithoutResult(s -> {
+            Lease l101 = leasesByUnit().get("101");
+            assertThat(l101.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+            assertThat(l101.getPostedAt()).isNull();
+            assertThat(journals.findBySourceTypeAndSourceIdOrderByEntryDateAscCreatedAtAsc(
+                    JournalSourceType.LEASE, l101.getId())).isEmpty();
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l101.getId());
+            assertThat(grid).allSatisfy(c -> assertThat(c.getStatus()).isEqualTo(ChequeStatus.DRAFT));
+            // The sheet's rows carry their pair; the generated deposit and fee cheques do not.
+            assertThat(grid).filteredOn(c -> c.getChequeNumber() != null)
+                    .hasSize(4).allSatisfy(c -> assertThat(c.getRoutingNumber()).isNotNull());
+            assertThat(grid).filteredOn(c -> c.getChequeNumber() == null).hasSize(2)
+                    .allSatisfy(c -> {
+                        assertThat(c.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+                        assertThat(c.getRoutingNumber()).isNull();
+                    });
+            assertThat(units.findById(l101.getUnit().getId()).orElseThrow().getStatus()).isEqualTo(UnitStatus.VACANT);
+            assertThat(leasesByUnit().get("201").getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+        });
+    }
+
+    /**
      * Review C1: a tenancy already running when it is imported has cheques dated
      * before today, and the v1 sheet cannot say which of them were banked. Posting
      * would register them all as outstanding PDCs — overdue e-mails and "pay now"
@@ -268,8 +307,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                             + " cheques — import it through the cut-over import (Contracts sheet), which"
                             + " records each cheque's status");
                 });
-        // 101's (and 301's) generated rows did not go on the books, so they are not counted.
-        assertThat(details.getChequesWithoutNumber()).isEqualTo(2);
+        // 201's deposit and fee are cash, so no generated cheque went on the books unnumbered.
+        assertThat(details.getChequesWithoutNumber()).isNull();
         tx.executeWithoutResult(s -> {
             Map<String, Lease> byUnit = leasesByUnit();
             Lease l101 = byUnit.get("101");
@@ -310,6 +349,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
     @Test
     void monthlyRentWithAChequesSheet_takesTheRentFromTheCheques() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
+        // The deposit and fee in cash: a generated cheque has no MICR numbers and cannot post.
+        wb.getSheet("Leases").getRow(3).getCell(18).setCellValue("CASH");
         Sheet sheet = wb.getSheet("Cheques");
         for (int m = 0; m < 12; m++) {
             String date = nextMonth().plusMonths(m).toString();
@@ -320,7 +361,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(3);
+        // 201 and 301; 101's generated deposit cheque keeps it a draft.
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
         tx.executeWithoutResult(s -> {
             Lease l301 = leasesByUnit().get("301");
             assertThat(l301.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
@@ -347,8 +389,9 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        // 101, 201 and G01; 301 has no Cheques-sheet rows, so it is a draft (changeset 210).
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(3);
+        // 201 and G01. 301 has no Cheques-sheet rows and 101 a generated deposit cheque
+        // without MICR numbers, so both are drafts (changeset 210).
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
         tx.executeWithoutResult(s -> {
             Lease office = leasesByUnit().get("G01");
             assertThat(office.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
@@ -356,7 +399,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             LeaseLine rent = rentLine(office);
             assertThat(rent.getNetAmount()).isEqualByComparingTo("100000.00");
             List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(office.getId());
-            // 2 × 52,500 of rent incl. VAT, and the 10,000 deposit (never taxed).
+            // 2 × 52,500 of rent incl. VAT, and the 10,000 deposit in cash (never taxed).
             assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
                     .isEqualByComparingTo("115000.00");
             assertThat(grid).extracting(Cheque::getChequeNumber).startsWith("AWO-1", "AWO-2");
@@ -381,7 +424,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         UUID leaseId = tx.execute(s -> {
             Lease l301 = leasesByUnit().get("301");
-            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            // Changeset 210: no Cheques-sheet rows, so a draft; the contract is generated from it.
+            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.DRAFT);
             List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l301.getId());
             // 12 rent cheques, and the 9,800 deposit and 1,000 admin fee taken in cash.
             assertThat(grid).filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
@@ -423,13 +467,15 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         addRow(wb.getSheet("Renters"), "Renter Five", "", "five@alwaha-sim.invalid", "+971501230006");
         addRow(wb.getSheet("Leases"), "Al Waha Towers", "Tower 1", "202", "five@alwaha-sim.invalid",
                 start.toString(), start.plusYears(1).minusDays(1).toString(), "100000", "5000", "4", "CHEQUE", "",
-                "", "", "", "", "", "", "", "CASH", today, "ACTIVE", "5000", "BD-AW-02", today, "Emirates NBD");
+                "", "", "", "", "", "", "", "CASH", today, "ACTIVE", "5000", "BD-AW-02", today, "Emirates NBD",
+                "302620122", "0101234567001");
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         tx.executeWithoutResult(s -> {
             Lease l202 = leasesByUnit().get("202");
-            assertThat(l202.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
-            assertThat(l202.getPostedAt()).isNotNull();
+            // Changeset 210: no Cheques-sheet rows, so a draft; the grid is what it posts later.
+            assertThat(l202.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.DRAFT);
+            assertThat(l202.getPostedAt()).isNull();
             List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l202.getId());
             assertThat(kindTotal(grid, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT))
                     .as("RENT rows = the rent").isEqualByComparingTo("100000");
@@ -569,6 +615,11 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
      * .invalid), re-dated so every tenancy starts on {@code start} and every
      * agreement is signed today: nothing is dated before today, so every ACTIVE
      * row is one the import may post (review C1).
+     *
+     * <p>Changeset 210 (9 Dec 2026 ruling): a cheque the import generates (deposit,
+     * fees) has no routing or account number, so a lease with one cannot post. 101
+     * pays its deposit by cheque and lands as a draft; 201 pays its deposit and fee in
+     * cash, so it posts; 301 has no Cheques-sheet rows and is a draft.</p>
      */
     static Workbook alWahaWorkbook(LocalDate start) {
         String today = today().toString();
@@ -599,7 +650,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                         "", "CHEQUE", today, "ACTIVE", "", "", "", ""},
                 new String[]{"Al Waha Towers", "Tower 1", "201", "priya@alwaha-sim.invalid", s0,
                         end, "72000", "7200", "2", "CHEQUE", "EJ-2026-AW201", "", "1000", "0", "", "", "",
-                        "", "CHEQUE", today, "ACTIVE", "", "", "", ""},
+                        "", "CASH", today, "ACTIVE", "", "", "", ""},
                 new String[]{"Al Waha Towers", "Tower 1", "301", "yousef@alwaha-sim.invalid", s0,
                         end, "", "9800", "12", "CHEQUE", "EJ-2026-AW301", "8166.67", "1000", "0", "", "",
                         "", "", "CHEQUE", today, "ACTIVE", "", "", "", ""},
@@ -649,7 +700,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         addRow(wb.getSheet("Renters"), "Sana Trading LLC", "", "sana@alwaha-sim.invalid", "+971501230005");
         addRow(wb.getSheet("Leases"), "Al Waha Offices", "", "G01", "sana@alwaha-sim.invalid", start.toString(),
                 start.plusYears(1).minusDays(1).toString(), "100000", "10000", "2", "CHEQUE", "", "", "", "",
-                "", "", "", "", "CHEQUE", today().toString(), "ACTIVE", "", "", "", "");
+                "", "", "", "", "CASH", today().toString(), "ACTIVE", "", "", "", "");
         addRow(wb.getSheet("Cheques"), "Al Waha Offices", "G01", "sana@alwaha-sim.invalid", "1",
                 start.toString(), start.toString(), "AWO-1", "FAB", "52500", "CHEQUE", "302620122", "0101234567001");
         addRow(wb.getSheet("Cheques"), "Al Waha Offices", "G01", "sana@alwaha-sim.invalid", "2",
