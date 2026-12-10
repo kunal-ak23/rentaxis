@@ -6777,6 +6777,7 @@
     "confirmRevoke": "إلغاء الشهادة",
     "revokedNote": "ألغى {name} الشهادة {number} بتاريخ {date}: {reason}",
     "download": "تنزيل الشهادة",
+    "securityLetter": "خطاب الأمن",
     "refresh": "التحقق مرة أخرى",
     "loadFailed": "تعذر تحميل حالة شهادة عدم الممانعة.",
     "actionFailed": "تعذر تنفيذ الإجراء. حاول مرة أخرى.",

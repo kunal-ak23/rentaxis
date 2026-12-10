@@ -108,4 +108,15 @@ public class NocController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + c.fileName() + "\"")
                 .body(c.pdf());
     }
+
+    /** The move-out letter to the building's security team: staff only, never the renter portal. */
+    @GetMapping("/noc-requests/{id}/security-letter")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
+    public ResponseEntity<byte[]> securityLetter(@PathVariable UUID id) {
+        NocService.Certificate c = service.securityLetter(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + c.fileName() + "\"")
+                .body(c.pdf());
+    }
 }

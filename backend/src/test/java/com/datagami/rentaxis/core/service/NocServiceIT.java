@@ -873,4 +873,177 @@ class NocServiceIT extends AbstractPostgresIT {
             Files.write(Path.of(sample), cert.pdf());
         }
     }
+
+    // ------------------------------------------------------------------ security letter
+
+    @Autowired java.time.Clock clock;
+    @Autowired com.datagami.rentaxis.core.service.ledger.EntryNumberService entryNumbers;
+
+    private String thisMonth() {
+        LocalDate today = LocalDate.now(clock);
+        return String.format("%04d/%02d", today.getYear(), today.getMonthValue());
+    }
+
+    private String letterText(UUID id) {
+        return ContractGenerationService.pdfText(noc.securityLetter(id).pdf()).replaceAll("\\s+", " ");
+    }
+
+    /** A second clear contract on unit 102, ready to be requested. */
+    private UUID secondClearContract() {
+        Unit second = fixtures.createUnit(fixtures.property(), "102");
+        Renter other = fixtures.createRenter("Second Renter");
+        UUID lease = terminatedKeepingJanuary(postedContract(second, other, "2000"));
+        clear(chequeOn(lease, RENT_2));
+        return finalised(lease);
+    }
+
+    @Test
+    void theSecurityLetterNamesTheTenancyAndCarriesTheTrailAndKeepsItsNumber() throws Exception {
+        NocRequestDTO a = issued(clearContract());
+        as(maker, UserRole.PROPERTY_MANAGER);
+        NocService.Certificate letter = noc.securityLetter(a.id());
+        String text = ContractGenerationService.pdfText(letter.pdf()).replaceAll("\\s+", " ");
+        assertThat(text).contains("Dear Security Team")
+                .contains("will be vacating the premises")
+                .contains("Test Renter")
+                .contains(fixtures.propertyName())
+                .contains("101")
+                .contains("15-02-2027")
+                .contains("All payments cleared")
+                .contains("Verified: ACCOUNTANT")
+                .contains("Approved: TENANT_ADMIN")
+                .contains("Any damage caused during the move-out shall be the responsibility of the tenant")
+                .contains("Property Management")
+                .contains("Ref: " + thisMonth() + "/001");
+        assertThat(letter.fileName()).isEqualTo("NOC-security-letter-" + thisMonth().replace('/', '-') + "-001.pdf");
+        assertThat(ContractGenerationService.pdfText(noc.certificate(a.id()).pdf())).contains("NO OBJECTION CERTIFICATE");
+
+        // Downloading again, by someone else, shows the same number and does not use another.
+        as(checker, UserRole.ACCOUNTANT);
+        assertThat(letterText(a.id())).contains("Ref: " + thisMonth() + "/001");
+        assertThat(tx.execute(s -> nocRepo.findById(a.id()).orElseThrow()).getSecurityLetterRef())
+                .isEqualTo(thisMonth() + "/001");
+
+        String sample = System.getenv("NOC_SAMPLE_LETTER_PDF");
+        if (sample != null && !sample.isBlank()) {
+            Files.write(Path.of(sample), letter.pdf());
+        }
+    }
+
+    @Test
+    void theNextRequestGetsTheNextNumberAndAnotherOrganisationStartsAgainAtOne() {
+        NocRequestDTO a = issued(clearContract());
+        NocRequestDTO b = issued(secondClearContract());
+        assertThat(letterText(b.id())).as("numbered on first download, not on approval").contains("Ref: " + thisMonth() + "/001");
+        assertThat(letterText(a.id())).contains("Ref: " + thisMonth() + "/002");
+        assertThat(letterText(b.id())).contains("Ref: " + thisMonth() + "/001");
+
+        UUID otherOrg = TestIdentities.org(orgRepo);
+        assertThat(entryNumbers.nextValueForPeriod(otherOrg, NocService.LETTER_SERIES, 202612)).isEqualTo(1);
+        assertThat(entryNumbers.nextValueForPeriod(otherOrg, NocService.LETTER_SERIES, 202612)).isEqualTo(2);
+        assertThat(entryNumbers.nextValueForPeriod(otherOrg, NocService.LETTER_SERIES, 202701))
+                .as("the count restarts with the month").isEqualTo(1);
+    }
+
+    @Test
+    void twoLettersNumberedAtTheSameMomentNeverShareANumber() throws Exception {
+        NocRequestDTO a = issued(clearContract());
+        NocRequestDTO b = issued(secondClearContract());
+        UUID tenant = fixtures.tenantId();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(2);
+        try {
+            List<java.util.concurrent.Future<String>> results = new java.util.ArrayList<>();
+            for (NocRequestDTO r : List.of(a, b)) {
+                results.add(pool.submit(() -> {
+                    TenantContextHolder.setTenantId(tenant);
+                    try {
+                        as(checker, UserRole.ACCOUNTANT);
+                        gate.await();
+                        noc.securityLetter(r.id());
+                        return tx.execute(s -> nocRepo.findById(r.id()).orElseThrow()).getSecurityLetterRef();
+                    } finally {
+                        TenantContextHolder.clear();
+                        SecurityContextHolder.clearContext();
+                    }
+                }));
+            }
+            List<String> refs = new java.util.ArrayList<>();
+            for (var f : results) refs.add(f.get(60, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(refs).containsExactlyInAnyOrder(thisMonth() + "/001", thisMonth() + "/002");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void theDatabaseRefusesTwoRequestsOfOneOrganisationWithTheSameReference() {
+        NocRequestDTO a = issued(clearContract());
+        NocRequestDTO b = issued(secondClearContract());
+        noc.securityLetter(a.id());
+        assertThatThrownBy(() -> jdbc.update("update noc_requests set security_letter_ref = ? where id = ?",
+                thisMonth() + "/001", b.id()))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    @Test
+    void onlyAnApprovedRequestHasALetter() {
+        UUID leaseId = clearContract();
+        NocRequestDTO r = requested(leaseId);
+        as(checker, UserRole.ACCOUNTANT);
+        assertThatThrownBy(() -> noc.securityLetter(r.id())).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.letterNotAvailable"));
+        noc.check(r.id(), null);
+        assertThatThrownBy(() -> noc.securityLetter(r.id())).isInstanceOf(BusinessRuleViolationException.class);
+        as(approver, UserRole.TENANT_ADMIN);
+        noc.reject(r.id(), "Not yet");
+        assertThatThrownBy(() -> noc.securityLetter(r.id())).isInstanceOf(BusinessRuleViolationException.class);
+
+        // Approved, numbered, then revoked: no letter any more, and the number stays used.
+        NocRequestDTO again = issued(leaseId);
+        assertThat(letterText(again.id())).contains("Ref: " + thisMonth() + "/001");
+        as(approver, UserRole.TENANT_ADMIN);
+        noc.revoke(again.id(), "Wrong date");
+        assertThatThrownBy(() -> noc.securityLetter(again.id())).isInstanceOf(BusinessRuleViolationException.class)
+                .satisfies(ex -> assertThat(blockedCode(ex)).isEqualTo("noc.letterNotAvailable"));
+        assertThat(tx.execute(s -> nocRepo.findById(again.id()).orElseThrow()).getSecurityLetterRef())
+                .isEqualTo(thisMonth() + "/001");
+    }
+
+    @Test
+    void theLetterHasTheCertificatesRolesAndIsNotOnTheRenterPortal() throws Exception {
+        var letter = com.datagami.rentaxis.api.NocController.class.getMethod("securityLetter", UUID.class)
+                .getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        var cert = com.datagami.rentaxis.api.NocController.class.getMethod("certificate", UUID.class)
+                .getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        assertThat(letter.value()).isEqualTo(cert.value())
+                .contains("SUPER_ADMIN", "TENANT_ADMIN", "ACCOUNTANT", "PROPERTY_MANAGER").doesNotContain("RENTER");
+        assertThat(com.datagami.rentaxis.api.NocController.class.getMethod("securityLetter", UUID.class)
+                .getAnnotation(org.springframework.web.bind.annotation.GetMapping.class).value())
+                .containsExactly("/noc-requests/{id}/security-letter");
+
+        // The letter is not a lease document: a renter's document list never holds it.
+        UUID leaseId = clearContract();
+        UUID renterUser = TestIdentities.user(userRepo, UserRole.RENTER, fixtures.tenantId());
+        jdbc.update("update renters set user_id = ? where id = ?", renterUser, fixtures.renter().getId());
+        NocRequestDTO a = issued(leaseId);
+        letterText(a.id());
+        as(renterUser, UserRole.RENTER);
+        assertThat(contractDocuments.getDocuments(leaseId)).extracting(d -> String.valueOf(d.getLabel()) + d.getDocumentUrl())
+                .noneMatch(n -> n.toLowerCase().contains("security"));
+    }
+
+    @Test
+    void anotherOrganisationsRequestHasNoLetter() {
+        NocRequestDTO a = issued(clearContract());
+        UUID home = fixtures.tenantId();
+        UUID otherOrg = TestIdentities.org(orgRepo);
+        UUID stranger = TestIdentities.user(userRepo, UserRole.TENANT_ADMIN, otherOrg);
+        TenantContextHolder.setTenantId(otherOrg);
+        as(stranger, UserRole.TENANT_ADMIN);
+        assertThatThrownBy(() -> noc.securityLetter(a.id())).isInstanceOf(NotFoundException.class);
+        TenantContextHolder.setTenantId(home);
+        assertThat(tx.execute(s -> nocRepo.findById(a.id()).orElseThrow()).getSecurityLetterRef())
+                .as("a refused request is not numbered").isNull();
+    }
 }

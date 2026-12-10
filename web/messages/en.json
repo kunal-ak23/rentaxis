@@ -6777,6 +6777,7 @@
     "confirmRevoke": "Revoke NOC",
     "revokedNote": "{number} was revoked by {name} on {date}: {reason}",
     "download": "Download NOC",
+    "securityLetter": "Security letter",
     "refresh": "Check again",
     "loadFailed": "The NOC status could not be loaded.",
     "actionFailed": "That did not work. Try again.",

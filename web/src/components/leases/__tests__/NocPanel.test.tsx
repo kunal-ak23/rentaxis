@@ -187,6 +187,44 @@ describe("NOC panel", () => {
         expect(screen.getByTestId("noc-download")).toBeInTheDocument();
     });
 
+    it("an issued NOC offers the security letter beside the certificate; no other state does", async () => {
+        eligibility = { ...eligibility, current: request({ status: "APPROVED", nocNumber: "NOC-27/4", issuedOn: "2027-02-22",
+            checkedBy: "checker", approvedBy: "approver", documentId: "doc-1" }) };
+        const issued = renderIt("PROPERTY_MANAGER");
+        expect(await screen.findByTestId("noc-security-letter")).toHaveTextContent(en.Noc.securityLetter);
+        expect(screen.getByTestId("noc-download")).toBeInTheDocument();
+        issued.unmount();
+
+        // Waiting for approval: neither the certificate nor the letter.
+        eligibility = { ...eligibility, current: request({ status: "CHECKED", checkedBy: "checker" }) };
+        const waiting = renderIt("TENANT_ADMIN", "admin");
+        await screen.findByTestId("noc-checked");
+        expect(screen.queryByTestId("noc-security-letter")).toBeNull();
+        waiting.unmount();
+
+        // Revoked: the contract is free to ask again, and there is no letter.
+        eligibility = { ...eligibility, current: null };
+        history = [request({ status: "REVOKED", nocNumber: "NOC-27/4", revokedByName: "Amal",
+            revokedAt: "2027-03-01T08:00:00Z", revocationReason: "Wrong move-out date" })];
+        renderIt("TENANT_ADMIN", "admin");
+        await screen.findByTestId("noc-last-revoked");
+        expect(screen.queryByTestId("noc-security-letter")).toBeNull();
+    });
+
+    it("the security letter button fetches the letter, not the certificate", async () => {
+        eligibility = { ...eligibility, current: request({ status: "APPROVED", nocNumber: "NOC-27/4", issuedOn: "2027-02-22",
+            checkedBy: "checker", approvedBy: "approver", documentId: "doc-1" }) };
+        renderIt("ACCOUNTANT");
+        const calls: string[] = [];
+        const inner = global.fetch;
+        global.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+            if (String(url).includes("/security-letter")) { calls.push(String(url)); return new Response("%PDF-", { status: 200 }); }
+            return inner(url as string, init);
+        }) as unknown as typeof fetch;
+        fireEvent.click(await screen.findByTestId("noc-security-letter"));
+        await waitFor(() => expect(calls).toEqual(["/api/proxy/v1/noc-requests/n1/security-letter"]));
+    });
+
     it("an admin revokes an issued NOC with a reason; a property manager cannot", async () => {
         const approved = request({ status: "APPROVED", nocNumber: "NOC-27/4", issuedOn: "2027-02-22",
             checkedBy: "checker", approvedBy: "approver", documentId: "doc-1" });
