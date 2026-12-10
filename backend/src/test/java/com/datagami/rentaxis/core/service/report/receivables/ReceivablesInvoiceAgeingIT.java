@@ -5,6 +5,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO;
 import com.datagami.rentaxis.api.dto.report.ReportGridDTO;
+import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.LeaseService;
 import com.datagami.rentaxis.core.service.PropertyService;
@@ -100,6 +101,7 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
     static final AgeingOptions DUE_STANDARD_CONTRACT = AgeingOptions.BY_DUE_DATE;
 
     @Autowired ReceivablesReportService service;
+    @Autowired ReceivablesQueries queries;
     @Autowired LedgerQueryService ledger;
     @Autowired ReportLabels labels;
     @Autowired LeaseService leaseService;
@@ -302,6 +304,10 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
 
         TenantContextHolder.setTenantId(ours);
         assertThat(total(json(service.tenantOutstanding(filter(AS_OF), "it")))).isEqualTo(before);
+        // The debit / credit read itself returns our tenants only, and theirs only to them.
+        PropertyScope.Selection all = new PropertyScope.Selection(true, List.of(), false);
+        assertThat(queries.debitCredit(ours, AS_OF, all)).doesNotContainKey(stranger.getId()).hasSize(2);
+        assertThat(queries.debitCredit(other.tenantId(), AS_OF, all)).containsOnlyKeys(stranger.getId());
         for (AgeingView view : AgeingView.values()) {
             ReportGridDTO g = json(service.ageing(filter(AS_OF), new AgeingOptions(Basis.INVOICE, Buckets.MONTHLY, view), "it"));
             assertThat(texts(g)).noneMatch(s -> s.contains("Other Org") || s.contains("4321"));
