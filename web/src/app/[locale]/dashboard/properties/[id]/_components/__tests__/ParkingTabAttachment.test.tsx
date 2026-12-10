@@ -254,3 +254,42 @@ describe("ParkingTab attached unit", () => {
         });
     });
 });
+
+describe("ParkingTab vehicle plate (client meeting 7 Dec 2026)", () => {
+    afterEach(() => { cleanup(); vi.clearAllMocks(); });
+    const lastUpdateBody = () => api.updateParkingSpot.mock.calls.at(-1)![1];
+    const withPlate = { ...attached, vehiclePlate: "Dubai A 12345" };
+
+    it("shows an attached bay's plate in the list", async () => {
+        renderTab([withPlate]);
+        expect(await screen.findByTestId("spot-plate-s2")).toHaveTextContent(`${en.Facilities.vehicle} Dubai A 12345`);
+    });
+
+    it("edits the plate of an attached bay and sends it trimmed", async () => {
+        renderTab([withPlate]);
+        await openEdit();
+        const plate = screen.getByTestId("spot-vehicle-plate") as HTMLInputElement;
+        expect(plate.value).toBe("Dubai A 12345");
+        fireEvent.change(plate, { target: { value: "  Sharjah 3 4567 " } });
+        save();
+        await waitFor(() => expect(api.updateParkingSpot).toHaveBeenCalledTimes(1));
+        expect(lastUpdateBody()).toMatchObject({ vehiclePlate: "Sharjah 3 4567" });
+        expect(lastUpdateBody()).not.toHaveProperty("setAttachment");
+    });
+
+    it("has no plate field for a bookable bay, and a new unit starts with an empty plate", async () => {
+        renderTab([scoped]);
+        await openEdit();
+        expect(screen.queryByTestId("spot-vehicle-plate")).toBeNull();
+        save();
+        await waitFor(() => expect(api.updateParkingSpot).toHaveBeenCalledTimes(1));
+        expect(lastUpdateBody()).not.toHaveProperty("vehiclePlate");
+        cleanup();
+        vi.clearAllMocks();
+
+        renderTab([withPlate]);
+        const moved = await openEdit();
+        fireEvent.change(moved, { target: { value: "u3" } });
+        expect((screen.getByTestId("spot-vehicle-plate") as HTMLInputElement).value).toBe("");
+    });
+});

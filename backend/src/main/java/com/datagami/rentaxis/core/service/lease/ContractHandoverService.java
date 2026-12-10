@@ -119,14 +119,21 @@ public class ContractHandoverService {
                     "HANDOVER_OUT_OF_ORDER", Map.of("stage", current.name(), "target", target.name()));
         }
         Set<String> ticked = request.checkedItems() == null ? Set.of() : new HashSet<>(request.checkedItems());
+        Set<String> notApplicable = request.notApplicableItems() == null ? Set.of()
+                : new HashSet<>(request.notApplicableItems());
         requireKnownItems(current, ticked);
-        List<String> missing = current.checklist().stream().filter(item -> !ticked.contains(item)).toList();
+        requireKnownItems(current, notApplicable);
+        requireMayBeNotApplicable(current, ticked, notApplicable);
+        List<String> missing = current.checklist().stream()
+                .filter(item -> !ticked.contains(item) && !notApplicable.contains(item)).toList();
         if (!missing.isEmpty()) {
             throw new BusinessRuleViolationException(
                     "Tick every checklist item before moving the file on. Not ticked: " + String.join(", ", missing),
                     "HANDOVER_CHECKLIST_INCOMPLETE", Map.of("missing", missing));
         }
-        record(handover, current, target, ContractHandoverEvent.Action.ADVANCE, current.checklist(),
+        record(handover, current, target, ContractHandoverEvent.Action.ADVANCE,
+                current.checklist().stream().filter(item -> !notApplicable.contains(item)).toList(),
+                current.checklist().stream().filter(notApplicable::contains).toList(),
                 blankToNull(request.note()));
         return view(tenantId, lease, handover);
     }
@@ -141,6 +148,8 @@ public class ContractHandoverService {
         requireStillAt(current, request.fromStage());
         // A return ticks nothing: any item sent with it is one this move does not have.
         requireKnownItems(null, request.checkedItems() == null ? Set.of() : new HashSet<>(request.checkedItems()));
+        requireKnownItems(null, request.notApplicableItems() == null ? Set.of()
+                : new HashSet<>(request.notApplicableItems()));
         HandoverStage back = current.previous();
         if (back == null) {
             throw new BusinessRuleViolationException("The file is already with leasing; there is no stage to return it to.",
@@ -151,7 +160,7 @@ public class ContractHandoverService {
             throw new BusinessRuleViolationException("Say why the file is going back (a note is required).",
                     "HANDOVER_RETURN_NOTE_REQUIRED", Map.of());
         }
-        record(handover, current, back, ContractHandoverEvent.Action.RETURN, List.of(), note);
+        record(handover, current, back, ContractHandoverEvent.Action.RETURN, List.of(), List.of(), note);
         return view(tenantId, lease, handover);
     }
 
@@ -194,6 +203,26 @@ public class ContractHandoverService {
         }
     }
 
+    /**
+     * Changeset 211: only an optional item (the third-party payment declaration) may be marked
+     * "Not applicable", and an item is either ticked or not applicable, never both.
+     */
+    private static void requireMayBeNotApplicable(HandoverStage stage, Set<String> ticked, Set<String> notApplicable) {
+        List<String> required = notApplicable.stream().filter(item -> !stage.optionalItems().contains(item))
+                .sorted().toList();
+        if (!required.isEmpty()) {
+            throw new BusinessRuleViolationException(
+                    "These checklist items cannot be marked not applicable: " + String.join(", ", required),
+                    "HANDOVER_ITEM_REQUIRED", Map.of("items", required));
+        }
+        List<String> both = notApplicable.stream().filter(ticked::contains).sorted().toList();
+        if (!both.isEmpty()) {
+            throw new BusinessRuleViolationException(
+                    "An item is either ticked or not applicable, not both: " + String.join(", ", both),
+                    "HANDOVER_TICKED_AND_NOT_APPLICABLE", Map.of("items", both));
+        }
+    }
+
     private static ContractHandover fresh(Lease lease) {
         ContractHandover h = new ContractHandover();
         h.setTenantId(lease.getTenantId());
@@ -203,7 +232,8 @@ public class ContractHandoverService {
     }
 
     private void record(ContractHandover handover, HandoverStage from, HandoverStage to,
-                        ContractHandoverEvent.Action action, List<String> checked, String note) {
+                        ContractHandoverEvent.Action action, List<String> checked, List<String> notApplicable,
+                        String note) {
         UUID mover = CallerIdentity.callerId();
         Instant now = Instant.now();
         handover.setStage(to);
@@ -228,6 +258,7 @@ public class ContractHandoverService {
         event.setToStage(to);
         event.setAction(action);
         event.setCheckedItems(List.copyOf(checked));
+        event.setNotApplicableItems(List.copyOf(notApplicable));
         event.setNote(note);
         event.setMovedBy(mover);
         event.setMovedByName(users.findDisplayNameById(mover).orElse(null));
@@ -249,14 +280,15 @@ public class ContractHandoverService {
         List<HandoverEventView> history = events.history(tenantId, lease.getId()).stream()
                 .map(e -> new HandoverEventView(e.getId(), e.getFromStage(), e.getToStage(), e.getAction().name(),
                         e.getNote(), e.getCheckedItems(), e.getMovedBy(), e.getMovedByName(), e.getMovedAt(),
-                        e.getSystemNote()))
+                        e.getSystemNote(),
+                        e.getNotApplicableItems() == null ? List.of() : e.getNotApplicableItems()))
                 .toList();
         return new ContractHandoverView(lease.getId(), stage, stage.team(), stage.next(), stage.checklist(),
                 stage.previous(),
                 handovers.countFileCheques(tenantId, lease.getId()),
                 handovers.countOtherInstalments(tenantId, lease.getId()),
                 handover == null || handover.getId() == null ? null : handover.getUpdatedAt(),
-                history);
+                history, stage.optionalItems());
     }
 
     private static HandoverRow toRow(Lease lease, ContractHandover handover) {

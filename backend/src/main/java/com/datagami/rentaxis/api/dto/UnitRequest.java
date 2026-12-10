@@ -32,12 +32,23 @@ public record UnitRequest(
         String currentTenantName,
         IdRef property,
         IdRef building,
-        String dewaPremiseNumber) {
+        String dewaPremiseNumber,
+        // Changeset 209: the unit sizeSqft was entered in, for showing it back. sizeSqft
+        // itself is always square feet (the form converts); null is SQFT.
+        com.datagami.rentaxis.domain.entity.enums.AreaUnit areaUnit) {
+
+    /** The shape before the area unit: callers that do not set it (square feet). */
+    public UnitRequest(String unitNumber, UnitType type, BigDecimal sizeSqft, UnitStatus status,
+                       BigDecimal expectedRent, BigDecimal actualRent, String currentTenantName,
+                       IdRef property, IdRef building, String dewaPremiseNumber) {
+        this(unitNumber, type, sizeSqft, status, expectedRent, actualRent, currentTenantName, property, building,
+                dewaPremiseNumber, null);
+    }
 
     /** The shape before the DEWA premise number: callers that do not set it. */
     public UnitRequest(String unitNumber, UnitType type, BigDecimal sizeSqft, UnitStatus status,
                        BigDecimal expectedRent, BigDecimal actualRent, String currentTenantName,
                        IdRef property, IdRef building) {
-        this(unitNumber, type, sizeSqft, status, expectedRent, actualRent, currentTenantName, property, building, null);
+        this(unitNumber, type, sizeSqft, status, expectedRent, actualRent, currentTenantName, property, building, null, null);
     }
 }

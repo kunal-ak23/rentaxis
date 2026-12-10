@@ -150,6 +150,18 @@ public class BankStatementImportService {
             }
             p.setChequeNoPattern(in.chequeNoPattern());
         }
+        // Changeset 208: blank clears it (the narration is not read for a drawee account).
+        if (in.draweeAccountPattern() == null || in.draweeAccountPattern().isBlank()) {
+            p.setDraweeAccountPattern(null);
+        } else {
+            if (in.draweeAccountPattern().length() > 100) throw BankRecRefusal.refuse("draweePatternTooLong", "The drawee account pattern is at most 100 characters");
+            try {
+                Pattern.compile(in.draweeAccountPattern());
+            } catch (PatternSyntaxException e) {
+                throw BankRecRefusal.refuse("draweePatternInvalid", "The drawee account pattern is not a valid expression");
+            }
+            p.setDraweeAccountPattern(in.draweeAccountPattern());
+        }
         if (in.matchWindowDays() != null) {
             if (in.matchWindowDays() < 0 || in.matchWindowDays() > 31) {
                 throw BankRecRefusal.refuse("matchWindowRange", "The match window is 0 to 31 days");
@@ -162,7 +174,7 @@ public class BankStatementImportService {
     static BankRecDTOs.Profile dto(BankStatementProfile p) {
         return new BankRecDTOs.Profile(p.getFileKind().name(), p.getSheetName(), p.getHeaderRow(), p.getFirstDataRow(),
                 p.getCsvDelimiter(), List.of(p.getDateFormats()), p.getColumns(), p.getAmountMode().name(),
-                p.getChequeNoPattern(), p.getMatchWindowDays(), p.getDecimalSeparator());
+                p.getChequeNoPattern(), p.getMatchWindowDays(), p.getDecimalSeparator(), p.getDraweeAccountPattern());
     }
 
     // ------------------------------------------------------------------ import
@@ -291,7 +303,7 @@ public class BankStatementImportService {
             if (d) dup++;
             if (preview.size() < PREVIEW_ROWS) {
                 preview.add(new BankRecDTOs.PreviewRow(row.fileRow(), row.txnDate(), row.valueDate(), row.description(),
-                        row.reference(), row.chequeNo(), row.amount(), row.balance(), d));
+                        row.reference(), row.chequeNo(), row.amount(), row.balance(), d, row.draweeAccountNo()));
             }
         }
         int fresh = r.rows().size() - dup;
@@ -354,15 +366,16 @@ public class BankStatementImportService {
             batch.add(new MapSqlParameterSource("id", UUID.randomUUID()).addValue("t", t).addValue("b", bankAccountId)
                     .addValue("imp", imp.getId()).addValue("seq", ++seq).addValue("txn", row.txnDate())
                     .addValue("val", row.valueDate()).addValue("descr", row.description()).addValue("ref", row.reference())
-                    .addValue("chq", row.chequeNo()).addValue("amt", row.amount()).addValue("bal", row.balance())
+                    .addValue("chq", row.chequeNo()).addValue("drawee", row.draweeAccountNo())
+                    .addValue("amt", row.amount()).addValue("bal", row.balance())
                     .addValue("hash", hashes.get(i)).addValue("row", row.fileRow())
                     .addValue("lookalike", matched.twinned().contains(hashes.get(i))));
         }
         if (!batch.isEmpty()) {
             jdbc.batchUpdate("""
                     insert into bank_statement_lines (id, tenant_id, bank_account_id, import_id, seq, txn_date, value_date,
-                        description, reference, cheque_no, amount, running_balance, line_hash, file_row, lookalike_kept)
-                    values (:id, :t, :b, :imp, :seq, :txn, :val, :descr, :ref, :chq, :amt, :bal, :hash, :row, :lookalike)""",
+                        description, reference, cheque_no, drawee_account_no, amount, running_balance, line_hash, file_row, lookalike_kept)
+                    values (:id, :t, :b, :imp, :seq, :txn, :val, :descr, :ref, :chq, :drawee, :amt, :bal, :hash, :row, :lookalike)""",
                     batch.toArray(SqlParameterSource[]::new));
         }
         // S25-01: the lines taken although their balance moved carry the bank's balance now.
@@ -374,6 +387,22 @@ public class BankStatementImportService {
                     update bank_statement_lines set running_balance = :bal
                     where tenant_id = :t and bank_account_id = :b and line_hash = :h""",
                     updates.toArray(SqlParameterSource[]::new));
+        }
+        // Changeset 208: a line imported before its drawee account column was mapped takes
+        // the number from the re-import; one already holding a number keeps it.
+        List<SqlParameterSource> drawees = new ArrayList<>();
+        for (int i = 0; i < r.rows().size(); i++) {
+            StatementMapper.Row row = r.rows().get(i);
+            if (existing.contains(hashes.get(i)) && row.draweeAccountNo() != null) {
+                drawees.add(new MapSqlParameterSource("t", t).addValue("b", bankAccountId)
+                        .addValue("h", hashes.get(i)).addValue("d", row.draweeAccountNo()));
+            }
+        }
+        if (!drawees.isEmpty()) {
+            jdbc.batchUpdate("""
+                    update bank_statement_lines set drawee_account_no = :d
+                    where tenant_id = :t and bank_account_id = :b and line_hash = :h and drawee_account_no is null""",
+                    drawees.toArray(SqlParameterSource[]::new));
         }
         // Review P2-3/P3-15: which imports brought each line — this one, for the lines it
         // stored and for the stored lines it matched.

@@ -92,6 +92,7 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
     const [chequeNumber, setChequeNumber] = useState("");
     const [chequeDate, setChequeDate] = useState("");
     const [payeeBank, setPayeeBank] = useState("");
+    const [draweeAccountNo, setDraweeAccountNo] = useState("");
     const [amount, setAmount] = useState(0);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
         setChequeNumber(action === "replace" ? "" : cheque.chequeNumber ?? "");
         setChequeDate((cheque.chequeDate ?? "").slice(0, 10));
         setPayeeBank(cheque.payeeBank ?? "");
+        setDraweeAccountNo(cheque.draweeAccountNo ?? "");
         setAmount(cheque.amount);
         setError(null);
         setVatMove(null);
@@ -237,6 +239,8 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                         amount: cheque.amount,
                         narration: cheque.narration,
                         mode: cheque.mode,
+                        // "" clears a number typed by mistake; the server keeps null as "leave it".
+                        draweeAccountNo: draweeAccountNo.trim(),
                     });
                     break;
                 case "replace":
@@ -477,6 +481,21 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                                 onChange={e => setPayeeBank(e.target.value)}
                             />
                         </div>
+                        {action === "details" && (
+                            <div>
+                                <label className={label} htmlFor="cheque-detail-drawee">{tl("draweeAccountNo")}</label>
+                                <input
+                                    id="cheque-detail-drawee"
+                                    data-testid="cheque-detail-drawee"
+                                    dir="ltr"
+                                    className={field}
+                                    value={draweeAccountNo}
+                                    maxLength={50}
+                                    onChange={e => setDraweeAccountNo(e.target.value)}
+                                />
+                                <p className="mt-1 text-[11px] text-muted">{tl("draweeAccountNoHint")}</p>
+                            </div>
+                        )}
                         {action === "replace" && (
                             <div>
                                 <label className={label} htmlFor="cheque-detail-amount">{tl("amount")}</label>

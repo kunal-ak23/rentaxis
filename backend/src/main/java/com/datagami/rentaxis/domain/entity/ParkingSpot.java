@@ -58,6 +58,15 @@ public class ParkingSpot extends BaseTenantEntity {
     @Column(name = "attached_unit_id")
     private UUID attachedUnitId;
 
+    /**
+     * Changeset 211 (client meeting 2026-12-07): the plate of the vehicle using an
+     * attached bay, printed on the unit's contract beside the bay. Optional; it
+     * belongs to the attachment, so detaching the bay or moving it to another unit
+     * clears it.
+     */
+    @Column(name = "vehicle_plate", length = 32)
+    private String vehiclePlate;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 

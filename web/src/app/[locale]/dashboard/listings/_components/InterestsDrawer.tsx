@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
+import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { useSession } from "next-auth/react";
 
 import { X, Download, Loader2, ChevronLeft, ChevronRight, Users } from "lucide-react";
@@ -40,6 +41,7 @@ function getInitials(name: string | null): string {
 
 export function InterestsDrawer({ listingId, listingTitle, onClose }: InterestsDrawerProps) {
   const t = useTranslations('Listings');
+  const locale = useLocale();
   const tCommon = useTranslations('Common');
   const { data: session } = useSession();
   const token = (session?.user as { accessToken?: string })?.accessToken;
@@ -234,7 +236,7 @@ export function InterestsDrawer({ listingId, listingTitle, onClose }: InterestsD
                         <p className="text-xs text-muted mt-1 italic line-clamp-2">&ldquo;{interest.note}&rdquo;</p>
                       )}
                       <p className="text-[10px] text-muted mt-1.5">
-                        {new Date(interest.createdAt).toLocaleDateString()}
+                        {fmtIsoDate(interest.createdAt, locale)}
                       </p>
                       {/* F14-51: turn the enquiry into a draft lease. */}
                       {interest.status === 'CONVERTED' && interest.leaseId && (

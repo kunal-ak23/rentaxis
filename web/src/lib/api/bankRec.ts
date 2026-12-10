@@ -35,7 +35,7 @@ export type BankAccountRow = {
 };
 
 export const STATEMENT_FIELDS = ["txnDate", "valueDate", "description", "reference", "debit", "credit", "amount",
-    "amountSign", "balance", "chequeNo"] as const;
+    "amountSign", "balance", "chequeNo", "draweeAccount"] as const;
 export type StatementField = (typeof STATEMENT_FIELDS)[number];
 export type AmountMode = "SPLIT" | "SIGNED" | "DRCR_FLAG";
 
@@ -52,6 +52,8 @@ export type Profile = {
     matchWindowDays?: number | null;
     /** "." or ","; the other one groups thousands. */
     decimalSeparator?: "." | "," | null;
+    /** Changeset 208: finds the drawee account number in the narration (its first group); null reads none. */
+    draweeAccountPattern?: string | null;
 };
 
 export type PreviewRow = {
@@ -64,6 +66,7 @@ export type PreviewRow = {
     amount: number;
     balance: number | null;
     duplicate: boolean;
+    draweeAccountNo?: string | null;
 };
 
 export type ImportStatus = "PROFILE_REQUIRED" | "INVALID" | "PREVIEW" | "IMPORTED" | "ALREADY_IMPORTED";
@@ -124,6 +127,8 @@ export type StatementLine = {
     runningBalance: number | null;
     matchId: string | null;
     matchStatus: MatchStatus | null;
+    /** Changeset 208: the drawee account the bank printed on the line. */
+    draweeAccountNo?: string | null;
 };
 
 export type BookItem = {
@@ -142,6 +147,8 @@ export type BookItem = {
     matchStatus: MatchStatus | null;
     reversalOfId: string | null;
     reversedById: string | null;
+    /** For a cheque's entry, the account the cheque is drawn on. */
+    draweeAccountNo?: string | null;
 };
 
 export type Match = {
@@ -173,6 +180,34 @@ export type Workspace = {
     /** The first reconciliation's outstanding items, matchable like book items. */
     openingItems?: OpeningItem[];
     reconciledThrough?: string | null;
+    /** Changeset 208: deposited cheques the credit lines look like the clearing of (live, never stored). */
+    clearSuggestions?: ClearSuggestion[];
+};
+
+export type ClearSuggestionMethod = "CHEQUE_DRAWEE" | "CHEQUE" | "CHEQUE_NO_DRAWEE" | "DRAWEE" | "AMOUNT" | "GROUP";
+
+export type ClearSuggestion = {
+    statementLineId: string;
+    chequeIds: string[];
+    chequeLabels: string[];
+    amount: number;
+    method: ClearSuggestionMethod;
+    confidence: "HIGH" | "MEDIUM";
+};
+
+/** "Bank GL balance vs statement balance" as of a day (BankRecDTOs.GlSummary). */
+export type GlSummary = {
+    bankAccountId: string;
+    asOf: string;
+    from: string;
+    statementBalance: number | null;
+    glBalance: number;
+    difference: number | null;
+    unmatchedLines: RecItem[];
+    unmatchedLinesTotal: number;
+    unmatchedBookItems: RecItem[];
+    unmatchedBookTotal: number;
+    unexplained: number | null;
 };
 
 // ---------------------------------------------------------------- §4 reconciliation
@@ -317,6 +352,9 @@ export type Candidate = {
     propertyId: string | null;
     status: string;
     preselected: boolean;
+    /** Changeset 208: the account the cheque is drawn on, and how it compares with the line's. */
+    draweeAccountNo?: string | null;
+    drawee?: "SAME" | "DIFFERENT" | null;
 };
 
 /** A document that would fit the line but is refused, and why (F14-06). */
@@ -386,7 +424,11 @@ export const bankRecApi = {
     /** F14-48: `lang` (the current locale) so the export's column headers and text come back in it, same as the PDF. */
     linesCsvUrl: (id: string, q: { from?: string; to?: string; lang?: string }) => `${BASE}${ROOT}/bank-accounts/${id}/lines.csv${qs(q)}`,
     autoMatch: (id: string, q: { from?: string; to?: string }) =>
-        apiSend<{ proposed: number; byMethod: Record<string, number> }>("POST", `${ROOT}/bank-accounts/${id}/auto-match${qs(q)}`),
+        apiSend<{ proposed: number; byMethod: Record<string, number>; clearSuggested?: number }>("POST", `${ROOT}/bank-accounts/${id}/auto-match${qs(q)}`),
+    /** Changeset 208: post the window's suggested clearings of one confidence, all or none. */
+    clearSuggested: (id: string, q: { from?: string; to?: string; confidence?: "HIGH" }) =>
+        apiSend<{ posted: number; entryNumbers: string[] }>("POST", `${ROOT}/bank-accounts/${id}/clear-suggested${qs({ confidence: "HIGH", ...q })}`),
+    glSummary: (id: string, q: { asOf?: string } = {}) => apiGet<GlSummary>(`${ROOT}/bank-accounts/${id}/gl-summary${qs(q)}`),
     match: (body: { statementLineIds: string[]; journalLineIds: string[]; openingItemIds?: string[] }) =>
         apiSend<Match>("POST", `${ROOT}/matches`, body),
     confirm: (matchId: string) => apiSend<Match>("POST", `${ROOT}/matches/${matchId}/confirm`),

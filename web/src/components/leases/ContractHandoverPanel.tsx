@@ -15,6 +15,7 @@ import {
 const KNOWN_CODES = new Set([
     "HANDOVER_CHECKLIST_INCOMPLETE", "HANDOVER_RETURN_NOTE_REQUIRED", "HANDOVER_OUT_OF_ORDER",
     "HANDOVER_NOTHING_TO_RETURN", "HANDOVER_NOT_POSTED", "HANDOVER_CHECKLIST_UNKNOWN_ITEM",
+    "HANDOVER_ITEM_REQUIRED", "HANDOVER_TICKED_AND_NOT_APPLICABLE",
 ]);
 
 /** History entries no person made, each with its own translated line (ContractHandover.systemNotes). */
@@ -51,6 +52,8 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [ticked, setTicked] = useState<Set<string>>(new Set());
+    /** Optional items marked "Not applicable" (client meeting 7 Dec 2026: the third-party declaration). */
+    const [notApplicable, setNotApplicable] = useState<Set<string>>(new Set());
     const [note, setNote] = useState("");
     const [returning, setReturning] = useState(false);
     const [returnNote, setReturnNote] = useState("");
@@ -60,6 +63,7 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
     const show = (next: ContractHandover) => {
         setData(next);
         setTicked(new Set());
+        setNotApplicable(new Set());
         setNote("");
         setReturning(false);
         setReturnNote("");
@@ -103,7 +107,8 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
 
     const actsNow = data.team === "LEASING" ? canSubmit : canProcess;
     const next = data.nextStage;
-    const allTicked = data.checklist.every(item => ticked.has(item));
+    const optional = new Set(data.optionalItems ?? []);
+    const allTicked = data.checklist.every(item => ticked.has(item) || notApplicable.has(item));
     const currentIndex = HANDOVER_STAGES.indexOf(data.stage);
 
     const advance = async () => {
@@ -111,7 +116,10 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
         setBusy(true);
         setError(null);
         try {
-            show(validView(await handoverApi.advance(leaseId, next, { fromStage: data.stage, checkedItems: [...ticked], note: note.trim() || null })));
+            show(validView(await handoverApi.advance(leaseId, next, {
+                fromStage: data.stage, checkedItems: [...ticked], note: note.trim() || null,
+                ...(notApplicable.size > 0 ? { notApplicableItems: [...notApplicable] } : {}),
+            })));
         } catch (err) {
             await failed(err);
         } finally {
@@ -135,11 +143,20 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
         }
     };
 
-    const toggle = (item: string) => setTicked(prev => {
-        const copy = new Set(prev);
+    const flip = (set: Set<string>, item: string) => {
+        const copy = new Set(set);
         if (copy.has(item)) copy.delete(item); else copy.add(item);
         return copy;
-    });
+    };
+    // An item is ticked or not applicable, never both: choosing one clears the other.
+    const toggle = (item: string) => {
+        setTicked(prev => flip(prev, item));
+        setNotApplicable(prev => { const copy = new Set(prev); copy.delete(item); return copy; });
+    };
+    const toggleNotApplicable = (item: string) => {
+        setNotApplicable(prev => flip(prev, item));
+        setTicked(prev => { const copy = new Set(prev); copy.delete(item); return copy; });
+    };
 
     const stageLabel = (s: HandoverStage) => t(`stage.${s}`);
 
@@ -182,7 +199,7 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
                         </p>
                         <ul className="space-y-1.5">
                             {data.checklist.map(item => (
-                                <li key={item}>
+                                <li key={item} className={optional.has(item) ? "flex flex-wrap items-start gap-x-4 gap-y-1" : undefined}>
                                     <label className={cn("flex items-start gap-2 text-xs", actsNow ? "cursor-pointer" : "text-muted")}>
                                         <input type="checkbox" checked={ticked.has(item)} disabled={!actsNow || busy}
                                             onChange={() => toggle(item)} data-testid={`handover-check-${item}`}
@@ -193,6 +210,14 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
                                             )}
                                         </span>
                                     </label>
+                                    {optional.has(item) && (
+                                        <label className={cn("flex items-center gap-1.5 text-xs", actsNow ? "cursor-pointer" : "text-muted")}>
+                                            <input type="checkbox" checked={notApplicable.has(item)} disabled={!actsNow || busy}
+                                                onChange={() => toggleNotApplicable(item)} data-testid={`handover-na-${item}`}
+                                                className="accent-[var(--primary)]" />
+                                            <span>{t("notApplicable")}</span>
+                                        </label>
+                                    )}
                                 </li>
                             ))}
                         </ul>
@@ -269,6 +294,11 @@ export default function ContractHandoverPanel({ leaseId, role }: { leaseId: stri
                                     <p className="text-[11px] text-muted">
                                         {system ? fmtDateTime(e.movedAt, locale) : `${e.movedByName ?? t("unknownUser")} · ${fmtDateTime(e.movedAt, locale)}`}
                                     </p>
+                                    {e.notApplicableItems && e.notApplicableItems.length > 0 && (
+                                        <p className="text-[11px] text-muted" data-testid="handover-history-na">
+                                            {t("historyNotApplicable", { items: e.notApplicableItems.map(i => t(`checklist.${i}`)).join(", ") })}
+                                        </p>
+                                    )}
                                     {e.note && <p className="text-xs whitespace-pre-wrap mt-0.5">{e.note}</p>}
                                 </li>
                                 );

@@ -37,6 +37,17 @@ public interface RenterRepository extends JpaRepository<Renter, UUID> {
      */
     List<Renter> findByTenantIdAndEmailIn(UUID tenantId, Collection<String> emails);
 
+    /**
+     * 7 Dec 2026 meeting: every renter of the tenant holding any of these emails, compared
+     * trimmed and case-insensitive; {@code lowerEmails} must already be trimmed and lower-cased.
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            select r from Renter r where r.tenantId = :tenantId and lower(trim(r.email)) in :lowerEmails
+            order by r.nameEn, r.id""")
+    List<Renter> findByTenantIdAndEmailNormalisedIn(
+            @org.springframework.data.repository.query.Param("tenantId") UUID tenantId,
+            @org.springframework.data.repository.query.Param("lowerEmails") Collection<String> lowerEmails);
+
     /** PR #369 R1 P2-2: every renter of the tenant with this email, trimmed and case-insensitive. */
     @org.springframework.data.jpa.repository.Query("""
             select r from Renter r where r.tenantId = :tenantId and lower(trim(r.email)) = lower(trim(:email))

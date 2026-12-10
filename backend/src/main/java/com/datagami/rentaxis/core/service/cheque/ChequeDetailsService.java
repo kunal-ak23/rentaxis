@@ -155,6 +155,9 @@ public class ChequeDetailsService {
         if (input.payerName() != null && !input.payerName().isBlank()) {
             cheque.setPayerName(input.payerName().trim());
         }
+        if (input.draweeAccountNo() != null) {
+            cheque.setDraweeAccountNo(com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(input.draweeAccountNo()));
+        }
         // F14-19: not a cheque (drawer bank, number, renter) registered on another lease.
         numberClash.requireUnique(lease, cheque);
         chequeRepository.save(cheque);
@@ -370,6 +373,9 @@ public class ChequeDetailsService {
             Cheque c = byId.get(it.targetId());
             c.setChequeNumber(ChequeRowRules.blankToNull(it.getChequeNumber()));
             c.setPayeeBank(blankToNull(it.getBankName()));
+            if (it.getDraweeAccountNo() != null) {
+                c.setDraweeAccountNo(com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(it.getDraweeAccountNo()));
+            }
             if (it.getPayerName() != null && !it.getPayerName().isBlank()) {
                 c.setPayerName(it.getPayerName().trim());
             }

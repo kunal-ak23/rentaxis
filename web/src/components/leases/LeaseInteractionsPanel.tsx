@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import LogInteractionDialog from "./LogInteractionDialog";
 
 type Interaction = {
@@ -20,6 +20,7 @@ type Interaction = {
 
 export default function LeaseInteractionsPanel({ leaseId }: { leaseId: string }) {
   const t = useTranslations("interactions");
+  const locale = useLocale();
   const [items, setItems] = useState<Interaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -66,7 +67,7 @@ export default function LeaseInteractionsPanel({ leaseId }: { leaseId: string })
             {items.map(i => (
               <li key={i.id} className={"border-l-2 pl-3 " + (i.type === "SYSTEM_INTENT" ? "border-blue-400 opacity-80" : "border-primary")}>
                 <p className="text-[11px] text-muted">
-                  {new Date(i.occurredAt).toLocaleString()} · {t(`type.${i.type}` as any)} · {t(`direction.${i.direction}` as any)} · {i.createdByName ?? ""}
+                  {new Date(i.occurredAt).toLocaleString(locale === "ar" ? "ar-AE" : "en-GB")} · {t(`type.${i.type}` as any)} · {t(`direction.${i.direction}` as any)} · {i.createdByName ?? ""}
                 </p>
                 <p className="text-sm whitespace-pre-wrap">{i.summary}</p>
                 {(i.outcome || i.followUpDate) && (

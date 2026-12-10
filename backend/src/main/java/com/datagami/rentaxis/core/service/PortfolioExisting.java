@@ -1,0 +1,169 @@
+package com.datagami.rentaxis.core.service;
+
+import com.datagami.rentaxis.domain.entity.Lease;
+import com.datagami.rentaxis.domain.entity.Property;
+import com.datagami.rentaxis.domain.entity.Renter;
+import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
+import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.PropertyRepository;
+import com.datagami.rentaxis.domain.repository.RenterRepository;
+import com.datagami.rentaxis.domain.repository.UnitRepository;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+/**
+ * What the organisation already holds that a v1 portfolio workbook names (7 Dec 2026
+ * meeting: a live cut-off import into an organisation that already had some of it).
+ *
+ * <ul>
+ *   <li>a <b>property</b> of the same name (case ignored) is used, not refused: the
+ *       sheet's units are added to it and its own fields are left as they are;</li>
+ *   <li>a <b>unit</b> of that property with the same number in the same building (or in
+ *       no building) is used, not duplicated, and its fields are left as they are;</li>
+ *   <li>a <b>renter</b> with the same email (trimmed, case ignored) is used, when exactly
+ *       one renter holds it — {@code renters.email} is not unique, and a contract is
+ *       never attached to a guess (the cut-over's {@code CutoverRenterMatcher} rule);</li>
+ *   <li>a <b>contract</b>: an open lease on the unit whose term overlaps the row's is
+ *       either the same contract (same renter, same dates — a re-upload, skipped) or a
+ *       clash (refused).</li>
+ * </ul>
+ *
+ * <p>The validator and the persist phase both build one, so the row the validator
+ * approved is the row the persist phase writes. Every query names the tenant: the
+ * validator runs on the import executor's thread, outside a transaction, where the
+ * Hibernate tenant filter is not on.</p>
+ */
+final class PortfolioExisting {
+
+    /**
+     * The statuses of a lease that still holds its unit for its term. DRAFT and
+     * PENDING_SIGNATURE count: an import's ACTIVE row that could not post stays DRAFT,
+     * and uploading the same file again must not write it a second time.
+     */
+    static final Set<LeaseStatus> OPEN = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE,
+            LeaseStatus.ACTIVE, LeaseStatus.NOTICE_GIVEN, LeaseStatus.ON_HOLD);
+
+    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private final UUID tenantId;
+    /** Lower-cased name to the organisation's properties of that name. */
+    private final Map<String, List<Property>> propertiesByName = new HashMap<>();
+    /** {@link #placeKey} to the existing unit. */
+    private final Map<String, Unit> unitsByPlace = new HashMap<>();
+
+    private PortfolioExisting(UUID tenantId) {
+        this.tenantId = tenantId;
+    }
+
+    /** The properties named on the sheet that the organisation has, and their units. */
+    static PortfolioExisting load(UUID tenantId, PropertyRepository properties, UnitRepository units,
+                                  Collection<String> sheetPropertyNames) {
+        if (tenantId == null) {
+            throw new IllegalStateException("Portfolio import ran without a tenant context; refusing to run unscoped queries");
+        }
+        PortfolioExisting out = new PortfolioExisting(tenantId);
+        Set<String> lower = new HashSet<>();
+        for (String n : sheetPropertyNames) {
+            if (n != null && !n.isBlank()) lower.add(n.trim().toLowerCase(Locale.ROOT));
+        }
+        if (lower.isEmpty()) return out;
+        for (Property p : properties.findByTenantIdAndNameEnLowerIn(tenantId, lower)) {
+            if (p.getNameEn() == null) continue;
+            out.propertiesByName.computeIfAbsent(p.getNameEn().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(p);
+        }
+        List<UUID> usable = out.propertiesByName.values().stream()
+                .filter(l -> l.size() == 1).map(l -> l.get(0).getId()).filter(Objects::nonNull).toList();
+        if (!usable.isEmpty()) {
+            for (Unit u : units.findWithPlaceByTenantIdAndPropertyIdIn(tenantId, usable)) {
+                String building = u.getBuilding() == null ? "" : u.getBuilding().getNameEn();
+                out.unitsByPlace.putIfAbsent(placeKey(u.getProperty().getId(), building, u.getUnitNumber()), u);
+            }
+        }
+        return out;
+    }
+
+    /** The organisation's one property of this name, or null (none, or more than one). */
+    Property property(String name) {
+        List<Property> held = propertiesByName.get(lower(name));
+        return held == null || held.size() != 1 ? null : held.get(0);
+    }
+
+    /** How many of the organisation's properties carry this name (case ignored). */
+    int propertiesNamed(String name) {
+        List<Property> held = propertiesByName.get(lower(name));
+        return held == null ? 0 : held.size();
+    }
+
+    /** The existing unit at this place of an existing property, or null. */
+    Unit unit(String propertyName, String buildingName, String unitNumber) {
+        Property p = property(propertyName);
+        if (p == null) return null;
+        return unitsByPlace.get(placeKey(p.getId(), buildingName, unitNumber));
+    }
+
+    /** One unit number in one building of one property — compared the way Add Unit compares it. */
+    static String placeKey(UUID propertyId, String buildingName, String unitNumber) {
+        return propertyId + "|" + lower(buildingName) + "|" + UnitRules.normalise(unitNumber == null ? "" : unitNumber);
+    }
+
+    /** The organisation's renters for each of these emails, keyed by the trimmed, lower-cased email. */
+    Map<String, List<Renter>> renters(RenterRepository renters, Collection<String> emails) {
+        Set<String> lower = new HashSet<>();
+        for (String e : emails) {
+            if (e != null && !e.isBlank()) lower.add(lower(e));
+        }
+        Map<String, List<Renter>> out = new HashMap<>();
+        if (lower.isEmpty()) return out;
+        for (Renter r : renters.findByTenantIdAndEmailNormalisedIn(tenantId, lower)) {
+            if (r.getEmail() == null) continue;
+            out.computeIfAbsent(lower(r.getEmail()), k -> new ArrayList<>()).add(r);
+        }
+        return out;
+    }
+
+    /** The open leases ({@link #OPEN}) on each of these units, renter loaded. */
+    Map<UUID, List<Lease>> openLeases(LeaseRepository leases, Collection<UUID> unitIds) {
+        Map<UUID, List<Lease>> out = new HashMap<>();
+        if (unitIds.isEmpty()) return out;
+        for (Lease l : leases.findWithRenterByTenantIdAndUnitIdInAndStatusIn(tenantId, unitIds, OPEN)) {
+            out.computeIfAbsent(l.getUnit().getId(), k -> new ArrayList<>()).add(l);
+        }
+        return out;
+    }
+
+    /** The first of these leases whose term overlaps start..end (both inclusive), or null. */
+    static Lease overlapping(List<Lease> leases, LocalDate start, LocalDate end) {
+        if (leases == null || start == null || end == null) return null;
+        for (Lease l : leases) {
+            if (l.getStartDate() == null || l.getEndDate() == null) continue;
+            if (!l.getStartDate().isAfter(end) && !l.getEndDate().isBefore(start)) return l;
+        }
+        return null;
+    }
+
+    /** Whether the lease is this row's contract again: same renter email, same start, same end. */
+    static boolean sameContract(Lease l, String renterEmail, LocalDate start, LocalDate end) {
+        String held = l.getRenter() == null ? null : l.getRenter().getEmail();
+        return held != null && lower(held).equals(lower(renterEmail))
+                && start.equals(l.getStartDate()) && end.equals(l.getEndDate());
+    }
+
+    /** "Unit G01 in Marina Heights already has a contract from 01/01/2026 to 31/12/2026 (Ahmed Ali, ACTIVE)". */
+    static String contractSentence(String unitNumber, String propertyName, Lease l) {
+        String who = l.getRenter() == null ? null : l.getRenter().getNameEn();
+        return "Unit " + unitNumber + " in " + propertyName + " already has a contract from "
+                + DMY.format(l.getStartDate()) + " to " + DMY.format(l.getEndDate())
+                + " (" + (who == null || who.isBlank() ? "" : who + ", ") + l.getStatus() + ")";
+    }
+
+    static String dmy(LocalDate d) {
+        return d == null ? "" : DMY.format(d);
+    }
+
+    private static String lower(String s) {
+        return s == null ? "" : s.trim().toLowerCase(Locale.ROOT);
+    }
+}

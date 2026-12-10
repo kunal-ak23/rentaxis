@@ -35,6 +35,10 @@ public class BulkAttachChequeItem {
 
     private String payerName;
 
+    /** The account the cheque is drawn on, as the scan's OCR read it or the operator typed it (changeset 208). */
+    @jakarta.validation.constraints.Size(max = 50)
+    private String draweeAccountNo;
+
     @NotBlank
     private String imageUrl;
 
