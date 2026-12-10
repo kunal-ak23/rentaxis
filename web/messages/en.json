@@ -281,7 +281,12 @@
     "bulkUploadCsv": "Bulk Upload CSV",
     "csvColumns": "Format: {columns}",
     "downloadSampleCsv": "Download sample CSV",
-    "unitCsvHelp": "Building: one of this project's buildings (blank = the building picked here). ParkingSpots: the unit's attached parking bays, separated by \";\" — a new bay is created, an existing free bay is attached. DewaPremiseNo: 6 to 12 digits. AreaUnit: SQFT or SQM (blank = SQFT); Size is in that unit and is stored as square feet. Only UnitNumber is required. Older files with unitNumber, type, sizeSqft, expectedRent, status still work.",
+    "unitCsvHelp": "Building: one of this project's buildings (blank = the building picked here). ParkingSpots: the unit's attached parking bays, separated by \";\" — a new bay is created, an existing free bay is attached. DewaPremiseNo: 6 to 12 digits. AreaUnit: SQFT or SQM (blank = SQFT); Size is in that unit and is stored as square feet. Only UnitNumber is required. Older files with unitNumber, type, sizeSqft, expectedRent, status still work. A UnitNumber the building already has is that unit: it is reused as it is, and the preview lists where the file differs.",
+    "uploadAndPreview": "Upload & Preview",
+    "previewingImport": "Preparing the preview",
+    "previewingImportDesc": "Reading the workbook and checking it against what this organisation already has. Nothing is saved yet.",
+    "previewUpload": "Preview",
+    "unitsCsvImported": "Units imported: {created} created, {reused} existing units reused unchanged.",
     "unitCsvNotCsv": "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Import Portfolio for an Excel workbook.",
     "projectCsvHelp": "Optional columns after Status: ParkingSpots (the unit's attached bays, separated by \";\"), DewaPremiseNo and AreaUnit (SQFT or SQM, blank = SQFT: the size column is in that unit). Older files without them still import.",
     "assignToBuildingOptional": "Assign to Building (Optional)",
@@ -4039,7 +4044,8 @@
     "viewImportedBatch": "View the new batch",
     "dismissImportResult": "Dismiss",
     "cutoverHelpTitle": "Before you upload",
-    "cutoverHelpNewProperties": "Every property in the workbook must be new. Re-importing the same workbook after reversing a batch fails with \"already exists\" — correct the draft contracts instead.",
+    "cutoverHelpNewProperties": "A property, building, unit or renter this organisation already has is reused, not created again: properties by name, units by building and number, renters by email. An existing property's six account columns may be blank or name the accounts it already uses; another account is an error, because an import never changes a property's ledgers. Existing unit details are not changed: the preview lists each difference. A contract already in the system (same unit, renter and dates) is skipped with its cheques.",
+    "previewRunning": "Preparing the preview — nothing is imported until you approve it.",
     "cutoverHelpAccounts": "The six account columns on the Properties sheet (RentalIncomeAccount, RentalReceivableAccount, AdvanceRentAccount, BankAccount, PdcReceivableAccount, SecurityDepositAccount) take the exact name of a leaf account in your chart of accounts. Leave one blank and the property gets that account from the account template; the import reports it as a warning. A name that does not match your chart is an error, not a warning.",
     "cutoverHelpCreditAccount": "CreditAccount is normally left blank; the contract wizard resolves it.",
     "cutoverHelpEjari": "There is no TrackingNumber column — use EjariNumber.",
@@ -6006,7 +6012,49 @@
       "OTHER": "Other"
     }
   },
+  "ImportPreview": {
+    "title": "Preview: what this import will do",
+    "intro": "Nothing has been saved yet. Check what will be created, reused or skipped, then approve. Existing properties, units and renters are reused as they are: where the file differs, the row says so and nothing is changed.",
+    "warnings": "Warnings",
+    "filterLabel": "Show rows",
+    "all": "All ({count})",
+    "action": {
+      "CREATE": "Create",
+      "REUSE": "Reuse",
+      "SKIP": "Skip",
+      "ERROR": "Error"
+    },
+    "kind": {
+      "PROPERTY": "Properties",
+      "BUILDING": "Buildings",
+      "UNIT": "Units",
+      "RENTER": "Renters",
+      "CONTRACT": "Contracts",
+      "CHEQUE": "Cheques",
+      "PARKING": "Parking bays"
+    },
+    "col": {
+      "where": "Sheet / row",
+      "kind": "Kind",
+      "item": "Item",
+      "action": "Action",
+      "details": "Details"
+    },
+    "noRows": "No rows to show.",
+    "blocked": "{count, plural, one {# error} other {# errors}} must be fixed in the file before it can be imported. Correct the file and upload it again.",
+    "difference": "{field}: sheet says {sheet}, unit has {stored}: not changed",
+    "sheetRow": "{sheet} row {row}",
+    "cancel": "Cancel",
+    "approve": "Approve and import"
+  },
   "ImportErrors": {
+    "import_previewStale": "The data changed since the preview; run the preview again.",
+    "import_previewCancelled": "This preview was cancelled; upload the file again.",
+    "import_previewRunning": "The preview is still running; wait for it to finish.",
+    "import_previewFailed": "The preview could not be completed; upload the file again.",
+    "import_previewExpired": "This preview has expired; upload the file again.",
+    "import_previewHasErrors": "Fix the errors in the file and upload it again before importing.",
+    "import_previewApproved": "This preview was already approved and imported.",
     "import_alreadyRunning": "This file is already being imported — refresh to see the result",
     "import_failedRef": "Import failed — reference {reference}",
     "post_alreadyRunning": "This is already being posted — refresh to see the result",

@@ -40,12 +40,26 @@ const SHEET = "Units";
 
 let statusBody: unknown;
 
+/** Ruling 10 Dec 2026: the upload is previewed first (its sheet names and file name are data). */
+const READY_PREVIEW = {
+    previewId: "pv-1", jobId: "job-1", kind: "PORTFOLIO", status: "READY", fileName: "p.xlsx",
+    createdAt: "2026-12-11T00:00:00Z", expiresAt: "2026-12-12T00:00:00Z", result: null,
+    plan: {
+        summary: { PROPERTY: { create: 0, reuse: 1, skip: 0, error: 0 }, UNIT: { create: 2, reuse: 1, skip: 0, error: 0 } },
+        warningCount: 0, errorCount: 0, errors: [], warnings: [], canApprove: true,
+        rows: [{ sheet: "Units", row: 2, kind: "UNIT", label: "Marina Tower", action: "REUSE", reason: null,
+                 differences: [{ field: "ExpectedRent", sheetValue: "60,000.00", storedValue: "55,000.00" }], errors: [], warnings: [], target: null }],
+    },
+};
+
 beforeEach(() => {
     statusBody = { status: "PROCESSING" };
     global.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
         const u = String(url);
         const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
-        if (u.endsWith("/v1/import/portfolio") && init?.method === "POST") return json({ jobId: "job-1" }) as unknown as Response;
+        if (u.endsWith("/v1/import/portfolio/preview") && init?.method === "POST") return json({ previewId: "pv-1", jobId: "job-1" }) as unknown as Response;
+        if (u.endsWith("/v1/import/portfolio/preview/pv-1/approve")) return json({ previewId: "pv-1", jobId: "job-1", started: true }) as unknown as Response;
+        if (u.endsWith("/v1/import/portfolio/preview/pv-1")) return json(READY_PREVIEW) as unknown as Response;
         if (u.includes("/v1/import/portfolio/job-1/status")) return json(statusBody) as unknown as Response;
         return json(STATS) as unknown as Response;
     }) as unknown as typeof fetch;
@@ -96,7 +110,11 @@ describe("properties page in Arabic", () => {
         };
         const input = container.querySelector('input[type="file"]') as HTMLInputElement;
         fireEvent.change(input, { target: { files: [new File(["x"], "p.xlsx")] } });
-        await act(async () => { fireEvent.click(screen.getByText(ar.MasterData.uploadAndImport)); });
+        await act(async () => { fireEvent.click(screen.getByText(ar.MasterData.uploadAndPreview)); });
+        // The preview screen carries no English either (ExpectedRent is the sheet's column name).
+        await screen.findByTestId("import-preview");
+        expect(leftoverLatinWords(visibleText(container), [...DATA, "p.xlsx", SHEET, "ExpectedRent"])).toEqual([]);
+        await act(async () => { fireEvent.click(screen.getByTestId("import-preview-approve")); });
         await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
 
         expect(await screen.findByText(ar.MasterData.validationFailed)).toBeInTheDocument();
@@ -118,7 +136,8 @@ describe("properties page in Arabic", () => {
         };
         const input = container.querySelector('input[type="file"]') as HTMLInputElement;
         fireEvent.change(input, { target: { files: [new File(["x"], "p.xlsx")] } });
-        await act(async () => { fireEvent.click(screen.getByText(ar.MasterData.uploadAndImport)); });
+        await act(async () => { fireEvent.click(screen.getByText(ar.MasterData.uploadAndPreview)); });
+        await act(async () => { fireEvent.click(await screen.findByTestId("import-preview-approve")); });
         await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
 
         expect(await screen.findByText(ar.MasterData.importSuccessful)).toBeInTheDocument();

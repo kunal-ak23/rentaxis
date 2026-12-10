@@ -28,6 +28,8 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useTabTitle } from "@/components/workspace/WorkspaceContext";
 import { ExpectedRentCell } from "@/components/units/ExpectedRentCell";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
+import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
+import { importPreviewApi, refusalCode, type ImportPreview } from "@/lib/api/importPreview";
 
 type PropertyContact = {
     id: string;
@@ -757,6 +759,12 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
     const [showBulkRent, setShowBulkRent] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [bulkError, setBulkError] = useState<string | null>(null);
+    // Ruling 10 Dec 2026: the CSV is previewed, then approved.
+    const [unitsPreview, setUnitsPreview] = useState<ImportPreview | null>(null);
+    const [unitsApproving, setUnitsApproving] = useState(false);
+    const [unitsPreviewError, setUnitsPreviewError] = useState<string | null>(null);
+    const [unitsImported, setUnitsImported] = useState<string | null>(null);
+    const tImportErr = useTranslations("ImportErrors");
     const [addUnitError, setAddUnitError] = useState<string | null>(null);
     const [file, setFile] = useState<File | null>(null);
     const [uploadBuildingId, setUploadBuildingId] = useState<string>("");
@@ -851,15 +859,16 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
             formData.append("propertyId", propertyId);
             if (uploadBuildingId) formData.append("buildingId", uploadBuildingId);
 
-            const res = await fetch("/api/proxy/v1/units/bulk", {
+            // The dry run: what the file would create, reuse or refuse; nothing is saved yet.
+            const res = await fetch("/api/proxy/v1/units/bulk/preview", {
                 method: "POST",
                 body: formData,
             });
 
             if (res.ok) {
-                setShowBulkUpload(false);
-                setFile(null);
-                onUpdate();
+                setUnitsPreview(await res.json());
+                setUnitsPreviewError(null);
+                setUnitsImported(null);
             } else {
                 // Backend returns { message, errors: ["Row N: ..."] } for invalid CSVs,
                 // and { message, code: "import.notCsv" } for a workbook or binary file.
@@ -878,6 +887,41 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const approveUnitsPreview = async () => {
+        if (!unitsPreview || unitsApproving) return;
+        setUnitsApproving(true);
+        setUnitsPreviewError(null);
+        try {
+            const r = await importPreviewApi.unitsCsv.approve(unitsPreview.previewId);
+            setUnitsPreview(null);
+            setShowBulkUpload(false);
+            setFile(null);
+            setUnitsImported(t("unitsCsvImported", { created: r.unitsCreated, reused: r.unitsReused }));
+            onUpdate();
+        } catch (err) {
+            const code = refusalCode(err);
+            const key = code ? code.replace(/\./g, "_") : null;
+            let rows: string[] = [];
+            if (err instanceof ApiError && err.body) {
+                try {
+                    const parsed = JSON.parse(err.body);
+                    if (Array.isArray(parsed?.errors)) rows = parsed.errors;
+                } catch { /* not JSON */ }
+            }
+            setUnitsPreviewError(key && tImportErr.has(key) ? tImportErr(key)
+                : rows.length > 0 ? rows.join("\n")
+                : err instanceof ApiError ? err.message : t("uploadFailedRetry"));
+        } finally {
+            setUnitsApproving(false);
+        }
+    };
+
+    const cancelUnitsPreview = () => {
+        if (unitsPreview) importPreviewApi.unitsCsv.cancel(unitsPreview.previewId).catch(() => undefined);
+        setUnitsPreview(null);
+        setUnitsPreviewError(null);
     };
 
     return (
@@ -993,13 +1037,32 @@ function UnitsTab({ units, buildings, propertyId, canCreate, onUpdate }: any) {
                             {buildings.map((b: any) => <option key={b.id} value={b.id}>{buildingLabel(b)}</option>)}
                         </select>
                     </div>
-                    <button type="submit" disabled={submitting} className="px-6 py-2 bg-primary text-white rounded-lg text-xs font-bold mb-[2px] cursor-pointer focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed">{submitting ? t("uploading") : t("upload")}</button>
+                    <button type="submit" disabled={submitting} className="px-6 py-2 bg-primary text-white rounded-lg text-xs font-bold mb-[2px] cursor-pointer focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed">{submitting ? t("uploading") : t("previewUpload")}</button>
                 </form>
             )}
 
             {showBulkUpload && bulkError && (
                 <div role="alert" data-testid="units-bulk-error" className="bg-error/10 border border-error/30 rounded-lg px-4 py-3 mb-6 text-xs text-error whitespace-pre-line">
                     {bulkError}
+                </div>
+            )}
+
+            {showBulkUpload && unitsPreview?.plan && (
+                <div className="bg-surface p-6 rounded-xl border border-border mb-6" data-testid="units-preview">
+                    <ImportPreviewPanel
+                        plan={unitsPreview.plan}
+                        fileName={unitsPreview.fileName}
+                        approving={unitsApproving}
+                        error={unitsPreviewError}
+                        onApprove={approveUnitsPreview}
+                        onCancel={cancelUnitsPreview}
+                    />
+                </div>
+            )}
+
+            {unitsImported && (
+                <div role="status" data-testid="units-imported" className="bg-success/10 border border-success/30 rounded-lg px-4 py-3 mb-6 text-xs text-success">
+                    {unitsImported}
                 </div>
             )}
 

@@ -33,16 +33,42 @@ const SERVER_NOT_CSV = {
 };
 
 let uploads: number;
+let approvals: number;
 let bulkResponse: () => Response;
+let approveResponse: () => Response;
+
+/** Ruling 10 Dec 2026: the upload answers with a preview, and Approve imports it. */
+const PREVIEW = {
+    previewId: "pv-1", jobId: null, kind: "UNITS_CSV", status: "READY", fileName: "units.csv",
+    createdAt: "2026-12-11T00:00:00Z", expiresAt: "2026-12-12T00:00:00Z", result: null,
+    plan: {
+        summary: { UNIT: { create: 1, reuse: 1, skip: 0, error: 0 } }, warningCount: 0, errorCount: 0, canApprove: true,
+        errors: [], warnings: [],
+        rows: [
+            { sheet: "CSV", row: 2, kind: "UNIT", label: "Sample Vista / 101", action: "REUSE", reason: "Uses existing unit 101: its details are not changed",
+              differences: [{ field: "ExpectedRent", sheetValue: "60,000.00", storedValue: "55,000.00" }], errors: [], warnings: [], target: "u0" },
+            { sheet: "CSV", row: 3, kind: "UNIT", label: "Sample Vista / 102", action: "CREATE", reason: null, differences: [], errors: [], warnings: [], target: null },
+        ],
+    },
+};
 
 beforeEach(() => {
     uploads = 0;
-    bulkResponse = () => new Response(JSON.stringify([{ id: "u1" }]), { status: 200 });
+    approvals = 0;
+    bulkResponse = () => new Response(JSON.stringify(PREVIEW), { status: 200 });
+    approveResponse = () => new Response(JSON.stringify({ unitsCreated: 1, unitsReused: 1, parkingCreated: 0, parkingAttached: 0, unitIds: ["u0", "u1"] }), { status: 200 });
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.endsWith("/v1/units/bulk")) {
+        if (url.endsWith("/v1/units/bulk/preview")) {
             uploads++;
             return bulkResponse();
+        }
+        if (url.endsWith("/v1/units/bulk/preview/pv-1/approve")) {
+            approvals++;
+            return approveResponse();
+        }
+        if (url.endsWith("/v1/units/bulk/preview/pv-1/cancel")) {
+            return new Response(JSON.stringify({ ...PREVIEW, status: "CANCELLED" }), { status: 200 });
         }
         const body = url.endsWith("/v1/properties/p1")
             ? { id: "p1", nameEn: "Sample Vista", emirate: "DUBAI", type: "RESIDENTIAL" }
@@ -106,13 +132,44 @@ describe("Units tab — a workbook on the CSV upload", () => {
         expect(await screen.findByTestId("units-bulk-error")).toHaveTextContent(ar.MasterData.unitCsvNotCsv);
     });
 
-    it("still uploads a real .csv and closes the form", async () => {
+    it("previews a real .csv, imports it on Approve and closes the form", async () => {
         const input = await openUpload(en);
         choose(input, "units.csv");
         submit(input);
         await waitFor(() => expect(uploads).toBe(1));
+        // Nothing is imported until Approve: the preview lists the reused unit's difference.
+        const preview = await screen.findByTestId("units-preview");
+        expect(preview).toHaveTextContent("ExpectedRent: sheet says 60,000.00, unit has 55,000.00: not changed");
+        expect(approvals).toBe(0);
+        fireEvent.click(screen.getByTestId("import-preview-approve"));
+        await waitFor(() => expect(approvals).toBe(1));
         await waitFor(() => expect(screen.queryByTestId("units-csv-file")).toBeNull());
+        expect(screen.getByTestId("units-imported")).toHaveTextContent("1 created, 1 existing units reused unchanged");
         expect(screen.queryByTestId("units-bulk-error")).toBeNull();
+    });
+
+    it("Cancel drops the preview and imports nothing", async () => {
+        const input = await openUpload(en);
+        choose(input, "units.csv");
+        submit(input);
+        await screen.findByTestId("units-preview");
+        fireEvent.click(screen.getByTestId("import-preview-cancel"));
+        await waitFor(() => expect(screen.queryByTestId("units-preview")).toBeNull());
+        expect(approvals).toBe(0);
+        expect(screen.getByTestId("units-csv-file")).toBeInTheDocument();
+    });
+
+    it("says the data changed when Approve is refused as stale, in Arabic", async () => {
+        approveResponse = () => new Response(JSON.stringify({
+            error: true, status: 409, code: "import.previewStale", message: "The data changed since the preview; run the preview again.",
+        }), { status: 409 });
+        const input = await openUpload(ar as typeof en, "ar");
+        choose(input, "units.csv");
+        submit(input);
+        await screen.findByTestId("units-preview");
+        fireEvent.click(screen.getByTestId("import-preview-approve"));
+        expect(await screen.findByTestId("import-preview-error")).toHaveTextContent(ar.ImportErrors.import_previewStale);
+        expect(screen.getByTestId("units-preview")).toBeInTheDocument();
     });
 
     it("the English and Arabic sentences exist and match the server's", () => {

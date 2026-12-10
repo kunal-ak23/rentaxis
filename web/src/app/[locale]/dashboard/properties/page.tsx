@@ -12,6 +12,8 @@ import { useSession } from "next-auth/react";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
 import { AiFormatPanel } from "@/components/import/AiFormatPanel";
+import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
+import { importPreviewApi, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
@@ -162,7 +164,11 @@ function PropertiesPageInner() {
     // Portfolio Import state
     const [showPortfolioImport, setShowPortfolioImport] = useState(false);
     const [portfolioFile, setPortfolioFile] = useState<File | null>(null);
-    const [portfolioStep, setPortfolioStep] = useState<"upload" | "processing" | "result">("upload");
+    // Ruling 10 Dec 2026: upload → preview → Approve (or Cancel) → processing → result.
+    const [portfolioStep, setPortfolioStep] = useState<"upload" | "previewing" | "preview" | "processing" | "result">("upload");
+    const [portfolioPreview, setPortfolioPreview] = useState<ImportPreview | null>(null);
+    const [portfolioApproving, setPortfolioApproving] = useState(false);
+    const [portfolioPreviewError, setPortfolioPreviewError] = useState<string | null>(null);
     const [portfolioJobId, setPortfolioJobId] = useState<string | null>(null);
     const [portfolioResult, setPortfolioResult] = useState<any>(null);
     const [portfolioUploading, setPortfolioUploading] = useState(false);
@@ -294,12 +300,21 @@ function PropertiesPageInner() {
         try {
             const formData = new FormData();
             formData.append("file", portfolioFile);
-            const res = await fetch("/api/proxy/v1/import/portfolio", { method: "POST", body: formData });
+            // The dry run first: nothing is imported until the preview is approved.
+            const res = await fetch("/api/proxy/v1/import/portfolio/preview", { method: "POST", body: formData });
             const data = await res.json();
-            if (res.ok && data.jobId) {
+            if (res.ok && data.previewId) {
                 setPortfolioJobId(data.jobId);
-                setPortfolioStep("processing");
-                pollPortfolioStatus(data.jobId);
+                setPortfolioPreviewError(null);
+                setPortfolioStep("previewing");
+                const ready = await waitForPreview(importPreviewApi.portfolio.get, data.previewId);
+                if (ready.status !== "READY" || !ready.plan) {
+                    setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message: t("uploadFailed") }] });
+                    setPortfolioStep("result");
+                    return;
+                }
+                setPortfolioPreview(ready);
+                setPortfolioStep("preview");
             } else {
                 setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message: data.error || t("uploadFailed") }] });
                 setPortfolioStep("result");
@@ -310,6 +325,32 @@ function PropertiesPageInner() {
         } finally {
             setPortfolioUploading(false);
         }
+    };
+
+    const approvePortfolioPreview = async () => {
+        if (!portfolioPreview || portfolioApproving) return;
+        setPortfolioApproving(true);
+        setPortfolioPreviewError(null);
+        try {
+            const { jobId } = await importPreviewApi.portfolio.approve(portfolioPreview.previewId);
+            setPortfolioJobId(jobId);
+            setPortfolioStep("processing");
+            pollPortfolioStatus(jobId);
+        } catch (err) {
+            const code = refusalCode(err);
+            setPortfolioPreviewError(code && tImportErr.has(code.replace(/\./g, "_"))
+                ? tImportErr(code.replace(/\./g, "_"))
+                : err instanceof ApiError ? err.message : t("networkError"));
+        } finally {
+            setPortfolioApproving(false);
+        }
+    };
+
+    const cancelPortfolioPreview = () => {
+        if (portfolioPreview) importPreviewApi.portfolio.cancel(portfolioPreview.previewId).catch(() => undefined);
+        setPortfolioPreview(null);
+        setPortfolioPreviewError(null);
+        setPortfolioStep("upload");
     };
 
     useEffect(() => {
@@ -392,6 +433,8 @@ function PropertiesPageInner() {
         setPortfolioResult(null);
         setPortfolioUploading(false);
         setPortfolioTemplateError(null);
+        setPortfolioPreview(null);
+        setPortfolioPreviewError(null);
     };
 
     const downloadTemplate = async () => {
@@ -850,13 +893,32 @@ function PropertiesPageInner() {
                                             (!portfolioFile || portfolioUploading) && "opacity-50 cursor-not-allowed"
                                         )}
                                     >
-                                        {portfolioUploading ? <><Loader2 size={14} className="animate-spin" /> {t("uploading")}</> : <>{t("uploadAndImport")}</>}
+                                        {portfolioUploading ? <><Loader2 size={14} className="animate-spin" /> {t("uploading")}</> : <>{t("uploadAndPreview")}</>}
                                     </button>
                                 </div>
 
                                 {/* 9 Dec: any file in, this template out — the user reviews and uploads it above. */}
                                 <AiFormatPanel />
                             </div>
+                        )}
+
+                        {/* Step: the dry run (ruling 10 Dec 2026) */}
+                        {portfolioStep === "previewing" && (
+                            <div className="text-center py-8" data-testid="portfolio-previewing">
+                                <Loader2 size={40} className="animate-spin text-primary mx-auto mb-6" />
+                                <h2 className="text-lg font-bold mb-2">{t("previewingImport")}</h2>
+                                <p className="text-xs text-muted font-medium">{t("previewingImportDesc")}</p>
+                            </div>
+                        )}
+                        {portfolioStep === "preview" && portfolioPreview?.plan && (
+                            <ImportPreviewPanel
+                                plan={portfolioPreview.plan}
+                                fileName={portfolioPreview.fileName}
+                                approving={portfolioApproving}
+                                error={portfolioPreviewError}
+                                onApprove={approvePortfolioPreview}
+                                onCancel={cancelPortfolioPreview}
+                            />
                         )}
 
                         {/* Step: Processing */}

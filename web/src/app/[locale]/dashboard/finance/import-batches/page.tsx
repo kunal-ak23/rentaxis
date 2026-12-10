@@ -23,6 +23,8 @@ import {
     contractImportRefusal, isBatchFinal, isBulkPostTerminal, isImportJobTerminal, isRepost,
 } from "@/lib/cutoverRules";
 import { findResumableJob, useImportJobPolling } from "@/hooks/useImportJobPolling";
+import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
+import { importPreviewApi, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 /**
@@ -119,6 +121,11 @@ export default function ImportBatchesPage() {
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [errorPage, setErrorPage] = useState(0);
     const [warningPage, setWarningPage] = useState(0);
+    // Ruling 10 Dec 2026: upload → preview → Approve; the batch is made only on Approve.
+    const [cutoverPreview, setCutoverPreview] = useState<ImportPreview | null>(null);
+    const [previewing, setPreviewing] = useState(false);
+    const [approvingPreview, setApprovingPreview] = useState(false);
+    const [previewError, setPreviewError] = useState<string | null>(null);
     /**
      * Scoped by tenant and user: an unscoped key meant a SUPER_ADMIN who started
      * an import, switched organisation and reloaded rejoined the previous
@@ -321,10 +328,45 @@ export default function ImportBatchesPage() {
         setUploadError(null);
         setErrorPage(0);
         setWarningPage(0);
-        cutoverApi.contractImport
-            .upload(file)
-            .then(({ jobId }) => importJob.start(jobId))
-            .catch(e => setUploadError(e instanceof ApiError ? e.message : tCommon("loadFailed")));
+        setPreviewError(null);
+        setCutoverPreview(null);
+        setPreviewing(true);
+        importJob.reset();
+        // The dry run: nothing is created — not even the DRAFT batch — until Approve.
+        importPreviewApi.cutover
+            .start(file)
+            .then(({ previewId }) => waitForPreview(importPreviewApi.cutover.get, previewId))
+            .then(p => {
+                if (p.status !== "READY" || !p.plan) setUploadError(tCommon("loadFailed"));
+                else setCutoverPreview(p);
+            })
+            .catch(e => setUploadError(e instanceof ApiError ? e.message : tCommon("loadFailed")))
+            .finally(() => setPreviewing(false));
+    };
+
+    const approveCutoverPreview = () => {
+        if (!cutoverPreview || approvingPreview) return;
+        setApprovingPreview(true);
+        setPreviewError(null);
+        importPreviewApi.cutover
+            .approve(cutoverPreview.previewId)
+            .then(({ jobId }) => {
+                setCutoverPreview(null);
+                importJob.start(jobId);
+            })
+            .catch(e => {
+                const code = refusalCode(e);
+                const key = code ? code.replace(/\./g, "_") : null;
+                setPreviewError(key && tImportErr.has(key) ? tImportErr(key)
+                    : e instanceof ApiError ? e.message : tCommon("loadFailed"));
+            })
+            .finally(() => setApprovingPreview(false));
+    };
+
+    const cancelCutoverPreview = () => {
+        if (cutoverPreview) importPreviewApi.cutover.cancel(cutoverPreview.previewId).catch(() => undefined);
+        setCutoverPreview(null);
+        setPreviewError(null);
     };
 
     if (!userRole) {
@@ -424,7 +466,7 @@ export default function ImportBatchesPage() {
                                 // One job at a time, both ways: Post is disabled
                                 // during an upload, so an upload is disabled
                                 // during a post.
-                                disabled={importJob.polling || postJob.polling}
+                                disabled={importJob.polling || postJob.polling || previewing || approvingPreview}
                                 onChange={e => {
                                     const f = e.target.files?.[0];
                                     if (f) onWorkbook(f);
@@ -449,6 +491,26 @@ export default function ImportBatchesPage() {
                 <p role="alert" data-testid="import-upload-error" className="mb-4 text-xs font-semibold text-error">
                     {uploadError}
                 </p>
+            )}
+
+            {previewing && (
+                <p data-testid="cutover-previewing" className="mb-4 text-xs font-semibold text-muted flex items-center gap-2">
+                    <Loader2 size={14} className="animate-spin" />
+                    {t("previewRunning")}
+                </p>
+            )}
+
+            {cutoverPreview?.plan && (
+                <div data-testid="cutover-preview" className="mb-6 bg-surface border border-border rounded-xl shadow-sm p-5">
+                    <ImportPreviewPanel
+                        plan={cutoverPreview.plan}
+                        fileName={cutoverPreview.fileName}
+                        approving={approvingPreview}
+                        error={previewError}
+                        onApprove={approveCutoverPreview}
+                        onCancel={cancelCutoverPreview}
+                    />
+                </div>
             )}
 
             {importJob.gone && (
@@ -637,7 +699,7 @@ export default function ImportBatchesPage() {
             )}
 
             {/* The implementer's notes, where they are needed: before the upload. */}
-            {!importJob.job && (
+            {!importJob.job && !cutoverPreview && (
                 <div
                     data-testid="cutover-help"
                     className="mb-6 bg-input border border-border text-muted rounded-xl px-5 py-4 text-xs"
