@@ -19,10 +19,14 @@ import { randomBytes } from 'node:crypto';
  * Fixture (synthetic, its own building), dates counted back from today (T):
  *   TEST-AGE Invoice: a contract of 12,000 in four cheques (T−330, T−240, T−150, T−60).
  *     The T−240 cheque was banked late and returned on T−200; the others cleared.
- *     Charges of 800 (T−400), 1,000 (T−45) and 500 (T−10); a part payment of 300 (T−5)
+ *     Charges of 800 (T−338), 1,000 (T−45) and 500 (T−10); a part payment of 300 (T−5)
  *     settles the oldest open debit first, so 500 of the 800 is still open.
  *   TEST-AGE Credit: a contract of 6,000 in two cheques: T−300 cleared, T−100 never
  *     banked (past due, no grace); a payment of 750 (T−20) with nothing to settle.
+ *
+ * The seeded books are locked through 31 Dec 2025, so nothing posts before 2026: the
+ * oldest open debit here is 338 days old (331-360). A debt over a year old is held by
+ * ReceivablesInvoiceAgeingIT.
  *
  * Runs against the local recording stack seeded by tutorials/recording-stack.sh. The
  * seed manifest (WT_SEED_MANIFEST, gitignored) holds the tenant admin's local test
@@ -140,7 +144,7 @@ test.beforeAll(async () => {
         nameEn: name, nameAr: name, address: '3 Ledger Lane, Dubai', emirate: 'DUBAI', type: 'RESIDENTIAL',
     })).id;
 
-    const a = await contract(INVOICE, 'inv', `AGE-${SUFFIX}-1`, T(-370), T(-330), 12_000, [T(-330), T(-240), T(-150), T(-60)]);
+    const a = await contract(INVOICE, 'inv', `AGE-${SUFFIX}-1`, T(-340), T(-330), 12_000, [T(-330), T(-240), T(-150), T(-60)]);
     for (const i of [0, 2, 3]) await clear(a.rows[i]);
     await api('POST', '/api/v1/cheques/deposit-batch', { chequeIds: [a.rows[1].id], date: T(-200) });
     await api('PUT', `/api/v1/cheques/${a.rows[1].id}/bounce`, { date: T(-200), failureReason: 'BOUNCE', notes: 'TEST banked late, returned' });
@@ -165,7 +169,7 @@ test.beforeAll(async () => {
                     narration, unitId: to.unitId, leaseId: null, renterId: null },
             ],
         });
-    await post(T(-400), 800, a, true, 'Old maintenance charge');
+    await post(T(-338), 800, a, true, 'Old maintenance charge');
     await post(T(-45), 1000, a, true, 'Maintenance charge');
     await post(T(-10), 500, a, true, 'Key replacement');
     await post(T(-5), 300, a, false, 'Part payment');
@@ -278,10 +282,10 @@ test('01 AR Ageing by invoice date, 30-day buckets to a year, one row per tenant
         expect(g.headers).toEqual(['Tenant', ...MONTHLY, 'Net due', 'Instalments past due (not received)', 'Total']);
         expect(g.bands, 'one row per tenant, no bands').toEqual([]);
 
-        // Raised T−10, T−45, the bounce on T−200 and what is left of the T−400 charge.
+        // Raised T−10, T−45, the bounce on T−200 and what is left of the T−338 charge.
         const inv = rowOf(g, 'Tenant', INVOICE);
         expect(nonZero(inv, MONTHLY)).toEqual({
-            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(200)]: 3000, [monthly(400)]: 500,
+            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(200)]: 3000, [monthly(338)]: 500,
         });
         expect(amt(inv['Total'])).toBe(5000);
         expect(BUCKETS_SUM(inv, MONTHLY)).toBe(5000);
@@ -327,7 +331,7 @@ test('02 the due-date basis and the standard buckets: the totals stay the same',
         const due = await readGrid(page);
         const inv = rowOf(due, 'Tenant', INVOICE);
         expect(nonZero(inv, MONTHLY)).toEqual({
-            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(240)]: 3000, [monthly(400)]: 500,
+            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(240)]: 3000, [monthly(338)]: 500,
         });
         expect(due.total['Total']).toBe(before.total['Total']);
         expect(due.total['Net due']).toBe(before.total['Net due']);
