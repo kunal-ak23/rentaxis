@@ -6445,8 +6445,8 @@
     "unitReceivables": "Unit-wise Receivables",
     "chequeBounces": "Cheque Bounce Report",
     "advancesPaid": "Advance Paid Report",
-    "descTenantOutstanding": "Each tenant's ledger balance, uncleared PDCs and net due on a day, with instalments past due and not received, and what is overdue. Net due adds up to the receivable accounts in the trial balance.",
-    "descArAgeing": "Each tenant's net due and instalments past due by contract, aged Current, 1-30, 31-60, 61-90 and over 90 days past due (oldest charges settled first).",
+    "descTenantOutstanding": "Each tenant's total debit and total credit, ledger balance (debit less credit), uncleared PDCs and net due on a day, with instalments past due and not received, and what is overdue. Net due adds up to the receivable accounts in the trial balance.",
+    "descArAgeing": "Each tenant's open invoices, aged by invoice date or due date, in 30-day buckets to a year or Current to 90+ days, by tenant or by contract (oldest charges settled first).",
     "descUnitReceivables": "By building and unit: the tenant, net due, instalments past due, what is overdue and the PDCs still held.",
     "descChequeBounces": "Cheques returned by the bank in a period, with the reason and the cheque that replaced them.",
     "descAdvancesPaid": "Unallocated payments and supplier credit notes, by vendor.",
@@ -6455,7 +6455,16 @@
     "sumRows": "Rows {from}–{to} of {total}",
     "sumTenants": "Tenants {from}–{to} of {total}",
     "sumBuildings": "Buildings {from}–{to} of {total}",
-    "sumVendors": "Vendors {from}–{to} of {total}"
+    "sumVendors": "Vendors {from}–{to} of {total}",
+    "ageingBasis": "Ageing by",
+    "ageingBasisInvoice": "Invoice date",
+    "ageingBasisDue": "Due date",
+    "ageingBuckets": "Buckets",
+    "ageingBucketsMonthly": "30-day buckets to 1 year",
+    "ageingBucketsStandard": "Current to 90+ days",
+    "ageingView": "Rows",
+    "ageingViewTenant": "By tenant",
+    "ageingViewContract": "By contract"
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",
