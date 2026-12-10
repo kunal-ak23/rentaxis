@@ -15,7 +15,9 @@ public class AiFormatException extends RuntimeException {
         /** Azure OpenAI is not configured on this server. 503. */
         NOT_CONFIGURED(503),
         /** The model call itself failed (timeout, rate limit, outage). 502. */
-        AI_FAILED(502);
+        AI_FAILED(502),
+        /** Every slot for a model call is taken; try again shortly. 429. */
+        BUSY(429);
 
         private final int status;
 
@@ -29,6 +31,7 @@ public class AiFormatException extends RuntimeException {
     }
 
     public static final String NOT_CONFIGURED_MESSAGE = "AI formatting is not configured";
+    public static final String BUSY_MESSAGE = "AI formatting is busy with other files; try again in a minute";
 
     private final Reason reason;
 
@@ -56,5 +59,9 @@ public class AiFormatException extends RuntimeException {
 
     public static AiFormatException notConfigured() {
         return new AiFormatException(Reason.NOT_CONFIGURED, NOT_CONFIGURED_MESSAGE);
+    }
+
+    public static AiFormatException busy() {
+        return new AiFormatException(Reason.BUSY, BUSY_MESSAGE);
     }
 }

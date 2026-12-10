@@ -60,6 +60,10 @@ public final class SourceFileReader {
     public static final int MAX_MERGED_REGIONS = 10_000;
     /** Cells a sheet's merged regions may cover, all regions together (overlaps counted again). */
     public static final int MAX_MERGED_FILL_CELLS = 500_000;
+    /** Tables in a Word document, empty ones included; a real one has a few. */
+    public static final int MAX_DOCX_TABLES = 500;
+    /** Table cells in a Word document, all tables together: the workbook reader's own cap. */
+    public static final int MAX_DOCX_CELLS = WorkbookGuard.MAX_TOTAL_CELLS;
 
     /** Parts in a .docx/.xlsx archive; real ones have tens. */
     public static final int MAX_ZIP_ENTRIES = 1000;
@@ -351,20 +355,7 @@ public final class SourceFileReader {
 
     private static List<SourceTable> readDocx(byte[] bytes, String name) {
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes))) {
-            List<SourceTable> out = new ArrayList<>();
-            int n = 0;
-            for (XWPFTable table : doc.getTables()) {
-                n++;
-                List<List<String>> rows = new ArrayList<>();
-                for (XWPFTableRow tr : table.getRows()) {
-                    List<String> cells = new ArrayList<>();
-                    for (XWPFTableCell tc : tr.getTableCells()) cells.add(clip(tc.getText().trim()));
-                    rows.add(capColumns(cells));
-                }
-                trimTrailingBlankRows(rows);
-                checkRows(name + " table " + n, rows);
-                out.add(new SourceTable(doc.getTables().size() == 1 ? name : name + " table " + n, rows));
-            }
+            List<SourceTable> out = docxTables(doc, name, MAX_ROWS_PER_TABLE, MAX_DOCX_CELLS, MAX_DOCX_TABLES);
             if (!out.isEmpty()) return out;
             List<String> lines = new ArrayList<>();
             for (XWPFParagraph p : doc.getParagraphs()) lines.add(p.getText());
@@ -373,6 +364,49 @@ public final class SourceFileReader {
             if (e instanceof AiFormatException afe) throw afe;
             throw AiFormatException.badFile("This Word document could not be read");
         }
+    }
+
+    /**
+     * A Word document's tables, refused as soon as a cap is passed while they are read
+     * rather than after: rows per table, table cells all tables together, and tables.
+     */
+    static List<SourceTable> docxTables(XWPFDocument doc, String name, int maxRows, int maxCells, int maxTables) {
+        List<XWPFTable> tables = doc.getTables();
+        if (tables.size() > maxTables) {
+            throw AiFormatException.badFile("This Word document has more than " + maxTables + " tables");
+        }
+        List<SourceTable> out = new ArrayList<>();
+        long cells = 0;
+        int n = 0;
+        int withData = 0;
+        for (XWPFTable table : tables) {
+            String tableName = name + " table " + ++n;
+            List<List<String>> rows = new ArrayList<>();
+            for (XWPFTableRow tr : table.getRows()) {
+                List<XWPFTableCell> tcs = tr.getTableCells();
+                cells += Math.max(1, tcs.size()); // an empty row still costs a row
+                if (cells > maxCells) {
+                    throw AiFormatException.badFile("This Word document has more than " + maxCells
+                            + " table cells; split it and format it in parts");
+                }
+                List<String> row = new ArrayList<>();
+                for (int c = 0; c < Math.min(tcs.size(), MAX_COLUMNS); c++) row.add(clip(tcs.get(c).getText().trim()));
+                rows.add(row);
+                // +1: the header row is not a data row. Trailing blank rows are trimmed below, so only a
+                // row with text can take a table past the cap.
+                if (rows.size() > maxRows + 1 && !isBlank(row)) throw tooManyRows(tableName, maxRows);
+            }
+            trimTrailingBlankRows(rows);
+            if (!rows.isEmpty() && ++withData > MAX_TABLES) {
+                throw AiFormatException.badFile("The file has more than " + MAX_TABLES + " sheets or tables with data");
+            }
+            out.add(new SourceTable(tables.size() == 1 ? name : tableName, rows));
+        }
+        return out;
+    }
+
+    private static boolean isBlank(List<String> row) {
+        return row.stream().allMatch(v -> v == null || v.isBlank());
     }
 
     private static List<SourceTable> readPdf(byte[] bytes, String name) {
@@ -417,8 +451,8 @@ public final class SourceFileReader {
             List<String> cells = new ArrayList<>();
             for (String part : TEXT_SPLIT.split(line.strip())) cells.add(clip(part.trim()));
             rows.add(capColumns(cells));
+            checkRows(name, rows); // while reading, not after: a document's lines are not counted first
         }
-        checkRows(name, rows);
         return new SourceTable(name, rows);
     }
 
@@ -430,7 +464,11 @@ public final class SourceFileReader {
     }
 
     private static AiFormatException tooManyRows(String name) {
-        return AiFormatException.badFile("'" + name + "' has more than " + MAX_ROWS_PER_TABLE
+        return tooManyRows(name, MAX_ROWS_PER_TABLE);
+    }
+
+    private static AiFormatException tooManyRows(String name, int maxRows) {
+        return AiFormatException.badFile("'" + name + "' has more than " + maxRows
                 + " rows; split the file and format it in parts");
     }
 

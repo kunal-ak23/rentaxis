@@ -4,9 +4,10 @@ import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.PortfolioImportService;
 import com.datagami.rentaxis.core.service.PortfolioTemplateService;
 import com.datagami.rentaxis.core.service.WorkbookGuard;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,6 +16,7 @@ import java.io.UncheckedIOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 /**
  * "Have your own file? Let AI format it." Any spreadsheet in, the portfolio import
@@ -34,18 +36,41 @@ import java.util.Map;
  *
  * <p>One model call per file regardless of its length keeps the request bounded (well
  * under a minute) and the result reproducible from the plan.</p>
+ *
+ * <p>At most {@code azure.openai.import-format-max-concurrent} files are formatted at
+ * once, server-wide. A model call can hold its request thread for minutes (timeout and
+ * retry), so a request that finds every slot taken is refused at once ({@code BUSY})
+ * rather than queued.</p>
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AiImportFormatService {
 
     /** How many notes the response body carries for the screen; the workbook's Notes sheet has them all. */
     static final int NOTES_IN_RESPONSE = 300;
+    /** Files formatted at once when the property is not set. */
+    static final int DEFAULT_MAX_CONCURRENT = 4;
 
     private final PortfolioTemplateService templateService;
     private final ImportPlanClient planClient;
     private final PortfolioImportService importService;
+    private final Semaphore slots;
+
+    @Autowired
+    public AiImportFormatService(PortfolioTemplateService templateService, ImportPlanClient planClient,
+                                 PortfolioImportService importService,
+                                 @Value("${azure.openai.import-format-max-concurrent:" + DEFAULT_MAX_CONCURRENT + "}")
+                                 int maxConcurrent) {
+        this.templateService = templateService;
+        this.planClient = planClient;
+        this.importService = importService;
+        this.slots = new Semaphore(Math.max(1, maxConcurrent));
+    }
+
+    AiImportFormatService(PortfolioTemplateService templateService, ImportPlanClient planClient,
+                          PortfolioImportService importService) {
+        this(templateService, planClient, importService, DEFAULT_MAX_CONCURRENT);
+    }
 
     public record Formatted(byte[] workbook, String fileName, Map<String, Integer> rowsPerSheet,
                             int flaggedCells, int noteCount, List<FormattedOutput.Note> notes,
@@ -58,6 +83,16 @@ public class AiImportFormatService {
 
     public Formatted format(byte[] bytes, String filename) {
         if (!planClient.isAvailable()) throw AiFormatException.notConfigured();
+        // The slot covers reading the file too: that also bounds how many uploads are in memory at once.
+        if (!slots.tryAcquire()) throw AiFormatException.busy();
+        try {
+            return formatHoldingSlot(bytes, filename);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private Formatted formatHoldingSlot(byte[] bytes, String filename) {
         List<SourceTable> tables = SourceFileReader.read(bytes, filename);
 
         byte[] template;

@@ -51,6 +51,7 @@ const ERROR_KEYS = {
     "aiFormat.badFile": "errors.badFile",
     "aiFormat.unmappable": "errors.unmappable",
     "aiFormat.aiFailed": "errors.aiFailed",
+    "aiFormat.busy": "errors.busy",
     "aiFormat.notConfigured": "notConfigured",
 } as const;
 

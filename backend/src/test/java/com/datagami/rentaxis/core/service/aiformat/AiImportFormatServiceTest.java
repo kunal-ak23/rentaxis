@@ -192,4 +192,61 @@ class AiImportFormatServiceTest {
             }
         }
     }
+
+    /** A fake model that holds every call until released, so a call can be kept in flight. */
+    static final class HeldClient implements ImportPlanClient {
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @Override
+        public String requestPlan(String systemPrompt, String userMessage, String jsonSchema) {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ClientStyleFixture.plan();
+        }
+    }
+
+    @Test
+    void whenEverySlotIsTakenAFileIsRefusedAsBusyAtOnceAndTheSlotFreesAfter() throws Exception {
+        HeldClient held = new HeldClient();
+        var service = new AiImportFormatService(templates, held, importService, 1);
+        byte[] file = ClientStyleFixture.workbook();
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> service.format(file, "roll.xlsx"));
+        try {
+            assertThat(held.entered.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            long started = System.nanoTime();
+            assertThatThrownBy(() -> service.format(file, "roll.xlsx"))
+                    .isInstanceOf(AiFormatException.class)
+                    .hasMessage(AiFormatException.BUSY_MESSAGE)
+                    .satisfies(e -> {
+                        assertThat(((AiFormatException) e).reason()).isEqualTo(AiFormatException.Reason.BUSY);
+                        assertThat(((AiFormatException) e).reason().status()).isEqualTo(429);
+                    });
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(5));
+            assertThat(held.calls.get()).isEqualTo(1);
+        } finally {
+            held.release.countDown();
+        }
+        assertThat(first.get(60, java.util.concurrent.TimeUnit.SECONDS).rowsPerSheet()).isNotEmpty();
+
+        // The slot is back: the next file is formatted (and a failure releases it too).
+        assertThat(service.format(file, "roll.xlsx").rowsPerSheet()).isNotEmpty();
+        var failing = new AiImportFormatService(templates, new FakeClient("{\"oops\":true}"), importService, 1);
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> failing.format(file, "roll.xlsx"))
+                    .satisfies(e -> assertThat(((AiFormatException) e).reason()).isEqualTo(AiFormatException.Reason.UNMAPPABLE));
+        }
+    }
 }

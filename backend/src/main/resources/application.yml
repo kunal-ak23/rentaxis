@@ -125,6 +125,8 @@ azure:
     deployment: ${AZURE_OPENAI_CHEQUE_DEPLOYMENT:gpt-4o}
     # "Let AI format it" (portfolio import): blank = use the cheque deployment above.
     import-format-deployment: ${AZURE_OPENAI_IMPORT_FORMAT_DEPLOYMENT:}
+    # Files "Let AI format it" works on at once, server-wide; more are refused with BUSY (429).
+    import-format-max-concurrent: ${AZURE_OPENAI_IMPORT_FORMAT_MAX_CONCURRENT:4}
     api-version: "2024-10-21"
 
 firebase:

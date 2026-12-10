@@ -120,6 +120,7 @@ describe("AiFormatPanel", () => {
     it.each([
         ["aiFormat.badFile", 400, "badFile"],
         ["aiFormat.aiFailed", 502, "aiFailed"],
+        ["aiFormat.busy", 429, "busy"],
     ] as const)("maps %s to its own message in English and Arabic", async (code, status, key) => {
         formatResponse = { status, body: { code, error: "server sentence" } };
         for (const locale of ["en", "ar"] as const) {

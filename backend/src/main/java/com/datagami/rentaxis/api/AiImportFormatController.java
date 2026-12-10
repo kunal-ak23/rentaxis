@@ -116,6 +116,7 @@ public class AiImportFormatController {
             case UNMAPPABLE -> "aiFormat.unmappable";
             case AI_FAILED -> "aiFormat.aiFailed";
             case BAD_FILE -> "aiFormat.badFile";
+            case BUSY -> "aiFormat.busy";
         };
         return ResponseEntity.status(e.reason().status())
                 .body(Map.of("error", e.getMessage(), "message", e.getMessage(), "code", code));

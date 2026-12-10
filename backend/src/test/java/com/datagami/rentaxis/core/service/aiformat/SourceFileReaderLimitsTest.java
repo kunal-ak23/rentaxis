@@ -15,6 +15,7 @@ import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -22,11 +23,15 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.AbstractList;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * The limits an upload must clear before it can cost the shared backend its heap
@@ -113,6 +118,87 @@ class SourceFileReaderLimitsTest {
         SourceFileReader.read(docx, "roll.docx");
         assertThat(ZipSecureFile.getMinInflateRatio()).isEqualTo(WorkbookGuard.MIN_INFLATE_RATIO);
         assertThat(ZipSecureFile.getMaxEntrySize()).isEqualTo(WorkbookGuard.MAX_ENTRY_BYTES);
+    }
+
+    // ------------------------------------------------------------------ Word tables
+
+    /**
+     * A Word document with one table per entry of {@code rowsPerTable}, each row {@code cols}
+     * cells wide. Every cell holds a UUID: XML that repeats itself exactly is refused by POI's
+     * inflate-ratio check before any table is read.
+     */
+    private static XWPFDocument docxWithTables(int cols, int... rowsPerTable) {
+        XWPFDocument doc = new XWPFDocument();
+        for (int t = 0; t < rowsPerTable.length; t++) {
+            XWPFTable table = doc.createTable(rowsPerTable[t], cols);
+            for (int r = 0; r < rowsPerTable[t]; r++) {
+                for (int c = 0; c < cols; c++) table.getRow(r).getCell(c).setText("T" + t + "R" + r + "C" + c + " " + java.util.UUID.randomUUID());
+            }
+        }
+        return doc;
+    }
+
+    @Test
+    void aWordTablePastTheRowCapIsRefusedWhileItIsRead() throws Exception {
+        // A cap of 5 rows with a table of 10: refused inside the loop that reads the table (the
+        // check after the loop only knows the real cap, 3000).
+        try (XWPFDocument doc = docxWithTables(2, 10)) {
+            assertThatThrownBy(() -> SourceFileReader.docxTables(doc, "roll", 5, 1_000, 10))
+                    .isInstanceOf(AiFormatException.class)
+                    .hasMessageContaining("'roll table 1' has more than 5 rows");
+        }
+        // The real caps: 3000 data rows plus a header are read, one more is refused.
+        try (XWPFDocument doc = docxWithTables(1, SourceFileReader.MAX_ROWS_PER_TABLE + 1)) {
+            assertThat(SourceFileReader.docxTables(doc, "roll", SourceFileReader.MAX_ROWS_PER_TABLE,
+                    SourceFileReader.MAX_DOCX_CELLS, SourceFileReader.MAX_DOCX_TABLES).get(0).rows())
+                    .hasSize(SourceFileReader.MAX_ROWS_PER_TABLE + 1);
+        }
+        try (XWPFDocument doc = docxWithTables(1, SourceFileReader.MAX_ROWS_PER_TABLE + 2)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            doc.write(out);
+            refused(out.toByteArray(), "roll.docx", "more than " + SourceFileReader.MAX_ROWS_PER_TABLE + " rows");
+        }
+    }
+
+    @Test
+    void wordTableCellsAreCappedAcrossAllTables() throws Exception {
+        // Two tables of 3 x 4 = 12 cells each: under a cap of 20 one at a time, over it together.
+        try (XWPFDocument doc = docxWithTables(4, 3, 3)) {
+            assertThatThrownBy(() -> SourceFileReader.docxTables(doc, "roll", 3000, 20, 10))
+                    .isInstanceOf(AiFormatException.class)
+                    .hasMessageContaining("more than 20 table cells");
+            assertThat(SourceFileReader.docxTables(doc, "roll", 3000, 24, 10)).hasSize(2);
+        }
+    }
+
+    @Test
+    void aWordDocumentWithTooManyTablesIsRefused() throws Exception {
+        try (XWPFDocument doc = docxWithTables(1, 1, 1, 1)) {
+            assertThatThrownBy(() -> SourceFileReader.docxTables(doc, "roll", 3000, 1_000, 2))
+                    .isInstanceOf(AiFormatException.class)
+                    .hasMessageContaining("more than 2 tables");
+        }
+        assertThat(SourceFileReader.MAX_DOCX_CELLS).isEqualTo(WorkbookGuard.MAX_TOTAL_CELLS);
+    }
+
+    @Test
+    void documentLinesAreRefusedAtTheRowCapNotCountedFirst() {
+        // Lines with no end: only a check inside the loop can stop reading them.
+        List<String> endless = new AbstractList<>() {
+            @Override
+            public String get(int i) {
+                return "G" + i + "    60000";
+            }
+
+            @Override
+            public int size() {
+                return Integer.MAX_VALUE;
+            }
+        };
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                assertThatThrownBy(() -> SourceFileReader.linesToTable("roll", endless))
+                        .isInstanceOf(AiFormatException.class)
+                        .hasMessageContaining("more than " + SourceFileReader.MAX_ROWS_PER_TABLE + " rows"));
     }
 
     // ------------------------------------------------------------------ spreadsheets
