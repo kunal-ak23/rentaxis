@@ -4044,7 +4044,7 @@
     "viewImportedBatch": "View the new batch",
     "dismissImportResult": "Dismiss",
     "cutoverHelpTitle": "Before you upload",
-    "cutoverHelpNewProperties": "A property, building, unit or renter this organisation already has is reused, not created again: properties by name, units by building and number, renters by email. An existing property's six account columns may be blank or name the accounts it already uses; another account is an error, because an import never changes a property's ledgers. Existing unit details are not changed: the preview lists each difference. A contract already in the system (same unit, renter and dates) is skipped with its cheques.",
+    "cutoverHelpNewProperties": "A property, building, unit or tenant this organisation already has is reused, not created again: properties by name, units by building and number, tenants by email. An existing property's six account columns may be blank or name the accounts it already uses; another account is an error, because an import never changes a property's ledgers. Existing unit details are not changed: the preview lists each difference. A contract already in the system (same unit, tenant and dates) is skipped with its cheques.",
     "previewRunning": "Preparing the preview — nothing is imported until you approve it.",
     "cutoverHelpAccounts": "The six account columns on the Properties sheet (RentalIncomeAccount, RentalReceivableAccount, AdvanceRentAccount, BankAccount, PdcReceivableAccount, SecurityDepositAccount) take the exact name of a leaf account in your chart of accounts. Leave one blank and the property gets that account from the account template; the import reports it as a warning. A name that does not match your chart is an error, not a warning.",
     "cutoverHelpCreditAccount": "CreditAccount is normally left blank; the contract wizard resolves it.",
@@ -6014,7 +6014,7 @@
   },
   "ImportPreview": {
     "title": "Preview: what this import will do",
-    "intro": "Nothing has been saved yet. Check what will be created, reused or skipped, then approve. Existing properties, units and renters are reused as they are: where the file differs, the row says so and nothing is changed.",
+    "intro": "Nothing has been saved yet. Check what will be created, reused or skipped, then approve. Existing properties, units and tenants are reused as they are: where the file differs, the row says so and nothing is changed.",
     "warnings": "Warnings",
     "filterLabel": "Show rows",
     "all": "All ({count})",
@@ -6028,7 +6028,7 @@
       "PROPERTY": "Properties",
       "BUILDING": "Buildings",
       "UNIT": "Units",
-      "RENTER": "Renters",
+      "RENTER": "Tenants",
       "CONTRACT": "Contracts",
       "CHEQUE": "Cheques",
       "PARKING": "Parking bays"
