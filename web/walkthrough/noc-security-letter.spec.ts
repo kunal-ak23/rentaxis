@@ -237,7 +237,7 @@ async function postedLease(propertyId: string, renterId: string) {
         installments: 4,
         foldDepositsAndFeesIntoFirst: false,
     });
-    await adminApi('POST', `/api/v1/leases/${draft.id}/cheques/numbers`, { startingNumber: String(100_000 + unitSeq * 100) });
+    await adminApi('POST', `/api/v1/leases/${draft.id}/cheques/numbers`, { startingNumber: String(100_000 + unitSeq * 100), routingNumber: '033020515', accountNo: '0011223344556' });
     const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);
     expect(posted.lease.status).toBe('ACTIVE');
     return { id: draft.id, unitNumber };

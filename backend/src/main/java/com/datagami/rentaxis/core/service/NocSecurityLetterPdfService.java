@@ -87,8 +87,8 @@ public class NocSecurityLetterPdfService {
                 .replace("{{BUILDING_AR}}", esc(buildingAr))
                 .replace("{{UNIT}}", unit != null ? esc(unit.getUnitNumber()) : "")
                 .replace("{{MOVE_OUT_DATE}}", request.getMoveOutDate() == null ? "—" : DAY.format(request.getMoveOutDate()))
-                // Approval passed the zero-balance gate, so the box is always ticked.
-                .replace("{{PAYMENTS_BOX}}", "&#9745;")
+                // Approval passed the zero-balance gate, so the box is always ticked (drawn filled: the PDF fonts have no tick glyph).
+                .replace("{{PAYMENTS_BOX}}", "<span class=\"tick\"></span>")
                 .replace("{{CHECKED_BY}}", esc(request.getCheckedByName()))
                 .replace("{{CHECKED_ON}}", day(request.getCheckedAt()))
                 .replace("{{APPROVED_BY}}", esc(request.getApprovedByName()))
