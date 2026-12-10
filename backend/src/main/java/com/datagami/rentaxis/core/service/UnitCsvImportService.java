@@ -2,6 +2,8 @@ package com.datagami.rentaxis.core.service;
 
 import com.datagami.rentaxis.api.dto.ParkingSpotCreateRequest;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
+import com.datagami.rentaxis.core.service.importpreview.ImportPlan;
+import com.datagami.rentaxis.core.service.importpreview.UnitDifferences;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Building;
 import com.datagami.rentaxis.domain.entity.ParkingSpot;
@@ -118,7 +120,14 @@ public class UnitCsvImportService {
     private final ParkingSpotRepository spotRepository;
     private final BookingRequestRepository bookingRepository;
     private final TenantReferences refs;
+    private com.datagami.rentaxis.domain.repository.UnitRepository unitRepository;
     private Clock clock = Clock.system(ZoneId.of("Asia/Dubai"));
+
+    /** Setter-injected: the hand-built instances in the unit tests need no new argument. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setUnitRepository(com.datagami.rentaxis.domain.repository.UnitRepository unitRepository) {
+        this.unitRepository = unitRepository;
+    }
 
     public UnitCsvImportService(UnitService unitService, FacilityService facilityService,
                                 BuildingRepository buildingRepository, ParkingSpotRepository spotRepository,
@@ -136,7 +145,19 @@ public class UnitCsvImportService {
     }
 
     /** One parsed row. {@code building} is null when the file has no Building column or the cell is blank. */
-    public record Row(int rowNum, Unit unit, String building, List<String> parkingSpots) {
+    public record Row(int rowNum, Unit unit, String building, List<String> parkingSpots, java.util.Set<String> typed) {
+        public Row(int rowNum, Unit unit, String building, List<String> parkingSpots) {
+            this(rowNum, unit, building, parkingSpots, java.util.Set.of("type", "size", "areaUnit", "rent", "status", "dewa"));
+        }
+
+        /** Whether the row typed this field ("type", "size", "areaUnit", "rent", "status", "dewa"); blank states nothing. */
+        public boolean has(String field) {
+            return typed.contains(field);
+        }
+
+        boolean statusTyped() {
+            return has("status");
+        }
     }
 
     /** The parsed file: its rows, and every row error found without the database. */
@@ -342,7 +363,11 @@ public class UnitCsvImportService {
         for (String problem : problems) errors.add("Row " + rowNum + ": " + problem);
         if (!problems.isEmpty()) return null;
         String building = cell(parts, cols, "building");
-        return new Row(rowNum, u, building.isEmpty() ? null : building, spots);
+        java.util.Set<String> typed = new java.util.HashSet<>();
+        for (String f : List.of("type", "size", "areaUnit", "rent", "status", "dewa")) {
+            if (!cell(parts, cols, f).isEmpty()) typed.add(f);
+        }
+        return new Row(rowNum, u, building.isEmpty() ? null : building, spots, java.util.Set.copyOf(typed));
     }
 
     private static String cell(String[] parts, Map<String, Integer> cols, String field) {
@@ -355,6 +380,284 @@ public class UnitCsvImportService {
         String s = raw.trim();
         if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) s = s.substring(1, s.length() - 1).trim();
         return s;
+    }
+
+    // ------------------------------------------------------------------
+    // Ruling 10 Dec 2026: reuse, don't refuse — and a dry run first
+    // ------------------------------------------------------------------
+
+    /** The sheet name the preview's rows carry. */
+    public static final String SHEET = "CSV";
+
+    /** One parking bay a row lists, and what the import does with it. */
+    public record PlannedSpot(String spot, ImportPlan.Action action, UUID existingId) {}
+
+    /**
+     * One row of the file as the import will apply it.
+     *
+     * @param existing the unit already in that building (or in no building) under that
+     *                 number, used as it is; null when the row creates its unit
+     */
+    public record PlannedRow(Row row, UUID buildingId, Unit existing, List<PlannedSpot> spots) {}
+
+    /** The file's plan: what the preview shows, and what Approve applies. */
+    public record CsvPlan(ImportPlan.Preview preview, List<PlannedRow> rows) {
+        public boolean ok() {
+            return preview.canApprove();
+        }
+
+        /** Each error as the old upload worded it ("Row 3: …"), for the direct upload. */
+        public List<String> errorLines() {
+            List<String> out = new ArrayList<>();
+            for (com.datagami.rentaxis.api.dto.ImportErrorDTO e : preview.errors()) {
+                out.add(e.getRow() == null ? e.getMessage() : "Row " + e.getRow() + ": " + e.getMessage());
+            }
+            return out;
+        }
+    }
+
+    /**
+     * What the file would do to the project, writing nothing.
+     *
+     * <ul>
+     *   <li>A unit number the building (or the project, for a row in no building) already
+     *       has is that unit, <b>reused unchanged</b>; where the file's type, size, area
+     *       unit, rent, status or DEWA number differ, the preview lists "sheet says X, unit
+     *       has Y: not changed". Compared the way Add Unit compares numbers.</li>
+     *   <li>Still errors: the same unit twice in the file; a DEWA number already on
+     *       <em>another</em> unit; a building the project does not have; any field rule.</li>
+     *   <li>Parking bays (PR decision): a row's bays are attached to its unit whether the
+     *       unit is new or reused — created when the project has no such bay, attached
+     *       when the bay is free, and nothing at all when the bay is already this unit's.
+     *       A bay attached to another unit, a visitor bay, an inactive one or one with an
+     *       open booking is a row error, as before. Attaching a bay is not a change to the
+     *       unit's own details.</li>
+     * </ul>
+     */
+    @Transactional(readOnly = true)
+    public CsvPlan plan(UUID propertyId, UUID defaultBuildingId, Parsed parsed) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) throw new IllegalStateException("Units CSV planned without a tenant; refusing unscoped reads");
+        // Another organisation's (or a missing) project or building is a 404 before anything else.
+        com.datagami.rentaxis.domain.entity.Property property = refs.property(propertyId);
+        if (defaultBuildingId != null) refs.building(defaultBuildingId, property);
+
+        List<com.datagami.rentaxis.api.dto.ImportErrorDTO> errors = new ArrayList<>();
+        for (String line : parsed.errors()) errors.add(error(line));
+        ImportPlan plan = new ImportPlan();
+
+        Map<String, UUID> buildingByName = new HashMap<>();
+        Map<UUID, String> buildingNames = new HashMap<>();
+        for (Building b : buildingRepository.findByPropertyId(propertyId)) {
+            if (!Objects.equals(b.getTenantId(), tenantId)) continue;
+            if (b.getNameEn() != null) buildingByName.putIfAbsent(lower(b.getNameEn()), b.getId());
+            if (b.getNameAr() != null) buildingByName.putIfAbsent(lower(b.getNameAr()), b.getId());
+            buildingNames.put(b.getId(), b.getNameEn());
+        }
+        // The project's units by building and normalised number: what a row's number names.
+        Map<String, Unit> held = new HashMap<>();
+        for (Unit u : unitRepository.findWithPlaceByTenantIdAndPropertyIdIn(tenantId, List.of(propertyId))) {
+            held.putIfAbsent(place(u.getBuilding() == null ? null : u.getBuilding().getId(), u.getUnitNumber()), u);
+        }
+
+        List<PlannedRow> rows = new ArrayList<>();
+        Map<String, Integer> seen = new HashMap<>();
+        Map<String, Integer> seenDewa = new LinkedHashMap<>();
+        Map<Integer, UUID> reusedByRow = new HashMap<>();
+        Map<String, Integer> seenSpots = new LinkedHashMap<>();
+        LocalDate today = LocalDate.now(clock);
+        for (Row row : parsed.rows()) {
+            int n = row.rowNum();
+            Unit unit = row.unit();
+            UUID buildingId = defaultBuildingId;
+            if (row.building() != null) {
+                buildingId = buildingByName.get(lower(row.building()));
+                if (buildingId == null) {
+                    errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "Building",
+                            "Building '" + row.building() + "' is not in this project"));
+                    plan.add(SHEET, n, ImportPlan.Kind.UNIT, unit.getUnitNumber(), ImportPlan.Action.ERROR, null);
+                    continue;
+                }
+            }
+            String number = UnitRules.display(unit.getUnitNumber());
+            String key = place(buildingId, number);
+            String where = buildingId == null ? property.getNameEn() : buildingNames.getOrDefault(buildingId, "");
+            String label = (where == null || where.isBlank() ? "" : where + " / ") + number;
+            Integer first = seen.putIfAbsent(key, n);
+            Unit existing = null;
+            if (first != null) {
+                errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "UnitNumber",
+                        "Unit " + number + " is listed twice in this file (also row " + first + ")"));
+            } else {
+                existing = held.get(key);
+            }
+            String dewa = UnitRules.normaliseDewa(unit.getDewaPremiseNumber());
+            if (dewa != null) {
+                java.util.Optional<String> dewaProblem = UnitRules.dewaProblem(dewa);
+                if (dewaProblem.isPresent()) {
+                    errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "DewaPremiseNo", dewaProblem.get()));
+                } else if (seenDewa.containsKey(dewa)) {
+                    errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "DewaPremiseNo",
+                            "DEWA premise number " + dewa + " is listed twice in this file (also row " + seenDewa.get(dewa) + ")"));
+                } else {
+                    seenDewa.put(dewa, n);
+                }
+            }
+            if (existing != null) {
+                reusedByRow.put(n, existing.getId());
+                List<ImportPlan.Difference> diffs = new ArrayList<>(UnitDifferences.of(existing,
+                        row.has("type") && unit.getType() != null ? unit.getType().name() : null,
+                        row.has("size") ? unit.getSizeSqft() : null,
+                        row.has("areaUnit") ? unit.getAreaUnit() : null,
+                        unit.getAreaUnit() == null || unit.getSizeSqft() == null ? ""
+                                : unit.getAreaUnit().fromSqft(unit.getSizeSqft()).toPlainString(),
+                        row.has("rent") ? unit.getExpectedRent() : null, dewa));
+                // The CSV carries a status too; a different one is listed and not applied either.
+                if (row.statusTyped() && unit.getStatus() != null && unit.getStatus() != existing.getStatus()) {
+                    diffs.add(new ImportPlan.Difference("Status", unit.getStatus().name(),
+                            existing.getStatus() == null ? "none" : existing.getStatus().name()));
+                }
+                plan.add(SHEET, n, ImportPlan.Kind.UNIT, label, ImportPlan.Action.REUSE,
+                        "Uses existing unit " + existing.getUnitNumber() + ": its details are not changed", diffs,
+                        existing.getId());
+            } else {
+                plan.add(SHEET, n, ImportPlan.Kind.UNIT, label,
+                        first != null ? ImportPlan.Action.ERROR : ImportPlan.Action.CREATE, null);
+            }
+
+            List<PlannedSpot> spots = new ArrayList<>();
+            for (String spot : row.parkingSpots()) {
+                Integer firstSpot = seenSpots.putIfAbsent(spot, n);
+                if (firstSpot != null) {
+                    errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "ParkingSpots",
+                            "Parking bay '" + spot + "' is listed twice in this file (also row " + firstSpot + ")"));
+                    continue;
+                }
+                Optional<ParkingSpot> found = spotRepository.findByTenantIdAndPropertyIdAndSpotNumber(tenantId,
+                        propertyId, spot);
+                String spotLabel = label + " / " + spot;
+                if (found.isEmpty()) {
+                    spots.add(new PlannedSpot(spot, ImportPlan.Action.CREATE, null));
+                    plan.add(SHEET, n, ImportPlan.Kind.PARKING, spotLabel, ImportPlan.Action.CREATE,
+                            "New bay, attached to unit " + number);
+                    continue;
+                }
+                ParkingSpot bay = found.get();
+                String problem = null;
+                if (existing != null && existing.getId().equals(bay.getAttachedUnitId())) {
+                    spots.add(new PlannedSpot(spot, ImportPlan.Action.SKIP, bay.getId()));
+                    plan.add(SHEET, n, ImportPlan.Kind.PARKING, spotLabel, ImportPlan.Action.SKIP,
+                            "Already attached to unit " + number, List.of(), bay.getId());
+                    continue;
+                }
+                if (bay.isVisitor()) {
+                    problem = "Parking bay '" + spot + "' is a visitor bay and cannot be attached to a unit";
+                } else if (bay.getAttachedUnitId() != null) {
+                    problem = "Parking bay '" + spot + "' is already attached to another unit; detach it on the Parking tab first";
+                } else if (!bay.isActive()) {
+                    problem = "Parking bay '" + spot + "' is inactive; reactivate it on the Parking tab first";
+                } else if (bookingRepository.existsOpenSpotBookingReaching(tenantId, bay.getId(), today)) {
+                    problem = "Parking bay '" + spot + "' has an approved or pending booking for today or later";
+                }
+                if (problem != null) {
+                    errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "ParkingSpots", problem));
+                    plan.add(SHEET, n, ImportPlan.Kind.PARKING, spotLabel, ImportPlan.Action.ERROR, null);
+                    continue;
+                }
+                spots.add(new PlannedSpot(spot, ImportPlan.Action.REUSE, bay.getId()));
+                plan.add(SHEET, n, ImportPlan.Kind.PARKING, spotLabel, ImportPlan.Action.REUSE,
+                        "Existing bay, attached to unit " + number, List.of(), bay.getId());
+            }
+            rows.add(new PlannedRow(row, buildingId, existing, spots));
+        }
+        if (!seenDewa.isEmpty()) {
+            for (Unit h : unitRepository.findByTenantIdAndDewaPremiseNumberIn(tenantId, seenDewa.keySet())) {
+                Integer n = seenDewa.get(h.getDewaPremiseNumber());
+                // A reused unit listed with its own number holds it already: not a clash.
+                if (n == null || h.getId().equals(reusedByRow.get(n))) continue;
+                errors.add(new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, n, "DewaPremiseNo",
+                        "DEWA premise number " + h.getDewaPremiseNumber() + " is already on another unit"));
+            }
+        }
+        if (parsed.rows().isEmpty() && errors.isEmpty()) {
+            errors.add(com.datagami.rentaxis.api.dto.ImportErrorDTO.file(SHEET, "File", "The file has no unit rows"));
+        }
+        errors.sort(java.util.Comparator.comparing(e -> e.getRow() == null ? Integer.MAX_VALUE : e.getRow()));
+        return new CsvPlan(plan.finish(errors, List.of()), rows);
+    }
+
+    /**
+     * Apply a plan with no errors, in the caller's transaction: the new units through
+     * {@link UnitService#bulkCreateUnitsInBuildings} (Add Unit's rules, checked again),
+     * the reused ones untouched, then each row's bays as planned.
+     *
+     * @return the counts, and every row's unit id in file order
+     */
+    @Transactional
+    public Map<String, Object> apply(UUID propertyId, CsvPlan plan) {
+        if (!plan.ok()) throw new UnitRowsRejectedException(plan.errorLines());
+        UUID tenantId = TenantContextHolder.getTenantId();
+        List<UUID> buildingIds = new ArrayList<>();
+        List<Unit> fresh = new ArrayList<>();
+        List<Integer> rowNums = new ArrayList<>();
+        for (PlannedRow r : plan.rows()) {
+            if (r.existing() != null) continue;
+            buildingIds.add(r.buildingId());
+            fresh.add(r.row().unit());
+            rowNums.add(r.row().rowNum());
+        }
+        List<Unit> created = fresh.isEmpty() ? List.of()
+                : unitService.bulkCreateUnitsInBuildings(propertyId, buildingIds, fresh, rowNums);
+        Map<Integer, Unit> createdByRow = new HashMap<>();
+        for (int i = 0; i < created.size(); i++) createdByRow.put(rowNums.get(i), created.get(i));
+
+        List<UUID> unitIds = new ArrayList<>();
+        int parkingCreated = 0;
+        int parkingAttached = 0;
+        for (PlannedRow r : plan.rows()) {
+            Unit unit = r.existing() != null ? r.existing() : createdByRow.get(r.row().rowNum());
+            unitIds.add(unit.getId());
+            for (PlannedSpot spot : r.spots()) {
+                try {
+                    switch (spot.action()) {
+                        case REUSE -> {
+                            facilityService.setParkingSpotAttachment(tenantId, spot.existingId(), unit.getId());
+                            parkingAttached++;
+                        }
+                        case CREATE -> {
+                            List<UUID> scope = unit.getBuilding() == null ? List.of() : List.of(unit.getBuilding().getId());
+                            facilityService.createParkingSpot(tenantId, new ParkingSpotCreateRequest(propertyId,
+                                    spot.spot(), null, true, scope, unit.getId()));
+                            parkingCreated++;
+                        }
+                        default -> { }
+                    }
+                } catch (BusinessRuleViolationException e) {
+                    throw new UnitRowsRejectedException(List.of("Row " + r.row().rowNum() + ": " + e.getMessage()));
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("unitsCreated", created.size());
+        result.put("unitsReused", plan.rows().size() - created.size());
+        result.put("parkingCreated", parkingCreated);
+        result.put("parkingAttached", parkingAttached);
+        result.put("unitIds", unitIds);
+        return result;
+    }
+
+    private static String place(UUID buildingId, String unitNumber) {
+        return (buildingId == null ? "" : buildingId.toString()) + "|" + UnitRules.normalise(unitNumber == null ? "" : unitNumber);
+    }
+
+    /** "Row 3: Invalid unit type 'X'" as a row error. */
+    private static com.datagami.rentaxis.api.dto.ImportErrorDTO error(String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^Row (\\d+): (.*)$", java.util.regex.Pattern.DOTALL)
+                .matcher(line);
+        if (m.find()) {
+            return new com.datagami.rentaxis.api.dto.ImportErrorDTO(SHEET, Integer.parseInt(m.group(1)), "", m.group(2));
+        }
+        return com.datagami.rentaxis.api.dto.ImportErrorDTO.file(SHEET, "File", line);
     }
 
     /**

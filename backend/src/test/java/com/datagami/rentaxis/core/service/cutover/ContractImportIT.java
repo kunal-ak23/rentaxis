@@ -582,9 +582,13 @@ class ContractImportIT extends AbstractPostgresIT {
         TenantContextHolder.setTenantId(tenantId);
     }
 
-    /** The same name inside one organisation is the error the merge rule exists for. */
+    /**
+     * Ruling 10 Dec 2026: the same name inside one organisation is that property, reused —
+     * but never remapped. This one has no ledgers of its own, so the template's six named
+     * leaves would change them: each is a row error. Blank, they import.
+     */
     @Test
-    void aPropertyTheOrganisationAlreadyHasIsAValidationError() throws Exception {
+    void aPropertyTheOrganisationAlreadyHasIsReusedButNeverRemapped() throws Exception {
         Property existing = new Property();
         existing.setNameEn("Sample Tower");
         existing.setEmirate(Emirate.DUBAI);
@@ -592,8 +596,14 @@ class ContractImportIT extends AbstractPostgresIT {
 
         try (Workbook wb = template()) {
             assertThat(validate(wb))
-                    .extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
-                    .contains(org.assertj.core.groups.Tuple.tuple("Properties", "PropertyName"));
+                    .filteredOn(e -> "Properties".equals(e.getSheet()))
+                    .hasSize(6)
+                    .allSatisfy(e -> {
+                        assertThat(e.getField()).endsWith("Account");
+                        assertThat(e.getMessage()).containsAnyOf("never remaps", "does not change an existing property");
+                    });
+            for (int c = 0; c < 6; c++) CutoverFixture.set(wb, "Properties", 1, CutoverFixture.FIRST_ACCOUNT_COLUMN + c, "");
+            assertThat(validate(wb)).filteredOn(e -> "Properties".equals(e.getSheet())).isEmpty();
         }
     }
 }

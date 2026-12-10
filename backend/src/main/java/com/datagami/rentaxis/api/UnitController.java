@@ -145,6 +145,116 @@ public class UnitController {
         return ResponseEntity.ok(service.getUnitsByProperty(propertyId));
     }
 
+    private com.datagami.rentaxis.core.service.UnitCsvPreviewService csvPreview;
+
+    /** Setter-injected: the hand-built controller in the unit tests keeps its one-argument constructor. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setCsvPreview(com.datagami.rentaxis.core.service.UnitCsvPreviewService csvPreview) {
+        this.csvPreview = csvPreview;
+    }
+
+    private com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previewService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setPreviewService(com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previewService) {
+        this.previewService = previewService;
+    }
+
+    /**
+     * Ruling 10 Dec 2026: the Units CSV's dry run. Plans the file — which rows create a
+     * unit, which reuse one (and how the file differs from it), which bays are created
+     * or attached, every row error — writes nothing but the preview, and keeps the file
+     * for {@link #approveUnitsPreview}. Same roles as the upload.
+     */
+    @PostMapping("/bulk/preview")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> previewUnits(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("propertyId") UUID propertyId,
+            @RequestParam(value = "buildingId", required = false) UUID buildingId) {
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", true, "message", "CSV file is empty", "status", 400));
+        }
+        try {
+            byte[] bytes = file.getBytes();
+            if (com.datagami.rentaxis.core.service.UnitCsvImportService.notCsv(
+                    java.util.Arrays.copyOf(bytes, Math.min(bytes.length,
+                            com.datagami.rentaxis.core.service.UnitCsvImportService.SNIFF_BYTES)))) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "error", true,
+                        "message", com.datagami.rentaxis.core.service.UnitCsvImportService.NOT_CSV_MESSAGE,
+                        "code", com.datagami.rentaxis.core.service.UnitCsvImportService.NOT_CSV_CODE,
+                        "status", 400));
+            }
+            UUID userId = currentUserId();
+            return ResponseEntity.ok(csvPreview.preview(propertyId, buildingId,
+                    file.getOriginalFilename() == null ? "units.csv" : file.getOriginalFilename(), bytes, userId));
+        } catch (IOException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", true,
+                    "message", com.datagami.rentaxis.core.service.ImportFailures.unreadableFile(e, LOG, "Unit CSV preview"),
+                    "status", 400));
+        }
+    }
+
+    @GetMapping("/bulk/preview/{previewId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> getUnitsPreview(@PathVariable UUID previewId) {
+        return ResponseEntity.ok(previewService.get(previewId,
+                com.datagami.rentaxis.domain.entity.ImportPreview.Kind.UNITS_CSV));
+    }
+
+    /**
+     * Approve: the stored file, planned again; applied only when nothing moved since the
+     * preview (409 {@code import.previewStale} otherwise, nothing written). A second
+     * Approve answers with the first one's result.
+     */
+    @PostMapping("/bulk/preview/{previewId}/approve")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> approveUnitsPreview(@PathVariable UUID previewId) {
+        try {
+            var approval = csvPreview.approve(previewId, currentUserId());
+            if (approval.stale()) {
+                return ResponseEntity.status(409).body(Map.of("error", true,
+                        "message", com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.STALE_MESSAGE,
+                        "code", com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.STALE_CODE,
+                        "status", 409));
+            }
+            return ResponseEntity.ok(approval.result());
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return PortfolioImportController.refused(e);
+        } catch (com.datagami.rentaxis.core.service.UnitRowsRejectedException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", true, "message", "CSV contains invalid rows",
+                    "status", 400, "errors", e.getErrors()));
+        } catch (IOException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", true,
+                    "message", com.datagami.rentaxis.core.service.ImportFailures.unreadableFile(e, LOG, "Unit CSV approve"),
+                    "status", 400));
+        }
+    }
+
+    @PostMapping("/bulk/preview/{previewId}/cancel")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> cancelUnitsPreview(@PathVariable UUID previewId) {
+        try {
+            return ResponseEntity.ok(previewService.cancel(previewId,
+                    com.datagami.rentaxis.domain.entity.ImportPreview.Kind.UNITS_CSV));
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return PortfolioImportController.refused(e);
+        }
+    }
+
+    /** The authenticated principal's id, or null; attribution only. */
+    private static UUID currentUserId() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof String s)) return null;
+        try {
+            return UUID.fromString(s);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     @PostMapping("/bulk")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
     public ResponseEntity<?> bulkUploadUnits(
@@ -207,6 +317,11 @@ public class UnitController {
         }
 
         try {
+            // Ruling 10 Dec 2026: an existing unit number is that unit, reused unchanged —
+            // the plan the preview shows, applied at once (UnitCsvPreviewService.importNow).
+            if (csvPreview != null) {
+                return ResponseEntity.ok(csvPreview.importNow(propertyId, buildingId, parsed));
+            }
             // A file with a Building or ParkingSpots value goes through the importer that
             // resolves them; any other file is saved exactly as before.
             return ResponseEntity.ok(usesNewColumns && csvImport != null

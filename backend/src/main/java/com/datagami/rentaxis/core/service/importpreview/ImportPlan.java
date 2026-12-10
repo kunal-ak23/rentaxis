@@ -1,0 +1,189 @@
+package com.datagami.rentaxis.core.service.importpreview;
+
+import com.datagami.rentaxis.api.dto.ImportErrorDTO;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * What approving an import will do, row by row (ruling 10 Dec 2026: a dry run for every
+ * import). Built by the import's planner from the file and the database as they are, and
+ * merged with the validator's errors and warnings: a row an error names becomes
+ * {@link Action#ERROR}, and any error blocks Approve; a warning is shown and does not.
+ *
+ * <p>The plan writes nothing. Its {@link #fingerprint(byte[]) fingerprint} — the file's
+ * bytes and every row's action, target and message — is what Approve compares against a
+ * fresh plan of the same bytes: a database that changed in a way the import would notice
+ * changes the plan, and Approve refuses.</p>
+ */
+public final class ImportPlan {
+
+    /** What the import does with one row's thing. */
+    public enum Kind { PROPERTY, BUILDING, UNIT, RENTER, CONTRACT, CHEQUE, PARKING }
+
+    public enum Action { CREATE, REUSE, SKIP, ERROR }
+
+    /** "sheet says X, unit has Y: not changed". */
+    public record Difference(String field, String sheetValue, String storedValue) {}
+
+    /**
+     * One row of the preview's table.
+     *
+     * @param target the existing row it uses (REUSE, SKIP), or null; part of the fingerprint,
+     *               so a different unit answering to the same number refuses the Approve
+     */
+    public record Row(String sheet, Integer row, Kind kind, String label, Action action, String reason,
+                      List<Difference> differences, List<String> errors, List<String> warnings, String target) {}
+
+    /** Per kind: how many rows of each action. */
+    public record Counts(int create, int reuse, int skip, int error) {}
+
+    /** The preview as the screen and the fingerprint see it. */
+    public record Preview(Map<Kind, Counts> summary, int warningCount, int errorCount, List<Row> rows,
+                          List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean canApprove) {}
+
+    private final List<Row> rows = new ArrayList<>();
+
+    /** Add a row. {@code target} may be null. */
+    public ImportPlan add(String sheet, Integer row, Kind kind, String label, Action action, String reason,
+                          List<Difference> differences, Object target) {
+        rows.add(new Row(sheet, row, kind, label, action, reason,
+                differences == null ? List.of() : List.copyOf(differences), List.of(), List.of(),
+                target == null ? null : target.toString()));
+        return this;
+    }
+
+    public ImportPlan add(String sheet, Integer row, Kind kind, String label, Action action, String reason) {
+        return add(sheet, row, kind, label, action, reason, List.of(), null);
+    }
+
+    public List<Row> rows() {
+        return List.copyOf(rows);
+    }
+
+    /** Rename a sheet on every row (the v1 workbook's "Renters" / "Leases" read back as the file names them). */
+    public void relabel(String from, String to) {
+        if (from == null || to == null || from.equals(to)) return;
+        rows.replaceAll(r -> from.equals(r.sheet())
+                ? new Row(to, r.row(), r.kind(), r.label(), r.action(), r.reason(), r.differences(), r.errors(),
+                r.warnings(), r.target())
+                : r);
+    }
+
+    /**
+     * The plan with the validation's verdict folded in.
+     *
+     * <p>An error naming a sheet and row lands on the plan's rows of that sheet and row
+     * (all of them — a Units row can be its building and its unit), which become ERROR.
+     * An error no row matches — a whole-file problem, a continuation line of a contract —
+     * becomes a row of its own. Warnings land the same way and change no action.</p>
+     */
+    public Preview finish(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        List<Row> out = new ArrayList<>();
+        Map<String, List<Integer>> bySheetRow = new LinkedHashMap<>();
+        for (Row r : rows) {
+            bySheetRow.computeIfAbsent(key(r.sheet(), r.row()), k -> new ArrayList<>()).add(out.size());
+            out.add(r);
+        }
+        for (ImportErrorDTO e : errors == null ? List.<ImportErrorDTO>of() : errors) {
+            List<Integer> hit = bySheetRow.get(key(e.getSheet(), e.getRow()));
+            if (hit == null) {
+                out.add(new Row(e.getSheet(), e.getRow(), kindOf(e.getSheet()), e.getField(), Action.ERROR, null,
+                        List.of(), List.of(e.getMessage()), List.of(), null));
+                continue;
+            }
+            for (int i : hit) {
+                Row r = out.get(i);
+                List<String> errs = new ArrayList<>(r.errors());
+                errs.add(e.getMessage());
+                out.set(i, new Row(r.sheet(), r.row(), r.kind(), r.label(), Action.ERROR, r.reason(), r.differences(),
+                        List.copyOf(errs), r.warnings(), r.target()));
+            }
+        }
+        for (ImportErrorDTO w : warnings == null ? List.<ImportErrorDTO>of() : warnings) {
+            List<Integer> hit = bySheetRow.get(key(w.getSheet(), w.getRow()));
+            if (hit == null) continue;   // listed under the warnings; no row to hang it on
+            for (int i : hit) {
+                Row r = out.get(i);
+                if (r.warnings().contains(w.getMessage()) || w.getMessage().equals(r.reason())) continue;
+                List<String> ws = new ArrayList<>(r.warnings());
+                ws.add(w.getMessage());
+                out.set(i, new Row(r.sheet(), r.row(), r.kind(), r.label(), r.action(), r.reason(), r.differences(),
+                        r.errors(), List.copyOf(ws), r.target()));
+            }
+        }
+        Map<Kind, int[]> tally = new EnumMap<>(Kind.class);
+        for (Row r : out) {
+            if (r.kind() == null) continue;
+            int[] t = tally.computeIfAbsent(r.kind(), k -> new int[4]);
+            t[r.action().ordinal()]++;
+        }
+        Map<Kind, Counts> summary = new EnumMap<>(Kind.class);
+        for (Kind k : Kind.values()) {
+            int[] t = tally.getOrDefault(k, new int[4]);
+            summary.put(k, new Counts(t[0], t[1], t[2], t[3]));
+        }
+        List<ImportErrorDTO> errs = errors == null ? List.of() : List.copyOf(errors);
+        List<ImportErrorDTO> warns = warnings == null ? List.of() : List.copyOf(warnings);
+        return new Preview(summary, warns.size(), errs.size(), List.copyOf(out), errs, warns, errs.isEmpty());
+    }
+
+    private static String key(String sheet, Integer row) {
+        return (sheet == null ? "" : sheet) + "#" + (row == null ? "" : row);
+    }
+
+    /** The kind a sheet's rows are, for an error no plan row matched. */
+    static Kind kindOf(String sheet) {
+        if (sheet == null) return null;
+        return switch (sheet) {
+            case "Properties" -> Kind.PROPERTY;
+            case "Units", "Units CSV" -> Kind.UNIT;
+            case "Renters", "Tenants" -> Kind.RENTER;
+            case "Contracts", "Leases", "Tenancy Contracts" -> Kind.CONTRACT;
+            case "Cheques" -> Kind.CHEQUE;
+            case "Parking" -> Kind.PARKING;
+            default -> null;
+        };
+    }
+
+    /**
+     * SHA-256 of the file and the plan: every row's sheet, row, kind, action, target,
+     * differences and messages, and every error and warning, in order. Two previews of
+     * the same bytes against the same database agree; anything the import would do
+     * differently does not.
+     */
+    public static String fingerprint(byte[] file, Preview preview) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update(file == null ? new byte[0] : file);
+            StringBuilder sb = new StringBuilder();
+            for (Row r : preview.rows()) {
+                sb.append('\n').append(r.sheet()).append('|').append(r.row()).append('|').append(r.kind())
+                        .append('|').append(r.label()).append('|').append(r.action()).append('|')
+                        .append(r.target()).append('|').append(r.reason());
+                for (Difference d : r.differences()) {
+                    sb.append("|d:").append(d.field()).append('=').append(d.sheetValue()).append('/').append(d.storedValue());
+                }
+                for (String e : r.errors()) sb.append("|e:").append(e);
+                for (String w : r.warnings()) sb.append("|w:").append(w);
+            }
+            for (ImportErrorDTO e : preview.errors()) sb.append("\nE:").append(describe(e));
+            for (ImportErrorDTO w : preview.warnings()) sb.append("\nW:").append(describe(w));
+            md.update(sb.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(md.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String describe(ImportErrorDTO e) {
+        return Objects.toString(e.getSheet()) + "|" + e.getRow() + "|" + e.getField() + "|" + e.getMessage();
+    }
+}

@@ -1,0 +1,66 @@
+# 10 Dec 2026 ruling: every import (portfolio workbook, cut-over workbook, Units CSV)
+# is previewed before anything is written. The uploaded file is kept here between the
+# preview and the Approve, so Approve imports exactly the bytes that were previewed,
+# and plan_fingerprint (SHA-256 of the file and the preview's plan) is what Approve
+# compares against a fresh plan of the same bytes: anything changed meanwhile refuses
+# the Approve ("run the preview again") and writes nothing.
+#
+# One row per preview; the status moves PREVIEWING -> READY -> APPROVED (or CANCELLED,
+# STALE, FAILED). The row lock Approve takes on it is what makes a double click import
+# once. file_bytes is cleared when the preview reaches an end state, and a preview is
+# refused after expires_at; old rows are removed when the same organisation starts a
+# new preview.
+databaseChangeLog:
+  - changeSet:
+      id: 215-import-previews
+      author: claude
+      changes:
+        - createTable:
+            tableName: import_previews
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: kind, type: varchar(16), constraints: { nullable: false } }
+              - column: { name: status, type: varchar(16), defaultValue: PREVIEWING, constraints: { nullable: false } }
+              - column: { name: file_name, type: varchar(255) }
+              - column: { name: file_bytes, type: bytea }
+              # Units CSV only: the project and the building picked on the form.
+              - column: { name: property_id, type: uuid }
+              - column: { name: building_id, type: uuid }
+              # Workbook imports only: the import_jobs row the preview and the import run on.
+              - column: { name: import_job_id, type: uuid }
+              - column: { name: plan_fingerprint, type: varchar(64) }
+              - column: { name: preview, type: jsonb }
+              # Units CSV only: what Approve did, returned again to a repeated Approve.
+              - column: { name: result, type: jsonb }
+              - column: { name: created_by, type: uuid }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: expires_at, type: timestamptz, constraints: { nullable: false } }
+              - column: { name: approved_at, type: timestamptz }
+              - column: { name: approved_by, type: uuid }
+        - addForeignKeyConstraint:
+            baseTableName: import_previews
+            baseColumnNames: tenant_id
+            referencedTableName: landlord_org
+            referencedColumnNames: id
+            constraintName: fk_import_previews_tenant
+            onDelete: CASCADE
+        - addForeignKeyConstraint:
+            baseTableName: import_previews
+            baseColumnNames: import_job_id
+            referencedTableName: import_jobs
+            referencedColumnNames: id
+            constraintName: fk_import_previews_job
+            onDelete: SET NULL
+        - sql:
+            sql: >-
+              ALTER TABLE import_previews
+                ADD CONSTRAINT ck_import_previews_kind CHECK (kind IN ('PORTFOLIO','CUTOVER','UNITS_CSV')),
+                ADD CONSTRAINT ck_import_previews_status
+                  CHECK (status IN ('PREVIEWING','READY','APPROVED','CANCELLED','STALE','FAILED'))
+        - createIndex:
+            tableName: import_previews
+            indexName: ix_import_previews_tenant_created
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: created_at }

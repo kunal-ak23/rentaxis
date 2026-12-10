@@ -1,10 +1,6 @@
 package com.datagami.rentaxis.core.service.cutover;
 
 import com.datagami.rentaxis.domain.entity.Renter;
-import com.datagami.rentaxis.domain.entity.enums.ImportBatchStatus;
-import com.datagami.rentaxis.domain.entity.enums.ImportedEntityType;
-import com.datagami.rentaxis.domain.repository.ImportBatchEntityRepository;
-import com.datagami.rentaxis.domain.repository.ImportBatchRepository;
 import com.datagami.rentaxis.domain.repository.RenterRepository;
 import org.springframework.stereotype.Component;
 
@@ -18,32 +14,39 @@ import java.util.stream.Collectors;
  * renter the organisation already holds — the one rule the validator and the persist
  * phase both ask, so the renter the validator approved is the renter persist attaches.
  *
- * <p><b>Only an unambiguous match.</b> {@code renters.email} is not unique (a group's
- * {@code accounts@} address, a family's shared inbox), so the email alone never picks a
- * renter:</p>
+ * <p><b>Ruling 10 Dec 2026: reuse, don't refuse</b> — the portfolio import's rule since
+ * #524, so the two imports agree:</p>
  * <ul>
  *   <li>exactly one renter of the organisation holds the email — compared trimmed and
- *       case-insensitive;</li>
- *   <li>and the workbook names them: the Renters sheet row's Name, or for a renter named
- *       only on Contracts, that sheet's optional {@code RenterName} column — compared
- *       with case, repeated and surrounding spaces ignored;</li>
- *   <li>and they were made outside any import or by a POSTED batch (a DRAFT batch is the
- *       same data loaded twice; a REVERSED one may yet be discarded).</li>
+ *       case-insensitive — and that renter is used, their details unchanged;</li>
+ *   <li>a name on the row (the Renters sheet's Name, or the Contracts sheet's optional
+ *       {@code RenterName}) that is not theirs is a warning, not a refusal: the existing
+ *       renter is used and is not renamed;</li>
+ *   <li>who made the renter no longer matters. A renter a DRAFT or REVERSED batch made
+ *       may be reused too: the reusing batch never records the renter as its own, so
+ *       discarding either batch leaves them to the other (a discard keeps any renter a
+ *       lease still names).</li>
  * </ul>
- * <p>Anything else is refused with the row's error — a second record is never created
- * silently, and a contract is never attached to a guess.</p>
+ * <p>Refused only when more than one renter holds the email ({@code renters.email} is
+ * not unique — a group's {@code accounts@} address): a contract is never attached to a
+ * guess.</p>
  */
 @Component
 public class CutoverRenterMatcher {
 
     /**
-     * @param renterId the renter to attach, when {@code problem} is null
-     * @param problem  why the existing renter may not be used, phrased for the row
-     * @param nameProblem the problem is the name (the row names somebody else), not the email
+     * @param renterId    the renter to attach, when {@code problem} is null
+     * @param problem     why the existing renter may not be used, phrased for the row
+     * @param nameProblem the problem is the name, not the email
+     * @param warning     a fact to report beside a match that is used (the row names somebody else)
      */
-    public record Match(UUID renterId, String name, String problem, boolean nameProblem) {
+    public record Match(UUID renterId, String name, String problem, boolean nameProblem, String warning) {
         public Match(UUID renterId, String name, String problem) {
-            this(renterId, name, problem, false);
+            this(renterId, name, problem, false, null);
+        }
+
+        public Match(UUID renterId, String name, String problem, boolean nameProblem) {
+            this(renterId, name, problem, nameProblem, null);
         }
 
         public boolean reusable() {
@@ -52,14 +55,9 @@ public class CutoverRenterMatcher {
     }
 
     private final RenterRepository renters;
-    private final ImportBatchEntityRepository batchEntities;
-    private final ImportBatchRepository batches;
 
-    public CutoverRenterMatcher(RenterRepository renters, ImportBatchEntityRepository batchEntities,
-                                ImportBatchRepository batches) {
+    public CutoverRenterMatcher(RenterRepository renters) {
         this.renters = renters;
-        this.batchEntities = batchEntities;
-        this.batches = batches;
     }
 
     /**
@@ -79,20 +77,11 @@ public class CutoverRenterMatcher {
                     + "), so the contract cannot be attached to one of them; give this renter an email of their own.");
         }
         Renter r = held.get(0);
-        com.datagami.rentaxis.domain.entity.ImportBatch made = madeBy(tenantId, r.getId());
-        if (made != null && made.getStatus() != ImportBatchStatus.POSTED) {
-            return new Match(null, r.getNameEn(), "A renter with email '" + shown + "' already exists in this organisation ("
-                    + "import batch '" + made.getLabel() + "', " + made.getStatus()
-                    + "). Post or discard that batch first, or correct its draft leases instead of re-importing.");
-        }
-        if (sheetName == null || sheetName.isBlank()) {
-            return new Match(null, r.getNameEn(), "The email '" + shown + "' belongs to the existing renter '"
-                    + r.getNameEn() + "'. List them on the Renters sheet (or fill the contract's RenterName) to attach"
-                    + " this contract to them.");
-        }
-        if (!sameName(r.getNameEn(), sheetName)) {
-            return new Match(null, r.getNameEn(), "The email '" + shown + "' belongs to the existing renter '"
-                    + r.getNameEn() + "', but this row names '" + sheetName.trim() + "'. Correct the email or the name.", true);
+        if (sheetName != null && !sheetName.isBlank() && !sameName(r.getNameEn(), sheetName)) {
+            return new Match(r.getId(), r.getNameEn(), null, false, "The email '" + shown
+                    + "' belongs to the existing renter '" + r.getNameEn() + "', but this row names '"
+                    + sheetName.trim() + "'. The existing renter is used and is not changed;"
+                    + " if this is somebody else, give them an email of their own.");
         }
         return new Match(r.getId(), r.getNameEn(), null);
     }
@@ -106,12 +95,4 @@ public class CutoverRenterMatcher {
         return s == null ? "" : s.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
-    /** The batch of this tenant that made this renter, or null when none did (#369 R1 nit: the typed status, not its text). */
-    private com.datagami.rentaxis.domain.entity.ImportBatch madeBy(UUID tenantId, UUID renterId) {
-        return batchEntities.findByEntityTypeAndEntityId(ImportedEntityType.RENTER, renterId).stream()
-                .map(link -> batches.findById(link.getBatchId()).orElse(null))
-                .filter(b -> b != null && tenantId.equals(b.getTenantId()))
-                .findFirst()
-                .orElse(null);
-    }
 }

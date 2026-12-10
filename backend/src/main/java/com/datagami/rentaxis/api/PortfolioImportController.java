@@ -214,6 +214,138 @@ public class PortfolioImportController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    // ==================================================================
+    // The dry run (ruling 10 Dec 2026): upload, preview, then Approve or Cancel
+    // ==================================================================
+    //
+    // Each import keeps its own role gate: the portfolio preview admits who the
+    // portfolio upload admits, the cut-over preview who the cut-over upload admits.
+    // A preview is found by id AND kind, so one door cannot act on the other's.
+
+    @PostMapping(path = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> previewPortfolio(@RequestParam("file") MultipartFile file) {
+        return startPreview(file, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO, 5L * 1024 * 1024);
+    }
+
+    @GetMapping("/preview/{previewId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> getPortfolioPreview(@PathVariable UUID previewId) {
+        return getPreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
+    }
+
+    @PostMapping("/preview/{previewId}/approve")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> approvePortfolioPreview(@PathVariable UUID previewId) {
+        return approvePreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
+    }
+
+    @PostMapping("/preview/{previewId}/cancel")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> cancelPortfolioPreview(@PathVariable UUID previewId) {
+        return cancelPreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
+    }
+
+    @PostMapping(path = "/cutover/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> previewCutOver(@RequestParam("file") MultipartFile file) {
+        return startPreview(file, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER, MAX_UPLOAD_BYTES);
+    }
+
+    @GetMapping("/cutover/preview/{previewId}")
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> getCutOverPreview(@PathVariable UUID previewId) {
+        return getPreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER);
+    }
+
+    @PostMapping("/cutover/preview/{previewId}/approve")
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> approveCutOverPreview(@PathVariable UUID previewId) {
+        return approvePreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER);
+    }
+
+    @PostMapping("/cutover/preview/{previewId}/cancel")
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> cancelCutOverPreview(@PathVariable UUID previewId) {
+        return cancelPreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER);
+    }
+
+    private com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previewService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setPreviewService(com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previewService) {
+        this.previewService = previewService;
+    }
+
+    private ResponseEntity<?> startPreview(MultipartFile file, com.datagami.rentaxis.domain.entity.ImportPreview.Kind kind,
+                                           long maxBytes) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Choose a workbook to upload"));
+        }
+        if (file.getSize() > maxBytes) {
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "File size exceeds the " + (maxBytes / (1024 * 1024)) + "MB limit"));
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "The uploaded file could not be read"));
+        }
+        if (!WorkbookGuard.looksLikeXlsx(bytes)) {
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "Only .xlsx workbooks are supported; this file is not one"));
+        }
+        String filename = file.getOriginalFilename();
+        UUID userId = currentUserId(SecurityContextHolder.getContext().getAuthentication());
+        var staged = previewService.startWorkbook(kind, filename == null || filename.isBlank() ? "import.xlsx" : filename,
+                bytes, userId);
+        importService.previewAsync(staged.getId(), TenantContextHolder.getTenantId());
+        return ResponseEntity.ok(Map.of("previewId", staged.getId(), "jobId", staged.getImportJobId()));
+    }
+
+    private ResponseEntity<?> getPreview(UUID previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind kind) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
+        return ResponseEntity.ok(previewService.get(previewId, kind));
+    }
+
+    private ResponseEntity<?> approvePreview(UUID previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind kind) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        try {
+            var approved = previewService.approveWorkbook(previewId, kind, currentUserId(auth));
+            // Only the call that moved the preview to APPROVED starts the import, and only
+            // once that move has committed: a second click is answered with the same job.
+            if (approved.started()) {
+                importService.applyPreviewAsync(previewId, TenantContextHolder.getTenantId(),
+                        kind == com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO ? auth : null);
+            }
+            return ResponseEntity.ok(Map.of("previewId", approved.previewId(), "jobId", approved.jobId(),
+                    "started", approved.started()));
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return refused(e);
+        }
+    }
+
+    private ResponseEntity<?> cancelPreview(UUID previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind kind) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
+        try {
+            return ResponseEntity.ok(previewService.cancel(previewId, kind));
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return refused(e);
+        }
+    }
+
+    static ResponseEntity<?> refused(com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+        return ResponseEntity.status(e.status()).body(Map.of("error", true, "message", e.getMessage(),
+                "code", e.code(), "status", e.status()));
+    }
+
     /**
      * {@code ApiSecurityFilter} authorises a SUPER_ADMIN unconditionally but only
      * populates {@code TenantContextHolder} once they have picked an organisation.

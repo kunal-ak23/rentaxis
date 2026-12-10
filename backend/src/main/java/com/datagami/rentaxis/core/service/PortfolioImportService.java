@@ -1023,11 +1023,102 @@ public class PortfolioImportService {
         }
     }
 
+    // --- The dry run (ruling 10 Dec 2026) ---
+
+    private com.datagami.rentaxis.core.service.importpreview.WorkbookPlanner planner;
+    private com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previews;
+
+    /** Setter-injected, like the Parking resolver: the hand-built instances in the unit tests need no new argument. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setPreviewServices(com.datagami.rentaxis.core.service.importpreview.WorkbookPlanner planner,
+                                   com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previews) {
+        this.planner = planner;
+        this.previews = previews;
+    }
+
+    /**
+     * What approving this workbook would do: the validation and the plan, row by row.
+     * Writes nothing. A workbook with a Contracts sheet (or one uploaded to the cut-over
+     * door) is planned as a cut-over, exactly as {@link #process} would import it.
+     */
+    public com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview preview(Workbook workbook, boolean cutover) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            throw new IllegalStateException("Import preview ran without a tenant context; refusing unscoped reads");
+        }
+        if (cutover || ContractImportValidator.isV2Workbook(workbook)) {
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
+                    new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
+            ValidationOutcome outcome = withParkingSheet(workbook, contractValidator.validate(workbook, plan));
+            planner.planParking(plan, workbook, tenantId);
+            return plan.finish(outcome.errors(), outcome.warnings());
+        }
+        ValidationOutcome outcome = validateAll(workbook);
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planner.planPortfolio(workbook, tenantId);
+        Sheet tenants = PortfolioSheets.tenants(workbook);
+        Sheet contracts = PortfolioSheets.contracts(workbook);
+        if (tenants != null) plan.relabel(PortfolioSheets.TENANTS_OLD, tenants.getSheetName());
+        if (contracts != null) plan.relabel(PortfolioSheets.CONTRACTS_OLD, contracts.getSheetName());
+        return plan.finish(outcome.errors(), outcome.warnings());
+    }
+
+    /** The preview of a staged workbook, on the import executor. Writes nothing but the preview row. */
+    @Async("importExecutor")
+    public void previewAsync(UUID previewId, UUID tenantId) {
+        TenantContextHolder.setTenantId(tenantId);
+        try {
+            com.datagami.rentaxis.domain.entity.ImportPreview staged = previews.load(previewId, tenantId);
+            byte[] bytes = staged.getFileBytes();
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview plan;
+            try (Workbook workbook = WorkbookGuard.open(bytes)) {
+                plan = preview(workbook, staged.getKind() == com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER);
+            } catch (BusinessRuleViolationException e) {
+                // A file this import will not open at all: a preview whose one row says so.
+                plan = new com.datagami.rentaxis.core.service.importpreview.ImportPlan()
+                        .finish(List.of(ImportErrorDTO.file("General", "File", e.getMessage())), List.of());
+            }
+            previews.ready(previewId, tenantId, plan,
+                    com.datagami.rentaxis.core.service.importpreview.ImportPlan.fingerprint(bytes, plan));
+        } catch (Exception e) {
+            log.warn("Import preview {} failed", previewId, e);
+            previews.failed(previewId, tenantId);
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
+    /**
+     * Run an approved preview: the stored bytes, validated and planned again against the
+     * database as it is now, imported only when the plan is the one that was approved.
+     */
+    @Async("importExecutor")
+    public void applyPreviewAsync(UUID previewId, UUID tenantId, Authentication auth) {
+        TenantContextHolder.setTenantId(tenantId);
+        com.datagami.rentaxis.domain.entity.ImportPreview staged;
+        ImportJob job;
+        try {
+            staged = previews.load(previewId, tenantId);
+            job = importJobRepository.findById(staged.getImportJobId())
+                    .filter(j -> tenantId.equals(j.getTenantId()))
+                    .orElseThrow(() -> new IllegalStateException("The preview's import job is gone"));
+        } catch (RuntimeException e) {
+            log.warn("Approved import preview {} could not start", previewId, e);
+            TenantContextHolder.clear();
+            return;
+        }
+        process(staged.getFileBytes(), job, tenantId, auth,
+                staged.getKind() == com.datagami.rentaxis.domain.entity.ImportPreview.Kind.CUTOVER,
+                new Approval(previewId, staged.getPlanFingerprint()));
+    }
+
+    /** The approved preview an import must match, or null for a direct upload. */
+    private record Approval(UUID previewId, String fingerprint) {}
+
     // --- Async Orchestrator ---
 
     @Async("importExecutor")
     public void processImportAsync(byte[] fileBytes, ImportJob job, UUID tenantId) {
-        process(fileBytes, job, tenantId, null, false);
+        process(fileBytes, job, tenantId, null, false, null);
     }
 
     /**
@@ -1039,7 +1130,7 @@ public class PortfolioImportService {
      */
     @Async("importExecutor")
     public void processImportAsync(byte[] fileBytes, ImportJob job, UUID tenantId, Authentication auth) {
-        process(fileBytes, job, tenantId, auth, false);
+        process(fileBytes, job, tenantId, auth, false, null);
     }
 
     /**
@@ -1056,10 +1147,11 @@ public class PortfolioImportService {
      */
     @Async("importExecutor")
     public void processCutoverImportAsync(byte[] fileBytes, ImportJob job, UUID tenantId) {
-        process(fileBytes, job, tenantId, null, true);
+        process(fileBytes, job, tenantId, null, true, null);
     }
 
-    private void process(byte[] fileBytes, ImportJob job, UUID tenantId, Authentication auth, boolean forceCutover) {
+    private void process(byte[] fileBytes, ImportJob job, UUID tenantId, Authentication auth, boolean forceCutover,
+                         Approval approval) {
         // Set tenant context for this async thread
         TenantContextHolder.setTenantId(tenantId);
         // Through WorkbookGuard, never `new XSSFWorkbook` directly: an uploaded
@@ -1073,9 +1165,30 @@ public class PortfolioImportService {
             importJobRepository.save(job);
 
             long started = System.nanoTime();
-            ValidationOutcome outcome = forceCutover
-                    ? withParkingSheet(workbook, contractValidator.validate(workbook))
-                    : validateAll(workbook);
+            ValidationOutcome outcome;
+            if (approval != null) {
+                // Ruling 10 Dec 2026: the plan again, of the same bytes against the
+                // database as it is now. Anything the import would do differently from
+                // the approved preview refuses it here, before a single row is written.
+                com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview again = preview(workbook, forceCutover);
+                String now = com.datagami.rentaxis.core.service.importpreview.ImportPlan.fingerprint(fileBytes, again);
+                if (!now.equals(approval.fingerprint())) {
+                    ImportErrorDTO stale = ImportErrorDTO.file("General", "File",
+                            com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.STALE_MESSAGE);
+                    stale.setCode(com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.STALE_CODE);
+                    job.setStatus("VALIDATION_FAILED");
+                    job.setErrors(objectMapper.writeValueAsString(List.of(stale)));
+                    job.setCompletedAt(Instant.now());
+                    importJobRepository.save(job);
+                    previews.finished(approval.previewId(), tenantId, true);
+                    return;
+                }
+                outcome = new ValidationOutcome(again.errors(), again.warnings());
+            } else {
+                outcome = forceCutover
+                        ? withParkingSheet(workbook, contractValidator.validate(workbook))
+                        : validateAll(workbook);
+            }
             if (!outcome.errors().isEmpty()) {
                 job.setStatus("VALIDATION_FAILED");
                 job.setErrors(objectMapper.writeValueAsString(outcome.errors()));
@@ -1114,6 +1227,7 @@ public class PortfolioImportService {
             job.setStatus("COMPLETED");
             job.setCompletedAt(Instant.now());
             importJobRepository.save(job);
+            if (approval != null) previews.finished(approval.previewId(), tenantId, false);
 
             // The phase split is there so a slow import says which half was slow (S19-01).
             log.info("Portfolio import completed: jobId={}, properties={}, units={}, leases={}, schedules={},"
@@ -1170,6 +1284,13 @@ public class PortfolioImportService {
             job.setCompletedAt(Instant.now());
             importJobRepository.save(job);
         } finally {
+            if (approval != null && !"COMPLETED".equals(job.getStatus())) {
+                try {
+                    previews.finished(approval.previewId(), tenantId, false);
+                } catch (RuntimeException e) {
+                    log.warn("Could not release the file of import preview {}", approval.previewId(), e);
+                }
+            }
             TenantContextHolder.clear();
         }
     }

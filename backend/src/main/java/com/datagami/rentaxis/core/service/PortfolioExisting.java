@@ -36,14 +36,14 @@ import java.util.*;
  * validator runs on the import executor's thread, outside a transaction, where the
  * Hibernate tenant filter is not on.</p>
  */
-final class PortfolioExisting {
+public final class PortfolioExisting {
 
     /**
      * The statuses of a lease that still holds its unit for its term. DRAFT and
      * PENDING_SIGNATURE count: an import's ACTIVE row that could not post stays DRAFT,
      * and uploading the same file again must not write it a second time.
      */
-    static final Set<LeaseStatus> OPEN = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE,
+    public static final Set<LeaseStatus> OPEN = EnumSet.of(LeaseStatus.DRAFT, LeaseStatus.PENDING_SIGNATURE,
             LeaseStatus.ACTIVE, LeaseStatus.NOTICE_GIVEN, LeaseStatus.ON_HOLD);
 
     private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -53,13 +53,15 @@ final class PortfolioExisting {
     private final Map<String, List<Property>> propertiesByName = new HashMap<>();
     /** {@link #placeKey} to the existing unit. */
     private final Map<String, Unit> unitsByPlace = new HashMap<>();
+    /** Property id and lower-cased building name to the existing building; filled by {@link #withBuildings}. */
+    private final Map<String, com.datagami.rentaxis.domain.entity.Building> buildingsByPlace = new HashMap<>();
 
     private PortfolioExisting(UUID tenantId) {
         this.tenantId = tenantId;
     }
 
     /** The properties named on the sheet that the organisation has, and their units. */
-    static PortfolioExisting load(UUID tenantId, PropertyRepository properties, UnitRepository units,
+    public static PortfolioExisting load(UUID tenantId, PropertyRepository properties, UnitRepository units,
                                   Collection<String> sheetPropertyNames) {
         if (tenantId == null) {
             throw new IllegalStateException("Portfolio import ran without a tenant context; refusing to run unscoped queries");
@@ -86,31 +88,60 @@ final class PortfolioExisting {
     }
 
     /** The organisation's one property of this name, or null (none, or more than one). */
-    Property property(String name) {
+    public Property property(String name) {
         List<Property> held = propertiesByName.get(lower(name));
         return held == null || held.size() != 1 ? null : held.get(0);
     }
 
     /** How many of the organisation's properties carry this name (case ignored). */
-    int propertiesNamed(String name) {
+    public int propertiesNamed(String name) {
         List<Property> held = propertiesByName.get(lower(name));
         return held == null ? 0 : held.size();
     }
 
     /** The existing unit at this place of an existing property, or null. */
-    Unit unit(String propertyName, String buildingName, String unitNumber) {
+    public Unit unit(String propertyName, String buildingName, String unitNumber) {
         Property p = property(propertyName);
         if (p == null) return null;
         return unitsByPlace.get(placeKey(p.getId(), buildingName, unitNumber));
     }
 
+    /**
+     * Ruling 10 Dec 2026 (the cut-over reuses, too): the existing properties' own
+     * buildings, by name (case ignored), so a building the organisation already has is
+     * used and a building with no units yet is not made twice. Each building is read
+     * through a property {@link #load} proved to be this tenant's, and compared again.
+     */
+    public PortfolioExisting withBuildings(com.datagami.rentaxis.domain.repository.BuildingRepository buildings) {
+        for (List<Property> held : propertiesByName.values()) {
+            if (held.size() != 1 || held.get(0).getId() == null) continue;
+            for (com.datagami.rentaxis.domain.entity.Building b : buildings.findByPropertyId(held.get(0).getId())) {
+                if (b.getNameEn() == null || !tenantId.equals(b.getTenantId())) continue;
+                buildingsByPlace.putIfAbsent(held.get(0).getId() + "|" + lower(b.getNameEn()), b);
+            }
+        }
+        for (Unit u : unitsByPlace.values()) {
+            if (u.getBuilding() != null && u.getBuilding().getNameEn() != null) {
+                buildingsByPlace.putIfAbsent(u.getProperty().getId() + "|" + lower(u.getBuilding().getNameEn()), u.getBuilding());
+            }
+        }
+        return this;
+    }
+
+    /** The existing property's building of this name, or null (needs {@link #withBuildings}). */
+    public com.datagami.rentaxis.domain.entity.Building building(String propertyName, String buildingName) {
+        Property p = property(propertyName);
+        if (p == null || buildingName == null || buildingName.isBlank()) return null;
+        return buildingsByPlace.get(p.getId() + "|" + lower(buildingName));
+    }
+
     /** One unit number in one building of one property — compared the way Add Unit compares it. */
-    static String placeKey(UUID propertyId, String buildingName, String unitNumber) {
+    public static String placeKey(UUID propertyId, String buildingName, String unitNumber) {
         return propertyId + "|" + lower(buildingName) + "|" + UnitRules.normalise(unitNumber == null ? "" : unitNumber);
     }
 
     /** The organisation's renters for each of these emails, keyed by the trimmed, lower-cased email. */
-    Map<String, List<Renter>> renters(RenterRepository renters, Collection<String> emails) {
+    public Map<String, List<Renter>> renters(RenterRepository renters, Collection<String> emails) {
         Set<String> lower = new HashSet<>();
         for (String e : emails) {
             if (e != null && !e.isBlank()) lower.add(lower(e));
@@ -125,7 +156,7 @@ final class PortfolioExisting {
     }
 
     /** The open leases ({@link #OPEN}) on each of these units, renter loaded. */
-    Map<UUID, List<Lease>> openLeases(LeaseRepository leases, Collection<UUID> unitIds) {
+    public Map<UUID, List<Lease>> openLeases(LeaseRepository leases, Collection<UUID> unitIds) {
         Map<UUID, List<Lease>> out = new HashMap<>();
         if (unitIds.isEmpty()) return out;
         for (Lease l : leases.findWithRenterByTenantIdAndUnitIdInAndStatusIn(tenantId, unitIds, OPEN)) {
@@ -135,7 +166,7 @@ final class PortfolioExisting {
     }
 
     /** The first of these leases whose term overlaps start..end (both inclusive), or null. */
-    static Lease overlapping(List<Lease> leases, LocalDate start, LocalDate end) {
+    public static Lease overlapping(List<Lease> leases, LocalDate start, LocalDate end) {
         if (leases == null || start == null || end == null) return null;
         for (Lease l : leases) {
             if (l.getStartDate() == null || l.getEndDate() == null) continue;
@@ -145,21 +176,21 @@ final class PortfolioExisting {
     }
 
     /** Whether the lease is this row's contract again: same renter email, same start, same end. */
-    static boolean sameContract(Lease l, String renterEmail, LocalDate start, LocalDate end) {
+    public static boolean sameContract(Lease l, String renterEmail, LocalDate start, LocalDate end) {
         String held = l.getRenter() == null ? null : l.getRenter().getEmail();
         return held != null && lower(held).equals(lower(renterEmail))
                 && start.equals(l.getStartDate()) && end.equals(l.getEndDate());
     }
 
     /** "Unit G01 in Marina Heights already has a contract from 01/01/2026 to 31/12/2026 (Ahmed Ali, ACTIVE)". */
-    static String contractSentence(String unitNumber, String propertyName, Lease l) {
+    public static String contractSentence(String unitNumber, String propertyName, Lease l) {
         String who = l.getRenter() == null ? null : l.getRenter().getNameEn();
         return "Unit " + unitNumber + " in " + propertyName + " already has a contract from "
                 + DMY.format(l.getStartDate()) + " to " + DMY.format(l.getEndDate())
                 + " (" + (who == null || who.isBlank() ? "" : who + ", ") + l.getStatus() + ")";
     }
 
-    static String dmy(LocalDate d) {
+    public static String dmy(LocalDate d) {
         return d == null ? "" : DMY.format(d);
     }
 
