@@ -320,6 +320,120 @@ class PortfolioImportIT extends AbstractPostgresIT {
         assertThat(unitRepository.findAll().stream().filter(u -> tenantId.equals(u.getTenantId())).toList()).hasSize(1);
     }
 
+    private ImportJob upload(Workbook wb, String name) throws Exception {
+        byte[] bytes;
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            wb.write(baos);
+            bytes = baos.toByteArray();
+        }
+        ImportJob job = new ImportJob();
+        job.setStatus("VALIDATING");
+        job.setFileName(name);
+        job.setCreatedBy(UUID.randomUUID());
+        ImportJob saved = importJobRepository.save(job);
+        importService.processImportAsync(bytes, saved, tenantId);
+        return pollUntilTerminal(saved.getId());
+    }
+
+    private long unitsOfThisTenant() {
+        return unitRepository.findAll().stream().filter(u -> tenantId.equals(u.getTenantId())).count();
+    }
+
+    private long propertiesOfThisTenant() {
+        return propertyRepository.findAll().stream().filter(p -> tenantId.equals(p.getTenantId())).count();
+    }
+
+    private long rentersOfThisTenant() {
+        return renterRepository.findAll().stream().filter(r -> tenantId.equals(r.getTenantId())).count();
+    }
+
+    /**
+     * 7 Dec 2026 meeting: the same workbook uploaded twice. The second upload used to be
+     * refused outright ("Property … already exists"); now it maps to what the first one
+     * made, creates nothing, and its warnings say why for every row.
+     */
+    @Test
+    void theSameWorkbookUploadedTwiceCreatesNothingTheSecondTime_andSaysWhy() throws Exception {
+        Workbook wb = PortfolioImportPersistEndToEndTest.buildFiveScenarioWorkbook();
+        ImportJob first = upload(wb, "first.xlsx");
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        long leases = leasesOfThisTenant().size();
+        long units = unitsOfThisTenant();
+        assertThat(leases).isEqualTo(5);
+
+        ImportJob second = upload(wb, "second.xlsx");
+
+        assertThat(second.getStatus()).as(second.getErrors()).isEqualTo("COMPLETED");
+        assertThat(second.getPropertiesCreated()).isZero();
+        assertThat(second.getUnitsCreated()).isZero();
+        assertThat(second.getRentersCreated()).isZero();
+        assertThat(second.getLeasesCreated()).isZero();
+        assertThat(leasesOfThisTenant()).hasSize((int) leases);
+        assertThat(unitsOfThisTenant()).isEqualTo(units);
+        assertThat(propertiesOfThisTenant()).isEqualTo(1);
+        assertThat(rentersOfThisTenant()).isEqualTo(5);
+        PortfolioImportJobDetailsDTO details = new ObjectMapper().readValue(second.getErrors(), PortfolioImportJobDetailsDTO.class);
+        List<String> messages = details.getWarnings().stream()
+                .map(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage).toList();
+        assertThat(messages).anySatisfy(m -> assertThat(m).contains("uses existing property 'Marina Heights'"));
+        assertThat(messages).filteredOn(m -> m.contains("uses existing unit")).hasSize(5);
+        assertThat(messages).filteredOn(m -> m.contains("uses existing renter")).hasSize(5);
+        assertThat(messages).filteredOn(m -> m.contains("already has a contract from 01/01/2026 to 31/12/2026")
+                && m.contains("not imported again")).hasSize(5);
+    }
+
+    /**
+     * 7 Dec 2026 meeting: a workbook adding a unit to a property the organisation already
+     * has goes into that property; a contract clashing with a lease already on a unit is
+     * refused with that lease's dates, and nothing is written.
+     */
+    @Test
+    void anExistingPropertyTakesNewUnits_andAClashingContractIsRefusedWithItsDates() throws Exception {
+        ImportJob first = upload(PortfolioImportServiceTest.buildLegacyWorkbook(), "first.xlsx");
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        UUID propertyId = propertyRepository.findByTenantIdAndNameEnIn(tenantId, List.of("Marina Heights")).get(0).getId();
+
+        // A new unit 102 in the same tower, let to a new renter: added to the existing property.
+        Workbook more = PortfolioImportServiceTest.buildLegacyWorkbook();
+        PortfolioImportServiceTest.writeRow(more.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "BHK2", "100", "60000");
+        PortfolioImportServiceTest.setCell(more, "Units", 2, "AreaUnit", "SQM");
+        PortfolioImportServiceTest.writeRow(more.getSheet("Renters"), 2, "Sara Khan", "", "sara@email.com", "+971509876543");
+        PortfolioImportServiceTest.writeRow(more.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "sara@email.com",
+                "1/3/2026", "28/2/2027", "60000", "5000", "12", "CHEQUE", "EJ-2026-002");
+        ImportJob second = upload(more, "more.xlsx");
+        assertThat(second.getStatus()).as(second.getErrors()).isEqualTo("COMPLETED");
+        assertThat(second.getPropertiesCreated()).isZero();
+        assertThat(second.getUnitsCreated()).isEqualTo(1);
+        assertThat(second.getLeasesCreated()).isEqualTo(1);
+        // PR #524 review: 1/3/2026 could be read month-first; it is read day-first, and the row says so.
+        assertThat(new ObjectMapper().readValue(second.getErrors(), PortfolioImportJobDetailsDTO.class).getWarnings())
+                .anySatisfy(w -> {
+                    assertThat(w.getSheet()).isEqualTo("Leases");
+                    assertThat(w.getField()).isEqualTo("StartDate");
+                    assertThat(w.getMessage()).contains("1/3/2026 read as 1 March 2026 (day/month)");
+                });
+        com.datagami.rentaxis.domain.entity.Unit added = unitRepository.findAll().stream()
+                .filter(u -> tenantId.equals(u.getTenantId()) && "102".equals(u.getUnitNumber())).findFirst().orElseThrow();
+        assertThat(added.getProperty().getId()).isEqualTo(propertyId);
+        assertThat(added.getSizeSqft()).isEqualByComparingTo("1076.39");
+        assertThat(added.getAreaUnit()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.AreaUnit.SQM);
+        assertThat(propertiesOfThisTenant()).isEqualTo(1);
+
+        // Another renter for unit 101 over the same year: refused, with the existing dates.
+        Workbook clash = PortfolioImportServiceTest.buildLegacyWorkbook();
+        PortfolioImportServiceTest.setCell(clash, "Renters", 1, "Email", "omar@email.com");
+        PortfolioImportServiceTest.setCell(clash, "Renters", 1, "Name", "Omar");
+        PortfolioImportServiceTest.setCell(clash, "Leases", 1, "RenterEmail", "omar@email.com");
+        PortfolioImportServiceTest.setCell(clash, "Leases", 1, "StartDate", "01/06/2026");
+        PortfolioImportServiceTest.setCell(clash, "Leases", 1, "EndDate", "31/05/2027");
+        long leasesBefore = leasesOfThisTenant().size();
+        ImportJob third = upload(clash, "clash.xlsx");
+        assertThat(third.getStatus()).isEqualTo("VALIDATION_FAILED");
+        assertThat(third.getErrors()).contains("Unit 101 in Marina Heights already has a contract from 01/01/2026 to 31/12/2026");
+        assertThat(leasesOfThisTenant()).hasSize((int) leasesBefore);
+        assertThat(rentersOfThisTenant()).isEqualTo(2);
+    }
+
     /** Polls the job up to 30s, asserting it lands in COMPLETED. */
     private ImportJob pollUntilCompleted(UUID jobId) throws InterruptedException {
         return pollUntil(jobId, "COMPLETED");

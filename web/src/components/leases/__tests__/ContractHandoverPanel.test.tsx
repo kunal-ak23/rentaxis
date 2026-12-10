@@ -149,3 +149,40 @@ describe("ContractHandoverPanel", () => {
         expect(screen.getByTestId("handover-return")).toHaveTextContent("Return to Cheques sent to bank");
     });
 });
+
+describe("ContractHandoverPanel third-party declaration (client meeting 7 Dec 2026)", () => {
+    const withDeclaration: ContractHandover = {
+        ...withLeasing,
+        checklist: ["SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS", "THIRD_PARTY_DECLARATION"],
+        optionalItems: ["THIRD_PARTY_DECLARATION"],
+    };
+
+    it("lets leasing mark the declaration not applicable, and sends it apart from the ticks", async () => {
+        get.mockResolvedValue(withDeclaration);
+        advance.mockResolvedValue({ ...submitted, history: [{ ...submitted.history[0],
+            notApplicableItems: ["THIRD_PARTY_DECLARATION"] }] });
+        render(<ContractHandoverPanel leaseId="l1" role="PROPERTY_MANAGER" />);
+
+        const button = await screen.findByTestId("handover-advance");
+        for (const item of ["SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS"]) {
+            fireEvent.click(screen.getByTestId(`handover-check-${item}`));
+        }
+        expect(button).toBeDisabled();
+        // Only the optional item has a "Not applicable" choice.
+        expect(screen.queryByTestId("handover-na-SIGNED_CONTRACT")).toBeNull();
+        fireEvent.click(screen.getByTestId("handover-check-THIRD_PARTY_DECLARATION"));
+        fireEvent.click(screen.getByTestId("handover-na-THIRD_PARTY_DECLARATION"));
+        // Not applicable clears the tick: never both.
+        expect(screen.getByTestId("handover-check-THIRD_PARTY_DECLARATION")).not.toBeChecked();
+        expect(button).toBeEnabled();
+        fireEvent.click(button);
+
+        await waitFor(() => expect(advance).toHaveBeenCalledWith("l1", "SUBMITTED_TO_ACCOUNTS", {
+            fromStage: "WITH_LEASING",
+            checkedItems: ["SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS"],
+            note: null,
+            notApplicableItems: ["THIRD_PARTY_DECLARATION"],
+        }));
+        expect(await screen.findByTestId("handover-history-na")).toHaveTextContent(/Not applicable: Third-party payment declaration/);
+    });
+});

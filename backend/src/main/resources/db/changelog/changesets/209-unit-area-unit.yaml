@@ -1,0 +1,30 @@
+# 7 Dec 2026 meeting (Kunal's ruling): a unit's size may be entered in square feet or square
+# metres, "a dropdown in UI and a column for unit selection in Excel".
+#
+#   - units.size_sqft stays the canonical size, always in square feet: the contract PDF, the
+#     approval sheets, the lease checklist, the mobile API and the reports all read it so.
+#     A size entered in square metres is converted (x 10.7639) before it is stored.
+#   - units.area_unit is only the unit the size was entered in, so it is shown back in it.
+#     Every existing row was entered in square feet, hence the default.
+databaseChangeLog:
+  - changeSet:
+      id: 209-unit-area-unit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: units
+            columns:
+              - column:
+                  name: area_unit
+                  type: varchar(8)
+                  defaultValue: SQFT
+                  constraints: { nullable: false }
+        - sql:
+            sql: >-
+              ALTER TABLE units ADD CONSTRAINT ck_units_area_unit CHECK (area_unit IN ('SQFT', 'SQM'))
+      rollback:
+        - sql:
+            sql: ALTER TABLE units DROP CONSTRAINT ck_units_area_unit
+        - dropColumn:
+            tableName: units
+            columnName: area_unit

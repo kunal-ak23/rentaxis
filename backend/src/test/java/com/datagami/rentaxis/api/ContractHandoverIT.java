@@ -64,7 +64,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ContractHandoverIT extends AbstractPostgresIT {
 
-    private static final List<String> LEASING_ITEMS = List.of("SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS");
+    private static final List<String> LEASING_ITEMS = List.of("SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS",
+            "THIRD_PARTY_DECLARATION");
     private static final List<String> VERIFY_ITEMS = List.of("LEDGER_CHECKED", "DOCUMENTS_COMPLETE", "CHEQUE_COUNT_MATCHES");
     private static final List<String> SEND_ITEMS = List.of("CHEQUES_SCANNED", "CHEQUES_SENT_TO_BANK");
     private static final List<String> FILE_ITEMS = List.of("FILE_ARCHIVED");
@@ -269,6 +270,65 @@ class ContractHandoverIT extends AbstractPostgresIT {
     }
 
     /**
+     * Client meeting 7 Dec 2026: the third-party payment declaration applies only when someone
+     * other than the tenant pays the cheques. It is ticked, or marked "Not applicable"; either
+     * lets the file go. No other item may be marked not applicable, and an item is never both.
+     * The history keeps the N/A apart from the ticks.
+     */
+    @Test
+    void theThirdPartyDeclarationIsTickedOrNotApplicableAndOnlyItMayBeNotApplicable() {
+        Map<?, ?> v = view(lease);
+        assertThat(v.get("optionalItems")).isEqualTo(List.of("THIRD_PARTY_DECLARATION"));
+        List<String> required = List.of("SIGNED_CONTRACT", "CHEQUES_COLLECTED", "TENANT_DOCUMENTS");
+
+        // Neither ticked nor N/A: the file stays.
+        ResponseEntity<Map> missing = act(manager, UserRole.PROPERTY_MANAGER, lease, "submit",
+                move("WITH_LEASING", required, null));
+        assertThat(missing.getBody().get("code")).isEqualTo("HANDOVER_CHECKLIST_INCOMPLETE");
+
+        // A required item cannot be waved through as not applicable.
+        Map<String, Object> waved = move("WITH_LEASING", List.of("SIGNED_CONTRACT", "CHEQUES_COLLECTED"), null);
+        waved.put("notApplicableItems", List.of("TENANT_DOCUMENTS", "THIRD_PARTY_DECLARATION"));
+        ResponseEntity<Map> refused = act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", waved);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("code")).isEqualTo("HANDOVER_ITEM_REQUIRED");
+
+        // Ticked and not applicable at once.
+        Map<String, Object> both = move("WITH_LEASING", LEASING_ITEMS, null);
+        both.put("notApplicableItems", List.of("THIRD_PARTY_DECLARATION"));
+        assertThat(act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", both).getBody().get("code"))
+                .isEqualTo("HANDOVER_TICKED_AND_NOT_APPLICABLE");
+        assertThat(view(lease).get("stage")).isEqualTo("WITH_LEASING");
+
+        Map<String, Object> notApplicable = move("WITH_LEASING", required, null);
+        notApplicable.put("notApplicableItems", List.of("THIRD_PARTY_DECLARATION"));
+        ResponseEntity<Map> submitted = act(manager, UserRole.PROPERTY_MANAGER, lease, "submit", notApplicable);
+        assertThat(submitted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(submitted.getBody().get("stage")).isEqualTo("SUBMITTED_TO_ACCOUNTS");
+        assertThat(submitted.getBody().get("optionalItems")).isEqualTo(List.of());
+
+        // Accounts' step has no optional item: an N/A there is refused.
+        Map<String, Object> accountsNa = move("SUBMITTED_TO_ACCOUNTS", List.of("LEDGER_CHECKED", "DOCUMENTS_COMPLETE"), null);
+        accountsNa.put("notApplicableItems", List.of("CHEQUE_COUNT_MATCHES"));
+        assertThat(act(accountant, UserRole.ACCOUNTANT, lease, "verify", accountsNa).getBody().get("code"))
+                .isEqualTo("HANDOVER_ITEM_REQUIRED");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> history = (List<Map<String, Object>>) view(lease).get("history");
+        assertThat(history).singleElement().satisfies(h -> {
+            assertThat(h.get("checkedItems")).isEqualTo(required);
+            assertThat(h.get("notApplicableItems")).isEqualTo(List.of("THIRD_PARTY_DECLARATION"));
+        });
+
+        // A return carries no N/A either.
+        Map<String, Object> ret = move("SUBMITTED_TO_ACCOUNTS", null, "Declaration needed after all");
+        ret.put("notApplicableItems", List.of("THIRD_PARTY_DECLARATION"));
+        assertThat(act(accountant, UserRole.ACCOUNTANT, lease, "return", ret).getBody().get("code"))
+                .isEqualTo("HANDOVER_CHECKLIST_UNKNOWN_ITEM");
+    }
+
+    /**
+     * Two first moves of one file at once:    /**
      * Two first moves of one file at once: neither finds a row to lock, both insert. Held here
      * deterministically: another transaction has inserted the file's row and not committed, the
      * submit parks on the unique key, the other commits. The loser gets the coded 409 a stale

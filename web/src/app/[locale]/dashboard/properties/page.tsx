@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useEffect, useRef } from "react";
 import { useTranslations, useLocale } from "next-intl";
-import { Plus, MapPin, Building2, Hash, ArrowRight, X, Users, DollarSign, PieChart, Activity, List, LayoutGrid, Search, AlertCircle, RefreshCw, Upload, FileSpreadsheet, CheckCircle2, Loader2, Download } from "lucide-react";
+import { Plus, MapPin, Building2, Hash, ArrowRight, X, Users, Banknote, PieChart, Activity, List, LayoutGrid, Search, AlertCircle, RefreshCw, Upload, FileSpreadsheet, CheckCircle2, Loader2, Download } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
 import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
@@ -19,6 +19,7 @@ import { MONEY_MAX_12_2 } from "@/lib/money";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
+import { AREA_UNITS, type AreaUnit, toSqft } from "@/lib/units/area";
 
 type Property = {
     id: string;
@@ -141,6 +142,7 @@ function PropertiesPageInner() {
         unitNumber: "",
         type: "BHK1",
         sizeSqft: 0,
+        areaUnit: "SQFT" as AreaUnit,
         expectedRent: 0,
         actualRent: 0,
         status: "VACANT",
@@ -245,7 +247,9 @@ function PropertiesPageInner() {
                     property: { id: propertyFormData.propertyId },
                     unitNumber: propertyFormData.unitNumber,
                     type: propertyFormData.type,
-                    sizeSqft: propertyFormData.sizeSqft,
+                    // Changeset 209: sizeSqft is always square feet; areaUnit is what was typed.
+                    sizeSqft: propertyFormData.sizeSqft ? toSqft(propertyFormData.sizeSqft, propertyFormData.areaUnit) : propertyFormData.sizeSqft,
+                    areaUnit: propertyFormData.areaUnit,
                     expectedRent: propertyFormData.expectedRent,
                     actualRent: propertyFormData.actualRent,
                     status: propertyFormData.status,
@@ -260,6 +264,7 @@ function PropertiesPageInner() {
                 unitNumber: "",
                 type: "BHK1",
                 sizeSqft: 0,
+                areaUnit: "SQFT" as AreaUnit,
                 expectedRent: 0,
                 actualRent: 0,
                 status: "VACANT",
@@ -589,7 +594,7 @@ function PropertiesPageInner() {
                                     { id: "project", label: t("addProject"), testId: "properties-add-project", icon: Plus, onSelect: () => { setProjectFormError(null); setShowProjectForm(true); } },
                                     { id: "import", label: t("importProperty"), testId: "properties-import", icon: Upload, onSelect: () => setShowImportForm(true) },
                                     { id: "portfolio", label: t("importPortfolio"), testId: "properties-import-portfolio", icon: FileSpreadsheet, onSelect: () => setShowPortfolioImport(true) },
-                                    ...(stats.length > 0 ? [{ id: "bulk-rent", label: t("bulkEditRent"), testId: "properties-bulk-rent", icon: DollarSign, onSelect: () => setShowBulkRent(true) }] : []),
+                                    ...(stats.length > 0 ? [{ id: "bulk-rent", label: t("bulkEditRent"), testId: "properties-bulk-rent", icon: Banknote, onSelect: () => setShowBulkRent(true) }] : []),
                                 ]}
                             />
                         </>
@@ -714,7 +719,12 @@ function PropertiesPageInner() {
                                 <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">
                                     {t("sizeSqft")}
                                 </label>
-                                <NumberInput placeholder="0" className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={propertyFormData.sizeSqft} onChange={(v) => setPropertyFormData({ ...propertyFormData, sizeSqft: v })} />
+                                <div className="flex gap-2">
+                                    <NumberInput placeholder="0" className="w-full min-w-0 bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={propertyFormData.sizeSqft} onChange={(v) => setPropertyFormData({ ...propertyFormData, sizeSqft: v })} />
+                                    <select data-testid="unit-area-unit" aria-label={t("areaUnit")} className="bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={propertyFormData.areaUnit} onChange={ev => setPropertyFormData({ ...propertyFormData, areaUnit: ev.target.value as AreaUnit })}>
+                                        {AREA_UNITS.map(au => <option key={au} value={au}>{t(`areaUnit${au}`)}</option>)}
+                                    </select>
+                                </div>
                             </div>
                             <div className="col-span-1">
                                 <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">

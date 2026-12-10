@@ -96,12 +96,13 @@ public class PropertyController {
     public ResponseEntity<byte[]> downloadImportTemplate() {
         // Client demo 2026-12-01: ParkingSpots (the unit's attached bays, ";"-separated,
         // created with the project) and DewaPremiseNo are optional; older files without
-        // them still import.
-        String csv = "BuildingName,UnitNumber,UnitType,SizeSqft,ExpectedRent,Status,ParkingSpots,DewaPremiseNo\n"
-                + "Tower A,101,BHK1,850,60000,VACANT,P-101,123456789\n"
-                + "Tower A,102,BHK2,1200,85000,VACANT,P-102;P-103,\n"
-                + "Tower B,201,STUDIO,450,35000,MAINTENANCE,,\n"
-                + ",V01,BHK3,4000,300000,VACANT,,\n";
+        // them still import. PR #524 review: an optional AreaUnit (SQFT / SQM, blank SQFT)
+        // says what the size column is in.
+        String csv = "BuildingName,UnitNumber,UnitType,Size,ExpectedRent,Status,ParkingSpots,DewaPremiseNo,AreaUnit\n"
+                + "Tower A,101,BHK1,850,60000,VACANT,P-101,123456789,SQFT\n"
+                + "Tower A,102,BHK2,1200,85000,VACANT,P-102;P-103,,SQFT\n"
+                + "Tower B,201,STUDIO,42,35000,MAINTENANCE,,,SQM\n"
+                + ",V01,BHK3,4000,300000,VACANT,,,\n";
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"property-import-template.csv\"")

@@ -276,18 +276,60 @@ class UnitCsvParkingImportIT extends AbstractPostgresIT {
         assertThat(res.getHeaders().getFirst("Content-Disposition")).contains("units-import-sample.csv");
         String header = res.getBody().lines().findFirst().orElseThrow();
         assertThat(header).isEqualTo(
-                "Building,UnitNumber,UnitType,SizeSqft,ExpectedRent,Status,ParkingSpots,DewaPremiseNo");
+                "Building,UnitNumber,UnitType,Size,AreaUnit,ExpectedRent,Status,ParkingSpots,DewaPremiseNo");
         var parsed = UnitCsvImportService.parse(new java.io.ByteArrayInputStream(
                 res.getBody().getBytes(StandardCharsets.UTF_8)));
         assertThat(parsed.errors()).isEmpty();
         assertThat(parsed.rows()).hasSize(4);
         assertThat(parsed.rows().get(1).parkingSpots()).containsExactly("P-102", "P-103");
         assertThat(parsed.rows().get(0).building()).isEqualTo("Tower A");
+        // PR #524 review: the sample's SQM row is converted to square feet.
+        assertThat(parsed.rows().get(2).unit().getAreaUnit())
+                .isEqualTo(com.datagami.rentaxis.domain.entity.enums.AreaUnit.SQM);
+        assertThat(parsed.rows().get(2).unit().getSizeSqft()).isEqualByComparingTo("452.08");
 
         // The sample imports as it stands into a project with those two towers.
         var imported = upload(propertyId, null, res.getBody());
         assertThat(imported.getStatusCode()).as(String.valueOf(imported.body())).isEqualTo(200);
         assertThat(bays()).containsKeys("P-101", "P-102", "P-103");
+    }
+
+    /** PR #524 review: the project import CSV takes an optional AreaUnit column; SQM is stored as square feet. */
+    @Test
+    void theProjectImportCsvReadsAnAreaUnitColumn() {
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        String csv = """
+                BuildingName,UnitNumber,UnitType,Size,ExpectedRent,Status,AreaUnit
+                ,101,BHK1,79,60000,VACANT,SQM
+                ,102,BHK1,850,60000,VACANT,
+                """;
+        form.add("file", new ByteArrayResource(csv.getBytes(StandardCharsets.UTF_8)) {
+            @Override public String getFilename() { return "project.csv"; }
+        });
+        form.add("nameEn", "Imported With Area Units");
+        form.add("emirate", "DUBAI");
+        @SuppressWarnings("rawtypes")
+        ResponseEntity<Map> res = http.request(admin, HttpMethod.POST, "/api/v1/properties/import")
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(form)
+                .retrieve().onStatus(s -> true, (req, r) -> { }).toEntity(Map.class);
+        assertThat(res.getStatusCode().value()).as(String.valueOf(res.getBody())).isEqualTo(200);
+        UUID newProperty = UUID.fromString((String) res.getBody().get("propertyId"));
+        assertThat(jdbc.queryForList("select unit_number || ' ' || size_sqft || ' ' || area_unit from units"
+                + " where property_id = ? order by unit_number", String.class, newProperty))
+                .containsExactly("101 850.35 SQM", "102 850.00 SQFT");
+
+        form.set("nameEn", "Refused Area Unit");
+        form.set("file", new ByteArrayResource("""
+                BuildingName,UnitNumber,UnitType,Size,ExpectedRent,Status,AreaUnit
+                ,101,BHK1,79,60000,VACANT,acres
+                """.getBytes(StandardCharsets.UTF_8)) {
+            @Override public String getFilename() { return "project.csv"; }
+        });
+        @SuppressWarnings("rawtypes")
+        ResponseEntity<Map> refused = http.request(admin, HttpMethod.POST, "/api/v1/properties/import")
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(form)
+                .retrieve().onStatus(s -> true, (req, r) -> { }).toEntity(Map.class);
+        assertThat(String.valueOf(refused.getBody())).contains("Row 2: AreaUnit 'acres' is not SQFT or SQM (blank is SQFT)");
     }
 
     @Test

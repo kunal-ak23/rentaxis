@@ -21,5 +21,6 @@ public record HandoverEventView(
         UUID movedBy,
         String movedByName,
         Instant movedAt,
-        String systemNote) {
+        String systemNote,
+        /* changeset 211: optional items marked "Not applicable" on this move */ List<String> notApplicableItems) {
 }
