@@ -59,7 +59,7 @@ const amt = (s: string | undefined) => (s && s.trim() ? Number(s.replace(/,/g, '
 
 // ── provisioning client ─────────────────────────────────────────────────────
 
-type Actor = { id: string; role: string; tenantId: string | null };
+type Actor = { id: string; role: string; tenantId: string | null; token?: string };
 type Cred = { id: string; email: string; password: string };
 
 function headersFor(actor: Actor | null): Record<string, string> {
@@ -72,6 +72,8 @@ function headersFor(actor: Actor | null): Record<string, string> {
             headers['X-Tenant-Id'] = actor.tenantId;
             headers['X-User-Tenant-Id'] = actor.tenantId;
         }
+        // Since the header-trust fix the backend wants the login's bearer token; the X-User-* headers alone are refused.
+        if (actor.token) headers.Authorization = `Bearer ${actor.token}`;
     }
     return headers;
 }
@@ -94,8 +96,8 @@ async function api<T>(actor: Actor | null, method: string, apiPath: string, body
 }
 
 async function login(email: string, password: string, tenantId: string): Promise<Actor> {
-    const who = await api<{ id: string; role: string }>(null, 'POST', '/api/auth/login', { email, password });
-    return { id: who.id, role: who.role, tenantId };
+    const who = await api<{ id: string; role: string; token?: string }>(null, 'POST', '/api/auth/login', { email, password });
+    return { id: who.id, role: who.role, tenantId, token: who.token };
 }
 
 type Cheque = {
@@ -220,6 +222,16 @@ async function openReport(page: Page) {
     await hold(page);
 }
 
+/**
+ * Scrolls the report table sideways so it starts at the contract rent: rent, total days, revenue days, revenue,
+ * RRA days and RRA side by side (they sit past the fold). Column 9 is the rent in both directions.
+ */
+async function showRraColumns(page: Page) {
+    const table = page.locator('table').filter({ has: page.getByTestId('grid-total') });
+    await table.locator('thead th').nth(8).evaluate(th => th.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' }));
+    await hold(page, 1500);
+}
+
 /** The year picker and its one-click "Calendar year": 1 Jan – 31 Dec of the year picked. */
 async function pickCalendarYear(page: Page, label: string) {
     await page.getByTestId('summary-year').selectOption(String(YEAR));
@@ -263,10 +275,10 @@ test.describe.configure({ mode: 'serial' });
 
 test('00 provision a tenant, two buildings, four 2025 contracts, a termination and the year-end run', async () => {
     expect(SUPERADMIN_PASSWORD, 'WT_SUPERADMIN_PASSWORD must be set').not.toBe('');
-    const su = await api<{ id: string; role: string }>(null, 'POST', '/api/auth/login', {
+    const su = await api<{ id: string; role: string; token?: string }>(null, 'POST', '/api/auth/login', {
         email: SUPERADMIN_EMAIL, password: SUPERADMIN_PASSWORD,
     });
-    const superAdmin: Actor = { id: su.id, role: su.role, tenantId: null };
+    const superAdmin: Actor = { id: su.id, role: su.role, tenantId: null, token: su.token };
     const tenant = await api<{ id: string }>(superAdmin, 'POST', '/api/admin/tenants', { name: `WALKTHROUGH-RRA ${SUFFIX}` });
     const scoped: Actor = { ...superAdmin, tenantId: tenant.id };
     const password = `Walk!${SUFFIX}${Math.random().toString(36).slice(2, 8)}9`;
@@ -312,6 +324,8 @@ test('00 provision a tenant, two buildings, four 2025 contracts, a termination a
             id: c.id, seqNo: c.seqNo, postingDate: c.postingDate, amount: c.amount, narration: c.narration,
             debitAccountId: c.debitAccountId, payerName: c.payerName, rowKind: c.rowKind, vatAmount: c.vatAmount,
             mode: 'PDC', chequeNumber: String(chq++), chequeDate: c.chequeDate, payeeBank: 'Sample Bank',
+            // Synthetic MICR fields: every cheque carries a routing and an account number since #526.
+            routingNumber: '099000001', draweeAccountNo: '0000000000001',
         })));
         const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);
         expect(posted.lease.status).toBe('ACTIVE');
@@ -369,6 +383,7 @@ test('01 the calendar year in one click: day columns, RRA, both totals tie to th
             expect(amt(r[RRA]), `RRA ${r['Unit']}`).toBeCloseTo(rate * Number(r['RRA days (after period end)']), 2);
         }
         await page.getByTestId('grid-total').scrollIntoViewIfNeeded();
+        await showRraColumns(page);
         await hold(page, 2000);
     });
 });
@@ -404,7 +419,8 @@ test('02 grouped by building: a band, Sub Total and tie-outs per building, on sc
         ]);
         expect(g.subtotals.map(s => [amt(s['Recognised in period']), amt(s[RRA])])).toEqual([[39_400, 18_100], [77_750, 13_500]]);
         await page.getByTestId('grid-total').scrollIntoViewIfNeeded();
-        await hold(page, 1500);
+        await showRraColumns(page);
+        await hold(page, 1000);
 
         const trigger = page.getByTestId('report-export');
         await expect(trigger).toBeEnabled();
@@ -473,7 +489,9 @@ test('03 in Arabic: right to left, the RRA and day columns translated, grouped, 
         const RAW_KEY = /\b(Reports|Ledger|AccountingNav|Common|Navigation|revrec|col|leaseStatus|unitType)\.[a-zA-Z]/;
         expect((await body.innerText()).match(RAW_KEY)?.[0] ?? null, 'no raw translation key on the page').toBeNull();
         await page.getByTestId('grid-total').scrollIntoViewIfNeeded();
-        await hold(page, 2500);
+        await hold(page, 1200);
+        await showRraColumns(page);
+        await hold(page, 1500);
         expect(intlErrors).toEqual([]);
     });
 });

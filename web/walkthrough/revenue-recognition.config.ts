@@ -23,6 +23,8 @@ export default defineConfig({
     outputDir: path.join(__dirname, 'raw'),
     use: {
         ...devices['Desktop Chrome'],
+        // The installed Google Chrome: this VM has no Playwright browser download.
+        channel: 'chrome',
         baseURL,
         launchOptions: { slowMo: Number(process.env.WT_SLOWMO ?? 120) },
         viewport: { width: 1440, height: 900 },
