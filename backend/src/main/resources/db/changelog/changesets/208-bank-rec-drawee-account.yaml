@@ -1,0 +1,32 @@
+# Bank reconciliation: the drawee account number (client gap note 5 Dec 2026, General Ledger).
+#
+#   - cheques.drawee_account_no: the account the cheque is drawn on (the payer's account at
+#     the drawee bank), as the paper or its MICR line prints it. Read by the cheque OCR or
+#     typed on the cheque's details; null on every row captured before this changeset.
+#   - bank_statement_lines.drawee_account_no: the same number as the bank's statement line
+#     shows it, from a mapped column or the profile's narration pattern. Not part of
+#     line_hash, so a re-import under a new mapping never doubles a line.
+#   - bank_statement_profiles.drawee_account_pattern: an optional expression that finds the
+#     number in a line's narration (its first group, else the whole match). Null keeps the
+#     narration unread, so a profile saved before this changeset imports exactly as before.
+databaseChangeLog:
+  - changeSet:
+      id: 208-bank-rec-drawee-account
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column: { name: drawee_account_no, type: varchar(50) }
+        - addColumn:
+            tableName: bank_statement_lines
+            columns:
+              - column: { name: drawee_account_no, type: varchar(50) }
+        - addColumn:
+            tableName: bank_statement_profiles
+            columns:
+              - column: { name: drawee_account_pattern, type: varchar(100) }
+      rollback:
+        - dropColumn: { tableName: bank_statement_profiles, columnName: drawee_account_pattern }
+        - dropColumn: { tableName: bank_statement_lines, columnName: drawee_account_no }
+        - dropColumn: { tableName: cheques, columnName: drawee_account_no }

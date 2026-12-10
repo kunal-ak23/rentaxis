@@ -243,6 +243,17 @@ export function LineActionDialog({ lines, initial, onClose, onDone }: {
                                                    return n;
                                                })} />
                                         <span className="flex-1">{c.label}</span>
+                                        {c.draweeAccountNo && (
+                                            <span className="text-[10px] text-muted" title={t("draweeAccount")}>
+                                                {t("draweeAccount")} <bdi dir="ltr">{c.draweeAccountNo}</bdi>
+                                            </span>
+                                        )}
+                                        {c.drawee && (
+                                            <span data-testid={`cand-drawee-${c.id}`}
+                                                  className={`px-1.5 rounded text-[10px] ${c.drawee === "SAME" ? "bg-success/15 text-success" : "bg-error/15 text-error"}`}>
+                                                {t(`drawee_${c.drawee}`)}
+                                            </span>
+                                        )}
                                         <bdi dir="ltr" className="text-muted">{dmy(c.date)}</bdi>
                                         <Money v={c.amount} />
                                     </label>

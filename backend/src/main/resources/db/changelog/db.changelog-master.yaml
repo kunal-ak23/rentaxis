@@ -414,6 +414,8 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/207-contract-handover-backfill.yaml
   - include:
+      file: db/changelog/changesets/208-bank-rec-drawee-account.yaml
+  - include:
       file: db/changelog/changesets/209-unit-area-unit.yaml
   - include:
       file: db/changelog/changesets/211-parking-plate-handover-na.yaml

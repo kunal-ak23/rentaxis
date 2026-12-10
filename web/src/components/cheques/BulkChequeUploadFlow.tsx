@@ -53,6 +53,8 @@ type RowState = {
   chequeNumber: string;
   bankName: string;
   payerName: string;
+  /** The account the cheque is drawn on, as the OCR read it; bank reconciliation matches on it. */
+  draweeAccountNo: string;
   chequeDate: string | null;
   amount: number | null;
   rowId: string | null;
@@ -116,6 +118,7 @@ function rowsForFile(fileId: string, response: ChequeMultiExtractionResponse | n
       chequeNumber: ex?.chequeNumber ?? "",
       bankName: ex?.bankName ?? "",
       payerName: ex?.payerName ?? "",
+      draweeAccountNo: ex?.draweeAccountNo ?? "",
       chequeDate: ex?.chequeDate ?? null,
       amount: ex?.amount ?? null,
       rowId: null,
@@ -306,6 +309,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
           chequeNumber: typed.chequeNumber.trim() ? typed.chequeNumber : r.chequeNumber,
           bankName: typed.bankName.trim() ? typed.bankName : r.bankName,
           payerName: typed.payerName.trim() ? typed.payerName : r.payerName,
+          draweeAccountNo: typed.draweeAccountNo.trim() ? typed.draweeAccountNo : r.draweeAccountNo,
           chequeDate: typed.chequeDate ?? r.chequeDate,
           amount: typed.amount ?? r.amount,
           rowId: typed.rowId,
@@ -404,6 +408,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
           chequeDate: r.chequeDate,
           bankName: r.bankName.trim(),
           payerName: r.payerName.trim() || null,
+          draweeAccountNo: r.draweeAccountNo.trim() || null,
           imageUrl: det?.image.url,
           imageBlobPath: det?.image.blobPath,
           imageUploadedAt: det?.image.uploadedAt,
@@ -571,6 +576,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                     <th>{t("colChequeNumber")}</th>
                     <th>{t("colBank")}</th>
                     <th>{t("colPayer")}</th>
+                    <th>{t("colDraweeAccount")}</th>
                     <th>{t("colChequeDate")}</th>
                     <th>{t("colAmount")}</th>
                     <th>{t("colInstallment")}</th>
@@ -692,6 +698,16 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                         </td>
                         <td className="pe-2">
                           <input
+                            dir="ltr"
+                            aria-label={t("colDraweeAccount")}
+                            data-testid={`drawee-${row.itemId}`}
+                            value={row.draweeAccountNo}
+                            onChange={e => updateRow(row.itemId, { draweeAccountNo: e.target.value })}
+                            className="w-36 rounded border border-border px-1 py-0.5"
+                          />
+                        </td>
+                        <td className="pe-2">
+                          <input
                             type="date"
                             value={row.chequeDate ?? ""}
                             onChange={e => updateRow(row.itemId, { chequeDate: e.target.value || null })}
@@ -748,7 +764,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       </tr>
                       {amountMismatch(row) && (
                         <tr>
-                          <td colSpan={10} className="pb-2">
+                          <td colSpan={11} className="pb-2">
                             <label
                               data-testid="amount-mismatch"
                               className="flex flex-wrap items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900"
@@ -766,7 +782,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       )}
                       {payeeCheck === "MISMATCH" && (
                         <tr>
-                          <td colSpan={10} className="pb-2">
+                          <td colSpan={11} className="pb-2">
                             <div
                               data-testid="payee-mismatch"
                               role="alert"
@@ -790,7 +806,7 @@ export default function BulkChequeUploadFlow({ leaseId, rows, onlyChequeId, onSu
                       )}
                       {payeeCheck === "UNREADABLE" && (
                         <tr>
-                          <td colSpan={10} className="pb-2">
+                          <td colSpan={11} className="pb-2">
                             <p data-testid="payee-unreadable" className="text-[11px] text-muted">
                               {t("payeeUnreadable")}
                             </p>

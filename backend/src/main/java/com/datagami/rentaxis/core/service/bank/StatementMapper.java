@@ -25,15 +25,26 @@ public final class StatementMapper {
      * column; otherwise {@code chequeCandidates} holds the pattern's hits, and the
      * import keeps one only if it is a cheque the books know (PR #353 review).
      */
+    /**
+     * {@code draweeAccountNo} (changeset 208): from the mapped drawee-account column,
+     * else the profile's narration pattern, else null.
+     */
     public record Row(int fileRow, LocalDate txnDate, LocalDate valueDate, String description, String reference,
-                      String chequeNo, BigDecimal amount, BigDecimal balance, List<String> chequeCandidates) {
+                      String chequeNo, BigDecimal amount, BigDecimal balance, List<String> chequeCandidates,
+                      String draweeAccountNo) {
+        public Row(int fileRow, LocalDate txnDate, LocalDate valueDate, String description, String reference,
+                   String chequeNo, BigDecimal amount, BigDecimal balance, List<String> chequeCandidates) {
+            this(fileRow, txnDate, valueDate, description, reference, chequeNo, amount, balance, chequeCandidates, null);
+        }
+
         public Row(int fileRow, LocalDate txnDate, LocalDate valueDate, String description, String reference,
                    String chequeNo, BigDecimal amount, BigDecimal balance) {
-            this(fileRow, txnDate, valueDate, description, reference, chequeNo, amount, balance, List.of());
+            this(fileRow, txnDate, valueDate, description, reference, chequeNo, amount, balance, List.of(), null);
         }
 
         public Row withChequeNo(String no) {
-            return new Row(fileRow, txnDate, valueDate, description, reference, no, amount, balance, chequeCandidates);
+            return new Row(fileRow, txnDate, valueDate, description, reference, no, amount, balance, chequeCandidates,
+                    draweeAccountNo);
         }
     }
 
@@ -58,7 +69,7 @@ public final class StatementMapper {
     }
 
     public static final List<String> FIELDS = List.of("txnDate", "valueDate", "description", "reference", "debit",
-            "credit", "amount", "amountSign", "balance", "chequeNo");
+            "credit", "amount", "amountSign", "balance", "chequeNo", "draweeAccount");
     private static final int MAX_ERRORS = 50;
     private static final Pattern OPENING = Pattern.compile("(?i)\\b(opening balance|balance b/?f|brought forward|previous balance)\\b");
     private static final Pattern CLOSING = Pattern.compile("(?i)\\b(closing balance|balance c/?f|carried forward|available balance|ledger balance)\\b");
@@ -95,6 +106,9 @@ public final class StatementMapper {
                 ? List.of("dd/MM/yyyy", "dd-MMM-yyyy", "dd/MM/yy") : List.of(p.getDateFormats());
         Pattern chequePattern = Pattern.compile(p.getChequeNoPattern() == null ? "\\b\\d{6}\\b" : p.getChequeNoPattern());
         char decimal = ",".equals(p.getDecimalSeparator()) ? ',' : '.';
+        // Changeset 208: read only when the profile says how; a profile saved before reads none.
+        Pattern draweePattern = p.getDraweeAccountPattern() == null || p.getDraweeAccountPattern().isBlank()
+                ? null : Pattern.compile(p.getDraweeAccountPattern());
         List<int[]> textDates = new ArrayList<>();
 
         List<Row> rows = new ArrayList<>();
@@ -173,9 +187,11 @@ public final class StatementMapper {
             String reference = blankToNull(text(grid, r, col.get("reference")));
             String chequeNo = col.containsKey("chequeNo") ? blankToNull(text(grid, r, col.get("chequeNo"))) : null;
             List<String> candidates = col.containsKey("chequeNo") ? List.of() : allMatches(chequePattern, reference, description);
+            String drawee = col.containsKey("draweeAccount") ? DraweeAccount.clean(text(grid, r, col.get("draweeAccount")))
+                    : draweePattern == null ? null : firstDrawee(draweePattern, description, reference);
             if (description.isEmpty()) description = reference == null ? "(no description)" : reference;
             rows.add(new Row(fileRow, txn, value, cut(description, 2000), cut(reference, 200), cut(chequeNo, 50),
-                    amount, balance, candidates));
+                    amount, balance, candidates, drawee));
         }
         if (errors.size() >= MAX_ERRORS) errors.add("… and more; fix these first");
         // Said first: a month-first file otherwise shows up as a page of date errors.
@@ -303,6 +319,20 @@ public final class StatementMapper {
 
     private static String example(List<int[]> dates, int over) {
         return dates.stream().filter(d -> d[over] > 12).findFirst().map(d -> d[0] + "/" + d[1]).orElse("");
+    }
+
+    /** The pattern's first hit in the narration, then the reference: its first group when it has one, else the match. */
+    static String firstDrawee(Pattern p, String... texts) {
+        for (String s : texts) {
+            if (s == null) continue;
+            java.util.regex.Matcher m = p.matcher(s);
+            if (m.find()) {
+                String hit = m.groupCount() >= 1 && m.group(1) != null ? m.group(1) : m.group();
+                String clean = DraweeAccount.clean(hit);
+                if (clean != null) return clean;
+            }
+        }
+        return null;
     }
 
     private static List<String> allMatches(Pattern p, String... texts) {
