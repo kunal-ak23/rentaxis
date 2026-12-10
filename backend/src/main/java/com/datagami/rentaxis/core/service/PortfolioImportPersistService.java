@@ -160,11 +160,36 @@ public class PortfolioImportPersistService {
         Sheet rentersSheet = PortfolioSheets.tenants(workbook);
         Sheet leasesSheet = PortfolioSheets.contracts(workbook);
 
-        // 1. Create Properties
+        // 7 Dec 2026 meeting: what the organisation already holds of the properties this
+        // workbook names — the same answer the validator acted on (PortfolioExisting).
+        UUID tenantId = com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId();
+        Set<String> sheetPropertyNames = new LinkedHashSet<>();
+        for (int i = 1; i <= propertiesSheet.getLastRowNum(); i++) {
+            Row row = propertiesSheet.getRow(i);
+            if (row != null && !isRowEmpty(row) && !getCellString(row, 0).isEmpty()) {
+                sheetPropertyNames.add(getCellString(row, 0));
+            }
+        }
+        PortfolioExisting existing = PortfolioExisting.load(tenantId, propertyRepository, unitRepository,
+                sheetPropertyNames);
+
+        // 1. Create Properties — or use the organisation's own, untouched.
         Map<String, Property> propertyMap = new LinkedHashMap<>();
+        Set<UUID> heldPropertyIds = new HashSet<>();
+        int propertiesCreated = 0;
         for (int i = 1; i <= propertiesSheet.getLastRowNum(); i++) {
             Row row = propertiesSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+
+            Property held = existing.property(getCellString(row, 0));
+            if (held != null) {
+                // Its fields are not overwritten. Its ledger leaves are made if missing,
+                // as for a new one: the leases about to be written post against them.
+                propertyAccountService.generateMissing(held.getId());
+                propertyMap.put(getCellString(row, 0).toLowerCase(), held);
+                heldPropertyIds.add(held.getId());
+                continue;
+            }
 
             Property p = new Property();
             p.setNameEn(getCellString(row, 0));
@@ -185,11 +210,20 @@ public class PortfolioImportPersistService {
             // credit account from the property's mapping when it is applied.
             propertyAccountService.generateMissing(saved.getId());
             propertyMap.put(p.getNameEn().toLowerCase(), saved);
+            propertiesCreated++;
         }
-        job.setPropertiesCreated(propertyMap.size());
+        job.setPropertiesCreated(propertiesCreated);
 
-        // 2. Create Buildings (deduplicate by property + buildingName)
+        // 2. Create Buildings (deduplicate by property + buildingName). An existing
+        // property's own buildings are used by name (case ignored).
         Map<String, Building> buildingMap = new LinkedHashMap<>(); // "propertyName|buildingName" -> Building
+        for (Map.Entry<String, Property> e : propertyMap.entrySet()) {
+            if (!heldPropertyIds.contains(e.getValue().getId())) continue;
+            for (Building b : buildingRepository.findByPropertyId(e.getValue().getId())) {
+                if (b.getNameEn() == null) continue;
+                buildingMap.putIfAbsent(e.getKey() + "|" + b.getNameEn().trim().toLowerCase(), b);
+            }
+        }
         int buildingsCreated = 0;
         for (int i = 1; i <= unitsSheet.getLastRowNum(); i++) {
             Row row = unitsSheet.getRow(i);
@@ -211,19 +245,31 @@ public class PortfolioImportPersistService {
         }
         job.setBuildingsCreated(buildingsCreated);
 
-        // 3. Create Units
+        // 3. Create Units — or use the existing property's own, untouched.
         Map<String, Unit> unitMap = new LinkedHashMap<>(); // "propertyName|buildingName|unitNumber" -> Unit
+        Set<UUID> heldUnitIds = new HashSet<>();
+        int unitsCreated = 0;
+        // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
+        UnitsSheetColumns unitCols = UnitsSheetColumns.of(unitsSheet);
         for (int i = 1; i <= unitsSheet.getLastRowNum(); i++) {
             Row row = unitsSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
 
-            String propertyName = getCellString(row, 0);
-            String buildingName = getCellString(row, 1);
-            String unitNumber = getCellString(row, 2);
-            String unitType = getCellString(row, 3);
-            String sizeSqft = getCellString(row, 4);
-            String expectedRent = getCellString(row, 5);
-            String dewaPremiseNo = getCellString(row, 6);
+            UnitsSheetColumns.Cells cells = unitCols.read(row);
+            String propertyName = cells.property();
+            String buildingName = cells.building();
+            String unitNumber = cells.unitNumber();
+            String unitType = cells.unitType();
+            String expectedRent = cells.expectedRent();
+            String dewaPremiseNo = cells.dewa();
+            String unitKey = propertyName.toLowerCase() + "|" + buildingName.toLowerCase() + "|" + unitNumber.toLowerCase();
+
+            Unit held = existing.unit(propertyName, buildingName, unitNumber);
+            if (held != null) {
+                unitMap.put(unitKey, held);
+                heldUnitIds.add(held.getId());
+                continue;
+            }
 
             Property property = propertyMap.get(propertyName.toLowerCase());
             Unit u = new Unit();
@@ -237,23 +283,37 @@ public class PortfolioImportPersistService {
             if (!unitType.isEmpty()) {
                 u.setType(UnitType.valueOf(unitType.toUpperCase()));
             }
-            if (!sizeSqft.isEmpty()) {
-                u.setSizeSqft(new BigDecimal(sizeSqft));
-            }
+            // Always square feet in size_sqft; the unit it was typed in kept for display.
+            u.setSizeSqft(unitCols.sizeSqft(cells, "Units", i + 1, new ArrayList<>()));
+            u.setAreaUnit(UnitsSheetColumns.areaUnit(cells));
             if (!expectedRent.isEmpty()) {
                 u.setExpectedRent(new BigDecimal(expectedRent));
             }
             u.setDewaPremiseNumber(UnitRules.normaliseDewa(dewaPremiseNo));
 
-            unitMap.put(propertyName.toLowerCase() + "|" + buildingName.toLowerCase() + "|" + unitNumber.toLowerCase(), unitRepository.save(u));
+            unitMap.put(unitKey, unitRepository.save(u));
+            unitsCreated++;
         }
-        job.setUnitsCreated(unitMap.size());
+        job.setUnitsCreated(unitsCreated);
 
-        // 4. Create Renters
+        // 4. Create Renters — or use the organisation's one renter of that email, untouched.
+        List<String> sheetEmails = new ArrayList<>();
+        for (int i = 1; i <= rentersSheet.getLastRowNum(); i++) {
+            Row row = rentersSheet.getRow(i);
+            if (row != null && !isRowEmpty(row)) sheetEmails.add(getCellString(row, 2));
+        }
+        Map<String, List<Renter>> heldRenters = existing.renters(renterRepository, sheetEmails);
         Map<String, Renter> renterMap = new LinkedHashMap<>(); // email -> Renter
+        int rentersCreated = 0;
         for (int i = 1; i <= rentersSheet.getLastRowNum(); i++) {
             Row row = rentersSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+
+            List<Renter> held = heldRenters.get(getCellString(row, 2).trim().toLowerCase(Locale.ROOT));
+            if (held != null && held.size() == 1) {
+                renterMap.put(getCellString(row, 2).toLowerCase(), held.get(0));
+                continue;
+            }
 
             Renter r = new Renter();
             r.setNameEn(getCellString(row, 0));
@@ -262,8 +322,13 @@ public class PortfolioImportPersistService {
             r.setPhone(com.datagami.rentaxis.core.util.PhoneNumbers.forTenant(getCellString(row, 3)));
 
             renterMap.put(r.getEmail().toLowerCase(), renterRepository.save(r));
+            rentersCreated++;
         }
-        job.setRentersCreated(renterMap.size());
+        job.setRentersCreated(rentersCreated);
+
+        // The leases already on the units this workbook re-uses: a row that is one of them
+        // again (the same file uploaded twice) is skipped, as the validator said it would be.
+        Map<UUID, List<Lease>> openOnHeldUnits = existing.openLeases(leaseRepository, heldUnitIds);
 
         // 5. Pre-read the optional Cheques sheet, keyed by lease.
         Map<String, List<ChequeRow>> chequesByLeaseKey = readChequesSheet(workbook);
@@ -319,6 +384,20 @@ public class PortfolioImportPersistService {
                 throw new IllegalStateException(
                         "Renter not found during persist for email: " + renterEmail +
                         " — this indicates a validation bug, please report it");
+            }
+            if (unit.getId() != null && heldUnitIds.contains(unit.getId())) {
+                List<Lease> overlapping = new ArrayList<>();
+                for (Lease l : openOnHeldUnits.getOrDefault(unit.getId(), List.of())) {
+                    if (PortfolioExisting.overlapping(List.of(l), startDate, endDate) != null) overlapping.add(l);
+                }
+                if (overlapping.stream().anyMatch(l -> PortfolioExisting.sameContract(l, renterEmail, startDate, endDate))) {
+                    continue; // already imported; the validator's warning says so
+                }
+                if (!overlapping.isEmpty()) {
+                    // Taken since validation ran (somebody let the unit meanwhile).
+                    throw new ImportRowRefusedException(new ImportErrorDTO("Leases", i + 1, "UnitNumber",
+                            PortfolioExisting.contractSentence(unitNumber, propertyName, overlapping.get(0))));
+                }
             }
 
             // Compute monthlyRent + totalRent. Fixes the prior bug where monthlyRent
@@ -448,7 +527,10 @@ public class PortfolioImportPersistService {
                 bookingDeposit = new ChequeRowInput(null, null, lease.getContractDate(), bdNum,
                         parseDate(bdDateStr), bdBank, null, null,
                         parseDecimalOrZero(bdAmt), "Booking Deposit", ChequeMode.PDC, null,
-                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                        // Changeset 210: required with the other BookingDeposit_* columns.
+                        .withMicr(blankOrNull(ChequeMicrColumns.routing(row, leaseHi.col(BOOKING_ROUTING))),
+                                blankOrNull(ChequeMicrColumns.account(row, leaseHi.col(BOOKING_ACCOUNT))));
             }
 
             // ---- the cheque grid ----
@@ -472,7 +554,7 @@ public class PortfolioImportPersistService {
             ChequeMode signingMode = depMethod.isEmpty() ? leaseMode : chequeMode(depMethod);
             List<ChequeRowInput> sheetRows = new ArrayList<>();
             for (ChequeRow ch : chequeRows) {
-                sheetRows.add(chequeInput(ch, savedLease));
+                sheetRows.add(chequeInput(ch, savedLease, paymentMethodStr));
             }
             if (!chequeRows.isEmpty()) {
                 savedLease.setPaymentTerms(chequeRows.size());
@@ -483,10 +565,14 @@ public class PortfolioImportPersistService {
             boolean canGenerate = !chequeRows.isEmpty()
                     || (savedLease.getPaymentTerms() != null && savedLease.getPaymentTerms() >= 1);
             if (canGenerate) {
+                // Client, 7 Dec 2026: a deposit paid another way than the rent (cash
+                // beside cheques) is a row of its own. Folded into cheque 1 it took
+                // the rent's mode, and the contract printed cash as a cheque.
+                Boolean fold = signingMode == leaseMode ? null : Boolean.FALSE;
                 ChequeGenerationService.Proposal proposal = chequeGenerationService.proposeForSystemImport(
                         savedLease,
                         new GenerateChequesRequest(savedLease.getPaymentTerms(), startDate,
-                                null, null, null, null, null),
+                                null, null, null, fold, null),
                         chequeRows.isEmpty());
                 if (proposal.problem() != null) {
                     gridProblem = proposal.problem();
@@ -494,7 +580,9 @@ public class PortfolioImportPersistService {
                     // Rent instalments take the lease's method; the rows due at
                     // signing (deposit, fees) take DepositPaymentMethod when given.
                     for (ChequeGenerationService.Row r : proposal.rows()) {
-                        boolean atSigning = !chequeRows.isEmpty() || !r.narration().startsWith("Rent");
+                        boolean atSigning = !chequeRows.isEmpty()
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT
+                                || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE;
                         // The generator's own VAT for the row (review P2-3): a deposit
                         // row it wrote carries none, and must not be handed the rent's
                         // VAT by the pro-rata default.
@@ -555,7 +643,14 @@ public class PortfolioImportPersistService {
             // it, so a row that does not post never shows as occupied.
             String label = unitNumber + " / " + renterEmail;
             if (wantsActive) {
-                if (gridProblem == null) {
+                if (gridProblem == null && chequeRows.isEmpty() && !generatedUnnumbered.isEmpty()) {
+                    // Changeset 210 (client ruling 9 Dec 2026): a cheque's number, routing and
+                    // account numbers are mandatory. With no Cheques-sheet rows the import
+                    // generated the cheque grid and none of them is known, so the contract is
+                    // not posted: it lands as a DRAFT, staff type the three on the grid, and
+                    // the post's own gate asks for them.
+                    allWarnings.add(new ImportErrorDTO("Leases", i + 1, "Status", SHEETLESS_DRAFT));
+                } else if (gridProblem == null) {
                     toPost.add(new PendingPost(savedLease.getId(), i + 1, label, Set.copyOf(generatedUnnumbered)));
                 } else {
                     allWarnings.add(importedAsDraft(i + 1, gridProblem));
@@ -633,12 +728,17 @@ public class PortfolioImportPersistService {
             details.setChequesWithoutNumber(unnumbered);
             warnings.add(ImportErrorDTO.file("Cheques", "UniqueId", unnumbered
                     + (unnumbered == 1 ? " cheque" : " cheques")
-                    + " imported without a number — add them in Cheque details"));
+                    + " imported without a cheque number, routing number or account number"
+                    + " — add them in Cheque details"));
         }
         details.setWarnings(warnings.isEmpty() ? null : warnings);
         writeDetails(job, details);
         importJobRepository.save(job);
     }
+
+    /** Changeset 210: a contract whose cheque grid the import had to generate is left a draft. */
+    static final String SHEETLESS_DRAFT = "Cheques sheet has no rows for this contract; it was created as a draft."
+            + " Enter cheque number, routing number and account number on the contract, then post.";
 
     /** "Imported as draft: <reason>", against the Leases row — never a silent DRAFT. */
     private static ImportErrorDTO importedAsDraft(int rowNum, String reason) {
@@ -655,16 +755,34 @@ public class PortfolioImportPersistService {
     }
 
     /**
-     * Take a booking cheque off the rows the import generated, first row first; a
-     * row brought to zero is dropped.
+     * Take a booking cheque off the rows the import generated: the deposit rows
+     * first, then the fee rows, then the rest in order; a row brought to zero is
+     * dropped.
+     *
+     * <p>A booking cheque is paid toward what is due at signing. Folded (one MIXED
+     * cheque 1 and the rent instalments) that is cheque 1, first in the list. Unfolded
+     * — a deposit paid another way than the rent (PR #527) — the generator writes
+     * the rent instalments first and the deposit and fees last, so walking the list
+     * in order took the booking off rent cheque 1 and left the deposit whole: rent
+     * rows short of the rent and deposit rows over the deposit (review of #527).</p>
      *
      * @return why it could not be placed, or null. It can only fail when the booking
      *         cheque is worth more than everything the import generated — with a
      *         Cheques sheet, more than the deposit and fees together.
      */
     static String takeBookingOff(List<ChequeRowInput> generated, BigDecimal booking) {
+        List<Integer> order = new ArrayList<>();
+        for (ChequeRowKind kind : List.of(ChequeRowKind.DEPOSIT, ChequeRowKind.FEE)) {
+            for (int k = 0; k < generated.size(); k++) {
+                if (generated.get(k).rowKind() == kind) order.add(k);
+            }
+        }
+        for (int k = 0; k < generated.size(); k++) {
+            if (!order.contains(k)) order.add(k);
+        }
         BigDecimal left = booking;
-        for (int k = 0; k < generated.size() && left.signum() > 0; k++) {
+        for (int idx = 0; idx < order.size() && left.signum() > 0; idx++) {
+            int k = order.get(idx);
             ChequeRowInput r = generated.get(k);
             BigDecimal take = r.amount().min(left);
             left = left.subtract(take);
@@ -675,7 +793,7 @@ public class PortfolioImportPersistService {
             BigDecimal vat = r.vatAmount() == null ? null : r.vatAmount().min(rest);
             generated.set(k, new ChequeRowInput(r.id(), r.seqNo(), r.postingDate(), r.chequeNumber(),
                     r.chequeDate(), r.payeeBank(), r.payerName(), r.debitAccountId(), rest, r.narration(), r.mode(),
-                    vat, r.rowKind()));
+                    vat, r.rowKind(), r.draweeAccountNo(), r.routingNumber()));
         }
         generated.removeIf(r -> r.amount().signum() == 0);
         if (left.signum() > 0) {
@@ -795,7 +913,10 @@ public class PortfolioImportPersistService {
                     uniqueId.isEmpty() ? null : uniqueId,
                     bank.isEmpty() ? null : bank,
                     amount,
-                    method.isEmpty() ? null : method);
+                    method.isEmpty() ? null : method,
+                    // Changeset 210: required on a CHEQUE row by the validator.
+                    ChequeMicrColumns.routing(row, hi.col(ChequeMicrColumns.ROUTING)),
+                    ChequeMicrColumns.account(row, hi.col(ChequeMicrColumns.ACCOUNT)));
             byKey.computeIfAbsent(leaseKey(pname, unum, email), k -> new ArrayList<>()).add(ch);
         }
         return byKey;
@@ -808,8 +929,17 @@ public class PortfolioImportPersistService {
     }
 
     /** Cheques-sheet row, with the lease's PaymentMethod already substituted in when blank. */
+    static final String BOOKING_ROUTING = "BookingDeposit_RoutingNo";
+    static final String BOOKING_ACCOUNT = "BookingDeposit_AccountNo";
+
     record ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
-                             String uniqueId, String bank, BigDecimal amount, String method) {}
+                             String uniqueId, String bank, BigDecimal amount, String method,
+                             String routingNo, String accountNo) {
+        ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
+                  String uniqueId, String bank, BigDecimal amount, String method) {
+            this(installmentNo, dueDate, chequeOrPaymentDate, uniqueId, bank, amount, method, null, null);
+        }
+    }
 
     /**
      * One Cheques-sheet row as a grid row.
@@ -824,8 +954,8 @@ public class PortfolioImportPersistService {
      * reference, not a cheque number — so a sheet that put a reference in the
      * UniqueID column of a CASH row has it dropped rather than the lease refused.</p>
      */
-    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease) {
-        ChequeMode mode = chequeMode(ch.method());
+    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease, String leasePaymentMethod) {
+        ChequeMode mode = chequeMode(resolvedMethod(ch.method(), leasePaymentMethod));
         LocalDate chequeDate = ch.chequeOrPaymentDate() != null ? ch.chequeOrPaymentDate() : ch.dueDate();
         return new ChequeRowInput(
                 null, null,
@@ -836,7 +966,30 @@ public class PortfolioImportPersistService {
                 null, null,
                 ch.amount(),
                 "Rent - " + ChequeGenerationService.ordinal(ch.installmentNo()) + " Installment",
-                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT)
+                .withMicr(mode == ChequeMode.PDC ? blankOrNull(ch.routingNo()) : null,
+                        mode == ChequeMode.PDC ? blankOrNull(ch.accountNo()) : null);
+    }
+
+    private static String blankOrNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /**
+     * A Cheques-sheet row's Method: blank takes the lease's PaymentMethod, itself CHEQUE
+     * when blank. The validator ({@code PortfolioImportService}) and this persist read it
+     * through here alike, so a row the validator took for a transfer is never written as
+     * a cheque that skipped the MICR check (review of #526).
+     */
+    static String resolvedMethod(String rowMethod, String leasePaymentMethod) {
+        if (rowMethod != null && !rowMethod.isBlank()) return rowMethod.trim().toUpperCase(Locale.ROOT);
+        return leasePaymentMethod == null || leasePaymentMethod.isBlank()
+                ? "CHEQUE" : leasePaymentMethod.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /** Whether a resolved Method is written as a post-dated cheque, so carries the MICR pair. */
+    static boolean isPdcMethod(String resolvedMethod) {
+        return chequeMode(resolvedMethod) == ChequeMode.PDC;
     }
 
     /** The sheet's PaymentMethod vocabulary as register modes. ONLINE is never typed in. */

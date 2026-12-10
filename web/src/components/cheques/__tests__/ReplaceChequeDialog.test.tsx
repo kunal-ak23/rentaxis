@@ -42,6 +42,12 @@ afterEach(() => {
     replace.mockClear();
 });
 
+/** Client ruling 9 Dec 2026: a replacement cheque carries its MICR line's two numbers. */
+function typeMicr(i: number, routing = "302620122", account = "0101234567001") {
+    fireEvent.change(screen.getByTestId(`replace-row-${i}-routing`), { target: { value: routing } });
+    fireEvent.change(screen.getByTestId(`replace-row-${i}-account`), { target: { value: account } });
+}
+
 describe("ReplaceChequeDialog", () => {
     it("labels its date field as the replacement date, not a deposit date (#84)", () => {
         renderDialog(bouncedCheque(10000));
@@ -54,7 +60,44 @@ describe("ReplaceChequeDialog", () => {
         expect((screen.getByTestId("replace-row-0-amount") as HTMLInputElement).value).toBe("10000");
         expect(screen.getByTestId("replace-residual")).toHaveTextContent("residual 0.00 stays in rent receivable");
         expect(screen.getByTestId("replace-residual")).toHaveAttribute("data-over", "false");
+        // A cheque replacement waits for the MICR pair, and says so.
+        expect(screen.getByTestId("replace-confirm")).toBeDisabled();
+        expect(screen.getByTestId("replace-row-errors")).toHaveTextContent(
+            "Row 1: type the routing number from the cheque’s MICR line (9 digits)");
+        expect(screen.getByTestId("replace-row-errors")).toHaveTextContent(
+            "Row 1: type the account number from the cheque’s MICR line");
+        typeMicr(0);
         expect(screen.getByTestId("replace-confirm")).toBeEnabled();
+        expect(screen.queryByTestId("replace-row-errors")).toBeNull();
+    });
+
+    it("needs both MICR numbers, well formed, on a cheque replacement and sends them", async () => {
+        renderDialog(bouncedCheque(10000));
+        expect(screen.getByTestId("replace-row-0-routing")).toHaveAttribute("dir", "ltr");
+        expect(screen.getByTestId("replace-row-0-account")).toHaveAttribute("dir", "ltr");
+        expect(screen.getByLabelText("Routing no.")).toBe(screen.getByTestId("replace-row-0-routing"));
+        typeMicr(0, "30262012", "0101234567001");
+        expect(screen.getByTestId("replace-confirm")).toBeDisabled();
+        expect(screen.getByTestId("replace-row-errors")).toHaveTextContent("Row 1: the routing number must be exactly 9 digits");
+        typeMicr(0, "302 620 122", "0101-234567-001");
+        expect(screen.getByTestId("replace-confirm")).toBeEnabled();
+        fireEvent.click(screen.getByTestId("replace-confirm"));
+        await waitFor(() => expect(replace).toHaveBeenCalled());
+        expect(replace).toHaveBeenCalledWith("c1", expect.objectContaining({
+            replacements: [expect.objectContaining({ mode: "PDC", routingNumber: "302 620 122", draweeAccountNo: "0101-234567-001" })],
+        }));
+    });
+
+    it("drops the MICR fields for a cash replacement", async () => {
+        renderDialog(bouncedCheque(10000));
+        typeMicr(0);
+        fireEvent.change(screen.getByTestId("replace-row-0-mode"), { target: { value: "CASH" } });
+        expect(screen.queryByTestId("replace-row-0-routing")).toBeNull();
+        fireEvent.click(screen.getByTestId("replace-confirm"));
+        await waitFor(() => expect(replace).toHaveBeenCalled());
+        expect(replace).toHaveBeenCalledWith("c1", expect.objectContaining({
+            replacements: [expect.objectContaining({ mode: "CASH", routingNumber: null, draweeAccountNo: null })],
+        }));
     });
 
     it("does not offer ONLINE as a replacement mode — the server refuses it", () => {
@@ -89,6 +132,7 @@ describe("ReplaceChequeDialog", () => {
         fireEvent.click(screen.getByTestId("replace-add-row"));
         fireEvent.change(screen.getByTestId("replace-row-0-amount"), { target: { value: "6000" } });
         fireEvent.change(screen.getByTestId("replace-row-0-number"), { target: { value: "CHQ-900" } });
+        typeMicr(0);
         fireEvent.change(screen.getByTestId("replace-row-1-mode"), { target: { value: "CASH" } });
         fireEvent.change(screen.getByTestId("replace-row-1-amount"), { target: { value: "4000" } });
 
@@ -126,6 +170,7 @@ describe("ReplaceChequeDialog", () => {
 
     it("blocks submit on a row the server's row rules would refuse", () => {
         renderDialog(bouncedCheque(10000));
+        typeMicr(0);
         fireEvent.change(screen.getByTestId("replace-row-0-date"), { target: { value: "" } });
         expect(screen.getByTestId("replace-confirm")).toBeDisabled();
 

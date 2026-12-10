@@ -11,6 +11,7 @@ import { businessTodayIso } from "@/lib/businessDate";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import SideDrawer from "@/components/ui/SideDrawer";
+import { formatArea } from "@/lib/units/area";
 import {
     BOARD_STATUSES, buildBoard, countByStatus,
     type BoardBuilding, type BoardCell, type BoardStatus, type BoardUnit,
@@ -239,7 +240,7 @@ function UnitPanel({ cell, propertyId }: { cell: BoardCell; propertyId: string }
             <div>
                 {row(t("unitNumber"), <bdi>{unit.unitNumber}</bdi>)}
                 {unit.type && row(t("type"), unit.type)}
-                {unit.sizeSqft ? row(t("size"), <bdi dir="ltr">{unit.sizeSqft} sq ft</bdi>) : null}
+                {unit.sizeSqft ? row(t("size"), <bdi dir="ltr">{formatArea(unit.sizeSqft, unit.areaUnit, au => t(`areaUnit${au}`))}</bdi>) : null}
                 {unit.expectedRent ? row(t("expectedRent"), <bdi dir="ltr">{fmtAmount(unit.expectedRent)}</bdi>) : null}
                 {unit.currentTenantName && row(t("currentTenant"), unit.currentTenantName)}
                 {unit.nextLeaseStart && row(t("nextLease"), `${unit.nextTenantName ?? "—"} · ${fmtIsoDate(unit.nextLeaseStart, locale)}`)}

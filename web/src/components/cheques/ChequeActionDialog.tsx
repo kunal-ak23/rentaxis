@@ -20,7 +20,7 @@ import {
 } from "@/lib/api/leasing";
 import { vatMoveFor, type VatMove } from "./vatMove";
 import type { RegisterAction } from "./registerActions";
-import { chequeRowIsValid } from "./chequeRowRules";
+import { accountIsValid, chequeRowIsValid, normalizeMicr, routingIsValid } from "./chequeRowRules";
 import { chequeTitle } from "./chequeLabel";
 import { useStatementCoverGuard } from "@/lib/statementCoverGuard";
 import { serverText } from "@/components/finance/bankrec/serverText";
@@ -92,6 +92,8 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
     const [chequeNumber, setChequeNumber] = useState("");
     const [chequeDate, setChequeDate] = useState("");
     const [payeeBank, setPayeeBank] = useState("");
+    const [draweeAccountNo, setDraweeAccountNo] = useState("");
+    const [routingNumber, setRoutingNumber] = useState("");
     const [amount, setAmount] = useState(0);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -115,6 +117,8 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
         setChequeNumber(action === "replace" ? "" : cheque.chequeNumber ?? "");
         setChequeDate((cheque.chequeDate ?? "").slice(0, 10));
         setPayeeBank(cheque.payeeBank ?? "");
+        setDraweeAccountNo(cheque.draweeAccountNo ?? "");
+        setRoutingNumber(cheque.routingNumber ?? "");
         setAmount(cheque.amount);
         setError(null);
         setVatMove(null);
@@ -195,6 +199,11 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
     const replaceMustMatch = action === "replace" && cheque.status !== "BOUNCED"
         && Math.abs((amount || 0) - cheque.amount) > 0.005;
 
+    // A MICR field counts as changed when it differs from what the cheque has stored.
+    const accountChanged = draweeAccountNo.trim() !== (cheque.draweeAccountNo ?? "").trim();
+    const routingChanged = routingNumber.trim() !== (cheque.routingNumber ?? "").trim();
+    const micrChanged = accountChanged || routingChanged;
+
     const submit = async () => {
         setBusy(true);
         setError(null);
@@ -237,6 +246,12 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                         amount: cheque.amount,
                         narration: cheque.narration,
                         mode: cheque.mode,
+                        // Only a MICR field the user changed is sent: null tells the server
+                        // "leave it", so a date or bank edit on a cheque stored without the
+                        // numbers saves as it did. "" clears a stored number typed by mistake.
+                        // Changeset 210: when either is sent the server requires both on a PDC.
+                        draweeAccountNo: accountChanged ? draweeAccountNo.trim() : null,
+                        routingNumber: routingChanged ? routingNumber.trim() : null,
                     });
                     break;
                 case "replace":
@@ -274,6 +289,14 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
 
     // Break-it R2 money2 F1/F2: the bank has already done what these record.
     const bankDateAfterToday = BANK_EVENTS.has(action) && isAfterBusinessToday(date);
+    // Changeset 210 (ChequeDetailsService): saving a cheque's details asks for both MICR
+    // fields, well formed. A cash or transfer receipt has no MICR line.
+    // Asked only when the user changed a MICR field: a legacy cheque stored without them
+    // can still have its date, bank or number edited (the server leaves them alone).
+    const micrApplies = action === "details" && cheque.mode === "PDC";
+    const micrIncomplete = micrApplies && micrChanged && (
+        normalizeMicr(routingNumber) == null || normalizeMicr(draweeAccountNo) == null
+        || !routingIsValid(routingNumber) || !accountIsValid(draweeAccountNo));
 
     return (
         <LeaseDialog
@@ -293,6 +316,7 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                 || (action === "receive" && !settlement)
                 || bankDateAfterToday
                 || (action === "bounce" && !failureReason)
+                || micrIncomplete
             }
             confirmTestId={`cheque-${action}-confirm`}
         >
@@ -477,6 +501,44 @@ export default function ChequeActionDialog({ action, cheque, propertyId, onClose
                                 onChange={e => setPayeeBank(e.target.value)}
                             />
                         </div>
+                        {action === "details" && (
+                            <div>
+                                <label className={label} htmlFor="cheque-detail-drawee">{tl("draweeAccountNo")}</label>
+                                <input
+                                    id="cheque-detail-drawee"
+                                    data-testid="cheque-detail-drawee"
+                                    dir="ltr"
+                                    inputMode="numeric"
+                                    className={`${field} font-mono tabular-nums`}
+                                    value={draweeAccountNo}
+                                    maxLength={50}
+                                    onChange={e => setDraweeAccountNo(e.target.value)}
+                                />
+                                <p className="mt-1 text-[11px] text-muted">{tl("draweeAccountNoHint")}</p>
+                            </div>
+                        )}
+                        {micrApplies && (
+                            <div>
+                                <label className={label} htmlFor="cheque-detail-routing">{tl("routingNo")}</label>
+                                <input
+                                    id="cheque-detail-routing"
+                                    data-testid="cheque-detail-routing"
+                                    dir="ltr"
+                                    inputMode="numeric"
+                                    className={`${field} font-mono tabular-nums`}
+                                    aria-invalid={!routingIsValid(routingNumber) || undefined}
+                                    value={routingNumber}
+                                    maxLength={11}
+                                    onChange={e => setRoutingNumber(e.target.value)}
+                                />
+                                <p className="mt-1 text-[11px] text-muted">{tl("routingNumberHint")}</p>
+                            </div>
+                        )}
+                        {micrIncomplete && (
+                            <p role="alert" className="md:col-span-2 text-[11px] text-error" data-testid="cheque-detail-micr-required">
+                                {tl("micrDetailsRequired")}
+                            </p>
+                        )}
                         {action === "replace" && (
                             <div>
                                 <label className={label} htmlFor="cheque-detail-amount">{tl("amount")}</label>

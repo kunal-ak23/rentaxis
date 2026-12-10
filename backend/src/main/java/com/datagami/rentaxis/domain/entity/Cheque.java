@@ -96,6 +96,23 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "payer_name", length = 200)
     private String payerName;
 
+    /**
+     * The account the cheque is drawn on: the payer's account number at the drawee bank,
+     * as the paper or its MICR line prints it (changeset 208). Bank reconciliation pairs a
+     * statement credit with the cheque on it; null when nobody read or typed it.
+     */
+    @Column(name = "drawee_account_no", length = 50)
+    private String draweeAccountNo;
+
+    /**
+     * The bank routing number printed on the cheque's MICR line (UAE: 9 digits, the
+     * drawee bank and branch), changeset 210. Required with {@link #draweeAccountNo}
+     * on every cheque row entered from then on (see {@code ChequeMicr}); null on rows
+     * captured before it, which keep working through every lifecycle step.
+     */
+    @Column(name = "routing_number", length = 9)
+    private String routingNumber;
+
     /** The account cleared funds land in — the bank or cash account for this receipt. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "debit_account_id")

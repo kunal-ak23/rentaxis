@@ -133,7 +133,7 @@ class ReceivablesOpenItemsIT extends AbstractPostgresIT {
         cheques.bounce(first.id(), new ChequeActionRequest(first.chequeDate(), null, ChequeFailureReason.BOUNCE, null));
         replace(c.rows().get(2).id(), new ReplaceChequeRequest(List.of(new ChequeRowInput(null, null, D("2027-01-10"),
                 "000199", D("2027-04-02"), "Emirates NBD", null, null, new BigDecimal("3000"), "Rent 3 (new paper)",
-                ChequeMode.PDC)), D("2027-01-10"), "new paper"));
+                ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)), D("2027-01-10"), "new paper"));
 
         LocalDate asOf = D("2027-01-15");
         Map<String, String> outstanding = only(service.tenantOutstanding(filter(asOf), "it"));
@@ -416,6 +416,6 @@ class ReceivablesOpenItemsIT extends AbstractPostgresIT {
 
     private static ChequeRowInput pdc(int seq, String number, String chequeDate) {
         return new ChequeRowInput(null, seq, CONTRACT, number, D(chequeDate), "Emirates NBD", null, null,
-                new BigDecimal("3000"), "Rent " + seq, ChequeMode.PDC);
+                new BigDecimal("3000"), "Rent " + seq, ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 }

@@ -470,9 +470,14 @@ public class ChequeGenerationService {
         }
         List<String> keptNumbers = new ArrayList<>(rows.size());
         List<String> keptBanks = new ArrayList<>(rows.size());
+        // Changeset 210: the MICR pair typed on old row i travels with its number.
+        List<String> keptRouting = new ArrayList<>(rows.size());
+        List<String> keptAccounts = new ArrayList<>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
             keptNumbers.add(carry ? previous.get(i).getChequeNumber() : null);
             keptBanks.add(carry ? previous.get(i).getPayeeBank() : null);
+            keptRouting.add(carry ? previous.get(i).getRoutingNumber() : null);
+            keptAccounts.add(carry ? previous.get(i).getDraweeAccountNo() : null);
         }
         chequeRepository.deleteByLease_IdAndStatus(leaseId, ChequeStatus.DRAFT);
         chequeRepository.flush();
@@ -494,6 +499,9 @@ public class ChequeGenerationService {
             c.setMode(mode);
             c.setPayeeBank(requestBank ? r.payeeBank() : keptBanks.get(i));
             c.setChequeNumber(keptNumbers.get(i));
+            // Only a cheque carries them: a row regenerated as cash or transfer drops the pair.
+            c.setRoutingNumber(mode == ChequeMode.PDC ? keptRouting.get(i) : null);
+            c.setDraweeAccountNo(mode == ChequeMode.PDC ? keptAccounts.get(i) : null);
             c.setDebitAccount(r.debitAccountId() != null ? debitAccount : defaultFor(mode, lease, debitAccount));
             saved.add(c);
         }
@@ -695,6 +703,21 @@ public class ChequeGenerationService {
      */
     @Transactional
     public List<ChequeDTO> generateNumbers(UUID leaseId, String startingNumber) {
+        return generateNumbers(leaseId, startingNumber, null, null);
+    }
+
+    /**
+     * The same, writing the MICR line's routing and account numbers (changeset 210) on
+     * every row it numbers that has neither yet, when they are given — a cheque book is
+     * one account.
+     */
+    @Transactional
+    public List<ChequeDTO> generateNumbers(UUID leaseId, String startingNumber, String routingNumber, String accountNo) {
+        String routing = com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(routingNumber);
+        String account = com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(accountNo);
+        if (routing != null || account != null) {
+            com.datagami.rentaxis.core.service.cheque.ChequeMicr.check("", routing, account, true);
+        }
         Lease lease = draftLease(leaseId);
         List<Cheque> all = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId);
         List<Cheque> targets = all.stream()
@@ -731,6 +754,12 @@ public class ChequeGenerationService {
         chequeRepository.flush();
         for (int i = 0; i < targets.size(); i++) {
             targets.get(i).setChequeNumber(numbers.get(i));
+            // A row that already carries its own pair (typed, or read off a scan) keeps it.
+            Cheque t = targets.get(i);
+            if (routing != null && t.getRoutingNumber() == null && t.getDraweeAccountNo() == null) {
+                t.setRoutingNumber(routing);
+                t.setDraweeAccountNo(account);
+            }
         }
         chequeRepository.saveAll(targets);
         chequeRepository.flush();
@@ -835,6 +864,7 @@ public class ChequeGenerationService {
             if (row.payerName() != null && !row.payerName().isBlank()) {
                 c.setPayerName(row.payerName());
             }
+            applyMicr(c, row);
             if (row.debitAccountId() != null) {
                 c.setDebitAccount(account(row.debitAccountId()));
             } else if (c.getDebitAccount() == null) {
@@ -885,6 +915,28 @@ public class ChequeGenerationService {
      * @param fallbackPostingDate the journal date for rows that name none — the
      *                            extension's contract date, not today.
      */
+    /**
+     * Changeset 210: the MICR line's routing and account numbers, as typed (already
+     * format-checked by {@code ChequeRowRules}). Null leaves what the row has; blank
+     * clears it. They belong to a cheque only ({@code ChequeMicr.forMode}), so a row that
+     * is not a PDC keeps neither: a row switched from PDC to cash or transfer drops both,
+     * and a later switch back asks for them again rather than reviving stale ones.
+     * Call it after the row's mode is set.
+     */
+    public static void applyMicr(Cheque c, ChequeRowInput row) {
+        if (c.getMode() != null && c.getMode() != ChequeMode.PDC) {
+            c.setRoutingNumber(null);
+            c.setDraweeAccountNo(null);
+            return;
+        }
+        if (row.draweeAccountNo() != null) {
+            c.setDraweeAccountNo(com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.draweeAccountNo()));
+        }
+        if (row.routingNumber() != null) {
+            c.setRoutingNumber(com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.routingNumber()));
+        }
+    }
+
     List<Cheque> appendRows(Lease lease, List<ChequeRowInput> rows, LocalDate fallbackPostingDate) {
         return appendRows(lease, rows, fallbackPostingDate, List.of());
     }
@@ -924,6 +976,7 @@ public class ChequeGenerationService {
             if (row.payerName() != null && !row.payerName().isBlank()) {
                 c.setPayerName(row.payerName());
             }
+            applyMicr(c, row);
             if (row.debitAccountId() != null) {
                 c.setDebitAccount(account(row.debitAccountId()));
             } else {

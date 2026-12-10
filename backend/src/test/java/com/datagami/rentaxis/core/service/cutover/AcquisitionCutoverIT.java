@@ -367,7 +367,7 @@ class AcquisitionCutoverIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new com.datagami.rentaxis.api.dto.lease.AddChargeRequest(signed, signed, null, "Parking",
                 List.of(com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine("PARKING_FEE", "2000")),
                 List.of(new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, signed, "300001", signed,
-                        "Emirates NBD", null, null, new BigDecimal("2100"), null, null))));
+                        "Emirates NBD", null, null, new BigDecimal("2100"), null, null).withMicr(com.datagami.rentaxis.testsupport.LeaseTestFixtures.ROUTING, com.datagami.rentaxis.testsupport.LeaseTestFixtures.ACCOUNT))));
         termination.terminate(leaseId, new com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest(
                 LocalDate.of(2026, 11, 10), null, null, null), null);
 
@@ -396,7 +396,7 @@ class AcquisitionCutoverIT extends AbstractPostgresIT {
         variations.addCharge(leaseId, new com.datagami.rentaxis.api.dto.lease.AddChargeRequest(signed, signed, null, "Parking",
                 List.of(com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine("PARKING_FEE", "2000")),
                 List.of(new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, signed, "300001", signed,
-                        "Emirates NBD", null, null, new BigDecimal("2100"), null, null))));
+                        "Emirates NBD", null, null, new BigDecimal("2100"), null, null).withMicr(com.datagami.rentaxis.testsupport.LeaseTestFixtures.ROUTING, com.datagami.rentaxis.testsupport.LeaseTestFixtures.ACCOUNT))));
         List<com.datagami.rentaxis.api.dto.lease.ReduceLeaseRequest.LineReduction> cuts = new java.util.ArrayList<>();
         for (var l : tx.execute(s -> leaseService.getLines(leaseId))) {
             cuts.add(new com.datagami.rentaxis.api.dto.lease.ReduceLeaseRequest.LineReduction(l.id(),
@@ -425,7 +425,7 @@ class AcquisitionCutoverIT extends AbstractPostgresIT {
         UUID property = acquiredProperty();
         UUID leaseId = leaseIdOf("SAMPLE-0002");
         chequeService.addRowToPostedLease(leaseId, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null,
-                TODAY, "300002", TODAY, "Emirates NBD", null, null, new BigDecimal("2100"), null, null));
+                TODAY, "300002", TODAY, "Emirates NBD", null, null, new BigDecimal("2100"), null, null).withMicr(com.datagami.rentaxis.testsupport.LeaseTestFixtures.ROUTING, com.datagami.rentaxis.testsupport.LeaseTestFixtures.ACCOUNT));
         List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> lines = new java.util.ArrayList<>();
         for (var l : tx.execute(s -> leaseService.getLines(leaseId))) {
             lines.add(new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(l.chargeTypeId(), null,

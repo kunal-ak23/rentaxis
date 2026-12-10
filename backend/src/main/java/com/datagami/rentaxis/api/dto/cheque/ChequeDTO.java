@@ -102,5 +102,11 @@ public record ChequeDTO(UUID id,
                            REGISTERED) — when, by whom and why; null when never withdrawn. */
                         LocalDate withdrawnAt,
                         String withdrawnByName,
-                        String withdrawalReason) {
+                        String withdrawalReason,
+                        /* Changeset 208: the account the cheque is drawn on (the payer's account at
+                           the drawee bank); bank reconciliation matches on it. Null when not read. */
+                        String draweeAccountNo,
+                        /* Changeset 210: the bank routing number on the cheque's MICR line (UAE: 9
+                           digits, bank + branch). Null on cheques captured before it. */
+                        String routingNumber) {
 }

@@ -69,7 +69,7 @@ function extractResponse(payeeCheck: string | null, payeeName: string | null) {
     ok: true,
     json: async () => ({
       image: { url: "u1", blobPath: "b1", uploadedAt: "2026-05-07T00:00:00Z" },
-      extracted: { chequeNumber: "C-1", bankName: "ENBD", payerName: "R", payeeName, chequeDate: "2026-06-04", confidence: "HIGH" },
+      extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: "C-1", bankName: "ENBD", payerName: "R", payeeName, chequeDate: "2026-06-04", confidence: "HIGH" },
       warnings: [],
       payeeCheck,
     }),
@@ -155,7 +155,7 @@ describe("BulkChequeUploadFlow payee check", () => {
     const det = (n: string, date: string, payeeName: string, payeeCheck: string) => ({
       imageId: `img-${n}`, image: { url: `u-${n}`, blobPath: `b-${n}`, uploadedAt: "2026-05-07T00:00:00Z" },
       page: 1, box: null, thumbnailUrl: null, warnings: [], flags: [], payeeCheck,
-      extracted: { chequeNumber: n, bankName: "ENBD", payerName: "R", payeeName, chequeDate: date, amount: 5000, confidence: "HIGH" },
+      extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: n, bankName: "ENBD", payerName: "R", payeeName, chequeDate: date, amount: 5000, confidence: "HIGH" },
     });
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({

@@ -288,7 +288,8 @@ class MoneyInputGuardsIT extends AbstractPostgresIT {
                 "contractDate", "2027-09-20",
                 "lines", List.of(Map.of("chargeTypeCode", "RENT", "grossAmount", 12000)),
                 "cheques", List.of(Map.of("amount", chequeAmount, "chequeDate", "2027-10-02",
-                        "chequeNumber", LeaseTestFixtures.nextChequeNumber())));
+                        "chequeNumber", LeaseTestFixtures.nextChequeNumber(),
+                        "routingNumber", LeaseTestFixtures.ROUTING, "draweeAccountNo", LeaseTestFixtures.ACCOUNT)));
     }
 
     @Test

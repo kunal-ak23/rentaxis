@@ -125,12 +125,13 @@ public class PortfolioTemplateService {
 
     private void createCutOverUnitsSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
         XSSFSheet sheet = workbook.createSheet("Units");
-        String[] headers = {"PropertyName", "BuildingName", "UnitNumber", "UnitType", "SizeSqft", "ExpectedRent", "DewaPremiseNo"};
+        String[] headers = UNITS_HEADERS;
         createHeaderRow(sheet, headers, headerStyle);
         addDropdown(sheet, 1, 1000, 3, 3,
                 new String[]{"STUDIO", "BHK1", "BHK2", "BHK3", "PENTHOUSE", "RETAIL", "OFFICE"});
-        addRow(sheet, 1, "Sample Tower", "", "A-101", "BHK1", "850", "51000", "");
-        addRow(sheet, 2, "Sample Tower", "", "A-102", "OFFICE", "1200", "21000", "");
+        addAreaUnitColumn(sheet, 1000);
+        addRow(sheet, 1, "Sample Tower", "", "A-101", "BHK1", "850", "SQFT", "51000", "");
+        addRow(sheet, 2, "Sample Tower", "", "A-102", "OFFICE", "111.48", "SQM", "21000", "");
         autoSizeColumns(sheet, headers.length);
     }
 
@@ -196,17 +197,20 @@ public class PortfolioTemplateService {
         String[] headers = {
                 "ContractNumber", "SeqNo", "PostingDate", "ChequeNumber", "ChequeDate",
                 "PayeeBank", "DebitAccount", "Amount", "Narration", "Mode", "Status",
-                "DepositedDate", "ClearedDate", "BouncedDate"};
+                "DepositedDate", "ClearedDate", "BouncedDate",
+                // Changeset 210: required on every PDC row (the cheque's MICR line).
+                ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT};
         createHeaderRow(sheet, headers, headerStyle);
+        textColumns(workbook, sheet, 14, 15);
         addDropdown(sheet, 1, 5000, 9, 9, new String[]{"PDC", "CASH", "TRANSFER"});
         addDropdown(sheet, 1, 5000, 10, 10, new String[]{"REGISTERED", "DEPOSITED", "CLEARED", "BOUNCED"});
 
         addRow(sheet, 1, "SAMPLE-0001", "1", "2026-09-11", "100001", "2026-09-24", "Sample Bank", "",
-                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "", "2026-09-25", "");
+                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "", "2026-09-25", "", "302620122", "1012345678901");
         addRow(sheet, 2, "SAMPLE-0001", "2", "2026-09-11", "100002", "2027-03-24", "Sample Bank", "",
-                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "");
+                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "", "302620122", "1012345678901");
         addRow(sheet, 3, "SAMPLE-0002", "1", "2026-09-11", "100003", "2026-10-01", "Sample Bank", "",
-                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "");
+                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "", "303320101", "0019876543210");
 
         autoSizeColumns(sheet, headers.length);
     }
@@ -266,20 +270,37 @@ public class PortfolioTemplateService {
 
     private void createUnitsSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
         XSSFSheet sheet = workbook.createSheet("Units");
-        String[] headers = {"PropertyName", "BuildingName", "UnitNumber", "UnitType", "SizeSqft", "ExpectedRent", "DewaPremiseNo"};
+        String[] headers = UNITS_HEADERS;
         createHeaderRow(sheet, headers, headerStyle);
 
         // Dropdown: UnitType (column D)
         String[] unitTypes = {"STUDIO", "BHK1", "BHK2", "BHK3", "PENTHOUSE", "RETAIL", "OFFICE"};
         addDropdown(sheet, 1, 100, 3, 3, unitTypes);
+        addAreaUnitColumn(sheet, 1000);
 
         // Example rows
-        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "BHK1", "850", "60000", "");
-        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "BHK2", "1200", "85000", "");
-        addRow(sheet, 3, "Marina Heights", "Tower B", "201", "STUDIO", "500", "40000", "");
-        addRow(sheet, 4, "Business Central", "", "G01", "OFFICE", "2000", "150000", "");
+        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "BHK1", "850", "SQFT", "60000", "");
+        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "BHK2", "1200", "SQFT", "85000", "");
+        addRow(sheet, 3, "Marina Heights", "Tower B", "201", "STUDIO", "500", "SQFT", "40000", "");
+        addRow(sheet, 4, "Business Central", "", "G01", "OFFICE", "185.8", "SQM", "150000", "");
 
         autoSizeColumns(sheet, headers.length);
+    }
+
+    /**
+     * Changeset 209 (7 Dec 2026): both workbooks' Units sheet. {@code Size} is the neutral
+     * name of the old {@code SizeSqft} (still accepted), and {@code AreaUnit} next to it says
+     * what the size is in — SQFT or SQM, blank is SQFT. See {@link UnitsSheetColumns}.
+     */
+    static final String[] UNITS_HEADERS = {"PropertyName", "BuildingName", "UnitNumber", "UnitType",
+            UnitsSheetColumns.SIZE, UnitsSheetColumns.AREA_UNIT, "ExpectedRent", "DewaPremiseNo"};
+
+    /** The AreaUnit column (index 5): a SQFT / SQM dropdown and a note on its header. */
+    private void addAreaUnitColumn(XSSFSheet sheet, int lastRow) {
+        addDropdown(sheet, 1, lastRow, 5, 5, new String[]{"SQFT", "SQM"});
+        addComment(sheet, 5, "What the Size column is in: SQFT (square feet) or SQM (square metres)."
+                + " Blank is SQFT. A size in SQM is stored converted to square feet (x 10.7639)"
+                + " and shown in square metres.");
     }
 
     private void createRentersSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
@@ -307,9 +328,12 @@ public class PortfolioTemplateService {
                 "RentVatApplicable", "AdminFeeVatApplicable",
                 "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable",
                 "DepositPaymentMethod", "AgreementDate", "Status",
-                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank"
+                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank",
+                // Changeset 210: required with the booking deposit (the cheque's MICR line).
+                PortfolioImportPersistService.BOOKING_ROUTING, PortfolioImportPersistService.BOOKING_ACCOUNT
         };
         createHeaderRow(sheet, headers, headerStyle);
+        textColumns(workbook, sheet, 25, 26);
 
         // Dropdown: PaymentMethod (column J / index 9), DepositPaymentMethod (column S / index 18)
         String[] methods = {"CHEQUE", "BANK_TRANSFER", "ONLINE", "CASH"};
@@ -321,18 +345,19 @@ public class PortfolioTemplateService {
         addDropdown(sheet, 1, 1000, 20, 20, statuses);
 
         // Example rows
-        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "ahmed@email.com", "2026-01-01", "2026-12-31",
+        // Dates day first, as a UAE user types them (7 Dec 2026); YYYY-MM-DD is accepted too.
+        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "ahmed@email.com", "01/01/2026", "31/12/2026",
                 "60000", "5000", "12", "CHEQUE", "EJ-2026-001",
                 "", "0", "0",
                 "", "", "", "",
                 "", "", "ACTIVE",
                 "", "", "", "");
-        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "sara@email.com", "2026-03-01", "2027-02-28",
+        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "sara@email.com", "01/03/2026", "28/02/2027",
                 "", "10000", "4", "CHEQUE", "EJ-2026-002",
                 "7000", "500", "100",
                 "", "", "", "",
-                "BANK_TRANSFER", "2026-02-15", "DRAFT",
-                "10000", "BD-001", "2026-02-15", "Sample Bank");
+                "BANK_TRANSFER", "15/02/2026", "DRAFT",
+                "10000", "BD-001", "15/02/2026", "Sample Bank", "302620122", "1012345678901");
 
         autoSizeColumns(sheet, headers.length);
     }
@@ -342,9 +367,12 @@ public class PortfolioTemplateService {
         String[] headers = {
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method"
+                "UniqueId", "Bank", "Amount", "Method",
+                // Changeset 210: required on every CHEQUE row (the cheque's MICR line).
+                ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT
         };
         createHeaderRow(sheet, headers, headerStyle);
+        textColumns(workbook, sheet, 10, 11);
 
         // Dropdown: Method (column J / index 9)
         String[] methods = {"CHEQUE", "BANK_TRANSFER", "ONLINE", "CASH"};
@@ -357,13 +385,13 @@ public class PortfolioTemplateService {
         // Cheques sheet the lease's rent IS this sum; the deposit and fees get
         // cheque rows of their own, generated by the import.
         addRow(sheet, 1, "Marina Heights", "102", "sara@email.com",
-                "1", "2026-03-01", "2026-03-01", "CHQ-1001", "Sample Bank", "21000", "CHEQUE");
+                "1", "01/03/2026", "01/03/2026", "CHQ-1001", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 2, "Marina Heights", "102", "sara@email.com",
-                "2", "2026-06-01", "2026-06-01", "CHQ-1002", "Sample Bank", "21000", "CHEQUE");
+                "2", "01/06/2026", "01/06/2026", "CHQ-1002", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 3, "Marina Heights", "102", "sara@email.com",
-                "3", "2026-09-01", "2026-09-01", "CHQ-1003", "Sample Bank", "21000", "CHEQUE");
+                "3", "01/09/2026", "01/09/2026", "CHQ-1003", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 4, "Marina Heights", "102", "sara@email.com",
-                "4", "2026-12-01", "2026-12-01", "CHQ-1004", "Sample Bank", "21000", "CHEQUE");
+                "4", "01/12/2026", "01/12/2026", "CHQ-1004", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
 
         autoSizeColumns(sheet, headers.length);
     }
@@ -393,6 +421,18 @@ public class PortfolioTemplateService {
         Row row = sheet.createRow(rowNum);
         for (int i = 0; i < values.length; i++) {
             row.createCell(i).setCellValue(values[i]);
+        }
+    }
+
+    /**
+     * Changeset 210: the MICR columns hold digit strings. As Text, Excel keeps their
+     * leading zeros and every digit of a long account number.
+     */
+    private void textColumns(XSSFWorkbook workbook, XSSFSheet sheet, int... cols) {
+        CellStyle text = workbook.createCellStyle();
+        text.setDataFormat(workbook.createDataFormat().getFormat("@"));
+        for (int c : cols) {
+            sheet.setDefaultColumnStyle(c, text);
         }
     }
 

@@ -18,6 +18,7 @@ import java.util.UUID;
  * @param otherInstalmentCount instalments paid other than by cheque (cash, transfer, online)
  * @param stageSince           when the file reached its stage; null when it has never moved
  * @param history              every move, oldest first
+ * @param optionalItems        the checklist items that may be marked "Not applicable" instead of ticked
  */
 public record ContractHandoverView(
         UUID leaseId,
@@ -29,5 +30,6 @@ public record ContractHandoverView(
         long expectedChequeCount,
         long otherInstalmentCount,
         Instant stageSince,
-        List<HandoverEventView> history) {
+        List<HandoverEventView> history,
+        List<String> optionalItems) {
 }

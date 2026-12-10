@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { KeyRound, Search, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -96,7 +97,7 @@ export default function PromoterApiKeysManager() {
     }, [q, status, page, size, reloadTick, begin]);
 
     const fmt = useCallback((iso: string | null) =>
-        iso ? new Date(iso).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }) : "—", [locale]);
+        fmtIsoDate(iso, locale), [locale]);
 
     const closeDialog = () => { if (!busy) { setTarget(null); setReason(""); setRevokeFailed(false); } };
 

@@ -11,6 +11,7 @@ import { serverText } from "@/components/finance/bankrec/serverText";
 import { useStatementCoverGuard } from "@/lib/statementCoverGuard";
 import { StatementCoverNotice } from "@/components/finance/StatementCoverNotice";
 import { ApiError, settlementApi, type Cheque, type SettlementPaymentInput } from "@/lib/api/leasing";
+import { accountIsValid, normalizeMicr, routingIsValid } from "@/components/cheques/chequeRowRules";
 
 /**
  * Plan A7: **Record settlement payment.** Finalising a settlement posts the charges
@@ -25,6 +26,9 @@ import { ApiError, settlementApi, type Cheque, type SettlementPaymentInput } fro
  * A cash or transfer receipt dated inside an imported bank statement is refused
  * with `bank.statementCovers` (F14-20); the dialog then shows the same "not on the
  * statement" confirmation the register's receive dialog does.
+ *
+ * A cheque is new paper: it needs the routing and account numbers from its MICR
+ * line (client ruling 9 Dec 2026), and the server refuses one without them.
  */
 
 type Mode = SettlementPaymentInput["mode"];
@@ -55,6 +59,8 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
     const [chequeNumber, setChequeNumber] = useState("");
     const [chequeDate, setChequeDate] = useState(businessTodayIso());
     const [bankName, setBankName] = useState("");
+    const [routingNumber, setRoutingNumber] = useState("");
+    const [accountNo, setAccountNo] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const cover = useStatementCoverGuard(tCommon);
@@ -68,6 +74,8 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
         setChequeNumber("");
         setChequeDate(businessTodayIso());
         setBankName("");
+        setRoutingNumber("");
+        setAccountNo("");
         setError(null);
         cover.reset();
         // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when the dialog opens
@@ -76,7 +84,9 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
     const cheque = mode === "PDC";
     const dateAfterToday = isAfterBusinessToday(date);
     const tooMuch = amount > outstanding + 0.0001;
-    const disabled = amount <= 0 || tooMuch || !date || dateAfterToday || (cheque && !chequeNumber.trim());
+    const micrOk = normalizeMicr(routingNumber) != null && normalizeMicr(accountNo) != null
+        && routingIsValid(routingNumber) && accountIsValid(accountNo);
+    const disabled = amount <= 0 || tooMuch || !date || dateAfterToday || (cheque && (!chequeNumber.trim() || !micrOk));
 
     const submit = async () => {
         setBusy(true);
@@ -90,6 +100,8 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
                 chequeNumber: cheque ? chequeNumber.trim() : null,
                 chequeDate: cheque ? chequeDate : null,
                 bankName: bankName.trim() || null,
+                routingNumber: cheque ? routingNumber.trim() : null,
+                accountNo: cheque ? accountNo.trim() : null,
                 notOnStatement: !cheque && cover.notOnStatement ? true : undefined,
             });
             onDone(row);
@@ -183,6 +195,40 @@ export default function RecordSettlementPaymentDialog({ open, leaseId, propertyI
                                 onChange={setAccountId}
                                 propertyId={propertyId}
                                 placeholder={t("paymentAccountDefault")}
+                            />
+                        </div>
+                    )}
+                    {cheque && (
+                        <div>
+                            <label className={label} htmlFor="settlement-payment-routing">{tl("routingNo")}</label>
+                            <input
+                                id="settlement-payment-routing"
+                                data-testid="settlement-payment-routing"
+                                dir="ltr"
+                                inputMode="numeric"
+                                maxLength={11}
+                                placeholder={tl("micrRequired")}
+                                aria-invalid={!routingIsValid(routingNumber) || undefined}
+                                className={`${field} font-mono tabular-nums${routingIsValid(routingNumber) ? "" : " border-error"}`}
+                                value={routingNumber}
+                                onChange={e => setRoutingNumber(e.target.value)}
+                            />
+                        </div>
+                    )}
+                    {cheque && (
+                        <div>
+                            <label className={label} htmlFor="settlement-payment-account">{tl("accountNo")}</label>
+                            <input
+                                id="settlement-payment-account"
+                                data-testid="settlement-payment-account"
+                                dir="ltr"
+                                inputMode="numeric"
+                                maxLength={30}
+                                placeholder={tl("micrRequired")}
+                                aria-invalid={!accountIsValid(accountNo) || undefined}
+                                className={`${field} font-mono tabular-nums${accountIsValid(accountNo) ? "" : " border-error"}`}
+                                value={accountNo}
+                                onChange={e => setAccountNo(e.target.value)}
                             />
                         </div>
                     )}

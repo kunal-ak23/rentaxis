@@ -215,7 +215,9 @@ def main():
 
     def cheque(number, date, amount, narration, posting_date):
         return {"postingDate": iso(posting_date), "chequeNumber": number, "chequeDate": iso(date),
-                "payeeBank": "Mashreq", "amount": float(amount), "narration": narration, "mode": "PDC"}
+                "payeeBank": "Mashreq", "amount": float(amount), "narration": narration, "mode": "PDC",
+                # Changeset 210: the post requires the MICR line's routing and account numbers (fictitious).
+                "routingNumber": "033020010", "draweeAccountNo": "0190000000001"}
 
     def line(code, gross):
         return {"chargeTypeCode": code, "grossAmount": float(gross), "discountAmount": 0.0,

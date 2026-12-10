@@ -134,7 +134,7 @@ class ContractNumberAtPostingIT extends AbstractPostgresIT {
         Unit third = fx.createUnit(fx.property(), "103");
         UUID importDraft = fx.draftLease(third, fx.createRenter("Third Renter"), CONTRACT, START, END,
                 List.of(line("RENT", "60000")));
-        var grid = fx.unnumberedGrid(importDraft, 4, START);
+        var grid = fx.micrOnEveryRow(importDraft, fx.unnumberedGrid(importDraft, 4, START));
         UUID imported = posting.postForPortfolioImport(importDraft,
                 grid.stream().map(com.datagami.rentaxis.api.dto.cheque.ChequeDTO::id)
                         .collect(java.util.stream.Collectors.toSet())).lease().getId();

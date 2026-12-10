@@ -44,6 +44,8 @@ export interface ParkingSpotDTO {
   attachedUnitNumber?: string | null
   /** EN name of the attached unit's building; null if the unit has none. */
   attachedBuildingName?: string | null
+  /** Changeset 211: the vehicle using an attached bay, printed on the unit's contract. */
+  vehiclePlate?: string | null
   /** Bay types (changeset 198); optional for older fixtures/servers. A visitor bay is never bookable by tenants. */
   handicap?: boolean
   visitor?: boolean
@@ -210,6 +212,8 @@ export interface ParkingSpotUpdateRequest {
   /** true: set the attachment to `attachedUnitId` (null = detach) in the same server transaction as the edit. */
   setAttachment?: boolean
   attachedUnitId?: string | null
+  /** Changeset 211: an attached bay's vehicle plate; "" clears it, omitted = unchanged. */
+  vehiclePlate?: string
   /** Bay types; omitted = unchanged. */
   handicap?: boolean
   visitor?: boolean

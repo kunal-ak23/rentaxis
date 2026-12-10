@@ -196,7 +196,7 @@ class ContractImportChunkEquivalenceIT extends AbstractPostgresIT {
         Sheet q = wb.createSheet("Cheques");
         row(q, 0, "ContractNumber", "SeqNo", "PostingDate", "ChequeNumber", "ChequeDate", "PayeeBank",
                 "DebitAccount", "Amount", "Narration", "Mode", "Status", "DepositedDate", "ClearedDate",
-                "BouncedDate");
+                "BouncedDate", "RoutingNo", "AccountNo");
 
         int ur = 1, cr = 1, qr = 1;
         int units = CONTRACTS + 6;   // some stay vacant
@@ -237,19 +237,19 @@ class ContractImportChunkEquivalenceIT extends AbstractPostgresIT {
             String mode = transfer ? "TRANSFER" : "PDC";
 
             row(q, qr++, number, "1", "2026-01-20", "6" + String.format("%05d", i * 10), "2026-01-20", "ENBD", "",
-                    money(deposit), "Deposit", "PDC", "CLEARED", "2026-01-21", "2026-01-23", "");
+                    money(deposit), "Deposit", "PDC", "CLEARED", "2026-01-21", "2026-01-23", "", "302620122", "0101234567001");
             String[] s2 = i % 9 == 0
                     ? new String[]{"BOUNCED", "2026-02-01", "", "2026-02-04"}
                     : transfer ? new String[]{"CLEARED", "", "2026-02-01", ""}
                     : new String[]{"CLEARED", "2026-02-01", "2026-02-03", ""};
             row(q, qr++, number, "2", "2026-01-20", transfer ? "" : "6" + String.format("%05d", i * 10 + 1),
-                    "2026-02-01", "ENBD", "", money(each), "Rent 1/3", mode, s2[0], s2[1], s2[2], s2[3]);
+                    "2026-02-01", "ENBD", "", money(each), "Rent 1/3", mode, s2[0], s2[1], s2[2], s2[3], "302620122", "0101234567001");
             String[] s3 = transfer ? new String[]{"CLEARED", "", "2026-06-01", ""}
                     : new String[]{"DEPOSITED", "2026-06-01", "", ""};
             row(q, qr++, number, "3", "2026-01-20", transfer ? "" : "6" + String.format("%05d", i * 10 + 2),
-                    "2026-06-01", "ENBD", "", money(each), "Rent 2/3", mode, s3[0], s3[1], s3[2], s3[3]);
+                    "2026-06-01", "ENBD", "", money(each), "Rent 2/3", mode, s3[0], s3[1], s3[2], s3[3], "302620122", "0101234567001");
             row(q, qr++, number, "4", "2026-01-20", transfer ? "" : "6" + String.format("%05d", i * 10 + 3),
-                    "2026-11-01", "ENBD", "", money(last), "Rent 3/3", mode, "REGISTERED", "", "", "");
+                    "2026-11-01", "ENBD", "", money(last), "Rent 3/3", mode, "REGISTERED", "", "", "", "302620122", "0101234567001");
         }
         return wb;
     }

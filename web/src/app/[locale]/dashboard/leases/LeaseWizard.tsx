@@ -26,7 +26,7 @@ import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkC
 import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, chargeTypeApi, leaseApi,
-    type ChargeType, type Cheque, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
+    type ChargeType, type Cheque, type ChequeBookMicr, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
     type GenerateChequesRequest, type InstallmentDistribution, type LeaseDetail,
     type PostLeaseDryRunResponse, type PostLeaseResponse,
 } from "@/lib/api/leasing";
@@ -553,9 +553,9 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         if (req.foldDepositsAndFeesIntoFirst != null) setFoldChoice(req.foldDepositsAndFeesIntoFirst);
         runCheques(() => leaseApi.generateCheques(lease.id, req, lease.version), { cut: "generate" });
     };
-    const generateNumbers = (startingNumber: string) => {
+    const generateNumbers = (startingNumber: string, micr?: ChequeBookMicr) => {
         if (!lease) return;
-        runCheques(() => leaseApi.generateChequeNumbers(lease.id, startingNumber));
+        runCheques(() => leaseApi.generateChequeNumbers(lease.id, startingNumber, micr));
     };
     /**
      * The instalment count the generator makes of the Terms step's: capped at the

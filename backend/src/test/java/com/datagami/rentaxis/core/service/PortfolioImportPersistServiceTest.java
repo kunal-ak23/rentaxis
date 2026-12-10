@@ -11,6 +11,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +64,9 @@ class PortfolioImportPersistServiceTest {
                 renterRepository, leaseRepository, importJobRepository,
                 leaseService, chargeTypeService, chequeGenerationService,
                 propertyAccountService, leasePoster);
+        // The persist phase looks up what the organisation already holds (7 Dec 2026),
+        // always by tenant, so it refuses to run without one.
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.setTenantId(UUID.randomUUID());
         // A generated grid is one row big enough for any booking cheque; the
         // non-rent proposal (a Cheques-sheet lease) is empty. The real proposals are
         // ChequeGenerationServiceIT's and PortfolioImportPostingIT's subject.
@@ -102,6 +106,11 @@ class PortfolioImportPersistServiceTest {
     private static LeaseLineInput lineOf(List<LeaseLineInput> lines, String code) {
         return lines.stream().filter(l -> code.equals(l.chargeTypeCode())).findFirst()
                 .orElseThrow(() -> new AssertionError("expected a " + code + " line; got " + lines));
+    }
+
+    @AfterEach
+    void clearTenant() {
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.clear();
     }
 
     @Test
@@ -644,6 +653,136 @@ class PortfolioImportPersistServiceTest {
         assertThat(saved.getAgreementDate()).isEqualTo(java.time.LocalDate.of(2026, 2, 20));
     }
 
+    // ----- 7 Dec 2026 meeting: what the organisation already holds -----
+
+    private com.datagami.rentaxis.domain.entity.Property heldProperty() {
+        com.datagami.rentaxis.domain.entity.Property p = new com.datagami.rentaxis.domain.entity.Property();
+        p.setId(UUID.randomUUID());
+        p.setNameEn("Marina Heights");
+        p.setAddress("Kept as it is");
+        p.setType(com.datagami.rentaxis.domain.entity.enums.PropertyType.COMMERCIAL);
+        org.mockito.Mockito.lenient().when(propertyRepository.findByTenantIdAndNameEnLowerIn(any(), org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(List.of(p));
+        return p;
+    }
+
+    private Unit heldUnit(com.datagami.rentaxis.domain.entity.Property p) {
+        com.datagami.rentaxis.domain.entity.Building b = new com.datagami.rentaxis.domain.entity.Building();
+        b.setId(UUID.randomUUID());
+        b.setNameEn("Tower A");
+        b.setProperty(p);
+        org.mockito.Mockito.lenient().when(buildingRepository.findByPropertyId(p.getId())).thenReturn(List.of(b));
+        Unit u = new Unit();
+        u.setId(UUID.randomUUID());
+        u.setProperty(p);
+        u.setBuilding(b);
+        u.setUnitNumber("101");
+        u.setSizeSqft(new java.math.BigDecimal("999"));
+        org.mockito.Mockito.lenient().when(unitRepository.findWithPlaceByTenantIdAndPropertyIdIn(any(), org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(List.of(u));
+        return u;
+    }
+
+    private com.datagami.rentaxis.domain.entity.Renter heldRenter() {
+        com.datagami.rentaxis.domain.entity.Renter r = new com.datagami.rentaxis.domain.entity.Renter();
+        r.setId(UUID.randomUUID());
+        r.setNameEn("Ahmed Ali");
+        r.setEmail("Ahmed@Email.com");
+        org.mockito.Mockito.lenient().when(renterRepository.findByTenantIdAndEmailNormalisedIn(any(), org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(List.of(r));
+        return r;
+    }
+
+    @Test
+    void persist_usesAnExistingPropertyAndItsBuilding_untouched() {
+        com.datagami.rentaxis.domain.entity.Property p = heldProperty();
+        com.datagami.rentaxis.domain.entity.Building tower = new com.datagami.rentaxis.domain.entity.Building();
+        tower.setId(UUID.randomUUID());
+        tower.setNameEn("TOWER A");
+        when(buildingRepository.findByPropertyId(p.getId())).thenReturn(List.of(tower));
+        ImportJob job = newJob();
+
+        service.persistWorkbook(buildWorkbookWithOneLease(b -> b.status("DRAFT")), job);
+
+        verify(propertyRepository, never()).save(any());
+        verify(buildingRepository, never()).save(any());
+        assertThat(p.getAddress()).isEqualTo("Kept as it is");
+        assertThat(job.getPropertiesCreated()).isZero();
+        assertThat(job.getBuildingsCreated()).isZero();
+        Unit created = captureLastSavedUnit();
+        assertThat(created.getProperty()).isSameAs(p);
+        assertThat(created.getBuilding()).isSameAs(tower);
+        assertThat(job.getUnitsCreated()).isEqualTo(1);
+    }
+
+    @Test
+    void persist_usesAnExistingUnitAndRenter_untouched() {
+        com.datagami.rentaxis.domain.entity.Property p = heldProperty();
+        Unit u = heldUnit(p);
+        com.datagami.rentaxis.domain.entity.Renter r = heldRenter();
+        ImportJob job = newJob();
+
+        service.persistWorkbook(buildWorkbookWithOneLease(b -> b.status("DRAFT")), job);
+
+        verify(unitRepository, never()).save(any());
+        verify(renterRepository, never()).save(any());
+        assertThat(u.getSizeSqft()).isEqualByComparingTo("999");
+        assertThat(job.getUnitsCreated()).isZero();
+        assertThat(job.getRentersCreated()).isZero();
+        Lease lease = captureSavedLease();
+        assertThat(lease.getUnit()).isSameAs(u);
+        assertThat(lease.getRenter()).isSameAs(r);
+    }
+
+    @Test
+    void persist_theSameContractAgainIsNotWrittenTwice() {
+        com.datagami.rentaxis.domain.entity.Property p = heldProperty();
+        Unit u = heldUnit(p);
+        com.datagami.rentaxis.domain.entity.Renter r = heldRenter();
+        Lease already = new Lease();
+        already.setId(UUID.randomUUID());
+        already.setUnit(u);
+        already.setRenter(r);
+        already.setStartDate(LocalDate.of(2026, 1, 1));
+        already.setEndDate(LocalDate.of(2026, 12, 31));
+        already.setStatus(LeaseStatus.ACTIVE);
+        when(leaseRepository.findWithRenterByTenantIdAndUnitIdInAndStatusIn(any(), org.mockito.ArgumentMatchers.anyCollection(),
+                org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(already));
+        ImportJob job = newJob();
+
+        PortfolioImportPersistService.PersistResult result =
+                service.persistWorkbook(buildWorkbookWithOneLease(b -> b.status("ACTIVE")), job);
+
+        verify(leaseRepository, never()).save(any());
+        assertThat(job.getLeasesCreated()).isZero();
+        assertThat(result.toPost()).isEmpty();
+    }
+
+    /** Changeset 209: a size in square metres is stored in square feet, and the unit remembered. */
+    @Test
+    void persist_aSizeInSquareMetresIsStoredInSquareFeet() {
+        Workbook wb = buildWorkbookWithOneLease(b -> b.status("DRAFT"));
+        writeRow(wb.getSheet("Units"), 0, "PropertyName", "BuildingName", "UnitNumber", "UnitType", "Size",
+                "AreaUnit", "ExpectedRent", "DewaPremiseNo");
+        writeRow(wb.getSheet("Units"), 1, "Marina Heights", "Tower A", "101", "BHK1", "100", "sq m", "60000", "");
+
+        service.persistWorkbook(wb, newJob());
+
+        Unit unit = captureLastSavedUnit();
+        assertThat(unit.getSizeSqft()).isEqualByComparingTo("1076.39");
+        assertThat(unit.getAreaUnit()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.AreaUnit.SQM);
+        assertThat(unit.getExpectedRent()).isEqualByComparingTo("60000");
+    }
+
+    @Test
+    void persist_anOldSizeSqftSheetIsSquareFeet() {
+        service.persistWorkbook(buildWorkbookWithOneLease(b -> b.status("DRAFT")), newJob());
+
+        Unit unit = captureLastSavedUnit();
+        assertThat(unit.getSizeSqft()).isEqualByComparingTo("850");
+        assertThat(unit.getAreaUnit()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.AreaUnit.SQFT);
+    }
+
     // ----- Helpers -----
 
     /**
@@ -751,7 +890,8 @@ class PortfolioImportPersistServiceTest {
                 "RentVatApplicable", "AdminFeeVatApplicable",
                 "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable",
                 "DepositPaymentMethod", "AgreementDate", "Status",
-                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank");
+                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank",
+                "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo");
         writeRow(leases, 1,
                 b.propertyName, b.buildingName, b.unitNumber, b.renterEmail,
                 b.startDate, b.endDate,
@@ -761,7 +901,9 @@ class PortfolioImportPersistServiceTest {
                 b.rentVat, b.adminVat,
                 b.depositVat, b.parkingVat,
                 b.depositPaymentMethod, b.agreementDate, b.status,
-                b.bdAmount, b.bdNumber, b.bdDate, b.bdBank);
+                b.bdAmount, b.bdNumber, b.bdDate, b.bdBank,
+                b.bdAmount == null || b.bdAmount.isEmpty() ? "" : "302620122",
+                b.bdAmount == null || b.bdAmount.isEmpty() ? "" : "0101234567001");
         return wb;
     }
 
@@ -816,13 +958,13 @@ class PortfolioImportPersistServiceTest {
         writeRow(sheet, 0,
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method");
+                "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo");
         for (int i = 0; i < rows.length; i++) {
             ChequeRow r = rows[i];
             writeRow(sheet, i + 1,
                     r.propertyName, r.unitNumber, r.renterEmail,
                     r.installmentNo, r.dueDate, r.chequeOrPaymentDate,
-                    r.uniqueId, r.bank, r.amount, r.method);
+                    r.uniqueId, r.bank, r.amount, r.method, "302620122", "0101234567001");
         }
     }
 }

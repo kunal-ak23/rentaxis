@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { Loader2 } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { Toast, useToast } from "@/components/ui/Toast";
@@ -72,7 +73,7 @@ export function PromoterDeveloperTab() {
         return key ? t(key) : t(fallback);
     };
 
-    const fmt = (iso: string) => new Date(iso).toLocaleDateString(locale, { dateStyle: "medium" });
+    const fmt = (iso: string) => fmtIsoDate(iso, locale);
     const activeCount = (keys ?? []).filter(k => k.status === "active").length;
     const atLimit = activeCount >= MAX_ACTIVE;
 

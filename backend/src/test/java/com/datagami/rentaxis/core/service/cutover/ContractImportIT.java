@@ -199,7 +199,8 @@ class ContractImportIT extends AbstractPostgresIT {
             unitRepo.save(existing);
         });
         try (Workbook wb = template()) {
-            set(wb, "Units", 1, 6, "123456789");
+            // Column 7: changeset 209 put AreaUnit next to Size, so DewaPremiseNo moved right.
+            set(wb, "Units", 1, 7, "123456789");
             List<ImportErrorDTO> errors = validate(wb);
             assertThat(errors).anySatisfy(e -> {
                 assertThat(e.getSheet()).isEqualTo("Units");

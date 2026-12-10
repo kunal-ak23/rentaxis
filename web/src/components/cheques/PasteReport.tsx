@@ -6,6 +6,7 @@ import type { GridField, PasteOutcome, PasteRequest } from "./chequeGridKeys";
 
 const FIELD_LABEL: Record<GridField, string> = {
     postingDate: "postingDate", chequeNumber: "chequeNo", chequeDate: "chequeDate", payeeBank: "payeeBank",
+    routingNumber: "routingNo", draweeAccountNo: "accountNo",
     debitAccountId: "debitAccount", amount: "amount", vatAmount: "vatColumn", narration: "narration", mode: "chequeMode",
 };
 

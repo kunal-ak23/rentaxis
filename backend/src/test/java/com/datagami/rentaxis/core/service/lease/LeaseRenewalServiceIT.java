@@ -1270,7 +1270,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
                 List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, "100040").lease().getId();
 
         ChequeRowInput duplicate = new ChequeRowInput(null, null, null, "100041",
-                LocalDate.of(2027, 10, 2), "Emirates NBD", null, null, new BigDecimal("12000"), null, null);
+                LocalDate.of(2027, 10, 2), "Emirates NBD", null, null, new BigDecimal("12000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         ExtendLeaseRequest clash = new ExtendLeaseRequest(NEW_END, EXTENSION_DATE,
                 List.of(line("RENT", "12000")), List.of(duplicate));
 

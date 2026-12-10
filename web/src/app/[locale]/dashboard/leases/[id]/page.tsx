@@ -1044,7 +1044,7 @@ export default function LeaseDetailPage() {
                                     editable={drafting && canCheques && !readOnly}
                                     onChange={setCheques}
                                     onGenerate={req => runCheques(() => leaseApi.generateCheques(leaseId, req, lease.version))}
-                                    onGenerateNumbers={n => runCheques(() => leaseApi.generateChequeNumbers(leaseId, n))}
+                                    onGenerateNumbers={(n, micr) => runCheques(() => leaseApi.generateChequeNumbers(leaseId, n, micr))}
                                     propertyId={lease.propertyId}
                                     contractValueInclVat={totals.inclVat}
                                     contractVat={totals.vat}

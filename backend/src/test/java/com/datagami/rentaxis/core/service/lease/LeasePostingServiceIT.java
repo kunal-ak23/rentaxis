@@ -160,7 +160,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         cheques.generate(leaseId, new GenerateChequesRequest(
                 4, START, null, "Emirates NBD", null, false, null));
         // Numbered, as a grid is before it posts: a PDC needs its number (#80).
-        return cheques.generateNumbers(leaseId, com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook());
+        return cheques.generateNumbers(leaseId, com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private UUID readyToPost() {
@@ -570,7 +570,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             LocalDate postingDate = i == 4 ? late : r.postingDate();
             rows.add(new ChequeRowInput(r.id(), null, postingDate, r.chequeNumber(), r.chequeDate(),
-                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()));
+                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 
@@ -610,7 +610,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             LocalDate postingDate = i == 4 ? late : r.postingDate();
             rows.add(new ChequeRowInput(r.id(), null, postingDate, r.chequeNumber(), r.chequeDate(),
-                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()));
+                    r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 
@@ -668,7 +668,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         ChequeDTO first = grid.get(0);
         List<ChequeRowInput> zeroed = List.of(new ChequeRowInput(first.id(), null, first.postingDate(),
                 first.chequeNumber(), first.chequeDate(), first.payeeBank(), first.payerName(),
-                first.debitAccountId(), BigDecimal.ZERO, first.narration(), first.mode()));
+                first.debitAccountId(), BigDecimal.ZERO, first.narration(), first.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         assertThatThrownBy(() -> cheques.saveRows(leaseId, zeroed))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("greater than zero");
@@ -902,7 +902,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     void amendLinesRejectedOnceAChequeIsDeposited() {
         UUID leaseId = draft();
         grid(leaseId);
-        cheques.generateNumbers(leaseId, "100040");
+        cheques.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         PostLeaseResponse first = posting.post(leaseId);
 
         UUID depositedId = first.cheques().get(1).id();
@@ -1076,7 +1076,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
             ChequeDTO r = generated.get(i);
             ChequeMode mode = i % 2 == 0 ? ChequeMode.CASH : ChequeMode.TRANSFER;
             rows.add(new ChequeRowInput(r.id(), null, r.postingDate(), null, r.chequeDate(),
-                    null, r.payerName(), r.debitAccountId(), r.amount(), r.narration(), mode));
+                    null, r.payerName(), r.debitAccountId(), r.amount(), r.narration(), mode).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         cheques.saveRows(leaseId, rows);
 
@@ -1090,16 +1090,27 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
     /**
      * The portfolio import's exemption is per row (PR #344 review I5): the rows the
      * import generated may post unnumbered, and the numbers are filled in
-     * afterwards on the REGISTERED rows.
+     * afterwards on the REGISTERED rows. The exemption is for the number only: the
+     * MICR pair is asked of them like of any PDC (changeset 210, 9 Dec 2026 ruling).
      */
     @Test
     void thePortfolioImportDoorPostsTheRowsItGeneratedUnnumbered() {
         UUID leaseId = draft();
         List<ChequeDTO> generated = cheques.generate(leaseId,
                 new GenerateChequesRequest(4, START, null, "Emirates NBD", null, false, null));
+        java.util.Set<UUID> exempt = generated.stream().map(ChequeDTO::id)
+                .collect(java.util.stream.Collectors.toSet());
 
-        posting.postForPortfolioImport(leaseId,
-                generated.stream().map(ChequeDTO::id).collect(java.util.stream.Collectors.toSet()));
+        assertThatThrownBy(() -> posting.postForPortfolioImport(leaseId, exempt))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque #1 has no routing number")
+                .hasMessageContaining("Cheque #1 has no account number")
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("has no number"));
+        assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+
+        jdbc.update("UPDATE cheques SET routing_number = ?, drawee_account_no = ? WHERE lease_id = ? AND mode = 'PDC'",
+                LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT, leaseId);
+        posting.postForPortfolioImport(leaseId, exempt);
 
         assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
     }

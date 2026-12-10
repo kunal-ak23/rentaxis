@@ -335,7 +335,9 @@ class Seeder:
                 self.api.post(f"/api/v1/leases/{lid}/cheques/generate",
                               {"installments": y["inst"], "foldDepositsAndFeesIntoFirst": False,
                                "payeeBank": BANKS[hash(u["unit"]) % len(BANKS)]})
-                self.api.post(f"/api/v1/leases/{lid}/cheques/numbers", {"startingNumber": cheque_no()})
+                self.api.post(f"/api/v1/leases/{lid}/cheques/numbers", {"startingNumber": cheque_no(),
+                               # Changeset 210: the post requires the MICR line's numbers (fictitious).
+                               "routingNumber": "033020010", "accountNo": "0190000000001"})
                 self.api.post(f"/api/v1/leases/{lid}/post")
                 rec["status"] = "POSTED"
             pool_map(one, plan, self.a.threads, f"year {k + 1} contracts")

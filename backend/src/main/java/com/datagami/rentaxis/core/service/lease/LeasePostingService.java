@@ -948,8 +948,9 @@ public class LeasePostingService {
      * refuses a PDC row without its number, so a batch never reaches here with one.
      *
      * The PORTFOLIO import keeps the rule too, with one narrow exemption: the
-     * rows the import itself GENERATED (deposit and fee rows, and with no Cheques
-     * sheet the whole grid) — passed by id, never "every row of this door" — have
+     * rows the import itself GENERATED (deposit and fee rows; a contract with no
+     * Cheques-sheet rows is left a draft by the import since changeset 210, so its
+     * generated grid never reaches here) — passed by id, never "every row of this door" — have
      * no number to give, and refusing would leave a running tenancy off the books
      * (gap #83), the worse error. The import result counts them so the numbers
      * are typed in afterwards (ChequeDetailsService, bulk attach). A row the
@@ -1103,6 +1104,33 @@ public class LeasePostingService {
                 // Cash and transfer rows have no cheque number by nature.
                 otherErrors.add("Cheque #" + c.getSeqNo() + " has no number; a post-dated cheque needs"
                         + " its number before the lease is posted.");
+            }
+            // Changeset 210 (7 Dec 2026 meeting): a cheque carries its MICR line's routing
+            // and account numbers, for reconciliation, and staff cannot skip them. The draft
+            // grid saves without them (as it saves a PDC without its number); the post is
+            // where they are required, under the same flag and exemption as the number. An
+            // amendment (FOR_AMEND) does not ask, so a contract posted before is untouched.
+            // A transferred-in copy (S16) is the same paper the old contract registered, so it
+            // is not asked again: a contract posted before this rule transfers as it is.
+            // Unlike the number rule above, the import's own generated rows (numberExempt) are
+            // asked too (9 Dec ruling: MICR is mandatory on every PDC). Such a lease fails the
+            // post and the portfolio import keeps it as a DRAFT with the reason.
+            if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC
+                    && c.getTransferredFromId() == null) {
+                String which = "Cheque #" + c.getSeqNo()
+                        + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");
+                if (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null) {
+                    otherErrors.add(which + " has no routing number; a cheque needs the routing and account"
+                            + " numbers from its MICR line before the contract is posted.");
+                }
+                if (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null) {
+                    otherErrors.add(which + " has no account number; a cheque needs the routing and account"
+                            + " numbers from its MICR line before the contract is posted.");
+                }
+                for (String p : com.datagami.rentaxis.core.service.cheque.ChequeMicr.problems(
+                        c.getRoutingNumber(), c.getDraweeAccountNo(), false)) {
+                    otherErrors.add(which + ": " + p + ".");
+                }
             }
             if (c.getPostingDate() == null) {
                 otherErrors.add("Cheque " + label(c) + " has no posting date.");

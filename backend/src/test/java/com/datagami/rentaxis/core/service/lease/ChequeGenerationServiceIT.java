@@ -264,7 +264,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     void regeneratingToTheSameCountKeepsNumbersAndBanks() {
         UUID leaseId = draft().getId();
         service.generate(leaseId, fourCheques());
-        service.generateNumbers(leaseId, "200301");
+        service.generateNumbers(leaseId, "200301", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         List<ChequeDTO> same = service.generate(leaseId,
                 new GenerateChequesRequest(4, LocalDate.of(2026, 10, 1), null, null, null, null, null));
@@ -291,7 +291,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         UUID leaseId = leaseService.createDraftLease(fixtures.draftDto(START, END, List.of(
                 line("RENT", "48000")))).getId();
         service.generate(leaseId, fourCheques());
-        service.generateNumbers(leaseId, "200301");
+        service.generateNumbers(leaseId, "200301", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         tx.executeWithoutResult(s -> chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId)
                 .forEach(c -> { c.setRowKind(null); chequeRepository.save(c); }));
 
@@ -313,7 +313,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     void regeneratingToADifferentShapeKeepsNoNumbers() {
         UUID leaseId = draft().getId();
         service.generate(leaseId, fourCheques());
-        service.generateNumbers(leaseId, "200301");
+        service.generateNumbers(leaseId, "200301", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         List<ChequeDTO> reshaped = service.generate(leaseId,
                 new GenerateChequesRequest(2, null, null, null, null, false, null));
@@ -328,7 +328,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         UUID leaseId = draft().getId();
         service.generate(leaseId, fourCheques());
 
-        List<ChequeDTO> numbered = service.generateNumbers(leaseId, "100040");
+        List<ChequeDTO> numbered = service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         assertThat(numbered).extracting(ChequeDTO::chequeNumber)
                 .containsExactly("100040", "100041", "100042", "100043");
@@ -338,7 +338,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
 
         // Renumbering an already-numbered grid is not a unique-index collision:
         // the numbers overlap the ones already held.
-        assertThat(service.generateNumbers(leaseId, "100041"))
+        assertThat(service.generateNumbers(leaseId, "100041", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))
                 .extracting(ChequeDTO::chequeNumber)
                 .containsExactly("100041", "100042", "100043", "100044");
     }
@@ -352,18 +352,18 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     void saveRowsUpsertsDeletesAndToleratesAMismatchedTotal() {
         UUID leaseId = draft().getId();
         List<ChequeDTO> generated = service.generate(leaseId, fourCheques());
-        service.generateNumbers(leaseId, "100040");
+        service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
         List<ChequeDTO> numbered = service.list(leaseId);
 
         List<ChequeRowInput> edited = new ArrayList<>();
         // Row 1 kept by id, with an amount the renter actually wrote.
         ChequeDTO first = numbered.get(0);
         edited.add(new ChequeRowInput(first.id(), null, null, "100050", first.chequeDate(),
-                "Mashreq", null, null, new BigDecimal("18000"), first.narration(), ChequeMode.PDC));
+                "Mashreq", null, null, new BigDecimal("18000"), first.narration(), ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         // Row 2 kept untouched.
         ChequeDTO second = numbered.get(1);
         edited.add(new ChequeRowInput(second.id(), null, null, second.chequeNumber(), second.chequeDate(),
-                null, null, null, second.amount(), second.narration(), ChequeMode.PDC));
+                null, null, null, second.amount(), second.narration(), ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         // A brand new cash row — no cheque number, but an expected receipt date.
         edited.add(new ChequeRowInput(null, null, null, null, LocalDate.of(2027, 3, 24),
                 null, null, null, new BigDecimal("500"), "Cash top-up", ChequeMode.CASH));
@@ -394,7 +394,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     void chequeNumbersMaySwapBetweenRows() {
         UUID leaseId = draft().getId();
         service.generate(leaseId, fourCheques());
-        List<ChequeDTO> rows = service.generateNumbers(leaseId, "100040");
+        List<ChequeDTO> rows = service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         List<ChequeRowInput> swapped = new ArrayList<>();
         swapped.add(asInput(rows.get(0), rows.get(1).chequeNumber()));
@@ -408,7 +408,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
 
     private static ChequeRowInput asInput(ChequeDTO r, String chequeNumber) {
         return new ChequeRowInput(r.id(), null, r.postingDate(), chequeNumber, r.chequeDate(),
-                r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode());
+                r.payeeBank(), r.payerName(), r.debitAccountId(), r.amount(), r.narration(), r.mode()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     @Test
@@ -442,7 +442,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
 
         // Zero is not an amount.
         List<ChequeRowInput> zero = List.of(new ChequeRowInput(null, null, null, null,
-                START, null, null, null, BigDecimal.ZERO, "Nothing", ChequeMode.PDC));
+                START, null, null, null, BigDecimal.ZERO, "Nothing", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         assertThatThrownBy(() -> service.saveRows(leaseId, zero))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("greater than zero");
@@ -492,7 +492,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> service.saveRows(leaseId, List.of()))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Only DRAFT");
-        assertThatThrownBy(() -> service.generateNumbers(leaseId, "100040"))
+        assertThatThrownBy(() -> service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Only DRAFT");
     }
@@ -539,14 +539,14 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
 
             assertRefusedImmediately("generate", () -> service.generate(leaseId, fourCheques()));
             assertRefusedImmediately("saveRows", () -> service.saveRows(leaseId, edit));
-            assertRefusedImmediately("generateNumbers", () -> service.generateNumbers(leaseId, "100040"));
+            assertRefusedImmediately("generateNumbers", () -> service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
 
             posting.rollback();
         }
 
         // And the refusal really was the lock, not a lease this test had broken:
         // the same call goes through the moment the row is free.
-        assertThat(service.generateNumbers(leaseId, "100040"))
+        assertThat(service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))
                 .filteredOn(r -> r.chequeNumber() != null)
                 .isNotEmpty();
     }
@@ -605,7 +605,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         });
 
         assertThat(service.generate(leaseId, fourCheques())).hasSize(4);
-        assertThat(service.generateNumbers(leaseId, "100040"))
+        assertThat(service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))
                 .extracting(ChequeDTO::chequeNumber).doesNotContainNull();
     }
 
@@ -678,7 +678,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         UUID leaseId = draft().getId();
         List<ChequeRowInput> rows = List.of(new ChequeRowInput(
                 null, null, null, null, START, "Emirates NBD", null, null,
-                new java.math.BigDecimal("1000"), "Rent", ChequeMode.PDC));
+                new java.math.BigDecimal("1000"), "Rent", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(UUID.randomUUID().toString(), null,
@@ -733,7 +733,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
         mixed.add(asInput(rows.get(2), null));
         service.saveRows(leaseId, mixed);
 
-        List<ChequeDTO> numbered = service.generateNumbers(leaseId, "100040");
+        List<ChequeDTO> numbered = service.generateNumbers(leaseId, "100040", LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         assertThat(numbered).extracting(ChequeDTO::chequeNumber)
                 .containsExactly("100040", null, "100041");

@@ -7,7 +7,7 @@ import LeaseDialog from "./LeaseDialog";
 import LeaseLinesGrid from "./LeaseLinesGrid";
 import ChequeRowsEditor, { blankChequeRow, chequeTotalOf, stripKey, type ChequeDraft } from "@/components/cheques/ChequeRowsEditor";
 import { blankLine, linesAreValid, round2, splitLineErrors, toInputs, todayIso, totalsOf, type LineRow } from "./leaseMath";
-import { chequeRowsAreValid } from "@/components/cheques/chequeRowRules";
+import { newChequeRowsAreValid } from "@/components/cheques/chequeRowRules";
 import { ApiError, leaseApi, type ChargeType, type LeaseDetail, type PostLeaseResponse } from "@/lib/api/leasing";
 import { formatDate } from "@/lib/format";
 import { serverText } from "@/components/finance/bankrec/serverText";
@@ -106,7 +106,7 @@ export default function ExtendLeaseDialog({ open, lease, chargeTypes, onClose, o
                 newEndDate <= lease.endDate ||
                 !matches ||
                 !linesAreValid(rows) ||
-                !chequeRowsAreValid(chequeRows) ||
+                !newChequeRowsAreValid(chequeRows) ||
                 termTooLong ||
                 termNeedsConfirm
             }

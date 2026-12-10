@@ -19,7 +19,7 @@ import { TYPEABLE_MODES } from "./chequeRowRules";
  */
 
 export type GridField =
-    | "postingDate" | "chequeNumber" | "chequeDate" | "payeeBank" | "debitAccountId"
+    | "postingDate" | "chequeNumber" | "chequeDate" | "payeeBank" | "routingNumber" | "draweeAccountNo" | "debitAccountId"
     | "amount" | "vatAmount" | "narration" | "mode";
 
 type Row = { [K in GridField]?: unknown };
@@ -79,7 +79,8 @@ type CellRead = { ok: true; value: unknown } | { ok: false } | { ok: "blank" };
 /** A pasted cell's value for `field`; a blank cell writes nothing and is not an error. */
 export function cellValue(field: GridField, raw: string, modeLabel: (m: ChequeMode) => string): CellRead {
     const s = raw.trim();
-    if (!s) return field === "chequeNumber" || field === "payeeBank" || field === "narration" ? { ok: true, value: "" } : { ok: "blank" };
+    if (!s) return field === "chequeNumber" || field === "payeeBank" || field === "narration"
+        || field === "routingNumber" || field === "draweeAccountNo" ? { ok: true, value: "" } : { ok: "blank" };
     switch (field) {
         case "postingDate":
         case "chequeDate": {
@@ -100,6 +101,10 @@ export function cellValue(field: GridField, raw: string, modeLabel: (m: ChequeMo
             return { ok: false };
         case "chequeNumber":
             return { ok: true, value: normaliseDigits(s) };
+        case "routingNumber":
+        case "draweeAccountNo":
+            // Changeset 210: the MICR digits; separators dropped, leading zeros kept.
+            return { ok: true, value: normaliseDigits(s).replace(/[\s-]+/g, "") };
         default:
             return { ok: true, value: s };
     }

@@ -188,14 +188,100 @@ class ContractImportValidatorTest {
         Sheet cheques = wb.createSheet("Cheques");
         row(cheques, 0, "ContractNumber", "SeqNo", "PostingDate", "ChequeNumber", "ChequeDate",
                 "PayeeBank", "DebitAccount", "Amount", "Narration", "Mode", "Status",
-                "DepositedDate", "ClearedDate", "BouncedDate");
+                "DepositedDate", "ClearedDate", "BouncedDate", "RoutingNo", "AccountNo");
         row(cheques, 1, "SAMPLE-0001", "1", "2026-09-11", "100001", "2026-09-24", "Sample Bank", "",
-                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "2026-09-24", "2026-09-25", "");
+                "31000.00", "Rent - 1st Installment", "PDC", "CLEARED", "2026-09-24", "2026-09-25", "",
+                "302620122", "0101234567001");
         row(cheques, 2, "SAMPLE-0001", "2", "2026-09-11", "100002", "2027-03-24", "Sample Bank", "",
-                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "");
+                "25000.00", "Rent - 2nd Installment", "PDC", "REGISTERED", "", "", "",
+                "302620122", "0101234567001");
         row(cheques, 3, "SAMPLE-0002", "1", "2026-09-11", "100201", "2026-10-01", "Sample Bank", "",
-                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "");
+                "22050.00", "Rent - 1st Installment", "PDC", "REGISTERED", "", "", "",
+                "303320101", "0019876543210");
         return wb;
+    }
+
+    // ------------------------------------------------------------------
+    // changeset 210: the MICR line's routing and account numbers
+    // ------------------------------------------------------------------
+
+    @Test
+    void aChequeRowWithoutItsRoutingOrAccountNumberIsRefusedOnThatRow() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 2, 14, "");
+            set(wb, "Cheques", 3, 15, "12AB");
+            assertThat(errors(wb))
+                    .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField)
+                    .containsExactlyInAnyOrder(Tuple.tuple(3, "RoutingNo"), Tuple.tuple(4, "AccountNo"));
+            assertThat(errors(wb)).anySatisfy(e -> assertThat(e.getMessage())
+                    .contains("RoutingNo is required on a cheque row"));
+        }
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 1, 14, "30262012");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("RoutingNo");
+                assertThat(e.getMessage()).contains("must be exactly 9 digits");
+            });
+        }
+    }
+
+    @Test
+    void aWorkbookFromTheOldTemplateIsRefusedRowByRowWithTheNewTemplateNamed() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            Row header = wb.getSheet("Cheques").getRow(0);
+            header.removeCell(header.getCell(15));
+            header.removeCell(header.getCell(14));
+            List<ImportErrorDTO> errs = errors(wb);
+            assertThat(errs).hasSize(3).allSatisfy(e -> {
+                assertThat(e.getSheet()).isEqualTo("Cheques");
+                assertThat(e.getMessage()).contains("older template").contains("Download the new template");
+            });
+            assertThat(errs).extracting(ImportErrorDTO::getRow).containsExactly(2, 3, 4);
+        }
+    }
+
+    @Test
+    void excelNumbersInTheMicrColumnsAreRefusedWithFormatAsText() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            Row r = wb.getSheet("Cheques").getRow(1);
+            // A number cell may already have lost its leading zeros: refused in both
+            // columns, the message says to format the column as Text.
+            r.getCell(14).setCellValue(30262012d);
+            r.getCell(15).setCellValue(1012345678d);
+            assertThat(errors(wb)).extracting(ImportErrorDTO::getField, ImportErrorDTO::getMessage).containsExactlyInAnyOrder(
+                    Tuple.tuple("RoutingNo", "RoutingNo is stored as a number in Excel, which drops leading zeros."
+                            + " Format the RoutingNo column as Text so leading zeros are kept, and type the routing number again"),
+                    Tuple.tuple("AccountNo", "AccountNo is stored as a number in Excel, which drops leading zeros."
+                            + " Format the AccountNo column as Text so leading zeros are kept, and type the account number again"));
+            // Even a 9-digit routing number with nothing lost: the column is the problem.
+            r.getCell(14).setCellValue(302620122d);
+            r.getCell(15).setCellValue("0101234567001");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("RoutingNo");
+                assertThat(e.getMessage()).contains("Format the RoutingNo column as Text so leading zeros are kept");
+            });
+            // More than 15 digits as a number: the last ones are already rounded.
+            r.getCell(14).setCellValue("302620122");
+            r.getCell(15).setCellValue(1234567890123456d);
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("AccountNo");
+                assertThat(e.getMessage()).contains("Format the column as Text");
+            });
+            // Typed as text, both pass.
+            r.getCell(15).setCellValue("0101234567001");
+            assertThat(errors(wb)).isEmpty();
+        }
+    }
+
+    @Test
+    void aCashRowNeedsNoMicrNumbers() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 2, 3, "");
+            set(wb, "Cheques", 2, 9, "CASH");
+            set(wb, "Cheques", 2, 14, "");
+            set(wb, "Cheques", 2, 15, "");
+            assertThat(errors(wb)).isEmpty();
+        }
     }
 
     private List<ImportErrorDTO> errors(Workbook wb) {
@@ -219,6 +305,56 @@ class ContractImportValidatorTest {
                 today.atTime(10, 0).atZone(com.datagami.rentaxis.core.service.ledger.ManualPostingDates.BUSINESS_ZONE).toInstant(),
                 com.datagami.rentaxis.core.service.ledger.ManualPostingDates.BUSINESS_ZONE)));
         return v;
+    }
+
+    /**
+     * PR #524 review: a size with more than two decimals is rounded half-up to two, with a
+     * warning, not refused. Non-numeric and non-positive sizes still are.
+     */
+    @Test
+    void aSizeWithMoreThanTwoDecimalsIsRoundedWithAWarning() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Units", 1, 4, "850.125");
+            assertThat(errors(wb)).isEmpty();
+            assertThat(warnings(wb)).anySatisfy(w -> {
+                assertThat(w.getSheet()).isEqualTo("Units");
+                assertThat(w.getRow()).isEqualTo(2);
+                assertThat(w.getField()).isEqualTo("SizeSqft");
+                assertThat(w.getMessage()).isEqualTo("Size 850.125 has more than two decimals; it is imported as 850.13");
+            });
+        }
+        for (String bad : List.of("0", "-5.123", "abc")) {
+            try (Workbook wb = workbook(true)) {
+                set(wb, "Units", 1, 4, bad);
+                assertThat(errors(wb)).as(bad).anySatisfy(e -> {
+                    assertThat(e.getSheet()).isEqualTo("Units");
+                    assertThat(e.getField()).isEqualTo("SizeSqft");
+                });
+            }
+        }
+        // The persist phase reads the size the way the validator rounded it.
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Units", 1, 4, "850.125");
+            com.datagami.rentaxis.core.service.UnitsSheetColumns cols =
+                    com.datagami.rentaxis.core.service.UnitsSheetColumns.of(wb.getSheet("Units"));
+            assertThat(cols.sizeSqft(cols.read(wb.getSheet("Units").getRow(1)), "Units", 2,
+                    new java.util.ArrayList<>(), new java.util.ArrayList<>())).isEqualByComparingTo("850.13");
+        }
+    }
+
+    /** PR #524 review: an unpadded contract date that could be month-first is a warning, not an error. */
+    @Test
+    void anAmbiguousUnpaddedContractDateIsAWarning() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Contracts", 1, 6, "11/9/2026");
+            assertThat(errors(wb)).isEmpty();
+            assertThat(warnings(wb)).anySatisfy(w -> {
+                assertThat(w.getSheet()).isEqualTo("Contracts");
+                assertThat(w.getRow()).isEqualTo(2);
+                assertThat(w.getField()).isEqualTo("ContractDate");
+                assertThat(w.getMessage()).contains("11/9/2026 read as 11 September 2026 (day/month)");
+            });
+        }
     }
 
     /** Break-it R2 money2 review N2: a pre-2000 contract or bank date fails at preview, not at bulk post. */

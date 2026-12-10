@@ -312,6 +312,8 @@ public class LeaseReductionService {
                 : chequeGeneration.appendRows(lease, stripped, entryDate, List.of());
         problems.addAll(leasePostingService.periodLockErrors(entryDate, newRows));
         problems.addAll(LeaseChequeRegistrar.missingNumbers(newRows));
+        // Changeset 210 (9 Dec ruling): and its MICR line's routing and account numbers.
+        problems.addAll(LeaseChequeRegistrar.missingMicrs(newRows));
         if (!problems.isEmpty()) {
             throw new BusinessRuleViolationException(String.join(" ", problems));
         }
@@ -534,7 +536,8 @@ public class LeaseReductionService {
 
     private static ChequeRowInput withoutVat(ChequeRowInput in) {
         return new ChequeRowInput(null, null, in.postingDate(), in.chequeNumber(), in.chequeDate(), in.payeeBank(),
-                in.payerName(), in.debitAccountId(), in.amount(), in.narration(), in.mode(), null, in.rowKind());
+                in.payerName(), in.debitAccountId(), in.amount(), in.narration(), in.mode(), null, in.rowKind(),
+                in.draweeAccountNo(), in.routingNumber());
     }
 
     private LocalDate lockedThrough() {

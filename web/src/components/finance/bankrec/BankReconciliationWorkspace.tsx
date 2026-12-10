@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, CheckCheck, Download, Link2, Lock, MoreHorizontal, RotateCcw, Sparkles, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, BadgeCheck, CheckCheck, Download, Link2, Lock, MoreHorizontal, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError } from "@/lib/api/facilities";
@@ -14,6 +14,7 @@ import {
     dmy,
     sumCents,
     type BookItem,
+    type ClearSuggestion,
     type Match,
     type StatementLine,
     type Workspace,
@@ -22,6 +23,7 @@ import { hasPermission, type UserRole } from "@/lib/rbac";
 import { LineActionDialog, actionsFor } from "./LineActionDialog";
 import { Modal } from "./Modal";
 import { ReconciliationPanel } from "./ReconciliationPanel";
+import { GlSummaryCard } from "./GlSummaryCard";
 import { Money } from "./Money";
 import { serverText } from "./serverText";
 import { button, field, label, primary, small, td, th } from "./styles";
@@ -105,6 +107,9 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
     const oneSided = selLines.size === 0 || bookSelected === 0;
     const canMatch = selected >= 2 && (oneSided ? (selLines.size === 0 ? sumB : sumS) === 0 : sumS === sumB);
     const suggestions = (ws?.matches ?? []).filter(m => m.status === "SUGGESTED");
+    const clears = ws?.clearSuggestions ?? [];
+    const highClears = clears.filter(c => c.confidence === "HIGH");
+    const clearByLine = useMemo(() => new Map((ws?.clearSuggestions ?? []).map((c, i) => [c.statementLineId, { c, n: i + 1 }])), [ws]);
 
     const act = async (fn: () => Promise<string | null>) => {
         setBusy(true);
@@ -161,13 +166,18 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                     <button type="button" className={button} disabled={busy || !!ws?.needsLeaf} data-testid="auto-match"
                             onClick={() => act(async () => {
                                 const r = await bankRecApi.autoMatch(bankAccountId, { from, to });
-                                return t("autoMatched", { count: r.proposed });
+                                return `${t("autoMatched", { count: r.proposed })} · ${t("clearsSuggested", { count: r.clearSuggested ?? 0 })}`;
                             })}><Sparkles size={13} />{t("autoMatch")}</button>
                     <button type="button" className={button} disabled={busy || suggestions.length === 0} data-testid="confirm-high"
                             onClick={() => act(async () => {
                                 const r = await bankRecApi.confirmAll(bankAccountId, { from, to });
                                 return t("confirmedCount", { count: r.confirmed });
                             })}><CheckCheck size={13} />{t("confirmAllHigh")}</button>
+                    <button type="button" className={button} disabled={busy || highClears.length === 0} data-testid="post-high-clearings"
+                            onClick={() => act(async () => {
+                                const r = await bankRecApi.clearSuggested(bankAccountId, { from, to, confidence: "HIGH" });
+                                return t("clearingsPosted", { count: r.posted, numbers: r.entryNumbers.join(", ") });
+                            })}><BadgeCheck size={13} />{t("postHighClearings", { count: highClears.length })}</button>
                     <a className={button} href={bankRecApi.linesCsvUrl(bankAccountId, { from, to, lang: locale })} download><Download size={13} />{t("exportCsv")}</a>
                 </div>
             </div>
@@ -185,6 +195,7 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                     <input className={`${field} w-full`} value={query} onChange={e => setQuery(e.target.value)} data-testid="ws-search" /></label>
             </form>
 
+            <GlSummaryCard bankAccountId={bankAccountId} refreshKey={recRefresh} />
             <ReconciliationPanel bankAccountId={bankAccountId} onChanged={load} refreshKey={recRefresh} />
             {ws?.reconciledThrough && (
                 <div className="text-xs text-muted bg-input rounded-lg px-3 py-2 flex items-center gap-1" data-testid="ws-locked">
@@ -203,6 +214,19 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                     {suggestions.map(m => <SuggestionRow key={m.id} m={m} n={badge.get(m.id) ?? 0} busy={busy}
                         onConfirm={() => act(async () => { await bankRecApi.confirm(m.id); return null; })}
                         onReject={() => act(async () => { await bankRecApi.undo(m.id, { reason: "Rejected" }); return null; })} />)}
+                </div>
+            )}
+
+            {clears.length > 0 && (
+                <div className="bg-surface border border-border rounded-xl p-3 space-y-1" data-testid="clear-suggestions">
+                    <div className={label}>{t("clearSuggestionsTitle")}</div>
+                    <p className="text-[11px] text-muted">{t("clearSuggestionsHint")}</p>
+                    {clears.map((c, i) => <ClearRow key={c.statementLineId} c={c} n={i + 1} busy={busy}
+                        line={(ws?.statementLines ?? []).find(l => l.id === c.statementLineId)}
+                        onPost={() => act(async () => {
+                            const r = await bankRecApi.clearCheques([c.statementLineId], c.chequeIds);
+                            return t("posted", { numbers: r.entryNumbers.join(", ") });
+                        })} />)}
                 </div>
             )}
 
@@ -225,8 +249,14 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                         </tr></thead>
                         <tbody className="divide-y divide-border">
                             {lines.map(l => (
-                                <tr key={l.id} className={rowTone(l.matchStatus)} data-testid={`sl-${l.description}`}>
+                                <tr key={l.id} className={rowTone(l.matchStatus ?? (clearByLine.has(l.id) ? "SUGGESTED" : null))} data-testid={`sl-${l.description}`}>
                                     <td className={tdS}>
+                                        {!l.matchId && clearByLine.has(l.id) && (
+                                            <span data-testid={`clear-badge-${clearByLine.get(l.id)!.n}`} title={t("clearSuggestionsTitle")}
+                                                  className="inline-block min-w-5 text-center px-1 rounded text-[10px] font-bold bg-warning/30 me-1">
+                                                C{clearByLine.get(l.id)!.n}
+                                            </span>
+                                        )}
                                         {l.matchId ? <Badge matchId={l.matchId} /> : (
                                             <input type="checkbox" aria-label={l.description} checked={selLines.has(l.id)} data-testid={`sel-sl-${l.description}`}
                                                    onChange={() => toggle(selLines, l.id, setSelLines)} />
@@ -242,7 +272,15 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                                     </td>
                                     <td className={tdS}><span className="block truncate" title={l.description}>{l.description}</span></td>
                                     <td className={tdS}><span className="block truncate" title={l.reference ?? undefined}>{l.reference ?? ""}</span></td>
-                                    <td className={tdS}><span className="block truncate" title={l.chequeNo ?? undefined}>{l.chequeNo ?? ""}</span></td>
+                                    <td className={tdS}>
+                                        <span className="block truncate" title={l.chequeNo ?? undefined}>{l.chequeNo ?? ""}</span>
+                                        {l.draweeAccountNo && (
+                                            <span className="block truncate text-[10px] text-muted" title={`${t("draweeAccount")} ${l.draweeAccountNo}`}
+                                                  data-testid={`sl-drawee-${l.id}`}>
+                                                {t("draweeAccount")} <bdi dir="ltr">{l.draweeAccountNo}</bdi>
+                                            </span>
+                                        )}
+                                    </td>
                                     <td className={`${tdS} text-end whitespace-nowrap`}><Money v={l.amount} /></td>
                                     <td className={`${tdS} text-end whitespace-nowrap ${stickyEnd}`} data-testid={`sl-actions-${l.id}`}>
                                         {/* F14-05: one menu button per row, whatever the row offers. */}
@@ -349,6 +387,27 @@ function SuggestionRow({ m, n, busy, onConfirm, onReject }: {
             <bdi dir="ltr" className="tabular-nums">{fmtAmount(m.statementLineIds.length ? m.statementTotal : m.bookTotal)}</bdi>
             <button type="button" className={small} disabled={busy} onClick={onConfirm} data-testid={`confirm-${n}`}>{t("confirm")}</button>
             <button type="button" className={small} disabled={busy} onClick={onReject} data-testid={`reject-${n}`}>{t("reject")}</button>
+        </div>
+    );
+}
+
+/** A deposited cheque (or one deposit day's cheques) a credit line clears, with its posting button (changeset 208). */
+function ClearRow({ c, n, line, busy, onPost }: {
+    c: ClearSuggestion; n: number; line: StatementLine | undefined; busy: boolean; onPost: () => void;
+}) {
+    const t = useTranslations("BankRec");
+    return (
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid={`clear-suggestion-${n}`}>
+            <span className="font-bold">C{n}</span>
+            <span className="text-muted">{line ? <bdi dir="ltr">{dmy(line.txnDate)}</bdi> : null}</span>
+            <span>{line?.description}</span>
+            <ArrowRight size={11} className="rtl:rotate-180" aria-hidden />
+            <span className="font-semibold" data-testid={`clear-cheques-${n}`}>{c.chequeLabels.join(", ")}</span>
+            <span className="text-muted">{t(`clearMethod_${c.method}`)}</span>
+            <span className={`px-1.5 rounded text-[10px] ${c.confidence === "HIGH" ? "bg-success/15 text-success" : "bg-warning/20"}`}
+                  data-testid={`clear-confidence-${n}`}>{t(`confidence_${c.confidence}`)}</span>
+            <bdi dir="ltr" className="tabular-nums">{fmtAmount(c.amount)}</bdi>
+            <button type="button" className={small} disabled={busy} onClick={onPost} data-testid={`post-clearing-${n}`}>{t("postClearing")}</button>
         </div>
     );
 }

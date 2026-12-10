@@ -6,23 +6,28 @@ import { NumberInput } from "@/components/ui/NumberInput";
 import SettlementAccountPicker from "@/components/finance/SettlementAccountPicker";
 import { fmtAmount } from "@/lib/api/ledger";
 import { round2, todayIso } from "@/components/leases/leaseMath";
-import { TYPEABLE_MODES, chequeRowsErrors } from "@/components/cheques/chequeRowRules";
+import { TYPEABLE_MODES, accountIsValid, newChequeRowsErrors, routingIsValid } from "@/components/cheques/chequeRowRules";
 import type { ChequeMode, ChequeRowInput } from "@/lib/api/leasing";
 import { chequeGridHandlers, type GridField } from "./chequeGridKeys";
 import PasteReport, { usePasteReport } from "./PasteReport";
 
-const GRID_FIELDS: GridField[] = ["postingDate", "chequeNumber", "chequeDate", "payeeBank", "debitAccountId", "amount", "mode"];
+// The MICR pair last, so a block pasted in the old column order still lands where it did.
+const GRID_FIELDS: GridField[] = ["postingDate", "chequeNumber", "chequeDate", "payeeBank", "debitAccountId", "amount", "mode",
+    "routingNumber", "draweeAccountNo"];
 
 /**
  * The cheque rows that pay for a charge added to a posted lease — an
  * extension's or an addendum's. They register the moment the dialog posts, so
  * the grid shows whether Σ rows equals what the lines charge (VAT included),
- * the same figure the server compares.
+ * the same figure the server compares. Every cheque row also needs the routing
+ * and account numbers from its MICR line (client ruling 9 Dec 2026): they
+ * register at once, so there is no later post to ask for them.
  */
 
 const field =
     "w-full bg-input border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const td = "px-2 py-1.5 text-xs";
+const micrField = `${field} font-mono tabular-nums`;
 const MODES: ChequeMode[] = TYPEABLE_MODES;
 
 /** A row of the grid. `key` is React's, not the server's. */
@@ -62,9 +67,10 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
     const tc = useTranslations("Cheques");
     const total = chequeTotalOf(rows);
     const matches = Math.abs(round2(total - expectedTotal)) < 0.005;
-    const errors = chequeRowsErrors(rows.map(stripKey));
-    /** An untouched default row is not a mistake yet; its "amount must be positive" waits. */
-    const shown = errors.map((errs, i) => (rows[i]?.amount ? errs : errs.filter(e => e.code !== "amountPositive")));
+    const errors = newChequeRowsErrors(rows.map(stripKey));
+    /** An untouched default row is not a mistake yet; its "amount must be positive" (and its MICR pair) waits. */
+    const shown = errors.map((errs, i) => (rows[i]?.amount ? errs
+        : errs.filter(e => e.code !== "amountPositive" && e.code !== "routingRequired" && e.code !== "accountRequired")));
     const patch = (key: number, next: Partial<ChequeDraft>) =>
         onChange(rows.map(c => (c.key === key ? { ...c, ...next } : c)));
     const nextKey = () => rows.reduce((m, c) => Math.max(m, c.key), -1) + 1;
@@ -81,7 +87,7 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
         <>
             <div className="bg-surface border border-border rounded-xl overflow-x-auto">
                 <PasteReport report={paste.report} onDismiss={paste.dismiss} testId={`${testIdPrefix}-paste-report`} />
-                <table className="w-full min-w-[720px]" data-testid={`${testIdPrefix}-cheque-grid`} onKeyDown={gridKeys.onKeyDown} onPaste={gridKeys.onPaste} onInput={paste.clearEdited} onChange={paste.clearEdited}>
+                <table className="w-full min-w-[960px]" data-testid={`${testIdPrefix}-cheque-grid`} onKeyDown={gridKeys.onKeyDown} onPaste={gridKeys.onPaste} onInput={paste.clearEdited} onChange={paste.clearEdited}>
                     <thead>
                         <tr className="bg-input/50">
                             <th className={`${td} text-start text-[10px] font-semibold text-muted uppercase`}>{t("sno")}</th>
@@ -92,6 +98,8 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                             <th className={`${td} text-start text-[10px] font-semibold text-muted uppercase`}>{t("debitAccount")}</th>
                             <th className={`${td} text-end text-[10px] font-semibold text-muted uppercase`}>{t("amount")}</th>
                             <th className={`${td} text-start text-[10px] font-semibold text-muted uppercase`}>{t("chequeMode")}</th>
+                            <th className={`${td} text-start text-[10px] font-semibold text-muted uppercase`}>{t("routingNo")}</th>
+                            <th className={`${td} text-start text-[10px] font-semibold text-muted uppercase`}>{t("accountNo")}</th>
                             <th className={td} />
                         </tr>
                     </thead>
@@ -155,7 +163,11 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                                         aria-label={`${t("chequeMode")} ${i + 1}`}
                                         className={field}
                                         value={c.mode ?? "PDC"}
-                                        onChange={e => patch(c.key, { mode: e.target.value as ChequeMode })}
+                                        onChange={e => {
+                                            const mode = e.target.value as ChequeMode;
+                                            // Only a cheque carries the MICR pair (ChequeMicr.forMode).
+                                            patch(c.key, mode === "PDC" ? { mode } : { mode, routingNumber: null, draweeAccountNo: null });
+                                        }}
                                     >
                                         {MODES.map(m => (
                                             <option key={m} value={m}>
@@ -163,6 +175,42 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                                             </option>
                                         ))}
                                     </select>
+                                </td>
+                                <td className={`${td}${flag(i, "routingNumber")}`} data-grid-field="routingNumber" data-paste-invalid={paste.isBad(i, "routingNumber") || undefined}>
+                                    {(c.mode ?? "PDC") === "PDC" ? (
+                                        <input
+                                            dir="ltr"
+                                            inputMode="numeric"
+                                            maxLength={11}
+                                            data-testid={`${testIdPrefix}-routing-${i}`}
+                                            aria-label={`${t("routingNo")} ${i + 1}`}
+                                            aria-invalid={!routingIsValid(c.routingNumber) || undefined}
+                                            placeholder={t("micrRequired")}
+                                            className={`${micrField}${routingIsValid(c.routingNumber) ? "" : " border-error"}`}
+                                            value={c.routingNumber ?? ""}
+                                            onChange={e => patch(c.key, { routingNumber: e.target.value })}
+                                        />
+                                    ) : (
+                                        <span className="text-muted">—</span>
+                                    )}
+                                </td>
+                                <td className={`${td}${flag(i, "draweeAccountNo")}`} data-grid-field="draweeAccountNo" data-paste-invalid={paste.isBad(i, "draweeAccountNo") || undefined}>
+                                    {(c.mode ?? "PDC") === "PDC" ? (
+                                        <input
+                                            dir="ltr"
+                                            inputMode="numeric"
+                                            maxLength={30}
+                                            data-testid={`${testIdPrefix}-account-${i}`}
+                                            aria-label={`${t("accountNo")} ${i + 1}`}
+                                            aria-invalid={!accountIsValid(c.draweeAccountNo) || undefined}
+                                            placeholder={t("micrRequired")}
+                                            className={`${micrField}${accountIsValid(c.draweeAccountNo) ? "" : " border-error"}`}
+                                            value={c.draweeAccountNo ?? ""}
+                                            onChange={e => patch(c.key, { draweeAccountNo: e.target.value })}
+                                        />
+                                    ) : (
+                                        <span className="text-muted">—</span>
+                                    )}
                                 </td>
                                 <td className={td}>
                                     <button

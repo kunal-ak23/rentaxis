@@ -31,6 +31,12 @@ import java.util.UUID;
  *        the other rows have not claimed, by the VAT-bearing money each collects.
  * @param rowKind what the row collects (RENT, FEE, DEPOSIT, MIXED), or null; on
  *        an existing row, null keeps the kind it has.
+ * @param draweeAccountNo the account the cheque is drawn on (changeset 208); null
+ *        leaves it as it is, blank clears it. Bank reconciliation matches on it.
+ * @param routingNumber the bank routing number on the cheque's MICR line (changeset
+ *        210; UAE: 9 digits); null leaves it as it is, blank clears it. With the
+ *        account number it is required before a contract's cheques are posted
+ *        ({@code ChequeMicr}).
  */
 public record ChequeRowInput(UUID id,
                              Integer seqNo,
@@ -44,14 +50,34 @@ public record ChequeRowInput(UUID id,
                              String narration,
                              ChequeMode mode,
                              @Money BigDecimal vatAmount,
-                             com.datagami.rentaxis.domain.entity.enums.ChequeRowKind rowKind) {
+                             com.datagami.rentaxis.domain.entity.enums.ChequeRowKind rowKind,
+                             @jakarta.validation.constraints.Size(max = 50) String draweeAccountNo,
+                             @jakarta.validation.constraints.Size(max = 20) String routingNumber) {
+
+    /** A row that does not give the routing number. */
+    public ChequeRowInput(UUID id, Integer seqNo, LocalDate postingDate, String chequeNumber, LocalDate chequeDate,
+                          String payeeBank, String payerName, UUID debitAccountId, BigDecimal amount,
+                          String narration, ChequeMode mode, BigDecimal vatAmount,
+                          com.datagami.rentaxis.domain.entity.enums.ChequeRowKind rowKind, String draweeAccountNo) {
+        this(id, seqNo, postingDate, chequeNumber, chequeDate, payeeBank, payerName, debitAccountId, amount,
+                narration, mode, vatAmount, rowKind, draweeAccountNo, null);
+    }
+
+    /** A row that does not say which account it is drawn on. */
+    public ChequeRowInput(UUID id, Integer seqNo, LocalDate postingDate, String chequeNumber, LocalDate chequeDate,
+                          String payeeBank, String payerName, UUID debitAccountId, BigDecimal amount,
+                          String narration, ChequeMode mode, BigDecimal vatAmount,
+                          com.datagami.rentaxis.domain.entity.enums.ChequeRowKind rowKind) {
+        this(id, seqNo, postingDate, chequeNumber, chequeDate, payeeBank, payerName, debitAccountId, amount,
+                narration, mode, vatAmount, rowKind, null, null);
+    }
 
     /** A row that does not say what it collects. */
     public ChequeRowInput(UUID id, Integer seqNo, LocalDate postingDate, String chequeNumber, LocalDate chequeDate,
                           String payeeBank, String payerName, UUID debitAccountId, BigDecimal amount,
                           String narration, ChequeMode mode, BigDecimal vatAmount) {
         this(id, seqNo, postingDate, chequeNumber, chequeDate, payeeBank, payerName, debitAccountId, amount,
-                narration, mode, vatAmount, null);
+                narration, mode, vatAmount, null, null, null);
     }
 
     /** A row that leaves its VAT to the pro-rata default. */
@@ -59,6 +85,12 @@ public record ChequeRowInput(UUID id,
                           String payeeBank, String payerName, UUID debitAccountId, BigDecimal amount,
                           String narration, ChequeMode mode) {
         this(id, seqNo, postingDate, chequeNumber, chequeDate, payeeBank, payerName, debitAccountId, amount,
-                narration, mode, null, null);
+                narration, mode, null, null, null, null);
+    }
+
+    /** This row with the MICR line's routing and account numbers (changeset 210). */
+    public ChequeRowInput withMicr(String routing, String account) {
+        return new ChequeRowInput(id, seqNo, postingDate, chequeNumber, chequeDate, payeeBank, payerName,
+                debitAccountId, amount, narration, mode, vatAmount, rowKind, account, routing);
     }
 }

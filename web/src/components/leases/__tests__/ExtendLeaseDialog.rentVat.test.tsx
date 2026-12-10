@@ -55,6 +55,13 @@ afterEach(() => {
     extend.mockReset();
 });
 
+
+/** Client ruling 9 Dec 2026: a cheque that registers at once carries its MICR line's two numbers. */
+function typeMicr(row = 1) {
+    fireEvent.change(screen.getByLabelText(`Routing no. ${row}`), { target: { value: "302620122" } });
+    fireEvent.change(screen.getByLabelText(`Account no. ${row}`), { target: { value: "0101234567001" } });
+}
+
 describe("ExtendLeaseDialog: RENT line follows the lease's rent-VAT flag (#54)", () => {
     it("taxes the extension's rent on a commercial lease and asks the cheques to cover it", async () => {
         extend.mockResolvedValue({});
@@ -66,9 +73,11 @@ describe("ExtendLeaseDialog: RENT line follows the lease's rent-VAT flag (#54)",
 
         // Cheques for the net alone do not match.
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "10000" } });
+        typeMicr();
         expect(screen.getByTestId("extend-lease-confirm")).toBeDisabled();
 
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "10500" } });
+        typeMicr();
         expect(screen.getByTestId("extend-lease-confirm")).toBeEnabled();
         fireEvent.click(screen.getByTestId("extend-lease-confirm"));
 
@@ -85,6 +94,7 @@ describe("ExtendLeaseDialog: RENT line follows the lease's rent-VAT flag (#54)",
 
         expect(screen.getByTestId("lease-lines-contract-value")).toHaveTextContent("10,000.00");
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "10000" } });
+        typeMicr();
         fireEvent.click(screen.getByTestId("extend-lease-confirm"));
 
         await waitFor(() => expect(extend).toHaveBeenCalled());

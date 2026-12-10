@@ -165,7 +165,7 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
         chequeGenerationService.generate(leaseId,
                 new GenerateChequesRequest(4, START, null, "Emirates NBD", null, false, null));
         chequeGenerationService.generateNumbers(leaseId,
-                com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook());
+                com.datagami.rentaxis.testsupport.LeaseTestFixtures.nextChequeBook(), LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private LeaseStatus currentStatus() {

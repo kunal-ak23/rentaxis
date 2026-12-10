@@ -114,7 +114,7 @@ class ChequeNumberClashIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> cheques.addRowToPostedLease(second, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(
                 null, null, START, book, START.plusMonths(3), "Emirates NBD", null, null,
-                new java.math.BigDecimal("1000"), "Extra", com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)))
+                new java.math.BigDecimal("1000"), "Extra", com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)))
                 .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
                 .hasMessageContaining("is already registered for this renter on another lease");
     }

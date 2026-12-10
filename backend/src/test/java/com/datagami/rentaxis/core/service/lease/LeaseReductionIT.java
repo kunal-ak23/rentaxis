@@ -505,12 +505,12 @@ class LeaseReductionIT extends AbstractPostgresIT {
         return new ReduceLeaseRequest(E, SIGNED, "Rent renegotiated", null,
                 List.of(new ReduceLeaseRequest.LineReduction(lineId, new BigDecimal(newAmount))), "CHEQUES",
                 List.of(returned), List.of(new ChequeRowInput(null, null, null, LeaseTestFixtures.nextChequeNumber(),
-                        RENT_4, "Emirates NBD", null, null, new BigDecimal(replacement), null, null)));
+                        RENT_4, "Emirates NBD", null, null, new BigDecimal(replacement), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)));
     }
 
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate, String amount) {
         return new ChequeRowInput(null, null, postingDate, number, chequeDate, "Emirates NBD",
-                null, null, new BigDecimal(amount), null, null);
+                null, null, new BigDecimal(amount), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private void clearOnItsOwnDate(Cheque cheque) {

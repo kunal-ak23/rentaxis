@@ -155,6 +155,20 @@ public class ChequeDetailsService {
         if (input.payerName() != null && !input.payerName().isBlank()) {
             cheque.setPayerName(input.payerName().trim());
         }
+        // Changeset 210: an edit that touches the MICR fields of a cheque must leave it
+        // with both, well formed — the dialog is where staff complete a cheque, so it
+        // cannot be saved half done. An edit that sends neither (an older client, or a
+        // date change) leaves a cheque stored before them alone.
+        boolean touchesMicr = input.draweeAccountNo() != null || input.routingNumber() != null;
+        if (touchesMicr && cheque.getMode() == ChequeMode.PDC) {
+            String routing = input.routingNumber() != null ? input.routingNumber() : cheque.getRoutingNumber();
+            String account = input.draweeAccountNo() != null ? input.draweeAccountNo() : cheque.getDraweeAccountNo();
+            ChequeMicr.check("", routing, account, true);
+            cheque.setRoutingNumber(ChequeMicr.normalize(routing));
+            cheque.setDraweeAccountNo(ChequeMicr.normalize(account));
+        } else if (input.draweeAccountNo() != null) {
+            cheque.setDraweeAccountNo(com.datagami.rentaxis.core.service.bank.DraweeAccount.clean(input.draweeAccountNo()));
+        }
         // F14-19: not a cheque (drawer bank, number, renter) registered on another lease.
         numberClash.requireUnique(lease, cheque);
         chequeRepository.save(cheque);
@@ -307,6 +321,26 @@ public class ChequeDetailsService {
                 issuedImages.put(c.getId(), issued);
             }
         }
+        // Changeset 210: as on the details dialog, an item that sends either MICR field
+        // (the web review always sends both) must leave the cheque with both, well
+        // formed. An item that sends neither (the mobile scan) is not asked: a draft
+        // row is then refused at the post, a registered one completed on its details.
+        for (BulkAttachChequeItem it : items) {
+            Cheque c = byId.get(it.targetId());
+            if (c == null || (it.getRoutingNumber() == null && it.getDraweeAccountNo() == null)) continue;
+            String routing = it.getRoutingNumber() != null ? it.getRoutingNumber() : c.getRoutingNumber();
+            String account = it.getDraweeAccountNo() != null ? it.getDraweeAccountNo() : c.getDraweeAccountNo();
+            if (ChequeMicr.normalize(routing) == null) {
+                bad.add(new BulkAttachErrorRow(it.targetId(), "routing_number_required"));
+            } else if (ChequeMicr.routingProblem(routing) != null) {
+                bad.add(new BulkAttachErrorRow(it.targetId(), "routing_number_invalid"));
+            }
+            if (ChequeMicr.normalize(account) == null) {
+                bad.add(new BulkAttachErrorRow(it.targetId(), "account_number_required"));
+            } else if (ChequeMicr.accountProblem(account) != null) {
+                bad.add(new BulkAttachErrorRow(it.targetId(), "account_number_invalid"));
+            }
+        }
         if (!bad.isEmpty()) {
             throw new BulkAttachValidationException(bad, false);
         }
@@ -370,6 +404,13 @@ public class ChequeDetailsService {
             Cheque c = byId.get(it.targetId());
             c.setChequeNumber(ChequeRowRules.blankToNull(it.getChequeNumber()));
             c.setPayeeBank(blankToNull(it.getBankName()));
+            // Changeset 210: checked above (both, when either is sent).
+            if (it.getDraweeAccountNo() != null) {
+                c.setDraweeAccountNo(ChequeMicr.normalize(it.getDraweeAccountNo()));
+            }
+            if (it.getRoutingNumber() != null) {
+                c.setRoutingNumber(ChequeMicr.normalize(it.getRoutingNumber()));
+            }
             if (it.getPayerName() != null && !it.getPayerName().isBlank()) {
                 c.setPayerName(it.getPayerName().trim());
             }

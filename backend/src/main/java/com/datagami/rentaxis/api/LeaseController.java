@@ -460,7 +460,8 @@ public class LeaseController {
     public ResponseEntity<List<ChequeDTO>> generateChequeNumbers(
             @PathVariable UUID id,
             @Valid @RequestBody GenerateChequeNumbersRequest request) {
-        return ResponseEntity.ok(chequeGenerationService.generateNumbers(id, request.startingNumber()));
+        return ResponseEntity.ok(chequeGenerationService.generateNumbers(id, request.startingNumber(),
+                request.routingNumber(), request.accountNo()));
     }
 
     /** Replace the draft grid with the edited rows. */

@@ -121,7 +121,9 @@ public final class ChequeMapper {
                 writtenOff && c.getStatus() == com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
                 c.getWithdrawnAt(),
                 c.getWithdrawnByName(),
-                c.getWithdrawalReason());
+                c.getWithdrawalReason(),
+                c.getDraweeAccountNo(),
+                c.getRoutingNumber());
     }
 
     private static <T, R> R nullSafe(T source, Function<T, R> get) {

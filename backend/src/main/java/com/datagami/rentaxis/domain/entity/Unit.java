@@ -1,5 +1,6 @@
 package com.datagami.rentaxis.domain.entity;
 
+import com.datagami.rentaxis.domain.entity.enums.AreaUnit;
 import com.datagami.rentaxis.domain.entity.enums.UnitStatus;
 import com.datagami.rentaxis.domain.entity.enums.UnitType;
 import jakarta.persistence.*;
@@ -42,8 +43,14 @@ public class Unit extends BaseTenantEntity {
     @Enumerated(EnumType.STRING)
     private UnitType type = UnitType.BHK1;
 
+    /** Always square feet, whatever the unit was entered in (changeset 209; see {@link AreaUnit}). */
     @Column(name = "size_sqft")
     private BigDecimal sizeSqft;
+
+    /** The unit the size was entered in, and is shown in; {@link #sizeSqft} is still square feet. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "area_unit", nullable = false, length = 8)
+    private AreaUnit areaUnit = AreaUnit.SQFT;
 
     /** DEWA premise number, digits only (6-12); unique per tenant when set. */
     @Column(name = "dewa_premise_number", length = 12)

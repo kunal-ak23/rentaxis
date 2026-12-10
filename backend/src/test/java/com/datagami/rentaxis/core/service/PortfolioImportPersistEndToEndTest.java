@@ -12,6 +12,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -67,6 +68,9 @@ class PortfolioImportPersistEndToEndTest {
                 renterRepository, leaseRepository, importJobRepository,
                 leaseService, chargeTypeService, chequeGenerationService,
                 propertyAccountService, leasePoster);
+        // The persist phase looks up what the organisation already holds (7 Dec 2026),
+        // always by tenant, so it refuses to run without one.
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.setTenantId(UUID.randomUUID());
         // A generated grid is one row big enough for any booking cheque; the
         // non-rent proposal (a Cheques-sheet lease) is empty. The real proposals are
         // ChequeGenerationServiceIT's and PortfolioImportPostingIT's subject.
@@ -84,6 +88,11 @@ class PortfolioImportPersistEndToEndTest {
         lenient().when(renterRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(leaseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(importJobRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @AfterEach
+    void clearTenant() {
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.clear();
     }
 
     @Test
@@ -173,7 +182,8 @@ class PortfolioImportPersistEndToEndTest {
                 "RentVatApplicable", "AdminFeeVatApplicable",
                 "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable",
                 "DepositPaymentMethod", "AgreementDate", "Status",
-                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank");
+                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank",
+                "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo");
         // Scenario 1: auto-distribute, paymentTerms=4, no cheques sheet rows.
         // Deposit set to match the per-cheque amount (60000/4 = 15000) so the
         // schedule generator's deposit cap on the final cheque is satisfied.
@@ -213,7 +223,7 @@ class PortfolioImportPersistEndToEndTest {
                 "", "", "",
                 "", "", "", "",
                 "", "", "ACTIVE",
-                "10000", "BD-001", "2026-01-15", "Emirates NBD");
+                "10000", "BD-001", "2026-01-15", "Emirates NBD", "302620122", "0101234567001");
         // Scenario 5: MonthlyRent input (no RentAmount).
         writeRow(leases, 5,
                 "Marina Heights", "Tower A", "105", "tenant5@email.com",
@@ -229,15 +239,15 @@ class PortfolioImportPersistEndToEndTest {
         writeRow(cheques, 0,
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method");
+                "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo");
         writeRow(cheques, 1, "Marina Heights", "102", "tenant2@email.com",
-                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "15000", "CHEQUE");
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 2, "Marina Heights", "102", "tenant2@email.com",
-                "2", "2026-04-01", "2026-04-01", "C-2", "Emirates NBD", "15000", "CHEQUE");
+                "2", "2026-04-01", "2026-04-01", "C-2", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 3, "Marina Heights", "102", "tenant2@email.com",
-                "3", "2026-07-01", "2026-07-01", "C-3", "Emirates NBD", "15000", "CHEQUE");
+                "3", "2026-07-01", "2026-07-01", "C-3", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
         writeRow(cheques, 4, "Marina Heights", "102", "tenant2@email.com",
-                "4", "2026-10-01", "2026-10-01", "C-4", "Emirates NBD", "15000", "CHEQUE");
+                "4", "2026-10-01", "2026-10-01", "C-4", "Emirates NBD", "15000", "CHEQUE", "302620122", "0101234567001");
 
         return wb;
     }

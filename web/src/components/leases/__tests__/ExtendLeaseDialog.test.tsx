@@ -55,6 +55,13 @@ function renderDialog() {
 
 afterEach(cleanup);
 
+
+/** Client ruling 9 Dec 2026: a cheque that registers at once carries its MICR line's two numbers. */
+function typeMicr(row = 1) {
+    fireEvent.change(screen.getByLabelText(`Routing no. ${row}`), { target: { value: "302620122" } });
+    fireEvent.change(screen.getByLabelText(`Account no. ${row}`), { target: { value: "0101234567001" } });
+}
+
 describe("ExtendLeaseDialog cheque rows", () => {
     it("gives the default row a cheque date instead of leaving it dateless (#266)", () => {
         renderDialog();
@@ -74,6 +81,7 @@ describe("ExtendLeaseDialog cheque rows", () => {
         renderDialog();
         fireEvent.change(screen.getByTestId("extend-new-end-date"), { target: { value: "2027-06-30" } });
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "1000" } });
+        typeMicr();
         // Totals agree and the lines are valid, so the cheque row is now the
         // only thing the gate can be judging.
         expect(screen.getByTestId("extend-match")).toHaveAttribute("data-match", "true");
@@ -133,6 +141,7 @@ describe("ExtendLeaseDialog term-length guard (forms2 Finding 2)", () => {
         renderDialog();
         fireEvent.change(screen.getByTestId("extend-new-end-date"), { target: { value: "2999-06-01" } });
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "1000" } });
+        typeMicr();
         expect(screen.getByTestId("extend-match")).toHaveAttribute("data-match", "true");
 
         expect(screen.getByTestId("extend-lease-confirm")).toBeDisabled();
@@ -145,6 +154,7 @@ describe("ExtendLeaseDialog term-length guard (forms2 Finding 2)", () => {
         renderDialog();
         fireEvent.change(screen.getByTestId("extend-new-end-date"), { target: { value: "2032-06-30" } });
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "1000" } });
+        typeMicr();
         expect(screen.getByTestId("extend-match")).toHaveAttribute("data-match", "true");
 
         expect(screen.getByTestId("extend-lease-confirm")).toBeDisabled();
@@ -161,6 +171,7 @@ describe("ExtendLeaseDialog term-length guard (forms2 Finding 2)", () => {
         renderDialog();
         fireEvent.change(screen.getByTestId("extend-new-end-date"), { target: { value: "2032-06-30" } });
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "1000" } });
+        typeMicr();
         fireEvent.click(screen.getByTestId("extend-long-term-continue"));
         expect(screen.getByTestId("extend-lease-confirm")).toBeEnabled();
 

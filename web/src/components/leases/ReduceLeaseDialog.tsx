@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import LeaseDialog from "./LeaseDialog";
 import ChequeRowsEditor, { stripKey, type ChequeDraft } from "@/components/cheques/ChequeRowsEditor";
-import { chequeRowsAreValid } from "@/components/cheques/chequeRowRules";
+import { newChequeRowsAreValid } from "@/components/cheques/chequeRowRules";
 import { serverText } from "@/components/finance/bankrec/serverText";
 import { fmtAmount } from "@/lib/api/ledger";
 import { fmtIsoDate, round2, todayIso } from "./leaseMath";
@@ -133,7 +133,7 @@ export default function ReduceLeaseDialog({ open, lease, onClose, onReduced, pre
     const problems = preview?.problems ?? [];
     const gapOk = excess === "CREDIT" || Math.abs(preview?.gap ?? 1) < 0.005;
     // Handing cheques back with no replacement is complete on its own; rows typed must be valid.
-    const rowsOk = excess === "CREDIT" || cheques.length === 0 || chequeRowsAreValid(cheques.map(stripKey));
+    const rowsOk = excess === "CREDIT" || cheques.length === 0 || newChequeRowsAreValid(cheques.map(stripKey));
     const confirmDisabled = previewOnly || !request || !preview || problems.length > 0 || !gapOk || !rowsOk;
     const newRowsTarget = round2((preview?.returnedTotal ?? 0) - (preview?.creditTotal ?? 0));
 

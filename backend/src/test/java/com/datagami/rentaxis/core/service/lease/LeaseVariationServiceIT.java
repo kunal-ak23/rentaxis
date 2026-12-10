@@ -385,7 +385,7 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         UUID leaseId = postedWithFee();
         long journalsBefore = journalEntryRows();
         ChequeRowInput unnumbered = new ChequeRowInput(null, null, null, null, LocalDate.of(2027, 3, 1),
-                "Emirates NBD", null, null, new BigDecimal("6000"), null, null);
+                "Emirates NBD", null, null, new BigDecimal("6000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         assertThatThrownBy(() -> variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null,
                 "Parking bay P-12", List.of(line("PARKING_FEE", "6000")), List.of(unnumbered))))
@@ -453,7 +453,7 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         com.datagami.rentaxis.testsupport.LockedBooks.lockOverPlanned(jdbc, LocalDate.of(2027, 1, 31));
         LocalDate lockedChequeDate = LocalDate.of(2027, 1, 20);
         ChequeRowInput rowInLockedMonth = new ChequeRowInput(null, null, lockedChequeDate, null,
-                LocalDate.of(2027, 3, 1), "Emirates NBD", null, null, new BigDecimal("6000"), null, null);
+                LocalDate.of(2027, 3, 1), "Emirates NBD", null, null, new BigDecimal("6000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         // The specific "Cheque row N cannot post on ..." phrasing is what
         // periodLockErrors(entryDate, newRows) produces for a row's own date; a
@@ -484,7 +484,7 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         journalsBefore = journalEntryRows(); // the run posted recognition; measure from here
         LocalDate lockedChequeDate = LocalDate.of(2027, 1, 20);
         ChequeRowInput rowInLockedMonth = new ChequeRowInput(null, null, lockedChequeDate, null,
-                LocalDate.of(2027, 3, 1), "Emirates NBD", null, null, new BigDecimal("6000"), null, null);
+                LocalDate.of(2027, 3, 1), "Emirates NBD", null, null, new BigDecimal("6000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
 
         // The specific "Cheque row N cannot post on ..." phrasing is what
         // periodLockErrors(entryDate, newRows) produces for a row's own date; a

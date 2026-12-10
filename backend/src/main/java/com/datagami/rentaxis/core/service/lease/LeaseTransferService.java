@@ -522,6 +522,10 @@ public class LeaseTransferService {
                 copy.setImageUrl(old.getImageUrl());
                 copy.setImageBlobPath(old.getImageBlobPath());
                 copy.setImageUploadedAt(old.getImageUploadedAt());
+                // Changeset 210: the same paper carries the same MICR line — copied as stored,
+                // so a cheque captured before the routing number existed transfers unchanged.
+                copy.setRoutingNumber(old.getRoutingNumber());
+                copy.setDraweeAccountNo(old.getDraweeAccountNo());
                 // The same paper: its payee and the payee check (and who confirmed a
                 // mismatch) travel with it (PR #389 review m6).
                 copy.setPayeeName(old.getPayeeName());

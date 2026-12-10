@@ -184,7 +184,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
 
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate, String amount) {
         return new ChequeRowInput(null, null, postingDate, number, chequeDate, "Emirates NBD",
-                null, null, new BigDecimal(amount), null, null);
+                null, null, new BigDecimal(amount), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private void clearOnItsOwnDate(Cheque cheque) {
@@ -443,11 +443,16 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("100"), SETTLED_ON, null, null, null, null, null)))
                 .as("a cheque needs its number").isInstanceOf(BusinessRuleViolationException.class);
+        // Changeset 210 (9 Dec ruling): a cheque payment without its MICR pair is refused, nothing written.
+        assertThatThrownBy(() -> settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
+                new BigDecimal("100"), SETTLED_ON.plusDays(1), null, "200911", SETTLED_ON.plusDays(10), "Mashreq", null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("routing number is required").hasMessageContaining("account number is required");
 
         // Part by cheque: carved off the balance row, it waits on the register to be banked.
         ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("2000"), SETTLED_ON.plusDays(1), null, "200901", SETTLED_ON.plusDays(10),
-                "Mashreq", "Handed in at the office"));
+                "Mashreq", "Handed in at the office").withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         assertThat(cheque.status()).isEqualTo(ChequeStatus.REGISTERED);
         assertThat(chequeById(cheque.id()).getSettlementId()).isNotNull();
         assertThat(chequeById(cheque.id()).getNarration()).isEqualTo("Settlement payment: Handed in at the office");
@@ -557,7 +562,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         finalizeAt(leaseId, "-5260.27");
         ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("5260.27"), SETTLED_ON.plusDays(1), null, "200902", SETTLED_ON.plusDays(5),
-                "Mashreq", null));
+                "Mashreq", null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(5)));
         chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(6)));
 
@@ -627,7 +632,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
         ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("2000"), SETTLED_ON.plusDays(1), null, "200903", SETTLED_ON.plusDays(10),
-                "Mashreq", null));
+                "Mashreq", null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(10)));
         chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(11)));
 
@@ -656,7 +661,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         UUID balanceRowId = finalizeAt(leaseId, "-5260.27").getCollectionChequeId();
         ChequeDTO cheque = settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC,
                 new BigDecimal("5260.27"), SETTLED_ON.plusDays(1), null, "200904", SETTLED_ON.plusDays(5),
-                "Mashreq", null));
+                "Mashreq", null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         assertThat(chequeById(balanceRowId).getStatus()).isEqualTo(ChequeStatus.REPLACED);
         chequeService.deposit(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(5)));
         chequeService.bounce(cheque.id(), ChequeActionRequest.on(SETTLED_ON.plusDays(6)));
@@ -688,7 +693,8 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         settlement.applyDepositToBalance(leaseId, SETTLED_ON.plusDays(1));
         // A cheque still to bank keeps the contract open through the write-off.
         settlement.recordPayment(leaseId, new SettlementPaymentRequest(ChequeMode.PDC, new BigDecimal("1000"),
-                SETTLED_ON.plusDays(2), null, "200905", SETTLED_ON.plusDays(90), "Mashreq", null));
+                SETTLED_ON.plusDays(2), null, "200905", SETTLED_ON.plusDays(90), "Mashreq", null)
+                .withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         var proposal = badDebts.propose(new BadDebtService.ProposeRequest(leaseId, List.of(balanceRowId),
                 SETTLED_ON.plusDays(60), "Tenant left the country"));
         var written = badDebts.approve(proposal.id(), null);
