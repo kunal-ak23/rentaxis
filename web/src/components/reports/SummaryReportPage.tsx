@@ -23,18 +23,22 @@ const COUNT = new Intl.NumberFormat("en-US");
 const field = "bg-surface text-foreground border border-border rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
-type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid";
-type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid";
-type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors";
+type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "leaseDump";
+type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid" | "descLeaseDump";
+type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts";
 
 interface ReportConfig {
     title: TitleKey;
     desc: DescKey;
     permission: Permission;
-    /** `asOf`: a balance on a day; `period`: a from–to range. */
-    dates: "asOf" | "period";
+    /** `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump). */
+    dates: "asOf" | "period" | "none";
     property: boolean;
     onlyWithBalance: boolean;
+    /** A contract status pick (Lease Dump). */
+    status?: boolean;
+    /** The file formats the report exports (default: Excel, both PDFs and CSV). */
+    formats?: readonly ExportOption["id"][];
     /** The columns a viewer may hide (mirrors the sheet's `hideable` in ReceivablesReportService). */
     hideable: readonly string[];
     /** What the page counter counts: rows of a flat report, or its groups. */
@@ -53,7 +57,18 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
         property: true, onlyWithBalance: false, hideable: ["bank", "chequeDate", "reason", "replacement"], count: "sumRows" },
     "advances-paid": { title: "advancesPaid", desc: "descAdvancesPaid", permission: "canManagePayables", dates: "asOf",
         property: false, onlyWithBalance: false, hideable: ["method", "reference"], count: "sumVendors" },
+    // Mirrors LeaseDumpReportService.HIDEABLE. Finance roles see every building; a property manager their own (server-side).
+    "lease-dump": { title: "leaseDump", desc: "descLeaseDump", permission: "canViewLeases", dates: "none",
+        property: true, onlyWithBalance: false, status: true, formats: ["xlsx", "csv"], count: "sumContracts",
+        hideable: ["externalRef", "unitType", "tenantPhone", "tenantEmail", "agreementDate", "contractDate", "termDays",
+            "noticeDate", "terminatedOn", "rent", "discounts", "otherCharges", "vat", "deposit", "paymentMethod",
+            "instalments", "graceDays", "freeFrom", "freeTo", "ejari", "parking", "createdBy", "createdAt", "postedBy",
+            "postedAt"] },
 };
+
+/** The contract statuses the Lease Dump can be narrowed to (`LeaseStatus`), in lifecycle order. */
+export const LEASE_STATUSES = ["DRAFT", "PENDING_SIGNATURE", "ACTIVE", "NOTICE_GIVEN", "ON_HOLD", "EXPIRED",
+    "TERMINATED", "RENEWED", "CLOSED"] as const;
 
 /** The first day of the month `iso` falls in. */
 function monthStart(iso: string): string {
@@ -65,13 +80,15 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     const q: SummaryQuery = {};
     if (cfg.dates === "asOf") {
         q.asOf = sp.get("asOf") || today;
-    } else {
+    } else if (cfg.dates === "period") {
         q.from = sp.get("from") || monthStart(today);
         q.to = sp.get("to") || today;
     }
     const propertyId = sp.get("propertyId");
     if (propertyId) q.propertyId = propertyId;
     if (sp.get("onlyWithBalance") === "true") q.onlyWithBalance = true;
+    const status = sp.get("status");
+    if (status && (LEASE_STATUSES as readonly string[]).includes(status)) q.status = status;
     return q;
 }
 
@@ -79,7 +96,7 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
 function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> {
     return {
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
-        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, page: undefined,
+        onlyWithBalance: q.onlyWithBalance ? "true" : undefined, status: q.status, page: undefined,
     };
 }
 
@@ -99,7 +116,7 @@ type Result = { key: string; grid: ReportGrid | null; error: string | null };
 
 /**
  * One of the accountant's summary reports (Tenant Outstanding, AR Ageing, Unit-wise
- * Receivables, Cheque Bounce, Advance Paid) on the shared report grid: the filter bar
+ * Receivables, Cheque Bounce, Advance Paid, Lease Dump) on the shared report grid: the filter bar
  * (a day or a period, the building, "only with a balance"), the table a page at a time
  * with its totals from the server, columns the viewer may hide (remembered in this
  * browser and left out of the files), and Excel, PDF (English or Arabic) and CSV of
@@ -170,12 +187,12 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
 
     const fileUrl = (format: "xlsx" | "pdf" | "csv", lang: string) =>
         summaryReportsApi.fileUrl(report, format, applied, lang, hidden);
-    const exportOptions: ExportOption[] = [
+    const exportOptions: ExportOption[] = ([
         { id: "xlsx", url: fileUrl("xlsx", locale), fallbackName: `${report}.xlsx` },
         { id: "pdfEn", url: fileUrl("pdf", "en"), fallbackName: `${report}.pdf` },
         { id: "pdfAr", url: fileUrl("pdf", "ar"), fallbackName: `${report}.pdf` },
         { id: "csv", url: fileUrl("csv", locale), fallbackName: `${report}.csv` },
-    ];
+    ] satisfies ExportOption[]).filter(o => !cfg.formats || cfg.formats.includes(o.id));
 
     const countLabel = grid && grid.page.totalGroups > 0
         ? t(cfg.count, {
@@ -185,9 +202,10 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
         })
         : undefined;
 
-    const period = cfg.dates === "asOf"
-        ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
-        : (applied.from && applied.to ? tLedger("periodLabel", { from: fmtReportDate(applied.from), to: fmtReportDate(applied.to) }) : undefined);
+    const period = cfg.dates === "none" ? undefined
+        : cfg.dates === "asOf"
+            ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
+            : (applied.from && applied.to ? tLedger("periodLabel", { from: fmtReportDate(applied.from), to: fmtReportDate(applied.to) }) : undefined);
 
     return (
         <ReportShell
@@ -199,7 +217,7 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
             filterBar={
                 <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
                     <div className="flex flex-wrap items-end gap-4">
-                        {cfg.dates === "asOf" ? (
+                        {cfg.dates === "none" ? null : cfg.dates === "asOf" ? (
                             <div>
                                 <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
                                 <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}
@@ -227,6 +245,17 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
                                     onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined })}>
                                     <option value="">{tLedger("selectProperty")}</option>
                                     {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                </select>
+                            </div>
+                        )}
+                        {cfg.status && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-status">{t("leaseStatusFilter")}</label>
+                                <select id="sr-status" className={`${field} w-full sm:w-auto sm:min-w-[12rem]`}
+                                    value={draft.status ?? ""}
+                                    onChange={ev => setDraft({ ...draft, status: ev.target.value || undefined })}>
+                                    <option value="">{t("allStatuses")}</option>
+                                    {LEASE_STATUSES.map(s => <option key={s} value={s}>{t(`ls${s}`)}</option>)}
                                 </select>
                             </div>
                         )}

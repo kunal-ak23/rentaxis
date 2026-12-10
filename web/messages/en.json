@@ -6455,7 +6455,21 @@
     "sumRows": "Rows {from}–{to} of {total}",
     "sumTenants": "Tenants {from}–{to} of {total}",
     "sumBuildings": "Buildings {from}–{to} of {total}",
-    "sumVendors": "Vendors {from}–{to} of {total}"
+    "sumVendors": "Vendors {from}–{to} of {total}",
+    "leaseDump": "Contract Dump",
+    "descLeaseDump": "Every contract ever created, one row each, in any status: dates, rent, discounts, other charges, VAT, deposit, instalments, Ejari reference, parking and who created and posted it. A renewal is its own row and names the contract it renews.",
+    "sumContracts": "Contracts {from}–{to} of {total}",
+    "leaseStatusFilter": "Contract status",
+    "allStatuses": "All statuses",
+    "lsDRAFT": "Draft",
+    "lsPENDING_SIGNATURE": "Pending signature",
+    "lsACTIVE": "Active",
+    "lsNOTICE_GIVEN": "Notice given",
+    "lsON_HOLD": "On hold",
+    "lsEXPIRED": "Expired",
+    "lsTERMINATED": "Terminated",
+    "lsRENEWED": "Renewed",
+    "lsCLOSED": "Closed"
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",
