@@ -245,11 +245,12 @@ class CutoverImportReuseIT extends AbstractPostgresIT {
         try (Workbook wb = workbook2()) {
             batch2 = importApproved(wb);
         }
-        // Only what batch 2 created is linked to it.
-        assertThat(batches.createdEntities(batch2)).extracting(e -> e.getEntityType().name())
-                .containsExactly("UNIT");
+        List<String> linked = batches.createdEntities(batch2).stream().map(e -> e.getEntityType().name()).toList();
 
         var result = discardService.discard(batch2);
+        // The unit and the renter nothing else refers to — what a wrong link would delete.
+        assertThat(count("select count(*) from units where id = ?", a104)).isOne();
+        assertThat(count("select count(*) from renters where id = ?", renterThree)).isOne();
         assertThat(result.kept()).isEmpty();
         Map<String, Long> afterDiscard = counts();
         // The discarded batch's own row stays (DISCARDED); everything else is as batch 1 left it.
@@ -262,6 +263,8 @@ class CutoverImportReuseIT extends AbstractPostgresIT {
         assertThat(batches.get(batch1).getStatus()).isEqualTo(ImportBatchStatus.DRAFT);
         assertThat(count("select count(*) from leases where tenant_id = ? and external_contract_ref in ('SAMPLE-0001','SAMPLE-0002')",
                 tenantId)).isEqualTo(2);
+        // Why: only what batch 2 created was linked to it.
+        assertThat(linked).containsExactly("UNIT");
     }
 
     /** …and for reverse: batch 2's contract goes, the reused unit, renter and batch 1's contracts stay. */
