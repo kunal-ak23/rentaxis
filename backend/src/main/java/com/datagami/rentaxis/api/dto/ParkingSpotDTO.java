@@ -26,7 +26,18 @@ public record ParkingSpotDTO(
         /* changeset 192 */ UUID incomeAccountId,
         /* changeset 198: bay types */ boolean handicap,
         boolean visitor,
-        boolean evCharging) {
+        boolean evCharging,
+        /* changeset 211: the vehicle using an attached bay; printed on the unit's contract */ String vehiclePlate) {
+    public ParkingSpotDTO(UUID id, UUID propertyId, String spotNumber, String level, List<String> photoUrls,
+                          boolean covered, boolean active, List<UUID> buildingIds, boolean held, long pendingCount,
+                          Instant createdAt, Instant updatedAt, String feeType, java.math.BigDecimal feeAmount,
+                          UUID attachedUnitId, String attachedUnitNumber, String attachedBuildingName,
+                          UUID incomeAccountId, boolean handicap, boolean visitor, boolean evCharging) {
+        this(id, propertyId, spotNumber, level, photoUrls, covered, active, buildingIds, held, pendingCount,
+                createdAt, updatedAt, feeType, feeAmount, attachedUnitId, attachedUnitNumber, attachedBuildingName,
+                incomeAccountId, handicap, visitor, evCharging, null);
+    }
+
     public ParkingSpotDTO(UUID id, UUID propertyId, String spotNumber, String level, List<String> photoUrls,
                           boolean covered, boolean active, List<UUID> buildingIds, boolean held, long pendingCount,
                           Instant createdAt, Instant updatedAt, String feeType, java.math.BigDecimal feeAmount,

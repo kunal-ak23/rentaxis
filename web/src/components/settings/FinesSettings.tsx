@@ -10,7 +10,7 @@ import {
     Loader2,
     ShieldCheck,
     Save,
-    DollarSign,
+    Banknote,
     Bell,
 } from "lucide-react";
 import { canConfigureFines } from "@/lib/rbac";
@@ -198,7 +198,7 @@ export default function FinesSettings({ embedded = false }: { embedded?: boolean
             {/* Fine Amounts Section */}
             <div className="bg-surface rounded-xl p-5 border border-border hover:shadow-md transition-all duration-200 mb-6">
                 <h2 className="text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-6 flex items-center gap-2">
-                    <DollarSign size={14} className="text-primary/60" />
+                    <Banknote size={14} className="text-primary/60" />
                     {t("sectionAmounts")}
                 </h2>
                 {/* F14-29: late fees come from each property's own late-fee rule

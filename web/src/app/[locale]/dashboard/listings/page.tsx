@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback, Suspense } from "react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
+import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
@@ -63,6 +64,7 @@ export default function ListingsPage() {
 
 function ListingsContent() {
   const t = useTranslations('Listings');
+  const locale = useLocale();
   const tCommon = useTranslations('Common');
   const { data: session } = useSession();
   const searchParams = useSearchParams();
@@ -456,7 +458,7 @@ function ListingsContent() {
                   </td>
                   {/* Created — matches the column's createdAt sort key */}
                   <td className="px-4 py-3 text-xs text-muted text-right hidden lg:table-cell tabular-nums">
-                    {new Date(listing.createdAt).toLocaleDateString()}
+                    {fmtIsoDate(listing.createdAt, locale)}
                   </td>
                   {/* Actions */}
                   <td className="px-4 py-3">

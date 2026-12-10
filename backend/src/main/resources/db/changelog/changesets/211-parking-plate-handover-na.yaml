@@ -1,0 +1,35 @@
+# Client meeting 7 Dec 2026 (contract print and handover):
+#
+#   1. parking_spots.vehicle_plate: the plate of the vehicle using a bay attached to a
+#      unit (changeset 175), printed on the unit's contract beside the bay number.
+#      Optional; FacilityService clears it when the bay is detached or moved to another unit.
+#   2. contract_handover_events.not_applicable_items: the checklist keys a forward move
+#      marked "Not applicable" (THIRD_PARTY_DECLARATION, when the tenant pays their own
+#      cheques). Kept apart from checked_items so a tick and an N/A never read alike.
+#      Existing events default to [] and read exactly as before.
+databaseChangeLog:
+  - changeSet:
+      id: 211-parking-vehicle-plate
+      author: claude
+      changes:
+        - addColumn:
+            tableName: parking_spots
+            columns:
+              - column: { name: vehicle_plate, type: varchar(32) }
+      rollback:
+        - dropColumn:
+            tableName: parking_spots
+            columnName: vehicle_plate
+
+  - changeSet:
+      id: 211-handover-not-applicable-items
+      author: claude
+      changes:
+        - addColumn:
+            tableName: contract_handover_events
+            columns:
+              - column: { name: not_applicable_items, type: jsonb, defaultValueComputed: "'[]'::jsonb", constraints: { nullable: false } }
+      rollback:
+        - dropColumn:
+            tableName: contract_handover_events
+            columnName: not_applicable_items

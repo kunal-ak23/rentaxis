@@ -186,6 +186,9 @@ public class PropertyService {
             // header names them; any other extra column is ignored, as before.
             int parkingCol = -1;
             int dewaCol = -1;
+            // PR #524 review: an optional AreaUnit column (SQFT / SQM, blank SQFT) after
+            // Status; the size column (SizeSqft or Size) is then in that unit.
+            int areaCol = -1;
 
             while ((line = reader.readLine()) != null) {
                 if (firstLine) {
@@ -195,6 +198,7 @@ public class PropertyService {
                         String field = UnitCsvImportService.fieldOf(header[i]);
                         if ("parking".equals(field) && parkingCol < 0) parkingCol = i;
                         if ("dewa".equals(field) && dewaCol < 0) dewaCol = i;
+                        if ("areaUnit".equals(field) && areaCol < 0) areaCol = i;
                     }
                     continue;
                 }
@@ -225,6 +229,14 @@ public class PropertyService {
                         errors.add("Row " + rowNum + ": Invalid unit type '" + unitTypeStr + "'");
                         continue;
                     }
+                }
+
+                String areaStr = areaCol >= 0 && parts.length > areaCol ? parts[areaCol].trim() : "";
+                com.datagami.rentaxis.domain.entity.enums.AreaUnit areaUnit =
+                        com.datagami.rentaxis.domain.entity.enums.AreaUnit.parseOrNull(areaStr);
+                if (areaUnit == null) {
+                    errors.add("Row " + rowNum + ": AreaUnit '" + areaStr + "' is not SQFT or SQM (blank is SQFT)");
+                    continue;
                 }
 
                 if (!sizeSqftStr.isEmpty()) {
@@ -258,6 +270,12 @@ public class PropertyService {
                 // one unit number once per building (per property without one).
                 String fieldProblem = UnitRules.numberProblem(unitNumber);
                 if (fieldProblem == null && !sizeSqftStr.isEmpty()) fieldProblem = UnitRules.sizeProblem(new BigDecimal(sizeSqftStr));
+                if (fieldProblem == null && !sizeSqftStr.isEmpty()) {
+                    // Always square feet in size_sqft (changeset 209); the typed unit is kept.
+                    BigDecimal sqft = areaUnit.toSqft(new BigDecimal(sizeSqftStr));
+                    fieldProblem = UnitRules.sizeProblem(sqft);
+                    if (fieldProblem == null) sizeSqftStr = sqft.toPlainString();
+                }
                 if (fieldProblem == null && !expectedRentStr.isEmpty()) {
                     fieldProblem = UnitRules.rentProblem(new BigDecimal(expectedRentStr));
                     if (fieldProblem != null) fieldProblem = "Expected rent: " + fieldProblem;
@@ -319,7 +337,7 @@ public class PropertyService {
                 }
 
                 parsedRows.add(new String[]{buildingName, unitNumber, unitTypeStr, sizeSqftStr, expectedRentStr, statusStr,
-                        String.join(";", spots), dewaStr == null ? "" : dewaStr});
+                        String.join(";", spots), dewaStr == null ? "" : dewaStr, areaUnit.name()});
             }
         } catch (Exception e) {
             // Break-it R3 data3 F4 (review round 2): no reader exception text on screen.
@@ -381,6 +399,7 @@ public class PropertyService {
                 unit.setStatus(UnitStatus.valueOf(row[5]));
             }
             if (!row[7].isEmpty()) unit.setDewaPremiseNumber(row[7]);
+            unit.setAreaUnit(com.datagami.rentaxis.domain.entity.enums.AreaUnit.valueOf(row[8]));
             unit = unitRepository.save(unit);
             if (!row[6].isEmpty() && facilityService != null) {
                 List<UUID> scope = unit.getBuilding() == null ? List.of() : List.of(unit.getBuilding().getId());

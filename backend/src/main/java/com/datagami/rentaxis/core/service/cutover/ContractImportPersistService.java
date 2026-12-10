@@ -357,18 +357,21 @@ public class ContractImportPersistService {
         Sheet sheet = wb.getSheet("Units");
         Map<String, Building> buildingByKey = new LinkedHashMap<>();
         Map<String, Unit> byKey = new LinkedHashMap<>();
+        // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
+        com.datagami.rentaxis.core.service.UnitsSheetColumns cols =
+                com.datagami.rentaxis.core.service.UnitsSheetColumns.of(sheet);
 
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || SheetCells.isRowEmpty(row)) continue;
 
-            String propertyName = SheetCells.getCellString(row, 0);
-            String buildingName = SheetCells.getCellString(row, 1);
-            String unitNumber = SheetCells.getCellString(row, 2);
-            String unitType = SheetCells.getCellString(row, 3);
-            String sizeSqft = SheetCells.getCellString(row, 4);
-            String expectedRent = SheetCells.getCellString(row, 5);
-            String dewaPremiseNo = SheetCells.getCellString(row, 6);
+            com.datagami.rentaxis.core.service.UnitsSheetColumns.Cells cells = cols.read(row);
+            String propertyName = cells.property();
+            String buildingName = cells.building();
+            String unitNumber = cells.unitNumber();
+            String unitType = cells.unitType();
+            String expectedRent = cells.expectedRent();
+            String dewaPremiseNo = cells.dewa();
             Property property = propertyByName.get(propertyName.toLowerCase(Locale.ROOT));
 
             Building building = null;
@@ -401,7 +404,10 @@ public class ContractImportPersistService {
             // reserves nothing, exactly as a lease drafted in the wizard does not.
             u.setStatus(UnitStatus.VACANT);
             if (!unitType.isEmpty()) u.setType(enumOf(UnitType.class, unitType));
-            if (!sizeSqft.isEmpty()) u.setSizeSqft(new BigDecimal(sizeSqft));
+            // Always square feet in size_sqft; the unit it was typed in kept for display.
+            // Rounded to 0.01 the way the validator rounded it (PR #524 review), not dropped.
+            u.setSizeSqft(cols.sizeSqft(cells, "Units", i + 1, new ArrayList<>(), new ArrayList<>()));
+            u.setAreaUnit(com.datagami.rentaxis.core.service.UnitsSheetColumns.areaUnit(cells));
             if (!expectedRent.isEmpty()) u.setExpectedRent(new BigDecimal(expectedRent));
             u.setDewaPremiseNumber(com.datagami.rentaxis.core.service.UnitRules.normaliseDewa(dewaPremiseNo));
 

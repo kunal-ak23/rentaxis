@@ -12,6 +12,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -67,6 +68,9 @@ class PortfolioImportPersistEndToEndTest {
                 renterRepository, leaseRepository, importJobRepository,
                 leaseService, chargeTypeService, chequeGenerationService,
                 propertyAccountService, leasePoster);
+        // The persist phase looks up what the organisation already holds (7 Dec 2026),
+        // always by tenant, so it refuses to run without one.
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.setTenantId(UUID.randomUUID());
         // A generated grid is one row big enough for any booking cheque; the
         // non-rent proposal (a Cheques-sheet lease) is empty. The real proposals are
         // ChequeGenerationServiceIT's and PortfolioImportPostingIT's subject.
@@ -84,6 +88,11 @@ class PortfolioImportPersistEndToEndTest {
         lenient().when(renterRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(leaseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(importJobRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @AfterEach
+    void clearTenant() {
+        com.datagami.rentaxis.core.tenant.TenantContextHolder.clear();
     }
 
     @Test

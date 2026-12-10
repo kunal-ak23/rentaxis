@@ -4,6 +4,7 @@ import LeaseInteractionsPanel from "../LeaseInteractionsPanel";
 
 // Mock next-intl's useTranslations to return the key directly.
 vi.mock("next-intl", () => ({
+  useLocale: () => "en",
   useTranslations: () => (key: string, vars?: Record<string, unknown>) => {
     if (vars) return `${key}:${JSON.stringify(vars)}`;
     return key;

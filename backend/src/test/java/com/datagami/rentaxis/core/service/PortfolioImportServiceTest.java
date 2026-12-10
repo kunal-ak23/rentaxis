@@ -37,6 +37,7 @@ class PortfolioImportServiceTest {
     @Mock PropertyRepository propertyRepository;
     @Mock RenterRepository renterRepository;
     @Mock com.datagami.rentaxis.domain.repository.UnitRepository unitRepository;
+    @Mock com.datagami.rentaxis.domain.repository.LeaseRepository leaseRepository;
     @Mock PortfolioImportPersistService persistService;
     // The v2 cut-over collaborators: this test only exercises v1 workbooks (no
     // Contracts sheet), so neither is reached — but the constructor takes them.
@@ -48,7 +49,7 @@ class PortfolioImportServiceTest {
     @BeforeEach
     void setUp() {
         service = new PortfolioImportService(importJobRepository, propertyRepository, renterRepository,
-                unitRepository, persistService, contractValidator, contractPersistService);
+                unitRepository, leaseRepository, persistService, contractValidator, contractPersistService);
         // validateDbConflicts (called by validateAll) now uses the explicit
         // tenant-scoped repository methods and refuses to run without a
         // tenant context — set one up so the validator can proceed.
@@ -347,7 +348,8 @@ class PortfolioImportServiceTest {
         assertThat(errors).anySatisfy(e -> {
             assertThat(e.getSheet()).isEqualTo("Cheques");
             assertThat(e.getField()).isEqualTo("Amount");
-            assertThat(e.getMessage()).containsIgnoringCase("does not match");
+            assertThat(e.getMessage()).contains("do not match its rent")
+                    .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short");
         });
     }
 
@@ -729,12 +731,12 @@ class PortfolioImportServiceTest {
         assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("72000"), byAmount.apply("72000", false)))
                 .isNull();
         assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("71999.99"), byAmount.apply("72000", false)))
-                .contains("Sum of cheques (71999.99) does not match lease total rent (72000)");
+                .contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
         // VAT on rent: the cheques carry it.
         assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("105000"), byAmount.apply("100000", true)))
                 .isNull();
         assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("100000"), byAmount.apply("100000", true)))
-                .contains("105000.00 incl. 5% VAT on rent");
+                .contains("105,000.00 incl. 5% VAT on rent");
 
         PortfolioImportService.LeaseRowSummary monthly = new PortfolioImportService.LeaseRowSummary("CHEQUE",
                 new java.math.BigDecimal("98000.00"), java.time.LocalDate.of(2027, 1, 1), java.time.LocalDate.of(2027, 12, 31),

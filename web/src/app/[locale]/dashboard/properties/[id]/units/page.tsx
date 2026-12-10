@@ -20,6 +20,7 @@ import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { dewaProblem, normaliseDewa } from "@/lib/units/dewa";
+import { AREA_UNITS, type AreaUnit, formatArea, toSqft } from "@/lib/units/area";
 import { serverText } from "@/components/finance/bankrec/serverText";
 import { ExpectedRentCell } from "@/components/units/ExpectedRentCell";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
@@ -46,6 +47,8 @@ type Unit = {
     unitNumber: string;
     type: string;
     sizeSqft: number;
+    /** Changeset 209: the unit the size was entered in; sizeSqft is always square feet. */
+    areaUnit?: AreaUnit;
     status: string;
     /** Derived by date (occupied = a posted lease covers today); falls back to `status` on an older API response. */
     occupancy?: UnitOccupancy;
@@ -134,6 +137,7 @@ function UnitsPageInner({ params }: { params: Promise<{ id: string }> }) {
         unitNumber: "",
         type: "BHK1",
         sizeSqft: 0,
+        areaUnit: "SQFT" as AreaUnit,
         expectedRent: 0,
         actualRent: 0,
         status: "VACANT",
@@ -207,7 +211,9 @@ function UnitsPageInner({ params }: { params: Promise<{ id: string }> }) {
             return;
         }
         try {
-            const { dewaPremiseNumber, ...rest } = formData;
+            const { dewaPremiseNumber, sizeSqft, ...others } = formData;
+            // Changeset 209: sizeSqft is always square feet; areaUnit is what was typed.
+            const rest = { ...others, sizeSqft: sizeSqft ? toSqft(sizeSqft, formData.areaUnit) : sizeSqft };
             const dewa = normaliseDewa(dewaPremiseNumber);
             const res = await fetch("/api/proxy/v1/units", {
                 method: "POST",
@@ -221,6 +227,7 @@ function UnitsPageInner({ params }: { params: Promise<{ id: string }> }) {
                 unitNumber: "",
                 type: "BHK1",
                 sizeSqft: 0,
+                areaUnit: "SQFT" as AreaUnit,
                 expectedRent: 0,
                 actualRent: 0,
                 status: "VACANT",
@@ -342,7 +349,12 @@ function UnitsPageInner({ params }: { params: Promise<{ id: string }> }) {
                                 </div>
                                 <div>
                                     <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ml-1">{t("sizeSqft")}</label>
-                                    <NumberInput placeholder="Sq. Ft." className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200" value={formData.sizeSqft} onChange={(v) => setFormData({ ...formData, sizeSqft: v })} />
+                                    <div className="flex gap-2">
+                                        <NumberInput placeholder="0" className="w-full min-w-0 bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none transition-all duration-200" value={formData.sizeSqft} onChange={(v) => setFormData({ ...formData, sizeSqft: v })} />
+                                        <select data-testid="unit-area-unit" aria-label={t("areaUnit")} className="bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={formData.areaUnit} onChange={ev => setFormData({ ...formData, areaUnit: ev.target.value as AreaUnit })}>
+                                            {AREA_UNITS.map(au => <option key={au} value={au}>{t(`areaUnit${au}`)}</option>)}
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
                             <div>
@@ -417,7 +429,7 @@ function UnitsPageInner({ params }: { params: Promise<{ id: string }> }) {
                                     </div>
                                     <div className="flex items-center gap-1.5">
                                         <Ruler size={12} className="text-muted" />
-                                        <span className="text-[10px] font-bold text-muted uppercase">{u.sizeSqft} SQFT</span>
+                                        <bdi dir="ltr" className="text-[10px] font-bold text-muted">{formatArea(u.sizeSqft, u.areaUnit, au => t(`areaUnit${au}`))}</bdi>
                                     </div>
                                 </div>
                             </div>

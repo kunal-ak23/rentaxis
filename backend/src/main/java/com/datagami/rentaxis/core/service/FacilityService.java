@@ -479,7 +479,30 @@ public class FacilityService {
             spotScopeRepository.flush();
             saved = setParkingSpotAttachment(tenantId, id, req.attachedUnitId());
         }
+        if (req.vehiclePlate() != null) {
+            saved = setVehiclePlate(saved, req.vehiclePlate());
+        }
         return saved;
+    }
+
+    /**
+     * Changeset 211 (client meeting 2026-12-07): the vehicle using an attached bay, printed
+     * on the unit's contract. Blank clears it; a bay attached to no unit carries none.
+     */
+    private ParkingSpot setVehiclePlate(ParkingSpot spot, String raw) {
+        String plate = raw.strip();
+        if (plate.isEmpty()) {
+            spot.setVehiclePlate(null);
+        } else {
+            if (spot.getAttachedUnitId() == null) {
+                throw new BusinessRuleViolationException(
+                        "Parking bay " + spot.getSpotNumber() + " is not attached to a unit, so it has no vehicle"
+                                + " plate. Attach it to a unit first.",
+                        "parking.plateNeedsUnit", Map.of("spot", spot.getSpotNumber()));
+            }
+            spot.setVehiclePlate(plate);
+        }
+        return spotRepository.saveAndFlush(spot);
     }
 
     /**
@@ -508,6 +531,8 @@ public class FacilityService {
         ParkingSpot spot = lockParkingSpot(tenantId, spotId);
         if (unitId == null) {
             spot.setAttachedUnitId(null);
+            // The plate was the attached unit's vehicle (changeset 211): it goes with the attachment.
+            spot.setVehiclePlate(null);
             return spotRepository.saveAndFlush(spot);
         }
         if (unitId.equals(spot.getAttachedUnitId())) {
@@ -531,6 +556,8 @@ public class FacilityService {
                     "parking.attachHasBookings", Map.of("spot", spot.getSpotNumber()));
         }
         spot.setAttachedUnitId(unit.getId());
+        // Another unit's bay now: the previous unit's vehicle plate does not carry over.
+        spot.setVehiclePlate(null);
         return spotRepository.saveAndFlush(spot);
     }
 

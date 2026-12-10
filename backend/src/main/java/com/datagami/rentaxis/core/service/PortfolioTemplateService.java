@@ -125,12 +125,13 @@ public class PortfolioTemplateService {
 
     private void createCutOverUnitsSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
         XSSFSheet sheet = workbook.createSheet("Units");
-        String[] headers = {"PropertyName", "BuildingName", "UnitNumber", "UnitType", "SizeSqft", "ExpectedRent", "DewaPremiseNo"};
+        String[] headers = UNITS_HEADERS;
         createHeaderRow(sheet, headers, headerStyle);
         addDropdown(sheet, 1, 1000, 3, 3,
                 new String[]{"STUDIO", "BHK1", "BHK2", "BHK3", "PENTHOUSE", "RETAIL", "OFFICE"});
-        addRow(sheet, 1, "Sample Tower", "", "A-101", "BHK1", "850", "51000", "");
-        addRow(sheet, 2, "Sample Tower", "", "A-102", "OFFICE", "1200", "21000", "");
+        addAreaUnitColumn(sheet, 1000);
+        addRow(sheet, 1, "Sample Tower", "", "A-101", "BHK1", "850", "SQFT", "51000", "");
+        addRow(sheet, 2, "Sample Tower", "", "A-102", "OFFICE", "111.48", "SQM", "21000", "");
         autoSizeColumns(sheet, headers.length);
     }
 
@@ -269,20 +270,37 @@ public class PortfolioTemplateService {
 
     private void createUnitsSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
         XSSFSheet sheet = workbook.createSheet("Units");
-        String[] headers = {"PropertyName", "BuildingName", "UnitNumber", "UnitType", "SizeSqft", "ExpectedRent", "DewaPremiseNo"};
+        String[] headers = UNITS_HEADERS;
         createHeaderRow(sheet, headers, headerStyle);
 
         // Dropdown: UnitType (column D)
         String[] unitTypes = {"STUDIO", "BHK1", "BHK2", "BHK3", "PENTHOUSE", "RETAIL", "OFFICE"};
         addDropdown(sheet, 1, 100, 3, 3, unitTypes);
+        addAreaUnitColumn(sheet, 1000);
 
         // Example rows
-        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "BHK1", "850", "60000", "");
-        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "BHK2", "1200", "85000", "");
-        addRow(sheet, 3, "Marina Heights", "Tower B", "201", "STUDIO", "500", "40000", "");
-        addRow(sheet, 4, "Business Central", "", "G01", "OFFICE", "2000", "150000", "");
+        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "BHK1", "850", "SQFT", "60000", "");
+        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "BHK2", "1200", "SQFT", "85000", "");
+        addRow(sheet, 3, "Marina Heights", "Tower B", "201", "STUDIO", "500", "SQFT", "40000", "");
+        addRow(sheet, 4, "Business Central", "", "G01", "OFFICE", "185.8", "SQM", "150000", "");
 
         autoSizeColumns(sheet, headers.length);
+    }
+
+    /**
+     * Changeset 209 (7 Dec 2026): both workbooks' Units sheet. {@code Size} is the neutral
+     * name of the old {@code SizeSqft} (still accepted), and {@code AreaUnit} next to it says
+     * what the size is in — SQFT or SQM, blank is SQFT. See {@link UnitsSheetColumns}.
+     */
+    static final String[] UNITS_HEADERS = {"PropertyName", "BuildingName", "UnitNumber", "UnitType",
+            UnitsSheetColumns.SIZE, UnitsSheetColumns.AREA_UNIT, "ExpectedRent", "DewaPremiseNo"};
+
+    /** The AreaUnit column (index 5): a SQFT / SQM dropdown and a note on its header. */
+    private void addAreaUnitColumn(XSSFSheet sheet, int lastRow) {
+        addDropdown(sheet, 1, lastRow, 5, 5, new String[]{"SQFT", "SQM"});
+        addComment(sheet, 5, "What the Size column is in: SQFT (square feet) or SQM (square metres)."
+                + " Blank is SQFT. A size in SQM is stored converted to square feet (x 10.7639)"
+                + " and shown in square metres.");
     }
 
     private void createRentersSheet(XSSFWorkbook workbook, CellStyle headerStyle) {
@@ -327,18 +345,19 @@ public class PortfolioTemplateService {
         addDropdown(sheet, 1, 1000, 20, 20, statuses);
 
         // Example rows
-        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "ahmed@email.com", "2026-01-01", "2026-12-31",
+        // Dates day first, as a UAE user types them (7 Dec 2026); YYYY-MM-DD is accepted too.
+        addRow(sheet, 1, "Marina Heights", "Tower A", "101", "ahmed@email.com", "01/01/2026", "31/12/2026",
                 "60000", "5000", "12", "CHEQUE", "EJ-2026-001",
                 "", "0", "0",
                 "", "", "", "",
                 "", "", "ACTIVE",
                 "", "", "", "");
-        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "sara@email.com", "2026-03-01", "2027-02-28",
+        addRow(sheet, 2, "Marina Heights", "Tower A", "102", "sara@email.com", "01/03/2026", "28/02/2027",
                 "", "10000", "4", "CHEQUE", "EJ-2026-002",
                 "7000", "500", "100",
                 "", "", "", "",
-                "BANK_TRANSFER", "2026-02-15", "DRAFT",
-                "10000", "BD-001", "2026-02-15", "Sample Bank", "302620122", "1012345678901");
+                "BANK_TRANSFER", "15/02/2026", "DRAFT",
+                "10000", "BD-001", "15/02/2026", "Sample Bank", "302620122", "1012345678901");
 
         autoSizeColumns(sheet, headers.length);
     }
@@ -366,13 +385,13 @@ public class PortfolioTemplateService {
         // Cheques sheet the lease's rent IS this sum; the deposit and fees get
         // cheque rows of their own, generated by the import.
         addRow(sheet, 1, "Marina Heights", "102", "sara@email.com",
-                "1", "2026-03-01", "2026-03-01", "CHQ-1001", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
+                "1", "01/03/2026", "01/03/2026", "CHQ-1001", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 2, "Marina Heights", "102", "sara@email.com",
-                "2", "2026-06-01", "2026-06-01", "CHQ-1002", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
+                "2", "01/06/2026", "01/06/2026", "CHQ-1002", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 3, "Marina Heights", "102", "sara@email.com",
-                "3", "2026-09-01", "2026-09-01", "CHQ-1003", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
+                "3", "01/09/2026", "01/09/2026", "CHQ-1003", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
         addRow(sheet, 4, "Marina Heights", "102", "sara@email.com",
-                "4", "2026-12-01", "2026-12-01", "CHQ-1004", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
+                "4", "01/12/2026", "01/12/2026", "CHQ-1004", "Sample Bank", "21000", "CHEQUE", "302620122", "1012345678901");
 
         autoSizeColumns(sheet, headers.length);
     }
