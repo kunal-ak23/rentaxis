@@ -229,7 +229,7 @@ class ChequeServiceIT extends AbstractPostgresIT {
     private static ChequeRowInput row(String number, LocalDate postingDate, LocalDate chequeDate,
                                       String amount, ChequeMode mode) {
         return new ChequeRowInput(null, null, postingDate, number, chequeDate, "Emirates NBD",
-                null, null, new BigDecimal(amount), "Replacement", mode);
+                null, null, new BigDecimal(amount), "Replacement", mode).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     // ------------------------------------------------------------------
@@ -749,11 +749,11 @@ class ChequeServiceIT extends AbstractPostgresIT {
 
         List<ChequeDTO> made = service.replace(chequeId, new ReplaceChequeRequest(List.of(
                 new ChequeRowInput(null, null, REPLACE_DATE, "200011", LocalDate.of(2026, 11, 1), "Emirates NBD",
-                        null, null, new BigDecimal("6000"), null, ChequeMode.PDC),
+                        null, null, new BigDecimal("6000"), null, ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT),
                 new ChequeRowInput(null, null, REPLACE_DATE, "200012", LocalDate.of(2026, 12, 1), "Emirates NBD",
-                        null, null, new BigDecimal("2000"), "  ", ChequeMode.PDC),
+                        null, null, new BigDecimal("2000"), "  ", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT),
                 new ChequeRowInput(null, null, REPLACE_DATE, "200013", LocalDate.of(2026, 12, 1), "Emirates NBD",
-                        null, null, new BigDecimal("1000"), "Balance by agreement", ChequeMode.PDC)),
+                        null, null, new BigDecimal("1000"), "Balance by agreement", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)),
                 REPLACE_DATE, "Paid in three"));
 
         assertThat(made).extracting(ChequeDTO::narration)

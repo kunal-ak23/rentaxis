@@ -527,7 +527,10 @@ public class PortfolioImportPersistService {
                 bookingDeposit = new ChequeRowInput(null, null, lease.getContractDate(), bdNum,
                         parseDate(bdDateStr), bdBank, null, null,
                         parseDecimalOrZero(bdAmt), "Booking Deposit", ChequeMode.PDC, null,
-                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT);
+                        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                        // Changeset 210: required with the other BookingDeposit_* columns.
+                        .withMicr(blankOrNull(ChequeMicrColumns.routing(row, leaseHi.col(BOOKING_ROUTING))),
+                                blankOrNull(ChequeMicrColumns.account(row, leaseHi.col(BOOKING_ACCOUNT))));
             }
 
             // ---- the cheque grid ----
@@ -551,7 +554,7 @@ public class PortfolioImportPersistService {
             ChequeMode signingMode = depMethod.isEmpty() ? leaseMode : chequeMode(depMethod);
             List<ChequeRowInput> sheetRows = new ArrayList<>();
             for (ChequeRow ch : chequeRows) {
-                sheetRows.add(chequeInput(ch, savedLease));
+                sheetRows.add(chequeInput(ch, savedLease, paymentMethodStr));
             }
             if (!chequeRows.isEmpty()) {
                 savedLease.setPaymentTerms(chequeRows.size());
@@ -640,7 +643,14 @@ public class PortfolioImportPersistService {
             // it, so a row that does not post never shows as occupied.
             String label = unitNumber + " / " + renterEmail;
             if (wantsActive) {
-                if (gridProblem == null) {
+                if (gridProblem == null && chequeRows.isEmpty() && !generatedUnnumbered.isEmpty()) {
+                    // Changeset 210 (client ruling 9 Dec 2026): a cheque's number, routing and
+                    // account numbers are mandatory. With no Cheques-sheet rows the import
+                    // generated the cheque grid and none of them is known, so the contract is
+                    // not posted: it lands as a DRAFT, staff type the three on the grid, and
+                    // the post's own gate asks for them.
+                    allWarnings.add(new ImportErrorDTO("Leases", i + 1, "Status", SHEETLESS_DRAFT));
+                } else if (gridProblem == null) {
                     toPost.add(new PendingPost(savedLease.getId(), i + 1, label, Set.copyOf(generatedUnnumbered)));
                 } else {
                     allWarnings.add(importedAsDraft(i + 1, gridProblem));
@@ -718,12 +728,17 @@ public class PortfolioImportPersistService {
             details.setChequesWithoutNumber(unnumbered);
             warnings.add(ImportErrorDTO.file("Cheques", "UniqueId", unnumbered
                     + (unnumbered == 1 ? " cheque" : " cheques")
-                    + " imported without a number — add them in Cheque details"));
+                    + " imported without a cheque number, routing number or account number"
+                    + " — add them in Cheque details"));
         }
         details.setWarnings(warnings.isEmpty() ? null : warnings);
         writeDetails(job, details);
         importJobRepository.save(job);
     }
+
+    /** Changeset 210: a contract whose cheque grid the import had to generate is left a draft. */
+    static final String SHEETLESS_DRAFT = "Cheques sheet has no rows for this contract; it was created as a draft."
+            + " Enter cheque number, routing number and account number on the contract, then post.";
 
     /** "Imported as draft: <reason>", against the Leases row — never a silent DRAFT. */
     private static ImportErrorDTO importedAsDraft(int rowNum, String reason) {
@@ -778,7 +793,7 @@ public class PortfolioImportPersistService {
             BigDecimal vat = r.vatAmount() == null ? null : r.vatAmount().min(rest);
             generated.set(k, new ChequeRowInput(r.id(), r.seqNo(), r.postingDate(), r.chequeNumber(),
                     r.chequeDate(), r.payeeBank(), r.payerName(), r.debitAccountId(), rest, r.narration(), r.mode(),
-                    vat, r.rowKind()));
+                    vat, r.rowKind(), r.draweeAccountNo(), r.routingNumber()));
         }
         generated.removeIf(r -> r.amount().signum() == 0);
         if (left.signum() > 0) {
@@ -898,7 +913,10 @@ public class PortfolioImportPersistService {
                     uniqueId.isEmpty() ? null : uniqueId,
                     bank.isEmpty() ? null : bank,
                     amount,
-                    method.isEmpty() ? null : method);
+                    method.isEmpty() ? null : method,
+                    // Changeset 210: required on a CHEQUE row by the validator.
+                    ChequeMicrColumns.routing(row, hi.col(ChequeMicrColumns.ROUTING)),
+                    ChequeMicrColumns.account(row, hi.col(ChequeMicrColumns.ACCOUNT)));
             byKey.computeIfAbsent(leaseKey(pname, unum, email), k -> new ArrayList<>()).add(ch);
         }
         return byKey;
@@ -911,8 +929,17 @@ public class PortfolioImportPersistService {
     }
 
     /** Cheques-sheet row, with the lease's PaymentMethod already substituted in when blank. */
+    static final String BOOKING_ROUTING = "BookingDeposit_RoutingNo";
+    static final String BOOKING_ACCOUNT = "BookingDeposit_AccountNo";
+
     record ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
-                             String uniqueId, String bank, BigDecimal amount, String method) {}
+                             String uniqueId, String bank, BigDecimal amount, String method,
+                             String routingNo, String accountNo) {
+        ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
+                  String uniqueId, String bank, BigDecimal amount, String method) {
+            this(installmentNo, dueDate, chequeOrPaymentDate, uniqueId, bank, amount, method, null, null);
+        }
+    }
 
     /**
      * One Cheques-sheet row as a grid row.
@@ -927,8 +954,8 @@ public class PortfolioImportPersistService {
      * reference, not a cheque number — so a sheet that put a reference in the
      * UniqueID column of a CASH row has it dropped rather than the lease refused.</p>
      */
-    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease) {
-        ChequeMode mode = chequeMode(ch.method());
+    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease, String leasePaymentMethod) {
+        ChequeMode mode = chequeMode(resolvedMethod(ch.method(), leasePaymentMethod));
         LocalDate chequeDate = ch.chequeOrPaymentDate() != null ? ch.chequeOrPaymentDate() : ch.dueDate();
         return new ChequeRowInput(
                 null, null,
@@ -939,7 +966,30 @@ public class PortfolioImportPersistService {
                 null, null,
                 ch.amount(),
                 "Rent - " + ChequeGenerationService.ordinal(ch.installmentNo()) + " Installment",
-                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT)
+                .withMicr(mode == ChequeMode.PDC ? blankOrNull(ch.routingNo()) : null,
+                        mode == ChequeMode.PDC ? blankOrNull(ch.accountNo()) : null);
+    }
+
+    private static String blankOrNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /**
+     * A Cheques-sheet row's Method: blank takes the lease's PaymentMethod, itself CHEQUE
+     * when blank. The validator ({@code PortfolioImportService}) and this persist read it
+     * through here alike, so a row the validator took for a transfer is never written as
+     * a cheque that skipped the MICR check (review of #526).
+     */
+    static String resolvedMethod(String rowMethod, String leasePaymentMethod) {
+        if (rowMethod != null && !rowMethod.isBlank()) return rowMethod.trim().toUpperCase(Locale.ROOT);
+        return leasePaymentMethod == null || leasePaymentMethod.isBlank()
+                ? "CHEQUE" : leasePaymentMethod.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /** Whether a resolved Method is written as a post-dated cheque, so carries the MICR pair. */
+    static boolean isPdcMethod(String resolvedMethod) {
+        return chequeMode(resolvedMethod) == ChequeMode.PDC;
     }
 
     /** The sheet's PaymentMethod vocabulary as register modes. ONLINE is never typed in. */

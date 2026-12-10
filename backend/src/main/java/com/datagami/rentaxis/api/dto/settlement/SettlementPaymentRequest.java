@@ -22,6 +22,8 @@ import java.util.UUID;
  * @param notes        free text, kept on the receipt (and on the lease event for a cheque)
  * @param notOnStatement cash or transfer only: the user confirms the receipt is not on a
  *                     bank statement already imported (F14-20), when the bank lock asks
+ * @param routingNumber a cheque's MICR routing number (9 digits; required for PDC, changeset 210)
+ * @param accountNo    a cheque's MICR account number (required for PDC, changeset 210)
  */
 public record SettlementPaymentRequest(ChequeMode mode,
                                        @Money(positive = true) BigDecimal amount,
@@ -31,11 +33,25 @@ public record SettlementPaymentRequest(ChequeMode mode,
                                        LocalDate chequeDate,
                                        String bankName,
                                        String notes,
-                                       Boolean notOnStatement) {
+                                       Boolean notOnStatement,
+                                       String routingNumber,
+                                       String accountNo) {
+
+    public SettlementPaymentRequest(ChequeMode mode, BigDecimal amount, LocalDate date, UUID accountId,
+                                    String chequeNumber, LocalDate chequeDate, String bankName, String notes,
+                                    Boolean notOnStatement) {
+        this(mode, amount, date, accountId, chequeNumber, chequeDate, bankName, notes, notOnStatement, null, null);
+    }
 
     /** Without the "not on the statement" confirmation. */
     public SettlementPaymentRequest(ChequeMode mode, BigDecimal amount, LocalDate date, UUID accountId,
                                     String chequeNumber, LocalDate chequeDate, String bankName, String notes) {
         this(mode, amount, date, accountId, chequeNumber, chequeDate, bankName, notes, null);
+    }
+
+    /** The same payment with a cheque's MICR routing and account numbers. */
+    public SettlementPaymentRequest withMicr(String routing, String account) {
+        return new SettlementPaymentRequest(mode, amount, date, accountId, chequeNumber, chequeDate, bankName, notes,
+                notOnStatement, routing, account);
     }
 }

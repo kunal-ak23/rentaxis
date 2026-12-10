@@ -742,6 +742,7 @@
   },
   "bulkChequeUpload": {
     "colDraweeAccount": "Drawee a/c no.",
+    "colRoutingNo": "Routing no.",
     "amountMismatchConfirm": "The amount on the cheque differs from this row — attach anyway",
     "close": "Close",
     "pickPhotos": "Choose cheque photos",
@@ -2637,6 +2638,13 @@
   "Leasing": {
     "draweeAccountNo": "Drawee account no.",
     "draweeAccountNoHint": "The account the cheque is drawn on, as printed on it or in its MICR line. Bank reconciliation matches the statement on it.",
+    "routingNo": "Routing no.",
+    "accountNo": "Account no.",
+    "micrRequired": "Required",
+    "micrSameAsAbove": "Same as the row above",
+    "micrPending": "Rows {rows}: type the routing and account numbers from each cheque’s MICR line. The contract cannot be posted without them.",
+    "routingNumberHint": "The 9-digit bank and branch code on the cheque’s MICR line, after the cheque number.",
+    "micrDetailsRequired": "A cheque needs both the routing number (9 digits) and the account number (6 to 23 digits) from its MICR line.",
     "creditNote": "Credit note",
     "creditNoteBanner": "Credit note {number} posted. The tenant's ledger balance is lower; registered cheques keep their amounts.",
     "wizardIncludeLetUnits": "Also show units that are let or reserved today, for a contract that starts after the current one ends",
@@ -3346,7 +3354,11 @@
       "pdcDateRequired": "Row {row}: a post-dated cheque needs the date written on it",
       "receiptDateRequired": "Row {row}: this receipt needs the date it is expected on",
       "numberOnlyOnPdc": "Row {row}: only a post-dated cheque carries a cheque number",
-      "numberTaken": "Row {row}: cheque number {number} is already used on this contract"
+      "numberTaken": "Row {row}: cheque number {number} is already used on this contract",
+      "routingInvalid": "Row {row}: the routing number must be exactly 9 digits",
+      "accountInvalid": "Row {row}: the account number must be 6 to 23 digits",
+      "routingRequired": "Row {row}: type the routing number from the cheque’s MICR line (9 digits)",
+      "accountRequired": "Row {row}: type the account number from the cheque’s MICR line"
     },
     "releaseOnline": "Release",
     "releaseOnlineHint": "The online payment session was never completed. Releasing puts the cheque back on the register as Registered, so it can be collected another way.",

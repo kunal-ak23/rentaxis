@@ -201,6 +201,8 @@ public class LeaseVariationService {
         // post-dated cheque needs its number. LeaseChequeRegistrar.register refuses
         // one anyway; listing it here puts it beside every other problem at once.
         problems.addAll(LeaseChequeRegistrar.missingNumbers(newRows));
+        // Changeset 210 (9 Dec ruling): and its MICR line's routing and account numbers.
+        problems.addAll(LeaseChequeRegistrar.missingMicrs(newRows));
         // S16-04: on a CONTRACT lease the addendum's TCO declares its VAT at once, so
         // it issues a tax invoice (below) and needs the supplier's TRN.
         BigDecimal addendumVat = InstalmentVat.contractVat(newLines);

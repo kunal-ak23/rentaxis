@@ -272,7 +272,7 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         LocalDate newEnd = END.plusMonths(1);
         renewalService().extend(ext, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(newEnd, LocalDate.of(2027, 12, 1),
                 List.of(line("RENT", "6000")), List.of(new ChequeRowInput(null, 1, LocalDate.of(2027, 12, 1), LeaseTestFixtures.nextChequeNumber(),
-                        END.plusDays(1), "ENBD", null, null, new BigDecimal("6000"), null, com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC))));
+                        END.plusDays(1), "ENBD", null, null, new BigDecimal("6000"), null, com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT))));
         assertThat(marked(ext)).isFalse();
 
         // Terminate.
@@ -397,7 +397,7 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
             LeaseBatch.ChequeNumberRow e = byId.get(c.id());
             out.add(new ChequeRowInput(c.id(), c.seqNo(), c.postingDate(), e != null ? e.chequeNumber() : c.chequeNumber(),
                     e != null ? e.chequeDate() : c.chequeDate(), e != null ? e.payeeBank() : c.payeeBank(), c.payerName(),
-                    c.debitAccountId(), c.amount(), c.narration(), c.mode(), c.vatAmount(), c.rowKind()));
+                    c.debitAccountId(), c.amount(), c.narration(), c.mode(), c.vatAmount(), c.rowKind()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         }
         return out;
     }
@@ -441,6 +441,10 @@ class RenewalSeasonFollowUpsIT extends AbstractPostgresIT {
         assertThat(jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?", Integer.class, f.tenantId()))
                 .isEqualTo(journalsBefore);
 
+        // Changeset 210: the batch screen numbers cheques but takes no MICR details; a renewal's
+        // cheques are new paper, so their routing and account numbers are typed before the post.
+        jdbc.update("update cheques set routing_number = '302620122', drawee_account_no = '0101234567001'"
+                + " where lease_id in (?, ?) and mode = 'PDC'", a, b);
         posting.post(a);
         posting.post(b);
         assertThat(journals(a)).isNotEmpty().isEqualTo(journals(b));

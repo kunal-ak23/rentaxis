@@ -857,6 +857,13 @@ public class ContractImportValidator {
 
                 ChequeMode mode = validateMode(row, hi, rowNum, errors);
                 validateChequeNumber(row, hi, mode, number, numbersByContract, rowNum, errors);
+                if (mode == ChequeMode.PDC) {
+                    // Changeset 210 (7 Dec 2026 ruling): every cheque carries the routing
+                    // and account numbers from its MICR line; a row without them is refused.
+                    com.datagami.rentaxis.core.service.ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
+                            com.datagami.rentaxis.core.service.ChequeMicrColumns.ROUTING,
+                            com.datagami.rentaxis.core.service.ChequeMicrColumns.ACCOUNT, errors);
+                }
 
                 dateCell(SheetCells.cell(row, hi, "PostingDate"), true, "Cheques", rowNum, "PostingDate", errors, warnings);
                 LocalDate chequeDate = dateCell(SheetCells.cell(row, hi, "ChequeDate"), true,

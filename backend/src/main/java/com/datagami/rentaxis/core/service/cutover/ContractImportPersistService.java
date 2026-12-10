@@ -664,7 +664,12 @@ public class ContractImportPersistService {
                     debit == null ? null : debit.getId(),
                     new BigDecimal(SheetCells.cell(row, hi, "Amount").trim()),
                     blankToNull(SheetCells.cell(row, hi, "Narration")),
-                    mode);
+                    mode)
+                    // Changeset 210: required on a PDC row by the validator.
+                    .withMicr(mode == ChequeMode.PDC ? blankToNull(com.datagami.rentaxis.core.service.ChequeMicrColumns
+                                    .routing(row, hi, com.datagami.rentaxis.core.service.ChequeMicrColumns.ROUTING)) : null,
+                            mode == ChequeMode.PDC ? blankToNull(com.datagami.rentaxis.core.service.ChequeMicrColumns
+                                    .account(row, hi, com.datagami.rentaxis.core.service.ChequeMicrColumns.ACCOUNT)) : null);
 
             LocalDate cleared = date(row, hi, "ClearedDate");
             LocalDate bounced = date(row, hi, "BouncedDate");

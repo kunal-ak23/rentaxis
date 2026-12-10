@@ -162,7 +162,7 @@ class LeaseAssignmentBounceIT extends AbstractPostgresIT {
 
     private static ChequeRowInput row(String number, LocalDate chequeDate, String amount) {
         return new ChequeRowInput(null, null, CONTRACT_DATE, number, chequeDate, "Emirates NBD",
-                null, null, new BigDecimal(amount), null, null);
+                null, null, new BigDecimal(amount), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     private Cheque chequeOn(UUID leaseId, LocalDate chequeDate) {

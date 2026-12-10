@@ -119,8 +119,9 @@ public class LeaseChequeRegistrar {
 
     /**
      * The one exception to "a PDC is registered with its number" (#80): a row the
-     * <b>portfolio import generated</b> — the deposit and fee rows, and every rent
-     * row when the workbook had no Cheques sheet. No number exists for it to carry;
+     * <b>portfolio import generated</b> — the deposit and fee rows beside a contract's
+     * Cheques-sheet rows. (A contract with no Cheques-sheet rows is no longer posted by
+     * the import at all since changeset 210: it lands as a draft.) No number exists for it to carry;
      * refusing would keep a running tenancy off the books, and the import result
      * tells the landlord how many to fill in (Cheque details, bulk attach).
      * {@code LeasePostingService.postForPortfolioImport} is the only caller, and
@@ -155,6 +156,60 @@ public class LeaseChequeRegistrar {
             if (m != null) out.add(m);
         }
         return out;
+    }
+
+    /**
+     * Changeset 210 (client ruling 9 Dec 2026): a new post-dated cheque carries its MICR
+     * line's routing and account numbers, on every door that registers new paper on a
+     * posted lease — addendum, extension, credit addendum, replacement, a settlement
+     * payment, a row added to a posted lease — as the first post asks for them. The same
+     * exemption as {@link #missingNumber}: cash, transfer and online rows carry none.
+     * Not asked of a row registered again (lowered, a settlement balance moved): that is
+     * paper already on the books, which is not retro-blocked.
+     *
+     * @return the refusal, or null when the row may be registered.
+     */
+    public static String missingMicr(Cheque c) {
+        if (c.getMode() != null && c.getMode() != ChequeMode.PDC) return null;
+        String which = "Cheque #" + c.getSeqNo()
+                + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber().trim() + ")");
+        return micrRefusal(which, c.getRoutingNumber(), c.getDraweeAccountNo());
+    }
+
+    /** {@link #missingMicr} over a set of rows, for a caller that reports every problem at once. */
+    public static List<String> missingMicrs(Collection<Cheque> rows) {
+        List<String> out = new ArrayList<>();
+        for (Cheque c : rows) {
+            String m = missingMicr(c);
+            if (m != null) out.add(m);
+        }
+        return out;
+    }
+
+    /**
+     * The same rule on rows not yet built ({@code what}: "replacement", "payment",
+     * "row"), so a request is refused before anything is written, every row named.
+     */
+    public static List<String> missingMicrs(List<com.datagami.rentaxis.api.dto.lease.ChequeRowInput> rows, String what) {
+        List<String> out = new ArrayList<>();
+        if (rows == null) return out;
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (row == null || (row.mode() != null && row.mode() != ChequeMode.PDC)) continue;
+            String label = Character.toUpperCase(what.charAt(0)) + what.substring(1);
+            String which = rows.size() == 1 ? "The " + what : label + " " + (i + 1);
+            if (row.chequeNumber() != null && !row.chequeNumber().isBlank()) which += " (" + row.chequeNumber().trim() + ")";
+            String m = micrRefusal(which, row.routingNumber(), row.draweeAccountNo());
+            if (m != null) out.add(m);
+        }
+        return out;
+    }
+
+    private static String micrRefusal(String which, String routing, String account) {
+        List<String> p = com.datagami.rentaxis.core.service.cheque.ChequeMicr.problems(routing, account, true);
+        if (p.isEmpty()) return null;
+        return which + ": " + String.join("; ", p) + ". A post-dated cheque needs the routing and account numbers"
+                + " from its MICR line before it is registered.";
     }
 
     private JournalEntry post(Lease lease, Cheque cheque, UUID importBatchId, java.time.LocalDate notBefore) {

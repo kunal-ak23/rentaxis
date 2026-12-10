@@ -33,6 +33,13 @@ function renderDialog(onAdded = vi.fn()) {
 
 afterEach(() => { cleanup(); addCharge.mockReset(); });
 
+
+/** Client ruling 9 Dec 2026: a cheque that registers at once carries its MICR line's two numbers. */
+function typeMicr(row = 1) {
+    fireEvent.change(screen.getByLabelText(`Routing no. ${row}`), { target: { value: "302620122" } });
+    fireEvent.change(screen.getByLabelText(`Account no. ${row}`), { target: { value: "0101234567001" } });
+}
+
 describe("AddChargeDialog", () => {
     it("stays disabled until an effective date inside the tenancy is chosen and the cheques cover the charge", () => {
         renderDialog();
@@ -44,6 +51,13 @@ describe("AddChargeDialog", () => {
 
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "6000" } });
         expect(screen.getByTestId("add-charge-match")).toHaveAttribute("data-match", "true");
+        // The cheque registers with the addendum, so it needs its MICR pair now, and says so.
+        expect(confirm).toBeDisabled();
+        expect(screen.getByTestId("add-charge-cheque-row-errors")).toHaveTextContent(
+            "Row 1: type the routing number from the cheque’s MICR line (9 digits)");
+        expect(screen.getByLabelText("Routing no. 1")).toHaveAttribute("dir", "ltr");
+        typeMicr();
+        expect(screen.queryByTestId("add-charge-cheque-row-errors")).toBeNull();
         expect(confirm).not.toBeDisabled();
 
         fireEvent.change(screen.getByTestId("add-charge-effective-from"), { target: { value: "2027-10-02" } });
@@ -55,11 +69,13 @@ describe("AddChargeDialog", () => {
         const onAdded = renderDialog();
         fireEvent.change(screen.getByTestId("add-charge-effective-from"), { target: { value: "2027-02-15" } });
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "6000" } });
+        typeMicr();
         fireEvent.click(screen.getByTestId("add-charge-confirm"));
 
         await waitFor(() => expect(onAdded).toHaveBeenCalled());
         expect(addCharge).toHaveBeenCalledWith("lease-1", expect.objectContaining({
             effectiveFrom: "2027-02-15", ejariNumber: null,
+            cheques: [expect.objectContaining({ routingNumber: "302620122", draweeAccountNo: "0101234567001" })],
         }));
     });
 });

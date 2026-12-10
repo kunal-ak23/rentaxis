@@ -39,6 +39,13 @@ public class BulkAttachChequeItem {
     @jakarta.validation.constraints.Size(max = 50)
     private String draweeAccountNo;
 
+    /**
+     * The bank routing number on the cheque's MICR line (changeset 210; UAE: 9 digits),
+     * as the scan's OCR read it or the operator typed it. Format-checked when given.
+     */
+    @jakarta.validation.constraints.Size(max = 20)
+    private String routingNumber;
+
     @NotBlank
     private String imageUrl;
 

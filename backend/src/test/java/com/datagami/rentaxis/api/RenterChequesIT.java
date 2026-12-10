@@ -125,7 +125,7 @@ class RenterChequesIT extends AbstractPostgresIT {
         chequeService.bounce(first, new ChequeActionRequest(BOUNCE_DATE, null, ChequeFailureReason.BOUNCE, null));
         chequeService.replace(first, new ReplaceChequeRequest(List.of(new ChequeRowInput(null, null, REPLACE_DATE,
                 LeaseTestFixtures.nextChequeNumber(), LocalDate.of(2026, 11, 1), "Emirates NBD", null, null,
-                register.get(0).amount(), "Replacement", ChequeMode.PDC)), REPLACE_DATE, "Replaced"));
+                register.get(0).amount(), "Replacement", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)), REPLACE_DATE, "Replaced"));
         chequeService.cancel(register.get(2).id(), ChequeActionRequest.on(DEPOSIT_DATE));
 
         // A draft contract with a DRAFT grid on the same building, and one on another building.

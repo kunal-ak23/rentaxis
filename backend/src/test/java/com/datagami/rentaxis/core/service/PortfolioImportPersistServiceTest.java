@@ -890,7 +890,8 @@ class PortfolioImportPersistServiceTest {
                 "RentVatApplicable", "AdminFeeVatApplicable",
                 "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable",
                 "DepositPaymentMethod", "AgreementDate", "Status",
-                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank");
+                "BookingDeposit_Amount", "BookingDeposit_Number", "BookingDeposit_Date", "BookingDeposit_Bank",
+                "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo");
         writeRow(leases, 1,
                 b.propertyName, b.buildingName, b.unitNumber, b.renterEmail,
                 b.startDate, b.endDate,
@@ -900,7 +901,9 @@ class PortfolioImportPersistServiceTest {
                 b.rentVat, b.adminVat,
                 b.depositVat, b.parkingVat,
                 b.depositPaymentMethod, b.agreementDate, b.status,
-                b.bdAmount, b.bdNumber, b.bdDate, b.bdBank);
+                b.bdAmount, b.bdNumber, b.bdDate, b.bdBank,
+                b.bdAmount == null || b.bdAmount.isEmpty() ? "" : "302620122",
+                b.bdAmount == null || b.bdAmount.isEmpty() ? "" : "0101234567001");
         return wb;
     }
 
@@ -955,13 +958,13 @@ class PortfolioImportPersistServiceTest {
         writeRow(sheet, 0,
                 "PropertyName", "UnitNumber", "RenterEmail",
                 "InstallmentNo", "DueDate", "ChequeOrPaymentDate",
-                "UniqueId", "Bank", "Amount", "Method");
+                "UniqueId", "Bank", "Amount", "Method", "RoutingNo", "AccountNo");
         for (int i = 0; i < rows.length; i++) {
             ChequeRow r = rows[i];
             writeRow(sheet, i + 1,
                     r.propertyName, r.unitNumber, r.renterEmail,
                     r.installmentNo, r.dueDate, r.chequeOrPaymentDate,
-                    r.uniqueId, r.bank, r.amount, r.method);
+                    r.uniqueId, r.bank, r.amount, r.method, "302620122", "0101234567001");
         }
     }
 }

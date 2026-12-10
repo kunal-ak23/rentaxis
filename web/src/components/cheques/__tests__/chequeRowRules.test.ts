@@ -5,6 +5,13 @@ import {
     chequeRowIsValid,
     chequeRowsAreValid,
     chequeRowsErrors,
+    accountIsValid,
+    micrMissing,
+    micrRequiredErrors,
+    newChequeRowsAreValid,
+    newChequeRowsErrors,
+    normalizeMicr,
+    routingIsValid,
 } from "../chequeRowRules";
 
 /**
@@ -87,5 +94,51 @@ describe("chequeRowsErrors", () => {
 
     it("refuses an empty payload — the server requires at least one row", () => {
         expect(chequeRowsAreValid([])).toBe(false);
+    });
+});
+
+/** Changeset 210: the client mirror of `ChequeMicr` (routing 9 digits, account 6 to 23). */
+describe("cheque MICR fields", () => {
+    it("normalises separators away and keeps leading zeros", () => {
+        expect(normalizeMicr(" 033-020 010 ")).toBe("033020010");
+        expect(normalizeMicr("  ")).toBeNull();
+    });
+
+    it("takes a routing number of exactly nine digits", () => {
+        expect(routingIsValid("033020010")).toBe(true);
+        expect(routingIsValid("03302001")).toBe(false);
+        expect(routingIsValid("0330200101")).toBe(false);
+        expect(routingIsValid("03302001A")).toBe(false);
+    });
+
+    it("takes an account number of six to twenty-three digits", () => {
+        expect(accountIsValid("012345")).toBe(true);
+        expect(accountIsValid("01234")).toBe(false);
+        expect(accountIsValid("1".repeat(23))).toBe(true);
+        expect(accountIsValid("1".repeat(24))).toBe(false);
+    });
+
+    it("flags a malformed value on a PDC row only, and a missing pair only on a PDC row", () => {
+        expect(chequeRowErrors({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", routingNumber: "123" })
+            .map(e => e.code)).toContain("routingInvalid");
+        expect(chequeRowErrors({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", draweeAccountNo: "12" })
+            .map(e => e.code)).toContain("accountInvalid");
+        expect(chequeRowErrors({ mode: "CASH", amount: 1000, chequeDate: "2026-06-01", routingNumber: "123" }))
+            .toEqual([]);
+        expect(micrMissing({ mode: "PDC", amount: 1000, chequeDate: "2026-06-01", routingNumber: "033020010" }))
+            .toBe(true);
+        expect(micrMissing({ mode: "CASH", amount: 1000, chequeDate: "2026-06-01" })).toBe(false);
+    });
+
+    it("asks for both numbers on a new cheque that registers at once, never on cash (9 Dec ruling)", () => {
+        const pdc = { mode: "PDC" as const, amount: 1000, chequeDate: "2026-06-01", chequeNumber: "100001" };
+        expect(micrRequiredErrors(pdc).map(e => e.code)).toEqual(["routingRequired", "accountRequired"]);
+        expect(micrRequiredErrors({ ...pdc, routingNumber: "033020010", draweeAccountNo: "0190000000001" })).toEqual([]);
+        expect(micrRequiredErrors({ mode: "CASH", amount: 1000, chequeDate: "2026-06-01" })).toEqual([]);
+        expect(newChequeRowsAreValid([pdc])).toBe(false);
+        expect(chequeRowsAreValid([pdc])).toBe(true);
+        expect(newChequeRowsAreValid([{ ...pdc, routingNumber: "033020010", draweeAccountNo: "0190000000001" }])).toBe(true);
+        expect(newChequeRowsErrors([{ ...pdc, routingNumber: "123" }]).map(es => es.map(e => e.code)))
+            .toEqual([["routingInvalid", "accountRequired"]]);
     });
 });

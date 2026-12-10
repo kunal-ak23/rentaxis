@@ -112,13 +112,51 @@ describe("ChequeActionDialog — replace", () => {
         expect(drawee.value).toBe("0111222333");
         expect(screen.getByText(en.Leasing.draweeAccountNo)).toBeInTheDocument();
         fireEvent.change(drawee, { target: { value: " 0444-555666 " } });
-        fireEvent.click(screen.getByTestId("cheque-details-confirm"));
+        // Changeset 210: the routing number is asked for with it; the save waits for both.
+        const confirm = screen.getByTestId("cheque-details-confirm");
+        expect(confirm).toBeDisabled();
+        expect(screen.getByTestId("cheque-detail-micr-required")).toBeInTheDocument();
+        fireEvent.change(screen.getByTestId("cheque-detail-routing"), { target: { value: "03302001" } });
+        expect(confirm).toBeDisabled();
+        fireEvent.change(screen.getByTestId("cheque-detail-routing"), { target: { value: "033020010" } });
+        expect(confirm).not.toBeDisabled();
+        fireEvent.click(confirm);
         await waitFor(() => expect(api.updateDetails).toHaveBeenCalled());
-        expect(api.updateDetails.mock.calls[0][1]).toMatchObject({ draweeAccountNo: "0444-555666", chequeNumber: "100041" });
+        expect(api.updateDetails.mock.calls[0][1]).toMatchObject({
+            draweeAccountNo: "0444-555666", routingNumber: "033020010", chequeNumber: "100041",
+        });
         // Replace is a new instrument: its drawee account is not asked here.
         cleanup();
         renderDialog("replace");
         expect(screen.queryByTestId("cheque-detail-drawee")).toBeNull();
+    });
+
+    it("saves a date change on a legacy cheque stored without MICR numbers, and leaves them alone", async () => {
+        api.updateDetails.mockResolvedValue(cheque());
+        const { container } = renderDialog("details", { status: "REGISTERED", draweeAccountNo: null, routingNumber: null });
+        const confirm = screen.getByTestId("cheque-details-confirm");
+        // Nothing MICR was touched, so the legacy cheque is not asked for them.
+        expect(screen.queryByTestId("cheque-detail-micr-required")).toBeNull();
+        fireEvent.change(container.ownerDocument.getElementById("cheque-detail-date")!, { target: { value: "2026-07-01" } });
+        expect(confirm).not.toBeDisabled();
+        fireEvent.click(confirm);
+        await waitFor(() => expect(api.updateDetails).toHaveBeenCalled());
+        const body = api.updateDetails.mock.calls[0][1];
+        expect(body.chequeDate).toBe("2026-07-01");
+        // null is the server's "leave it"; "" would have been read as a MICR edit.
+        expect(body.routingNumber).toBeNull();
+        expect(body.draweeAccountNo).toBeNull();
+    });
+
+    it("sends only the MICR field that changed, and \"\" when a stored one is cleared", async () => {
+        api.updateDetails.mockResolvedValue(cheque());
+        renderDialog("details", { status: "REGISTERED", draweeAccountNo: "0111222333", routingNumber: "033020010", mode: "TRANSFER" });
+        fireEvent.change(screen.getByTestId("cheque-detail-drawee"), { target: { value: "" } });
+        fireEvent.click(screen.getByTestId("cheque-details-confirm"));
+        await waitFor(() => expect(api.updateDetails).toHaveBeenCalled());
+        const body = api.updateDetails.mock.calls[0][1];
+        expect(body.draweeAccountNo).toBe("");
+        expect(body.routingNumber).toBeNull();
     });
 
     it("blocks Replace while the row is one ChequeRowRules would refuse", () => {

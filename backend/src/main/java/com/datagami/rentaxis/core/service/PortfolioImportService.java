@@ -642,6 +642,12 @@ public class PortfolioImportService {
                     SheetCells.warnIfAmbiguousDate(bdDate, "Leases", rowNum, "BookingDeposit_Date", warnings);
                 }
             }
+            // Changeset 210: the booking deposit is a cheque too, so it carries the MICR
+            // line's routing and account numbers.
+            if (allBd) {
+                ChequeMicrColumns.validate(row, hi, "Leases", rowNum, PortfolioImportPersistService.BOOKING_ROUTING,
+                        PortfolioImportPersistService.BOOKING_ACCOUNT, errors);
+            }
 
             // Populate leaseIndex for downstream Cheques-sheet validation when this row
             // has parseable dates and at least one rent value. Rows that are too broken
@@ -819,8 +825,7 @@ public class PortfolioImportService {
             }
 
             // Method (defaults to lease's PaymentMethod).
-            String method = cell(row, hi, "Method").toUpperCase();
-            if (method.isEmpty()) method = lease.paymentMethod();
+            String method = PortfolioImportPersistService.resolvedMethod(cell(row, hi, "Method"), lease.paymentMethod());
             if (!VALID_PAYMENT_METHODS.contains(method)) {
                 errors.add(new ImportErrorDTO("Cheques", rowNum, "Method",
                         "Method must be one of " + VALID_PAYMENT_METHODS));
@@ -852,6 +857,13 @@ public class PortfolioImportService {
                 case "CASH":
                     // amount + due date only; nothing else required.
                     break;
+            }
+            // Changeset 210 (9 Dec 2026 ruling): the MICR line's routing and account numbers,
+            // on every row the persist writes as a post-dated cheque — the same resolved
+            // Method it reads, so a blank Method on a cheque lease is asked too.
+            if (PortfolioImportPersistService.isPdcMethod(method)) {
+                ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
+                        ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT, errors);
             }
 
             // Amount.

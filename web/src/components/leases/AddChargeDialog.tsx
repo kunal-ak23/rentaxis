@@ -6,7 +6,7 @@ import LeaseDialog from "./LeaseDialog";
 import LeaseLinesGrid from "./LeaseLinesGrid";
 import ChequeRowsEditor, { blankChequeRow, chequeTotalOf, stripKey, type ChequeDraft } from "@/components/cheques/ChequeRowsEditor";
 import { blankLine, linesAreValid, round2, splitLineErrors, toInputs, todayIso, totalsOf, type LineRow } from "./leaseMath";
-import { chequeRowsAreValid } from "@/components/cheques/chequeRowRules";
+import { newChequeRowsAreValid } from "@/components/cheques/chequeRowRules";
 import { ApiError, leaseApi, type AddendumResponse, type ChargeType, type LeaseDetail } from "@/lib/api/leasing";
 
 /**
@@ -85,7 +85,7 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
             onConfirm={submit}
             confirmText={t("addCharge")}
             cancelText={t("cancel")}
-            confirmDisabled={!inTenancy || !matches || !linesAreValid(rows) || !chequeRowsAreValid(chequeRows)}
+            confirmDisabled={!inTenancy || !matches || !linesAreValid(rows) || !newChequeRowsAreValid(chequeRows)}
             busy={busy}
             confirmTestId="add-charge-confirm"
             width="xl"

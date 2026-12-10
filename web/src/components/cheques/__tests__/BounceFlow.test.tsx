@@ -54,6 +54,9 @@ describe("BounceFlow", () => {
         expect(onChanged).toHaveBeenCalledTimes(1);
 
         fireEvent.click(screen.getByTestId("bounce-flow-replace"));
+        // A replacement cheque is new paper: its MICR line's two numbers (9 Dec ruling).
+        fireEvent.change(await screen.findByTestId("replace-row-0-routing"), { target: { value: "302620122" } });
+        fireEvent.change(screen.getByTestId("replace-row-0-account"), { target: { value: "0101234567001" } });
         fireEvent.click(await screen.findByTestId("replace-confirm"));
         expect(await screen.findByTestId("bounce-flow-replaced")).toBeInTheDocument();
         expect(api.replace).toHaveBeenCalledWith("c1", expect.objectContaining({ replacements: [expect.objectContaining({ amount: 13700 })] }));

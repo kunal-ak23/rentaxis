@@ -154,6 +154,13 @@ public final class ChequeRowRules {
                         where + "cheque number " + number + " is already used on this lease");
             }
         }
+
+        // Changeset 210: the MICR line's routing and account numbers, when given, are
+        // well formed. Required later (the details dialog, the imports, the post), never
+        // here: a draft grid and a replacement may be typed before the paper is in hand.
+        if (mode == ChequeMode.PDC) {
+            ChequeMicr.check(where, row.routingNumber(), row.draweeAccountNo(), false);
+        }
     }
 
     public static String blankToNull(String s) {

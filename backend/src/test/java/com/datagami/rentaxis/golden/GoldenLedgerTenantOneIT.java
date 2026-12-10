@@ -255,7 +255,10 @@ class GoldenLedgerTenantOneIT extends AbstractPostgresIT {
     private static ChequeRowInput cheque(int seq, String number, LocalDate chequeDate,
                                          String amount, String narration) {
         return new ChequeRowInput(null, seq, CONTRACT_DATE, number, chequeDate,
-                "Emirates Islamic", null, null, new BigDecimal(amount), narration, ChequeMode.PDC);
+                "Emirates Islamic", null, null, new BigDecimal(amount), narration, ChequeMode.PDC)
+                // Changeset 210: the post requires the MICR line's routing and account numbers.
+                // Not in the PACT export (no ledger effect); a fixed pair stands in for them.
+                .withMicr("302620122", "0101234567001");
     }
 
     /** The contract's whole life, in the order the client's office did it. */

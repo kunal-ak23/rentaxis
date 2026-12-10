@@ -46,7 +46,7 @@ const detected = (n: number, date: string, flags: string[] = []) => ({
   page: 1,
   box: { x: 0.1 * n, y: 0.1, width: 0.2, height: 0.15 },
   thumbnailUrl: `data:image/jpeg;base64,THUMB${n}`,
-  extracted: { chequeNumber: `00030${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 12750, confidence: "HIGH" },
+  extracted: { routingNumber: "033020010", draweeAccountNo: "0190000000001", chequeNumber: `00030${n}`, bankName: "ENBD", payerName: "R", chequeDate: date, amount: 12750, confidence: "HIGH" },
   warnings: flags.length ? ["Could not separate this cheque cleanly — check the crop"] : [],
   flags,
 });

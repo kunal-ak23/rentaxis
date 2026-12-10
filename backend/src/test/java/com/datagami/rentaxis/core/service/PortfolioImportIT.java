@@ -202,11 +202,18 @@ class PortfolioImportIT extends AbstractPostgresIT {
         // every ACTIVE row stays DRAFT and is listed as such (gap #83) — the posting
         // path itself is PortfolioImportPostingIT's subject. The sheet's four rent
         // cheques are joined by a row for the 5,000 deposit, so the grid covers the
-        // whole contract.
+        // whole contract. Changeset 210: the three ACTIVE rows with no Cheques-sheet rows
+        // never reach the post — their generated cheques have no cheque, routing or account
+        // numbers — and say so; scenario 2 (its sheet rows complete) is refused by the post.
         assertThat(details.getWarnings())
                 .extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage)
                 .filteredOn(m -> m.startsWith("Imported as draft: "))
-                .hasSize(4);
+                .hasSize(1);
+        assertThat(details.getWarnings())
+                .extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage)
+                .filteredOn(m -> m.equals("Cheques sheet has no rows for this contract; it was created as a draft."
+                        + " Enter cheque number, routing number and account number on the contract, then post."))
+                .hasSize(3);
         assertThat(leases).allSatisfy(l -> assertThat(l.getStatus()).isEqualTo(LeaseStatus.DRAFT));
         assertThat(chequeRepository.findByLease_IdOrderBySeqNoAsc(tenant2Lease.getId()))
                 .hasSize(5)

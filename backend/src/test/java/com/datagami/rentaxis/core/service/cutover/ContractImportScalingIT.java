@@ -171,7 +171,7 @@ class ContractImportScalingIT extends AbstractPostgresIT {
         Sheet q = wb.createSheet("Cheques");
         row(q, 0, "ContractNumber", "SeqNo", "PostingDate", "ChequeNumber", "ChequeDate", "PayeeBank",
                 "DebitAccount", "Amount", "Narration", "Mode", "Status", "DepositedDate", "ClearedDate",
-                "BouncedDate");
+                "BouncedDate", "RoutingNo", "AccountNo");
 
         String property = "Scale Tower " + tag;
         int cr = 1, qr = 1;
@@ -187,11 +187,11 @@ class ContractImportScalingIT extends AbstractPostgresIT {
             row(c, cr++, number, "", "", "", "", "", "", "", "", "", "2", "SECURITY_DEPOSIT", "",
                     "2000.00", "0", "false", "Security deposit", "");
             row(q, qr++, number, "1", "2026-08-20", String.valueOf(500000 + i * 10), "2026-08-20", "ENBD", "",
-                    "2000.00", "Deposit", "PDC", "REGISTERED", "", "", "");
+                    "2000.00", "Deposit", "PDC", "REGISTERED", "", "", "", "302620122", "0101234567001");
             row(q, qr++, number, "2", "2026-08-20", String.valueOf(500001 + i * 10), "2026-09-01", "ENBD", "",
-                    "20000.00", "Rent 1/2", "PDC", "REGISTERED", "", "", "");
+                    "20000.00", "Rent 1/2", "PDC", "REGISTERED", "", "", "", "302620122", "0101234567001");
             row(q, qr++, number, "3", "2026-08-20", String.valueOf(500002 + i * 10), "2027-03-01", "ENBD", "",
-                    "20000.00", "Rent 2/2", "PDC", "REGISTERED", "", "", "");
+                    "20000.00", "Rent 2/2", "PDC", "REGISTERED", "", "", "", "302620122", "0101234567001");
         }
         return wb;
     }

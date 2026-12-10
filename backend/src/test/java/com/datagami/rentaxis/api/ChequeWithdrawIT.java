@@ -386,6 +386,9 @@ class ChequeWithdrawIT extends AbstractPostgresIT {
         row.put("payeeBank", "Emirates NBD");
         row.put("amount", amount);
         row.put("mode", "PDC");
+        // Changeset 210 (9 Dec ruling): a replacement cheque is new paper, so it carries its MICR pair.
+        row.put("routingNumber", com.datagami.rentaxis.testsupport.LeaseTestFixtures.ROUTING);
+        row.put("draweeAccountNo", com.datagami.rentaxis.testsupport.LeaseTestFixtures.ACCOUNT);
         return row;
     }
 

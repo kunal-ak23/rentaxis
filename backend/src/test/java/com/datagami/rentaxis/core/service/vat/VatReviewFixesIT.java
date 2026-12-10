@@ -197,7 +197,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
         }));
         await(posted);
         Thread a = worker(aFailed, () -> chequeDetails.updateDetails(mayCheque, new ChequeRowInput(null, null, null,
-                null, LocalDate.of(2026, 5, 9), null, null, null, null, null, null)));
+                null, LocalDate.of(2026, 5, 9), null, null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)));
         // A is now blocked on B's row lock (or about to be); let B commit.
         Thread.sleep(1500);
         release.countDown();
@@ -492,7 +492,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
         });
         List<ChequeDTO> resaved = chequeGeneration.saveRows(leaseId, grid.stream().map(c -> new ChequeRowInput(c.id(),
                 null, c.postingDate(), c.chequeNumber(), c.chequeDate(), c.payeeBank(), null, null, c.amount(),
-                c.narration(), c.mode(), c.vatAmount())).toList());
+                c.narration(), c.mode(), c.vatAmount()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)).toList());
         assertThat(resaved).allSatisfy(c -> assertThat(c.vatAmount()).isEqualByComparingTo("0"));
 
         jdbc.update("update cheques set vat_amount = 1500 where lease_id = ?", leaseId);
@@ -551,7 +551,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
 
         Thread a = worker(aFailed, () -> tx.executeWithoutResult(s -> {
             chequeDetails.updateDetails(augCheque, new ChequeRowInput(null, null, null, null,
-                    LocalDate.of(2026, 7, 15), null, null, null, null, null, null));
+                    LocalDate.of(2026, 7, 15), null, null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
             moved.countDown();
             await(release);
         }));
@@ -637,7 +637,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
 
     private static ChequeRowInput kindRow(String amount, LocalDate date, ChequeRowKind kind) {
         return new ChequeRowInput(null, null, null, LeaseTestFixtures.nextChequeNumber(), date, "Emirates NBD", null,
-                null, new BigDecimal(amount), null, null, null, kind);
+                null, new BigDecimal(amount), null, null, null, kind).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 
     /**
@@ -686,7 +686,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
 
         List<ChequeDTO> respread = chequeGeneration.saveRows(leaseId, grid.stream().map(c -> new ChequeRowInput(c.id(),
                 null, c.postingDate(), c.chequeNumber(), c.chequeDate(), c.payeeBank(), null, null, c.amount(),
-                c.narration(), c.mode(), null)).toList());
+                c.narration(), c.mode(), null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)).toList());
 
         assertThat(respread).extracting(ChequeDTO::rowKind).as("an existing row keeps its kind")
                 .containsExactly(ChequeRowKind.MIXED, ChequeRowKind.RENT, ChequeRowKind.RENT, ChequeRowKind.RENT);
@@ -776,6 +776,6 @@ class VatReviewFixesIT extends AbstractPostgresIT {
 
     private static ChequeRowInput vatRow(String amount, LocalDate date, String vat) {
         return new ChequeRowInput(null, null, null, LeaseTestFixtures.nextChequeNumber(), date, "Emirates NBD", null,
-                null, new BigDecimal(amount), null, null, new BigDecimal(vat));
+                null, new BigDecimal(amount), null, null, new BigDecimal(vat)).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 }

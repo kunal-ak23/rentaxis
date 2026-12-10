@@ -302,7 +302,7 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         // Move 100 of VAT off row 1 and nowhere else: amounts still total 126,000.
         chequeGeneration.saveRows(leaseId, grid.stream().map(c -> new ChequeRowInput(c.id(), null, c.postingDate(),
                 c.chequeNumber(), c.chequeDate(), c.payeeBank(), null, null, c.amount(), c.narration(), c.mode(),
-                c.seqNo() == 1 ? new BigDecimal("1400.00") : c.vatAmount())).toList());
+                c.seqNo() == 1 ? new BigDecimal("1400.00") : c.vatAmount()).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)).toList());
 
         assertThatThrownBy(() -> posting.post(leaseId))
                 .isInstanceOf(BusinessRuleViolationException.class)
@@ -472,9 +472,9 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
         List<ChequeDTO> rows = register(leaseId);
 
         chequeDetails.updateDetails(rows.get(1).id(), new ChequeRowInput(null, null, null, null,
-                LocalDate.of(2026, 8, 15), null, null, null, null, null, null));
+                LocalDate.of(2026, 8, 15), null, null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
         chequeDetails.updateDetails(rows.get(0).id(), new ChequeRowInput(null, null, null, null,
-                LocalDate.of(2026, 5, 9), null, null, null, null, null, null));
+                LocalDate.of(2026, 5, 9), null, null, null, null, null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT));
 
         List<VatTaxPointDTO> points = schedule(leaseId);
         assertThat(points.get(0).taxPointDate()).as("declared: stays where it was").isEqualTo(MAY);
@@ -659,6 +659,6 @@ class VatPerInstalmentIT extends AbstractPostgresIT {
 
     private static ChequeRowInput vatRow(String amount, LocalDate date, String vat) {
         return new ChequeRowInput(null, null, null, LeaseTestFixtures.nextChequeNumber(), date, "Emirates NBD", null,
-                null, new BigDecimal(amount), null, null, new BigDecimal(vat));
+                null, new BigDecimal(amount), null, null, new BigDecimal(vat)).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 }
