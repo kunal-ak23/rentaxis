@@ -127,6 +127,8 @@ azure:
     import-format-deployment: ${AZURE_OPENAI_IMPORT_FORMAT_DEPLOYMENT:}
     # Files "Let AI format it" works on at once, server-wide; more are refused with BUSY (429).
     import-format-max-concurrent: ${AZURE_OPENAI_IMPORT_FORMAT_MAX_CONCURRENT:4}
+    # Of those, how many one organisation may hold at once; more are refused with BUSY (429).
+    import-format-max-concurrent-per-tenant: ${AZURE_OPENAI_IMPORT_FORMAT_MAX_CONCURRENT_PER_TENANT:2}
     api-version: "2024-10-21"
 
 firebase:

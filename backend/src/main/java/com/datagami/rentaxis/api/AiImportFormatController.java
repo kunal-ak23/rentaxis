@@ -5,6 +5,7 @@ import com.datagami.rentaxis.core.service.PortfolioImportService;
 import com.datagami.rentaxis.core.service.aiformat.AiFormatException;
 import com.datagami.rentaxis.core.service.aiformat.AiImportFormatService;
 import com.datagami.rentaxis.core.service.aiformat.FormattedOutput;
+import com.datagami.rentaxis.core.service.aiformat.SourceFileReader;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -70,8 +71,12 @@ public class AiImportFormatController {
         if (TenantContextHolder.getTenantId() == null) return noTenant();
         if (!service.isAvailable()) return error(AiFormatException.notConfigured());
         if (file == null || file.isEmpty()) return badRequest("Choose a file to format");
+        if (file.getSize() > SourceFileReader.MAX_FILE_BYTES) {
+            return error(AiFormatException.badFile(SourceFileReader.TOO_LARGE));
+        }
         try {
-            AiImportFormatService.Formatted f = service.format(file.getBytes(), file.getOriginalFilename());
+            // The bytes are copied into memory only once a slot is held (a BUSY request never reads them).
+            AiImportFormatService.Formatted f = service.formatUpload(file::getBytes, file.getOriginalFilename());
             return ResponseEntity.ok(new FormatResultDTO(f.fileName(),
                     Base64.getEncoder().encodeToString(f.workbook()), f.rowsPerSheet(), f.flaggedCells(),
                     f.noteCount(), f.notes().stream().map(NoteDTO::of).toList(), f.assumptions()));

@@ -104,6 +104,79 @@ class SourceFileReaderLimitsTest {
         refused(bytes.toByteArray(), "roll.docx", "internal parts");
     }
 
+    /**
+     * A real .docx whose part {@code partName} is replaced by (or added as) about
+     * {@code xmlBytes} of paragraph XML that packs about 8:1, so no ratio check sees it.
+     */
+    private static byte[] docxWithLargePart(String partName, int xmlBytes) throws IOException {
+        byte[] base;
+        try (XWPFDocument doc = new XWPFDocument()) {
+            doc.createParagraph().createRun().setText("Unit    Rent");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            doc.write(out);
+            base = out.toByteArray();
+        }
+        java.util.Random random = new java.util.Random(11);
+        StringBuilder xml = new StringBuilder(xmlBytes + 200).append(
+                "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
+        while (xml.length() < xmlBytes) {
+            xml.append("<w:p><w:r><w:t>Unit ").append(random.nextInt(1_000_000))
+                    .append(" rent ").append(random.nextInt(1_000_000)).append("</w:t></w:r></w:p>");
+        }
+        xml.append("</w:body></w:document>");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        boolean replaced = false;
+        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(base));
+             ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.setLevel(9);
+            java.util.zip.ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                zip.putNextEntry(new ZipEntry(e.getName()));
+                if (e.getName().equals(partName)) {
+                    zip.write(xml.toString().getBytes(StandardCharsets.UTF_8));
+                    replaced = true;
+                } else {
+                    in.transferTo(zip);
+                }
+                zip.closeEntry();
+            }
+            if (!replaced) {
+                zip.putNextEntry(new ZipEntry(partName));
+                zip.write(xml.toString().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
+    void aDocxWhoseDocumentXmlIsTooLargeToParseIsRefusedBeforePoiSeesIt() throws Exception {
+        int size = (int) SourceFileReader.MAX_DOCX_PART_BYTES + 1024 * 1024;
+        byte[] docx = docxWithLargePart("word/document.xml", size);
+        // Under every other limit: the upload size, the zip total and the zip ratio.
+        assertThat(docx.length).isLessThan((int) SourceFileReader.MAX_FILE_BYTES);
+        assertThat((long) size).isLessThan(SourceFileReader.MAX_ZIP_UNPACKED_BYTES);
+        assertThat(size / docx.length).isLessThan(SourceFileReader.MAX_ZIP_RATIO);
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> refused(docx, "roll.docx", SourceFileReader.TOO_MUCH_DATA));
+    }
+
+    @Test
+    void aDocxPartIsHeldToTheLimitWhateverItsName() throws Exception {
+        // The main part is whatever _rels/.rels names, so the limit is on every part.
+        byte[] docx = docxWithLargePart("word/main.xml", (int) SourceFileReader.MAX_DOCX_PART_BYTES + 1024 * 1024);
+        assertThatThrownBy(() -> SourceFileReader.preScanZip(docx, SourceFileReader.MAX_DOCX_PART_BYTES,
+                SourceFileReader.MAX_DOCX_UNPACKED_BYTES))
+                .isInstanceOf(AiFormatException.class)
+                .hasMessage(SourceFileReader.TOO_MUCH_DATA);
+    }
+
+    @Test
+    void aDocxUnderThePartLimitIsRead() throws Exception {
+        byte[] docx = docxWithLargePart("word/document.xml", 100_000); // ~1,800 paragraphs: under the row limit too
+        assertThat(SourceFileReader.read(docx, "roll.docx")).isNotEmpty();
+    }
+
     @Test
     void readingADocxAppliesPoisLimitsFirst() throws Exception {
         byte[] docx;

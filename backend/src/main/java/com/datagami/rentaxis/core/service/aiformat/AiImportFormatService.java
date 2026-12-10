@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.PortfolioImportService;
 import com.datagami.rentaxis.core.service.PortfolioTemplateService;
 import com.datagami.rentaxis.core.service.WorkbookGuard;
+import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +17,8 @@ import java.io.UncheckedIOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
 /**
@@ -40,7 +43,10 @@ import java.util.concurrent.Semaphore;
  * <p>At most {@code azure.openai.import-format-max-concurrent} files are formatted at
  * once, server-wide. A model call can hold its request thread for minutes (timeout and
  * retry), so a request that finds every slot taken is refused at once ({@code BUSY})
- * rather than queued.</p>
+ * rather than queued. One organisation holds at most
+ * {@code azure.openai.import-format-max-concurrent-per-tenant} of those slots, so one
+ * busy organisation cannot take them all. A slot is taken before the upload is copied
+ * into memory: a refused request never reads its file.</p>
  */
 @Slf4j
 @Service
@@ -50,26 +56,48 @@ public class AiImportFormatService {
     static final int NOTES_IN_RESPONSE = 300;
     /** Files formatted at once when the property is not set. */
     static final int DEFAULT_MAX_CONCURRENT = 4;
+    /** Files one organisation formats at once when the property is not set. */
+    static final int DEFAULT_MAX_CONCURRENT_PER_TENANT = 2;
+    /** The key for a call with no organisation (only tests make one: the endpoint needs an organisation). */
+    private static final UUID NO_TENANT = new UUID(0, 0);
 
     private final PortfolioTemplateService templateService;
     private final ImportPlanClient planClient;
     private final PortfolioImportService importService;
     private final Semaphore slots;
+    private final int maxPerTenant;
+    /** Slots each organisation holds now; an entry is removed when its count returns to zero. */
+    private final ConcurrentHashMap<UUID, Integer> heldByTenant = new ConcurrentHashMap<>();
 
     @Autowired
     public AiImportFormatService(PortfolioTemplateService templateService, ImportPlanClient planClient,
                                  PortfolioImportService importService,
                                  @Value("${azure.openai.import-format-max-concurrent:" + DEFAULT_MAX_CONCURRENT + "}")
-                                 int maxConcurrent) {
+                                 int maxConcurrent,
+                                 @Value("${azure.openai.import-format-max-concurrent-per-tenant:"
+                                         + DEFAULT_MAX_CONCURRENT_PER_TENANT + "}")
+                                 int maxPerTenant) {
         this.templateService = templateService;
         this.planClient = planClient;
         this.importService = importService;
         this.slots = new Semaphore(Math.max(1, maxConcurrent));
+        this.maxPerTenant = Math.max(1, maxPerTenant);
+    }
+
+    AiImportFormatService(PortfolioTemplateService templateService, ImportPlanClient planClient,
+                          PortfolioImportService importService, int maxConcurrent) {
+        this(templateService, planClient, importService, maxConcurrent, DEFAULT_MAX_CONCURRENT_PER_TENANT);
     }
 
     AiImportFormatService(PortfolioTemplateService templateService, ImportPlanClient planClient,
                           PortfolioImportService importService) {
         this(templateService, planClient, importService, DEFAULT_MAX_CONCURRENT);
+    }
+
+    /** The upload's bytes, read only once a slot is held. */
+    @FunctionalInterface
+    public interface Upload {
+        byte[] bytes() throws IOException;
     }
 
     public record Formatted(byte[] workbook, String fileName, Map<String, Integer> rowsPerSheet,
@@ -82,14 +110,53 @@ public class AiImportFormatService {
     }
 
     public Formatted format(byte[] bytes, String filename) {
-        if (!planClient.isAvailable()) throw AiFormatException.notConfigured();
-        // The slot covers reading the file too: that also bounds how many uploads are in memory at once.
-        if (!slots.tryAcquire()) throw AiFormatException.busy();
         try {
-            return formatHoldingSlot(bytes, filename);
-        } finally {
-            slots.release();
+            return formatUpload(() -> bytes, filename);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e); // never: the bytes are already in memory
         }
+    }
+
+    /**
+     * Formats an upload whose bytes are read only after a slot is taken: a request refused
+     * as {@code BUSY} never copies its file into memory, so the slots also bound how many
+     * uploads are in memory at once.
+     */
+    public Formatted formatUpload(Upload upload, String filename) throws IOException {
+        if (!planClient.isAvailable()) throw AiFormatException.notConfigured();
+        UUID tenant = TenantContextHolder.getTenantId();
+        UUID key = tenant == null ? NO_TENANT : tenant;
+        if (!acquireForTenant(key)) throw AiFormatException.busy();
+        try {
+            if (!slots.tryAcquire()) throw AiFormatException.busy();
+            try {
+                return formatHoldingSlot(upload.bytes(), filename);
+            } finally {
+                slots.release();
+            }
+        } finally {
+            releaseForTenant(key);
+        }
+    }
+
+    private boolean acquireForTenant(UUID key) {
+        boolean[] taken = {false};
+        heldByTenant.compute(key, (k, held) -> {
+            int n = held == null ? 0 : held;
+            if (n >= maxPerTenant) return held;
+            taken[0] = true;
+            return n + 1;
+        });
+        return taken[0];
+    }
+
+    private void releaseForTenant(UUID key) {
+        heldByTenant.compute(key, (k, held) -> held == null || held <= 1 ? null : held - 1);
+    }
+
+    /** Organisations holding a slot now; for tests. */
+    int tenantsHoldingSlots() {
+        return heldByTenant.size();
     }
 
     private Formatted formatHoldingSlot(byte[] bytes, String filename) {

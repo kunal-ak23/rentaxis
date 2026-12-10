@@ -50,6 +50,7 @@ import java.util.zip.ZipInputStream;
 public final class SourceFileReader {
 
     public static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
+    public static final String TOO_LARGE = "The file is larger than the 5 MB limit";
     /** Data rows per sheet/table. Hundreds is the expected case; a few thousand is a whole portfolio. */
     public static final int MAX_ROWS_PER_TABLE = 3000;
     public static final int MAX_COLUMNS = 120;
@@ -69,6 +70,15 @@ public final class SourceFileReader {
     public static final int MAX_ZIP_ENTRIES = 1000;
     /** What a .docx/.xlsx may unpack to, all parts together. */
     public static final long MAX_ZIP_UNPACKED_BYTES = 100L * 1024 * 1024;
+    /**
+     * One part of a .docx, unpacked. POI builds the whole object graph of the main document
+     * (and of each header, footer and note part) before any row or cell limit can run, at
+     * many times the XML's size; a document of a few thousand table rows is a few MB of XML.
+     * Every part is held to this, whatever its name, since the main part can be named anything.
+     */
+    public static final long MAX_DOCX_PART_BYTES = 20L * 1024 * 1024;
+    /** Every part of a .docx together, unpacked: the parts POI parses besides the main one, and the images. */
+    public static final long MAX_DOCX_UNPACKED_BYTES = 40L * 1024 * 1024;
     /** Unpacked-to-packed ratio past which a part is a bomb rather than repetitive XML. */
     public static final int MAX_ZIP_RATIO = 100;
     /** Below this a part is not judged by ratio: tiny parts compress absurdly well. */
@@ -104,7 +114,7 @@ public final class SourceFileReader {
         WorkbookGuard.applyLimits();
         if (bytes == null || bytes.length == 0) throw AiFormatException.badFile("The file is empty");
         if (bytes.length > MAX_FILE_BYTES) {
-            throw AiFormatException.badFile("The file is larger than the 5 MB limit");
+            throw AiFormatException.badFile(TOO_LARGE);
         }
         String ext = extension(filename);
         List<SourceTable> tables = switch (ext) {
@@ -129,7 +139,7 @@ public final class SourceFileReader {
             }
             case "docx" -> {
                 if (!starts(bytes, ZIP)) throw AiFormatException.badFile("This file is not a valid .docx document");
-                preScanZip(bytes);
+                preScanZip(bytes, MAX_DOCX_PART_BYTES, MAX_DOCX_UNPACKED_BYTES);
                 yield readDocx(bytes, baseName(filename));
             }
             case "pdf" -> {
@@ -480,6 +490,11 @@ public final class SourceFileReader {
      * every reader) are the second fence.
      */
     static void preScanZip(byte[] bytes) {
+        preScanZip(bytes, Long.MAX_VALUE, MAX_ZIP_UNPACKED_BYTES);
+    }
+
+    /** {@link #preScanZip(byte[])} with a limit on each part and on all of them, unpacked. */
+    static void preScanZip(byte[] bytes, long maxPartBytes, long maxTotalBytes) {
         CountingInputStream counted = new CountingInputStream(new ByteArrayInputStream(bytes));
         try (ZipInputStream zip = new ZipInputStream(counted)) {
             byte[] buf = new byte[64 * 1024];
@@ -496,7 +511,7 @@ public final class SourceFileReader {
                 while ((n = zip.read(buf)) > 0) {
                     unpacked += n;
                     total += n;
-                    if (total > MAX_ZIP_UNPACKED_BYTES) throw AiFormatException.badFile(TOO_MUCH_DATA);
+                    if (total > maxTotalBytes || unpacked > maxPartBytes) throw AiFormatException.badFile(TOO_MUCH_DATA);
                     if (unpacked > ZIP_RATIO_GRACE_BYTES
                             && unpacked / Math.max(1, counted.count - packedAtStart) > MAX_ZIP_RATIO) {
                         throw AiFormatException.badFile(TOO_MUCH_DATA);
