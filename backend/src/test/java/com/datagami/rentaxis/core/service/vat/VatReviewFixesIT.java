@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -454,7 +455,7 @@ class VatReviewFixesIT extends AbstractPostgresIT {
                 LeaseTestFixtures.chequeRow("31500", FEB))).get(0).id();
         posting.post(leaseId);
 
-        posting.amendLines(leaseId, List.of(vatLine("RENT", "60000"), line("ADMIN_FEE", "63000"),
+        posting.amendLines(leaseId, List.of(vatLine("RENT", "60000"), noVatLine("ADMIN_FEE", "63000"),
                 line("SECURITY_DEPOSIT", "10000")), "re-price");
 
         List<ChequeDTO> rows = register(leaseId);

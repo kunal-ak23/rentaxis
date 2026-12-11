@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
@@ -97,7 +98,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
     }
 
     private UUID draft() {
-        return fixtures.draftLease(START, START, END, List.of(line("RENT", "60000"), line("ADMIN_FEE", "1050")));
+        return fixtures.draftLease(START, START, END, List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "1050")));
     }
 
     private static BigDecimal total(List<ChequeDTO> rows) {
@@ -163,7 +164,7 @@ class CombinedFirstChequeIT extends AbstractPostgresIT {
 
         // A second contract on another unit: the combined cheque clears.
         UUID b = fixtures.draftLease(fixtures.createUnit(fixtures.property(), "CF-2"), fixtures.renter(),
-                START, START, END, List.of(line("RENT", "60000"), line("ADMIN_FEE", "1050")));
+                START, START, END, List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "1050")));
         cheques.generate(b, request(true));
         fixtures.numberGrid(b, LeaseTestFixtures.nextChequeBook());
         posting.post(b);

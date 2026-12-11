@@ -1397,4 +1397,25 @@ class ContractGenerationServiceTest {
         assertThat(html.split(java.util.regex.Pattern.quote(ar), -1)).hasSize(3);
         assertThat(html).contains("موقف السيارات : " + ar);
     }
+
+    /** Client, 11 Dec 2026 (#1): the words, then the short form in brackets, in English and Arabic. */
+    @Test
+    void theUnitTypeReadsInWordsWithTheShortFormInBrackets() {
+        var T = com.datagami.rentaxis.domain.entity.enums.UnitType.class;
+        assertThat(ContractGenerationService.unitTypeWords(Enum.valueOf(T, "BHK1"))).isEqualTo("1 Bedroom + Hall (1BHK)");
+        assertThat(ContractGenerationService.unitTypeWords(Enum.valueOf(T, "BHK2"))).isEqualTo("2 Bedrooms + Hall (2BHK)");
+        assertThat(ContractGenerationService.unitTypeWords(Enum.valueOf(T, "BHK3"))).isEqualTo("3 Bedrooms + Hall (3BHK)");
+        assertThat(ContractGenerationService.unitTypeWords(Enum.valueOf(T, "STUDIO"))).isEqualTo("Studio");
+        assertThat(ContractGenerationService.unitTypeWordsAr(Enum.valueOf(T, "BHK1"))).isEqualTo("غرفة نوم وصالة (1BHK)");
+        assertThat(ContractGenerationService.unitTypeWordsAr(Enum.valueOf(T, "BHK2"))).isEqualTo("غرفتا نوم وصالة (2BHK)");
+        assertThat(ContractGenerationService.unitTypeWordsAr(Enum.valueOf(T, "BHK3"))).isEqualTo("3 غرف نوم وصالة (3BHK)");
+        // Every type has both, and the DLD box carries the two, English first.
+        for (var type : com.datagami.rentaxis.domain.entity.enums.UnitType.values()) {
+            assertThat(ContractGenerationService.unitTypeWords(type)).isNotBlank();
+            assertThat(ContractGenerationService.unitTypeWordsAr(type)).isNotBlank();
+        }
+        assertThat(ContractGenerationService.unitTypeWordsBilingual(Enum.valueOf(T, "BHK2")))
+                .isEqualTo("2 Bedrooms + Hall (2BHK)<div style=\"direction:rtl; text-align:left;\">غرفتا نوم وصالة (2BHK)</div>");
+        assertThat(ContractGenerationService.unitTypeWordsBilingual(null)).isEqualTo("&#160;");
+    }
 }

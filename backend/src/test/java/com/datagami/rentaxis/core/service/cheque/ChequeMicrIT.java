@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -273,7 +274,7 @@ class ChequeMicrIT extends AbstractPostgresIT {
     /** LeaseReductionIT's sample: rent 51,000 in four cheques and a 2,000 admin fee, posted. */
     private UUID postedSample() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
         grid.saveRows(leaseId, List.of(
                 pdc("300040", ADMIN_CHEQUE, "2000").withMicr(ROUTING, ACCOUNT),
                 pdc("300041", RENT_1, "12750").withMicr(ROUTING, ACCOUNT),

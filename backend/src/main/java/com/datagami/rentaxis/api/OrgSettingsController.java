@@ -73,6 +73,24 @@ public class OrgSettingsController {
         return ResponseEntity.ok(orgSettings.updateOfficeHours(body.start(), body.end()));
     }
 
+    /**
+     * Settings › Organisation › Contract defaults (#3.1): read by whoever drafts or
+     * renews a contract, so the forms can prefill the deposit and the admin fee.
+     */
+    @GetMapping("/contract-defaults")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
+    public ResponseEntity<OrgSettingsService.ContractDefaults> getContractDefaults() {
+        return ResponseEntity.ok(orgSettings.getContractDefaults());
+    }
+
+    /** Body: {@code {"depositPercent": 5, "adminFee": 1500}}. Company Admin only. */
+    @PutMapping("/contract-defaults")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<OrgSettingsService.ContractDefaults> updateContractDefaults(
+            @RequestBody OrgSettingsService.ContractDefaults body) {
+        return ResponseEntity.ok(orgSettings.updateContractDefaults(body.depositPercent(), body.adminFee()));
+    }
+
     /** Body: {@code {"enabled": boolean, "validNames": [string]}}. */
     @PutMapping("/payee-check")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")

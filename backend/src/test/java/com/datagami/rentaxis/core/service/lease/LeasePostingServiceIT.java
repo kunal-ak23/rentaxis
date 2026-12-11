@@ -67,6 +67,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.lineCreditedTo;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -144,7 +145,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
 
     /** The Sample Residences 2 draft: 51,000 rent credited to Advance Rent, a 2,000 admin fee. */
     private UUID draft() {
-        return draft(fixtures.unit(), List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+        return draft(fixtures.unit(), List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
     }
 
     private UUID draft(Unit unit, List<LeaseLineInput> leaseLines) {
@@ -398,7 +399,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         // A grid cut with no BANK mapping has no debit account on any row, and that
         // is the case the guard exists for.
         Unit otherUnit = fixtures.createUnit(fixtures.property(), "102");
-        UUID stranded = draft(otherUnit, List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+        UUID stranded = draft(otherUnit, List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
         grid(stranded);
         tx.executeWithoutResult(s -> assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(stranded))
                 .allMatch(c -> c.getDebitAccount() == null));
@@ -840,7 +841,9 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
 
         PostLeaseResponse amended = posting.amendLines(leaseId, List.of(
                 line("RENT", "51000"),
-                lineCreditedTo("ADMIN_FEE", "2000", otherIncome.getId())), "Fee reclassified");
+                // VAT-free outright, as the line it amends: the subject is the account, not VAT.
+                new LeaseLineInput(null, "ADMIN_FEE", new BigDecimal("2000"), BigDecimal.ZERO,
+                        null, false, otherIncome.getId(), null, null)), "Fee reclassified");
 
         // The original is reversed, not edited.
         JournalEntry original = tx.execute(s -> entries.findById(originalTcoId).orElseThrow());
@@ -882,7 +885,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> posting.amendLines(leaseId, List.of(
                 line("RENT", "51000"),
-                line("ADMIN_FEE", "1000")), "Fee halved"))
+                noVatLine("ADMIN_FEE", "1000")), "Fee halved"))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque grid totals 53,000.00 but the amount to collect is 52,000.00");
 
@@ -913,7 +916,7 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         });
 
         assertThatThrownBy(() -> posting.amendLines(leaseId,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), "No change"))
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), "No change"))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque 100041 is DEPOSITED; amend is only possible while all cheques are REGISTERED");
 

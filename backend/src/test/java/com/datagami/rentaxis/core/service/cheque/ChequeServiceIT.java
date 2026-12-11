@@ -65,6 +65,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -154,7 +155,7 @@ class ChequeServiceIT extends AbstractPostgresIT {
     /** 53,000 of contract over five numbered instruments, on the books. */
     private PostLeaseResponse posted() {
         return fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, "100040");
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, "100040");
     }
 
     private Account leaf(AccountRole role) {

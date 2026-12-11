@@ -60,6 +60,7 @@ import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.chequeRow;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -154,7 +155,7 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
     /** Year one on the books: 51,000 of rent plus a 2,000 admin fee, no deposit. */
     private UUID postedWithFee() {
         return fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, null)
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, null)
                 .lease().getId();
     }
 

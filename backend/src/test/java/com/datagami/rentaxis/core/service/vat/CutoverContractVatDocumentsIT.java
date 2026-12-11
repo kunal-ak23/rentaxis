@@ -392,7 +392,7 @@ class CutoverContractVatDocumentsIT extends AbstractPostgresIT {
         List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> lower = new java.util.ArrayList<>(
                 tx.execute(s -> leaseService.getLines(leaseId)).stream()
                         .map(l -> resend(l, "RENT".equals(l.chargeTypeCode()) ? "48000" : null)).toList());
-        lower.add(com.datagami.rentaxis.testsupport.LeaseTestFixtures.line("ADMIN_FEE", "12600"));
+        lower.add(com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine("ADMIN_FEE", "12600"));
         LeaseTestFixtures.authenticateAsTenantAdmin();
         posting.amendLines(leaseId, lower, "Rent re-split");
 

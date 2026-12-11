@@ -62,6 +62,7 @@ import java.util.stream.Stream;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.cr;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.dr;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -480,7 +481,7 @@ class TenantLedgerQueriesIT extends AbstractPostgresIT {
 
     private static PostLeaseResponse postContract(LeaseTestFixtures f, Renter renter) {
         return f.postedLease(f.unit(), renter, CONTRACT, START, END,
-                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), line("ADMIN_FEE", "500")), 4, null);
+                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), noVatLine("ADMIN_FEE", "500")), 4, null);
     }
 
     private UUID manualJv(Dimensions dims, PostingRequest.Line... lines) {

@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -227,7 +228,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
     @Test
     void anAmendedFeesCatchUpStaysTheFees() {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
-                List.of(vatLine("RENT", "36500"), line("PARKING_FEE", "3650"), line("ADMIN_FEE", "10000")));
+                List.of(vatLine("RENT", "36500"), line("PARKING_FEE", "3650"), noVatLine("ADMIN_FEE", "10000")));
         fixtures.generateGrid(leaseId, 4, START);
         posting.post(leaseId);
         recognition.runTo(AUG_31, false);
@@ -289,7 +290,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
     void aKeptFeeRowWhoseIncomeAccountTwoFeesShareSaysFee() {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
                 List.of(vatLine("RENT", "36500"), line("PARKING_FEE", "3650"), line("MAINTENANCE", "7300"),
-                        line("ADMIN_FEE", "10000")));
+                        noVatLine("ADMIN_FEE", "10000")));
         jdbc.update("""
                 update lease_lines m set credit_account_id = (select p.credit_account_id from lease_lines p
                     join charge_types t on t.id = p.charge_type_id where p.lease_id = m.lease_id and t.code = 'PARKING_FEE')
@@ -375,7 +376,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
     @Test
     void aPreRuleLeasesAmendmentCreditNoteNamesTheContract() {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
-                List.of(vatLine("RENT", "36500"), line("ADMIN_FEE", "10000")));
+                List.of(vatLine("RENT", "36500"), noVatLine("ADMIN_FEE", "10000")));
         fixtures.generateGrid(leaseId, 4, START);
         posting.post(leaseId);   // INSTALMENT at posting: no contract invoice
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);   // changeset 108's pre-rule shape
@@ -453,7 +454,7 @@ class AmendmentAsAtIT extends AbstractPostgresIT {
     /** 36,500 rent + 5% VAT and a 10,000 one-off fee on CONTRACT timing: 48,325.00 in four cheques. */
     private UUID lease(boolean cutOver) {
         UUID leaseId = fixtures.draftLease(CONTRACT, START, END,
-                List.of(vatLine("RENT", "36500"), line("ADMIN_FEE", "10000")));
+                List.of(vatLine("RENT", "36500"), noVatLine("ADMIN_FEE", "10000")));
         jdbc.update("update leases set vat_timing = 'CONTRACT' where id = ?", leaseId);
         fixtures.generateGrid(leaseId, 4, START);
         if (cutOver) {

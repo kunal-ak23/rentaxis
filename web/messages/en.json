@@ -2950,6 +2950,7 @@
     "errEndAfterStart": "The end date must be after the start date.",
     "errContractDateTooFar": "The contract date can be at most one year from today ({max}). Check the year.",
     "rentFullTerm": "Rent for the full term (AED)",
+    "contractDefaultsHint": "The security deposit starts at {percent}% of the annual rent and follows the rent until you change it. The admin fee starts at AED {fee}. Both defaults are set in Settings › Organisation.",
     "errRentRequired": "Enter the rent for the full term.",
     "rentNoChargeType": "The rent cannot be entered: this organisation has no active charge type of the Rent kind. Add or re-activate one under Charge types, then open the wizard again.",
     "rentChargeTypesLoading": "The charge types are still loading; the rent can be entered once they have loaded.",
@@ -5706,7 +5707,16 @@
     "officeHoursLoadFailed": "Could not load the office hours.",
     "payeeCheckSaved": "Saved.",
     "payeeCheckSaveFailed": "Could not save the payee name check.",
-    "payeeCheckLoadFailed": "Could not load the payee name check."
+    "payeeCheckLoadFailed": "Could not load the payee name check.",
+    "contractDefaultsHeading": "Contract defaults",
+    "contractDefaultsHint": "A new contract starts with these amounts, and each stays editable on the contract. The admin fee is also what a renewal's fee starts at. Enter 0 for no default.",
+    "contractDefaultsDepositPercent": "Security deposit (% of the annual rent)",
+    "contractDefaultsAdminFee": "Admin fee (AED, before VAT)",
+    "contractDefaultsSave": "Save contract defaults",
+    "contractDefaultsSaved": "Contract defaults saved.",
+    "contractDefaultsSaveFailed": "Could not save the contract defaults. Try again.",
+    "contractDefaultsInvalid": "Enter a percentage from 0 to 100 and a fee of 0 or more.",
+    "contractDefaultsLoadFailed": "Could not load the contract defaults."
   },
   "UsersAdmin": {
     "genericError": "Something went wrong. Please try again.",

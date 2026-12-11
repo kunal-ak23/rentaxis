@@ -61,6 +61,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -151,7 +152,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
 
     private UUID sampleResidences() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"), line("SECURITY_DEPOSIT", "3000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"), line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
                 row("100045", DEPOSIT_CHEQUE, DEPOSIT_CHEQUE, "3000"),

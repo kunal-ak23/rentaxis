@@ -65,6 +65,32 @@ public class OrgSettings extends BaseTenantEntity {
     @Column(name = "valid_payee_names", nullable = false, columnDefinition = "jsonb")
     private java.util.List<String> validPayeeNames = new java.util.ArrayList<>();
 
+    /**
+     * Client, 11 Dec 2026 (#3.1), changeset 216: a new contract's security deposit as a
+     * percentage of the annual rent, and the admin fee before VAT (also a renewal's fee).
+     */
+    @Column(name = "default_deposit_percent", nullable = false, precision = 5, scale = 2)
+    private java.math.BigDecimal defaultDepositPercent = new java.math.BigDecimal("5.00");
+
+    @Column(name = "default_admin_fee", nullable = false, precision = 14, scale = 2)
+    private java.math.BigDecimal defaultAdminFee = new java.math.BigDecimal("1500.00");
+
+    public java.math.BigDecimal getDefaultDepositPercent() {
+        return defaultDepositPercent;
+    }
+
+    public void setDefaultDepositPercent(java.math.BigDecimal defaultDepositPercent) {
+        this.defaultDepositPercent = defaultDepositPercent;
+    }
+
+    public java.math.BigDecimal getDefaultAdminFee() {
+        return defaultAdminFee;
+    }
+
+    public void setDefaultAdminFee(java.math.BigDecimal defaultAdminFee) {
+        this.defaultAdminFee = defaultAdminFee;
+    }
+
     public java.time.LocalTime getOfficeHoursStart() {
         return officeHoursStart;
     }

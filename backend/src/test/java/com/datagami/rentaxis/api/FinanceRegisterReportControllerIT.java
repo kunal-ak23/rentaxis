@@ -59,6 +59,7 @@ import static com.datagami.rentaxis.domain.entity.enums.UserRole.SUPER_ADMIN;
 import static com.datagami.rentaxis.domain.entity.enums.UserRole.TENANT_ADMIN;
 import static com.datagami.rentaxis.domain.entity.enums.UserRole.TENANT_USER;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.http.HttpHeaders.CONTENT_DISPOSITION;
@@ -117,7 +118,7 @@ class FinanceRegisterReportControllerIT extends AbstractPostgresIT {
         tenant = fixtures.tenantId();
         property = fixtures.property();
         fixtures.postedLease(LocalDate.of(2026, 9, 16), LocalDate.of(2026, 10, 2), LocalDate.of(2027, 10, 1),
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, null);
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, null);
         emptyProperty = fixtures.createProperty("EMP").getId();
         rr = resolver.resolve(AccountRole.RENT_RECEIVABLE, property.getId());
         emptyRr = resolver.resolve(AccountRole.RENT_RECEIVABLE, emptyProperty);

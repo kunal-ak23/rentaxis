@@ -427,3 +427,5 @@ databaseChangeLog:
       file: db/changelog/changesets/213-noc-security-letter-ref.yaml
   - include:
       file: db/changelog/changesets/215-import-previews.yaml
+  - include:
+      file: db/changelog/changesets/216-contract-defaults-and-renewal-fee-vat.yaml

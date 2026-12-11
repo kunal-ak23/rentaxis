@@ -51,6 +51,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -232,7 +233,7 @@ class GoldenLedgerTenantTwoIT extends AbstractPostgresIT {
         // line_no — and therefore the printed order — follows.
         dto.setLines(List.of(
                 line("RENT", "51000.00"),
-                line("ADMIN_FEE", "2000.00")));
+                noVatLine("ADMIN_FEE", "2000.00")));
         leaseId = leases.createDraftLease(dto).getId();
 
         // The export's contract string. CreateLeaseDTO carries no field for it and

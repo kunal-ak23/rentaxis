@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -92,7 +93,7 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
                 .bootstrap();
 
         CreateLeaseDTO dto = fixtures.draftDto(START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
         dto.setContractDate(CONTRACT_DATE);
         dto.setFirstDueDate(START);
         leaseId = leaseService.createDraftLease(dto).getId();
@@ -189,7 +190,7 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
         ResponseEntity<Map> amended = body(accountant, HttpMethod.POST, amendPath(), Map.of(
                 "lines", List.of(
                         Map.of("chargeTypeCode", "RENT", "grossAmount", 50500),
-                        Map.of("chargeTypeCode", "ADMIN_FEE", "grossAmount", 2500)),
+                        Map.of("chargeTypeCode", "ADMIN_FEE", "grossAmount", 2500, "vatApplicable", false)),
                 "reason", "Re-checked against the signed contract"));
         assertThat(amended.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat((String) amended.getBody().get("tcoEntryNumber")).isEqualTo("TCO-26/2");

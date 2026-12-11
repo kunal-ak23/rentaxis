@@ -81,6 +81,7 @@ import java.util.stream.IntStream;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.cr;
 import static com.datagami.rentaxis.core.service.ledger.PostingRequest.dr;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -147,7 +148,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
         propertyId = fx.property().getId();
         tenantA = fx.createRenter("Tenant A");
         leaseA = fx.draftLease(fx.unit(), tenantA, CONTRACT, START, END,
-                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), line("ADMIN_FEE", "500")));
+                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), noVatLine("ADMIN_FEE", "500")));
         grid.saveRows(leaseA, List.of(
                 pdc(1, "000201", "2026-10-02", "9500", "Rent - 1st Installment"),
                 pdc(2, "000202", "2026-10-02", "3000", "Security Deposit"),
@@ -475,7 +476,7 @@ class TenantLedgerReportServiceIT extends AbstractPostgresIT {
         Unit orgBUnit = fxB.createUnit(orgBProperty, "101");
         Renter orgBRenter = fxB.createRenter("Tenant A");
         UUID orgBLease = fxB.postedLease(orgBUnit, orgBRenter, CONTRACT, START, END,
-                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), line("ADMIN_FEE", "500")), 4, null).lease().getId();
+                List.of(line("SECURITY_DEPOSIT", "3000"), line("RENT", "60000"), noVatLine("ADMIN_FEE", "500")), 4, null).lease().getId();
         UUID orgBRr = resolver.resolve(AccountRole.RENT_RECEIVABLE, orgBProperty.getId()).getId();
         assertThat(orgB).isNotEqualTo(orgA);
 

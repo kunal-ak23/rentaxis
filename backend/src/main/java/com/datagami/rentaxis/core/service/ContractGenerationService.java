@@ -792,7 +792,8 @@ public class ContractGenerationService {
         v.put("FORM_LOCATION", blankIfNone(property.getAddress()));
         v.put("FORM_MAKANI", blankIfNone(property.getMakaniNumber()));
         v.put("FORM_DEWA", blankIfNone(unit.getDewaPremiseNumber()));
-        v.put("FORM_UNIT_TYPE", unitTypeWords(unit.getType()));
+        v.put("FORM_UNIT_TYPE", unitTypeWordsBilingual(unit.getType()));
+        v.put("SCHEDULE_UNIT_TYPE", unitTypeWords(unit.getType()));
         v.put("FORM_AREA_SQM", unit.getSizeSqft() == null ? "&#160;"
                 : unit.getSizeSqft().multiply(SQFT_TO_SQM).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
         v.put("FORM_LANDLORD_EMAIL", "&#160;");
@@ -944,18 +945,44 @@ public class ContractGenerationService {
                         || unit.getType() == com.datagami.rentaxis.domain.entity.enums.UnitType.OFFICE));
     }
 
-    /** The unit type as a contract states it: "1 Bedroom + Hall", not BHK1. */
+    /**
+     * The unit type as a contract states it: "1 Bedroom + Hall (1BHK)", not BHK1 (client,
+     * 11 Dec 2026: the words, then the short form in brackets).
+     */
     static String unitTypeWords(com.datagami.rentaxis.domain.entity.enums.UnitType type) {
         if (type == null) return "&#160;";
         return switch (type) {
             case STUDIO -> "Studio";
-            case BHK1 -> "1 Bedroom + Hall";
-            case BHK2 -> "2 Bedrooms + Hall";
-            case BHK3 -> "3 Bedrooms + Hall";
+            case BHK1 -> "1 Bedroom + Hall (1BHK)";
+            case BHK2 -> "2 Bedrooms + Hall (2BHK)";
+            case BHK3 -> "3 Bedrooms + Hall (3BHK)";
             case PENTHOUSE -> "Penthouse";
             case RETAIL -> "Retail / Shop";
             case OFFICE -> "Office";
         };
+    }
+
+    /** {@link #unitTypeWords} in Arabic, the short form kept in Latin letters as Dubai contracts write it. */
+    static String unitTypeWordsAr(com.datagami.rentaxis.domain.entity.enums.UnitType type) {
+        if (type == null) return "";
+        return switch (type) {
+            case STUDIO -> "استوديو";
+            case BHK1 -> "غرفة نوم وصالة (1BHK)";
+            case BHK2 -> "غرفتا نوم وصالة (2BHK)";
+            case BHK3 -> "3 غرف نوم وصالة (3BHK)";
+            case PENTHOUSE -> "بنتهاوس";
+            case RETAIL -> "محل تجاري";
+            case OFFICE -> "مكتب";
+        };
+    }
+
+    /**
+     * The bilingual Property Type box of the DLD form: the English words, the Arabic
+     * under them (as the Mode of Payment box carries its Arabic).
+     */
+    static String unitTypeWordsBilingual(com.datagami.rentaxis.domain.entity.enums.UnitType type) {
+        if (type == null) return "&#160;";
+        return unitTypeWords(type) + "<div style=\"direction:rtl; text-align:left;\">" + unitTypeWordsAr(type) + "</div>";
     }
 
     /**

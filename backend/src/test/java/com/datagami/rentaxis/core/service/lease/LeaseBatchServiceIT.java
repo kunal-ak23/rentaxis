@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -110,7 +111,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
     // ------------------------------------------------------------------ fixtures
 
     private static List<LeaseLineInput> terms() {
-        return List.of(line("RENT", "85000", "5000"), line("ADMIN_FEE", "1500"), line("SECURITY_DEPOSIT", "5000"));
+        return List.of(line("RENT", "85000", "5000"), noVatLine("ADMIN_FEE", "1500"), line("SECURITY_DEPOSIT", "5000"));
     }
 
     /** A posted contract on a new unit of {@code property} for a new renter. */
@@ -259,11 +260,12 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
         assertRenewParity(new LeaseBatch.RentRule(LeaseBatch.RentRule.Mode.NONE, null, null), null, false,
                 List.of(line("RENEWAL_FEE", "1050")), "80000");
         // Client request 2026-10-28 (review of #452, I4): the fee is a cheque of its own on each
-        // of the four renewals — two in bulk, two by hand — not added onto rent cheque 1.
+        // of the four renewals — two in bulk, two by hand — not added onto rent cheque 1. The client,
+        // 11 Dec 2026: the Renewal Fee carries 5% VAT by default, so the cheque is 1,050 + 52.50.
         assertThat(jdbc.queryForObject("""
                 select count(*) from cheques c join leases l on l.id = c.lease_id
                 where l.tenant_id = ? and l.renewed_from_lease_id is not null
-                  and c.row_kind = 'FEE' and c.amount = 1050""", Integer.class, f.tenantId())).isEqualTo(4);
+                  and c.row_kind = 'FEE' and c.amount = 1102.50 and c.vat_amount = 52.50""", Integer.class, f.tenantId())).isEqualTo(4);
     }
 
     /**
@@ -287,7 +289,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
         assertThat(jdbc.queryForObject("select count(*) from cheques where lease_id = ? and row_kind = 'MIXED'",
                 Integer.class, row.renewalLeaseId())).isZero();
         assertThat(jdbc.queryForObject("""
-                select count(*) from cheques where lease_id = ? and row_kind = 'FEE' and amount = 1050""",
+                select count(*) from cheques where lease_id = ? and row_kind = 'FEE' and amount = 1102.50""",
                 Integer.class, row.renewalLeaseId())).isEqualTo(1);
     }
 
