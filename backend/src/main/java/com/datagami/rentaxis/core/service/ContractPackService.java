@@ -172,6 +172,8 @@ public class ContractPackService {
         String number = lease.getContractNumber() != null ? String.valueOf(lease.getContractNumber()) : "DRAFT";
         List<byte[]> parts = new ArrayList<>();
         parts.add(contracts.renderPdf(contracts.renderContractHtml(lease, number)));
+        // Changeset 219: each additional bay's parking contract follows the lease agreement.
+        parts.addAll(contracts.parkingContractPdfs(lease, number));
         parts.add(contracts.renderPdf(approvalHtml(lease, number)));
         parts.add(contracts.renderPdf(checklistHtml(lease, number)));
         return new Pack(merge(parts), "contract-pack-" + number + ".pdf");
@@ -199,7 +201,8 @@ public class ContractPackService {
      * @param deposit         every deposit line
      * @param adminFee        lines on the admin-fee role (admin fee, renewal fee)
      * @param parkingFee      parking-income lines not named "additional"
-     * @param additionalParkingFee parking-income lines named "additional"
+     * @param additionalParkingFee lines on the additional-parking role (changeset 219), and
+     *                        parking-income lines named "additional" (made before it)
      * @param cheques         post-dated cheques on the schedule, all kinds
      * @param rentCheques     post-dated cheques carrying rent
      * @param cash            instalments to be paid in cash
@@ -225,7 +228,12 @@ public class ContractPackService {
                 deposit = deposit.add(net);
             } else if (role == AccountRole.ADMIN_FEE) {
                 admin = admin.add(net);
+            } else if (role == AccountRole.ADDITIONAL_PARKING_INCOME) {
+                // Changeset 219: the additional-parking role, not a name that says "additional".
+                additional = additional.add(net);
             } else if (role == AccountRole.PARKING_INCOME) {
+                // Before changeset 219 an organisation made its own "Additional parking" type on
+                // the parking role; such a line still counts as additional parking.
                 String name = l.getChargeType().getNameEn();
                 if (name != null && name.toLowerCase(Locale.ROOT).contains("additional")) additional = additional.add(net);
                 else parking = parking.add(net);

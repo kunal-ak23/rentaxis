@@ -37,7 +37,17 @@ public record LeaseLineInput(UUID chargeTypeId,
                              UUID creditAccountId,
                              LocalDate periodStart,
                              LocalDate periodEnd,
-                             UUID addendumId) {
+                             UUID addendumId,
+                             /* Changeset 219: the bay an ADDITIONAL_PARKING_FEE line rents; null otherwise. */
+                             UUID parkingSpotId) {
+
+    /** Every caller from before changeset 219: no bay. */
+    public LeaseLineInput(UUID chargeTypeId, String chargeTypeCode, BigDecimal grossAmount,
+                          BigDecimal discountAmount, String narration, Boolean vatApplicable,
+                          UUID creditAccountId, LocalDate periodStart, LocalDate periodEnd, UUID addendumId) {
+        this(chargeTypeId, chargeTypeCode, grossAmount, discountAmount, narration, vatApplicable,
+                creditAccountId, periodStart, periodEnd, addendumId, null);
+    }
 
     /** A line not tied to any addendum — every caller but an amend's re-send. */
     public LeaseLineInput(UUID chargeTypeId, String chargeTypeCode, BigDecimal grossAmount,

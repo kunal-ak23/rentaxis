@@ -6,6 +6,7 @@ import { Plus, Trash2 } from "lucide-react";
 import AccountPicker from "@/components/finance/AccountPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { fmtAmount } from "@/lib/api/ledger";
+import { formatDate } from "@/lib/format";
 import { leaseApi, type ChargeBehaviour, type ChargeType } from "@/lib/api/leasing";
 import {
     accountTypeFor,
@@ -235,6 +236,17 @@ export default function LeaseLinesGrid({
                                                         : row.chargeTypeName || type?.nameEn || "—"}
                                                 </span>
                                             </>
+                                        )}
+                                        {row.parkingSpotId && (
+                                            <span
+                                                className="block mt-0.5 text-[10px] text-muted"
+                                                data-testid={`lease-line-bay-${i}`}
+                                            >
+                                                {t("additionalParking.bayLabel", { bay: row.parkingSpotNumber ?? "—" })}
+                                                {row.periodStart && row.periodEnd && (
+                                                    <bdi dir="ltr">{` · ${formatDate(row.periodStart)} – ${formatDate(row.periodEnd)}`}</bdi>
+                                                )}
+                                            </span>
                                         )}
                                         {lineRecognitionOf(row, behaviour, type) && (
                                             <span

@@ -7,6 +7,7 @@ import LeaseDialog from "./LeaseDialog";
 import { wholeAed } from "@/components/rentalIndex/format";
 import { serverText, codedOf } from "@/components/finance/bankrec/serverText";
 import LeaseLinesGrid from "./LeaseLinesGrid";
+import AdditionalParkingSection, { bayRowsAreValid } from "./AdditionalParkingSection";
 import { defaultTermEnd, isOneOff, linesAreValid, renewalRows, sameTermEnd, splitLineErrors, toInputs, todayIso, withCarriedDeposit, type LineRow } from "./leaseMath";
 import {
     ApiError, leaseApi, type ChargeType, type LeaseDetail, type LeaseLine, type LeaseLineInput,
@@ -257,7 +258,7 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
             onConfirm={submit}
             confirmText={t("renew")}
             cancelText={t("cancel")}
-            confirmDisabled={!startDate || !endDate || endDate <= startDate || (!copyLines && !linesAreValid(rows))
+            confirmDisabled={!startDate || !endDate || endDate <= startDate || (!copyLines && (!linesAreValid(rows) || !bayRowsAreValid(rows, startDate, endDate)))
                 || (copyLines && !rentChangeReady) || !extrasReady || termTooLong || termNeedsConfirm
                 || contractDateTooFar || reasonMissing}
             busy={busy}
@@ -396,6 +397,21 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
                     </div>
                 )}
 
+                {/* Changeset 219: the additional bays the renewal carries over (untick "copy lines" to change them). */}
+                {copyLines && (preview?.copiedLines ?? []).some(l => l.parkingSpotNumber) && (
+                    <p role="note" data-testid="renew-parking-carried"
+                        className="text-[11px] text-muted bg-input/40 border border-border rounded-lg px-3 py-2">
+                        {t("additionalParking.carried")}{" "}
+                        {(preview?.copiedLines ?? []).filter(l => l.parkingSpotNumber).map((l, i) => (
+                            <span key={i}>
+                                {i > 0 && ", "}
+                                {t("additionalParking.bayLabel", { bay: l.parkingSpotNumber ?? "" })}{" "}
+                                <bdi dir="ltr">{formatDate(l.periodStart)} – {formatDate(l.periodEnd)} · {fmtAmount(l.grossAmount)}</bdi>
+                            </span>
+                        ))}
+                    </p>
+                )}
+
                 {reasonShown && (
                     <div className="space-y-1.5" data-testid="renew-index-section">
                         <p role="alert" data-testid="renew-index-above"
@@ -442,6 +458,11 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
                 {!copyLines && (
                     <LeaseLinesGrid lines={rows} chargeTypes={chargeTypes} propertyId={lease.propertyId} editable
                         onChange={setRows} errors={errors} rentVat={!!lease.rentVatApplicable} />
+                )}
+                {/* Changeset 219: last term's additional bays, proposed for the new term and editable here. */}
+                {!copyLines && (
+                    <AdditionalParkingSection rows={rows} chargeTypes={chargeTypes} propertyId={lease.propertyId}
+                        startDate={startDate} endDate={endDate} onChange={setRows} />
                 )}
 
                 {/* 5. Additional charges (spec §4d) */}

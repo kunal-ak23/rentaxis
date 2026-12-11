@@ -48,7 +48,14 @@ public enum AccountRole {
      */
     UTILITIES_RECOVERABLE,
     /** Booking fees for amenities (C-01-02 "Amenity Income - {property}"); a bay or amenity may name another income leaf. */
-    AMENITY_INCOME;
+    AMENITY_INCOME,
+    /**
+     * Client answers #4/#6/#8 (11 Dec 2026): a bay rented on a contract beyond the free
+     * bays attached to the unit (C-01-01 "Additional Parking Fee - {property}"), earned
+     * over the bay's period. PARKING_INCOME stays the PACT "Additional Parking" leaf the
+     * older Parking Fee type and bay bookings credit.
+     */
+    ADDITIONAL_PARKING_INCOME;
 
     /** Roles that are normally per-property (template rows). The rest default to tenant-level mappings. */
     public boolean isPropertyScoped() {

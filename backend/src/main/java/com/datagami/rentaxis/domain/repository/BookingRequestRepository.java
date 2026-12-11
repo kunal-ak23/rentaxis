@@ -178,4 +178,36 @@ public interface BookingRequestRepository extends JpaRepository<BookingRequest, 
     @Modifying
     @Query("DELETE FROM BookingRequest b WHERE b.renterUserId = :userId")
     void deleteByRenterUserId(@Param("userId") UUID userId);
+
+    /** Changeset 219: a contract's own bay reservations, earliest first. */
+    @Query("""
+        SELECT b FROM BookingRequest b
+        WHERE b.tenantId = :tenantId AND b.leaseId = :leaseId
+        ORDER BY b.preferredDate ASC, b.createdAt ASC
+        """)
+    List<BookingRequest> findContractParking(@Param("tenantId") UUID tenantId, @Param("leaseId") UUID leaseId);
+
+    /** Changeset 219: removes a contract's bay reservations before they are rewritten from its lines. */
+    @Modifying(flushAutomatically = true, clearAutomatically = false)
+    @Query("DELETE FROM BookingRequest b WHERE b.tenantId = :tenantId AND b.leaseId = :leaseId")
+    int deleteContractParking(@Param("tenantId") UUID tenantId, @Param("leaseId") UUID leaseId);
+
+    /**
+     * APPROVED bookings of these bays overlapping {@code [from, to]} (an open end always
+     * does), except the given contract's own — what makes a bay unavailable to a
+     * contract's additional parking. The JPQL twin of ex_booking_spot_no_overlap.
+     */
+    @Query("""
+        SELECT b FROM BookingRequest b
+        WHERE b.tenantId = :tenantId AND b.parkingSpotId IN :spotIds
+          AND b.status = com.datagami.rentaxis.domain.entity.enums.BookingRequestStatus.APPROVED
+          AND (b.leaseId IS NULL OR b.leaseId <> :leaseId)
+          AND (b.preferredEndDate IS NULL OR b.preferredEndDate >= :from)
+          AND (b.preferredDate IS NULL OR b.preferredDate <= :to)
+        ORDER BY b.preferredDate ASC NULLS FIRST, b.createdAt ASC
+        """)
+    List<BookingRequest> findApprovedSpotOverlaps(@Param("tenantId") UUID tenantId,
+                                                  @Param("spotIds") Collection<UUID> spotIds,
+                                                  @Param("from") LocalDate from, @Param("to") LocalDate to,
+                                                  @Param("leaseId") UUID leaseId);
 }

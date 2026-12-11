@@ -10,7 +10,7 @@ import { ContractDocuments } from "../ContractDocuments";
  * Executed copy at posting (Kunal, 2026-09-28): the lease's documents list the
  * signed contract and the executed copy; an admin can issue a missing copy.
  */
-let docs: Array<{ id: string; type: string; createdAt: string }>;
+let docs: Array<{ id: string; type: string; createdAt: string; reference?: string }>;
 let posts: string[];
 let issueStatus: number;
 
@@ -52,6 +52,12 @@ describe("contract documents", () => {
         docs = [...docs, { id: "d4", type: "NOC", createdAt: "2027-02-22T08:00:00Z" }];
         renderIt(false);
         expect(await screen.findByTestId("contract-doc-NOC")).toHaveTextContent(en.ContractDocuments.noc);
+    });
+
+    it("lists each additional bay's parking contract under its number and bay (changeset 219)", async () => {
+        docs = [...docs, { id: "d6", type: "PARKING_CONTRACT", createdAt: "2027-03-01T08:00:00Z", reference: "12-P1 · B-07" }];
+        renderIt(false);
+        expect(await screen.findByTestId("contract-doc-PARKING_CONTRACT")).toHaveTextContent("Parking contract 12-P1 · B-07");
     });
 
     it("lists a revoked NOC under its own label", async () => {

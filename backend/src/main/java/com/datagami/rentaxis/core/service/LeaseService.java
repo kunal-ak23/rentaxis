@@ -925,6 +925,7 @@ public class LeaseService {
         LeaseStatus previous = lease.getStatus();
         lease.setStatus(LeaseStatus.TERMINATED);
         lease.setTerminatedOn(t);
+        if (contractParking != null) contractParking.endOn(lease, t);
         lease.clearNotRenewing();
         lease.setTerminationNotes("Transferred to " + unitLabel(successor));
         lease.setTerminationJournalId(tcrId);
@@ -1165,6 +1166,16 @@ public class LeaseService {
         insertLines(lease, inputs, 0, addendumStamps);
         // Spec §4b: the lease's rent-free periods outlive a re-sent set of lines.
         applyRentFree(lease);
+        // Changeset 219: the additional bays the lines rent are reserved from them.
+        if (contractParking != null) contractParking.sync(lease);
+    }
+
+    private com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking;
+
+    /** Setter-injected so the unit tests' hand-built service needs no new argument. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setContractParking(com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking) {
+        this.contractParking = contractParking;
     }
 
     // ---- rent-free periods (spec 2026-09-24 §4b) -------------------------------
@@ -1426,7 +1437,11 @@ public class LeaseService {
         int lastSeq = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(lease.getId()).stream()
                 .mapToInt(LeaseLine::getSeqNo).max().orElse(0);
         requireAddendaAllowed(lease, inputs, false, lastSeq);
-        return insertLines(lease, inputs, lastSeq);
+        List<LeaseLine> written = insertLines(lease, inputs, lastSeq);
+        if (contractParking != null && written.stream().anyMatch(l -> l.getParkingSpot() != null)) {
+            contractParking.sync(lease);
+        }
+        return written;
     }
 
     /**
@@ -1494,9 +1509,18 @@ public class LeaseService {
             line.setVatApplicable(vatApplicableFor(in, type, lease.isRentVatApplicable()));
             line.setCreditAccount(resolveCreditAccount(in, type, propertyId, seqNo));
 
+            // Changeset 219: an additional-parking line may name the bay it rents; its
+            // period is the bay's, the contract's term unless the caller says otherwise.
+            if (in.parkingSpotId() != null) {
+                if (contractParking == null) {
+                    throw new BusinessRuleViolationException("Parking bays cannot be named on this line.");
+                }
+                line.setParkingSpot(contractParking.bayFor(lease, type, in.parkingSpotId(), seqNo));
+            }
+
             // Rent covers the term unless the caller says otherwise — a stub
             // period on a rent line is what breaks per-day recognition later.
-            if (type.getBehaviour() == ChargeBehaviour.RENT) {
+            if (type.getBehaviour() == ChargeBehaviour.RENT || line.getParkingSpot() != null) {
                 line.setPeriodStart(in.periodStart() != null ? in.periodStart() : lease.getStartDate());
                 line.setPeriodEnd(in.periodEnd() != null ? in.periodEnd() : lease.getEndDate());
             } else {
@@ -2436,6 +2460,7 @@ public class LeaseService {
         LeaseStatus previousStatus = lease.getStatus();
         lease.setStatus(LeaseStatus.TERMINATED);
         lease.setTerminatedOn(terminatedOn);
+        if (contractParking != null) contractParking.endOn(lease, terminatedOn);
         // Scale PR C (re-review P3-4): the season's "not renewing" mark says nothing once it has ended.
         lease.clearNotRenewing();
         lease.setTerminationNotes(notes);
@@ -2987,7 +3012,10 @@ public class LeaseService {
                 type != null && type.getRecognition() != null ? type.getRecognition().name() : null,
                 l.getRentFreeAmount(),
                 l.getPostedRecognition() != null ? l.getPostedRecognition().name() : null,
-                null);
+                null,
+                null,
+                l.getParkingSpot() != null ? l.getParkingSpot().getId() : null,
+                l.getParkingSpot() != null ? l.getParkingSpot().getSpotNumber() : null);
     }
 
     private LeaseEventDTO mapEventToDTO(LeaseEvent event) {

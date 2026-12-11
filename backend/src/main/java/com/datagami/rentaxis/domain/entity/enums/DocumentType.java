@@ -15,5 +15,7 @@ public enum DocumentType {
     /** A No Objection Certificate issued on approval of a NOC request (changeset 201). */
     NOC,
     /** A NOC that was revoked (changeset 206): kept on file for the landlord, hidden from the renter. */
-    NOC_REVOKED
+    NOC_REVOKED,
+    /** A separate parking contract for one additional bay rented on the contract (changeset 219). */
+    PARKING_CONTRACT
 }

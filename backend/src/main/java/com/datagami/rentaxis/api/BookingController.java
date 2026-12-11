@@ -606,9 +606,12 @@ public class BookingController {
 
     /** Tenant-scoped in SQL, matching GatePassController.guardNames. */
     private Map<UUID, User> renterUsers(List<BookingRequest> bookings) {
-        List<UUID> distinct = bookings.stream().map(BookingRequest::getRenterUserId).distinct().toList();
+        // A contract's reservation (changeset 219) has no renter user.
+        List<UUID> distinct = bookings.stream().map(BookingRequest::getRenterUserId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
         if (distinct.isEmpty()) {
-            return Map.of();
+            // Mutable: Map.of() throws on get(null), the key a contract's reservation looks itself up by.
+            return new HashMap<>();
         }
         Map<UUID, User> byId = new HashMap<>();
         for (User user : userRepository.findByTenantIdAndIdIn(tenantId(), distinct)) {

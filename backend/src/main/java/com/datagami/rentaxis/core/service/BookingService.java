@@ -707,6 +707,7 @@ public class BookingService {
      */
     public BookingRequest cancelByStaff(UUID tenantId, UUID id, UUID staffUserId, String reason) {
         BookingRequest booking = getForUpdate(tenantId, id);
+        requireNotContractParking(booking);
         if (booking.getStatus() != BookingRequestStatus.APPROVED) {
             throw new BusinessRuleViolationException("Only an approved booking can be cancelled by the office, and a"
                     + " parking booking only before its start date; reject a pending request.", "booking.notCancellable",
@@ -734,6 +735,18 @@ public class BookingService {
         booking.setDecidedByUserId(staffUserId);
         booking.setDecidedAt(Instant.now());
         return bookingRepository.saveAndFlush(booking);
+    }
+
+    /**
+     * Changeset 219: a contract's additional bay is reserved by the contract's own lines
+     * ({@code ContractParkingService}); cancelling or releasing it here would free the bay
+     * while the contract still charges for it. It changes on the contract.
+     */
+    static void requireNotContractParking(BookingRequest booking) {
+        if (booking.getLeaseId() != null) {
+            throw new BusinessRuleViolationException("This bay is reserved by a contract's additional parking;"
+                    + " change it on the contract.", "booking.contractParking", Map.of());
+        }
     }
 
     private BookingFeeService bookingFees;
@@ -781,6 +794,7 @@ public class BookingService {
         if (booking.getResourceType() != BookingResourceType.PARKING_SPOT) {
             throw new BusinessRuleViolationException("Only parking bookings can be released");
         }
+        requireNotContractParking(booking);
         if (booking.getStatus() != BookingRequestStatus.APPROVED) {
             throw new BusinessRuleViolationException("Only approved bookings can be released");
         }

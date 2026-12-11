@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Download, FileCheck2, FileText, Loader2, Save, Stamp } from "lucide-react";
 
-type ContractDocument = { id: string; type: string; label?: string; createdAt?: string | null };
+type ContractDocument = { id: string; type: string; label?: string; createdAt?: string | null;
+    /** A parking contract's number and bay, e.g. "12-P1 · B-07" (changeset 219). */
+    reference?: string | null };
 
 /**
  * The contract's document history (Kunal, 2026-09-28, "Executed copy at
@@ -43,7 +45,9 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
         if (!res.ok) { setDocs([]); return; }
         const all = (await res.json()) as ContractDocument[];
         // The NOC (issued on approval of a NOC request) is one of the contract's documents too.
-        setDocs(all.filter(d => d.type === "CONTRACT" || d.type === "EXECUTED_COPY" || d.type === "NOC" || d.type === "NOC_REVOKED")
+        // So is each additional bay's parking contract (changeset 219).
+        setDocs(all.filter(d => d.type === "CONTRACT" || d.type === "EXECUTED_COPY" || d.type === "NOC" || d.type === "NOC_REVOKED"
+                || d.type === "PARKING_CONTRACT")
             .sort((a, b) => (a.type === "EXECUTED_COPY" ? -1 : 0) - (b.type === "EXECUTED_COPY" ? -1 : 0)));
     }, [leaseId]);
 
@@ -75,7 +79,9 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
         const href = URL.createObjectURL(await res.blob());
         const a = document.createElement("a");
         a.href = href;
-        a.download = `${doc.type === "EXECUTED_COPY" ? "executed-copy" : doc.type === "NOC" ? "noc" : doc.type === "NOC_REVOKED" ? "noc-revoked" : "signed-contract"}-${leaseId.slice(0, 8)}.pdf`;
+        a.download = doc.type === "PARKING_CONTRACT"
+            ? `parking-contract-${(doc.reference ?? leaseId.slice(0, 8)).split(" ")[0]}.pdf`
+            : `${doc.type === "EXECUTED_COPY" ? "executed-copy" : doc.type === "NOC" ? "noc" : doc.type === "NOC_REVOKED" ? "noc-revoked" : "signed-contract"}-${leaseId.slice(0, 8)}.pdf`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -112,7 +118,9 @@ export function ContractDocuments({ leaseId, canIssue, leaseStatus, refreshKey }
     // Not "signed" while nobody has signed it yet (R3 minor 4).
     const unsigned = leaseStatus === "DRAFT" || leaseStatus === "PENDING_SIGNATURE";
     const nameOf = (doc: ContractDocument) =>
-        doc.type === "EXECUTED_COPY" ? t("executedCopy") : doc.type === "NOC" ? t("noc") : doc.type === "NOC_REVOKED" ? t("nocRevoked") : unsigned ? t("contract") : t("signedContract");
+        doc.type === "PARKING_CONTRACT"
+            ? (doc.reference ? t("parkingContractRef", { ref: doc.reference }) : t("parkingContract"))
+            : doc.type === "EXECUTED_COPY" ? t("executedCopy") : doc.type === "NOC" ? t("noc") : doc.type === "NOC_REVOKED" ? t("nocRevoked") : unsigned ? t("contract") : t("signedContract");
     const hasSigned = docs.some(d => d.type === "CONTRACT");
     const hasExecuted = docs.some(d => d.type === "EXECUTED_COPY");
     if (!hasSigned && !hasExecuted) {

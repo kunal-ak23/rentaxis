@@ -634,7 +634,11 @@ public class LeaseRenewalService {
                     type == null ? in.chargeTypeCode() : type.getCode(), type == null ? null : type.getNameEn(),
                     type == null ? null : type.getNameAr(),
                     type == null || type.getBehaviour() == null ? null : type.getBehaviour().name(),
-                    in.grossAmount(), in.discountAmount(), Boolean.TRUE.equals(in.vatApplicable())));
+                    in.grossAmount(), in.discountAmount(), Boolean.TRUE.equals(in.vatApplicable()),
+                    in.parkingSpotId() != null && src != null && src.getParkingSpot() != null
+                            ? src.getParkingSpot().getSpotNumber() : null,
+                    in.parkingSpotId() != null ? in.periodStart() : null,
+                    in.parkingSpotId() != null ? in.periodEnd() : null));
         }
         IndexAssessment ix = plan.index();
         if (ix == null) {
@@ -928,6 +932,18 @@ public class LeaseRenewalService {
                 continue;
             }
             boolean rent = behaviour == ChargeBehaviour.RENT;
+            // Changeset 219: the contract's additional bay carries over as a proposal for
+            // the whole new term, priced at the day rate it was rented at. Before the
+            // extension test below: a bay rented from month 3 starts after the lease and
+            // is not an extension's charge.
+            if (line.getParkingSpot() != null && line.getAddendumId() == null) {
+                LeaseEffectiveTerms.EffectiveLine bayEff = effectiveTerms.of(effective, line);
+                if (bayEff != null && bayEff.removed()) continue;
+                copiedFrom.add(line);
+                copied.add(bayProposal(line, bayEff != null && bayEff.credited() ? bayEff.headline()
+                        : line.getGrossAmount(), r.startDate(), r.endDate()));
+                continue;
+            }
             // F14-18: a periodic fee an extension charged is dated to its window,
             // exactly like the extension's rent, and is left behind the same way.
             boolean periodic = behaviour == ChargeBehaviour.FEE && type.getRecognition() != null
@@ -982,6 +998,29 @@ public class LeaseRenewalService {
             if (end == null || before.isBefore(end)) end = before;
         }
         return new LocalDate[] {start, end};
+    }
+
+    /**
+     * The renewal's proposal for an additional bay: the same bay for the new term
+     * {@code [start, end]}, at the day rate it was rented at (amount ÷ its days, the
+     * per-day rule) times the new term's days. The discount does not renew. The
+     * operator edits the amount, or drops the bay, in the renew dialog or on the draft.
+     */
+    static LeaseLineInput bayProposal(LeaseLine line, BigDecimal amount, LocalDate start, LocalDate end) {
+        BigDecimal gross = amount == null ? BigDecimal.ZERO : amount;
+        if (line.getPeriodStart() != null && line.getPeriodEnd() != null && start != null && end != null) {
+            long oldDays = java.time.temporal.ChronoUnit.DAYS.between(line.getPeriodStart(), line.getPeriodEnd()) + 1;
+            long newDays = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+            if (oldDays > 0 && newDays != oldDays) {
+                gross = gross.multiply(BigDecimal.valueOf(newDays))
+                        .divide(BigDecimal.valueOf(oldDays), 2, java.math.RoundingMode.HALF_UP);
+            }
+        }
+        ChargeType type = line.getChargeType();
+        return new LeaseLineInput(type != null ? type.getId() : null, null, gross, BigDecimal.ZERO,
+                line.getNarration(), line.isVatApplicable(),
+                line.getCreditAccount() != null ? line.getCreditAccount().getId() : null,
+                start, end, null, line.getParkingSpot().getId());
     }
 
     /** A RENT line dated from after the lease's start — only an extension writes one. */

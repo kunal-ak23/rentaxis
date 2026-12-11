@@ -86,6 +86,12 @@ export type LineRow = {
      * Client-only: never sent.
      */
     saved?: Pick<LineRow, "chargeTypeId" | "creditAccountId" | "creditAccountCode" | "creditAccountName" | "creditAccountNameAr">;
+    /**
+     * Changeset 219: the additional bay this line rents (an ADDITIONAL_PARKING_FEE
+     * line); its period is the bay's period and is always sent.
+     */
+    parkingSpotId?: string | null;
+    parkingSpotNumber?: string | null;
 };
 
 export function blankLine(key: number): LineRow {
@@ -122,6 +128,8 @@ export function toRow(line: LeaseLine, key: number): LineRow {
         rentFreeAmount: line.rentFreeAmount ?? 0,
         recognition: line.recognition ?? null,
         postedRecognition: line.postedRecognition ?? null,
+        parkingSpotId: line.parkingSpotId ?? null,
+        parkingSpotNumber: line.parkingSpotNumber ?? null,
         saved: {
             chargeTypeId: line.chargeTypeId,
             creditAccountId: line.creditAccountId,
@@ -154,7 +162,8 @@ export function renewalRows(
     return lines
         .filter((l) => !l.addendumId
             // An extension's rent — and (F14-18) an extension's periodic fee — covered its window only.
-            && !((l.behaviour === "RENT" || (l.behaviour === "FEE" && (l.recognition ?? "RENT_LIKE") !== "ONE_OFF"))
+            // An additional bay (changeset 219) may start mid-term; it is the contract's own and renews.
+            && !(!l.parkingSpotId && (l.behaviour === "RENT" || (l.behaviour === "FEE" && (l.recognition ?? "RENT_LIKE") !== "ONE_OFF"))
                 && l.periodStart != null && l.periodStart > termStart)
             // Spec §4c: a one-off fee is not renewed.
             && !isOneOff(l)
@@ -166,6 +175,8 @@ export function renewalRows(
             const row = l.currentAmount != null
                 ? { ...toRow(l, i), grossAmount: l.currentAmount, discountAmount: 0 }
                 : toRow(l, i);
+            // Changeset 219: an additional bay renews for the whole new term (no period = the term).
+            if (l.parkingSpotId) return { ...row, periodStart: null, periodEnd: null, discountAmount: 0 };
             // Concessions do not renew (spec §4a): discount and rent-free reset.
             return l.behaviour === "RENT" ? { ...row, narration: "", discountAmount: 0, rentFreeAmount: 0 } : row;
         });
@@ -256,6 +267,7 @@ export function toInput(row: LineRow): LeaseLineInput {
         periodStart: row.periodStart ?? null,
         periodEnd: row.periodEnd ?? null,
         addendumId: row.addendumId ?? null,
+        parkingSpotId: row.parkingSpotId || null,
     };
 }
 
@@ -272,7 +284,11 @@ export function toInputs(rows: LineRow[], opts: { keepPeriods?: boolean } = {}):
     const keepPeriods = opts.keepPeriods ?? true;
     return rows.map(r => {
         const input = toInput(r);
-        return keepPeriods ? input : { ...input, periodStart: null, periodEnd: null, addendumId: null };
+        if (keepPeriods) return input;
+        // An additional bay's period is the bay's own (changeset 219), not the term's: it stays.
+        return r.parkingSpotId
+            ? { ...input, addendumId: null }
+            : { ...input, periodStart: null, periodEnd: null, addendumId: null };
     });
 }
 

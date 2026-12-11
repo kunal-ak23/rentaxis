@@ -59,6 +59,11 @@ public class ChargeTypeService {
                     AccountRole.COOLING_CHARGES, ChargeBehaviour.FEE, false, true, 50),
             new ChargeTypeDTO(null, "PARKING_FEE", "Parking Fee", "رسوم موقف السيارات",
                     AccountRole.PARKING_INCOME, ChargeBehaviour.FEE, false, true, 60),
+            // Client answers #4/#6/#8: a bay rented on the contract beyond the unit's free
+            // bays, earned over the bay's period. VAT on: parking is a standard-rated supply
+            // even beside a residential (exempt) tenancy.
+            new ChargeTypeDTO(null, "ADDITIONAL_PARKING_FEE", "Additional Parking Fee", "رسوم موقف إضافي",
+                    AccountRole.ADDITIONAL_PARKING_INCOME, ChargeBehaviour.FEE, true, true, 65),
             new ChargeTypeDTO(null, "MAINTENANCE", "Maintenance Charges", "رسوم الصيانة",
                     AccountRole.MAINTENANCE_CHARGES, ChargeBehaviour.FEE, false, true, 70),
             // F14-18: a utility recovered at cost. The role is nominal — a pass-through
@@ -77,7 +82,7 @@ public class ChargeTypeService {
     public static ChargeRecognition defaultRecognition(AccountRole role, ChargeBehaviour behaviour) {
         if (behaviour != ChargeBehaviour.FEE) return ChargeRecognition.RENT_LIKE;
         return switch (role == null ? AccountRole.OTHER_INCOME : role) {
-            case PARKING_INCOME, COOLING_CHARGES, MAINTENANCE_CHARGES -> ChargeRecognition.RENT_LIKE;
+            case PARKING_INCOME, ADDITIONAL_PARKING_INCOME, COOLING_CHARGES, MAINTENANCE_CHARGES -> ChargeRecognition.RENT_LIKE;
             default -> ChargeRecognition.ONE_OFF;
         };
     }
@@ -154,6 +159,7 @@ public class ChargeTypeService {
         m.put(AccountRole.RENTAL_INCOME, AccountType.INCOME);
         m.put(AccountRole.ADMIN_FEE, AccountType.INCOME);
         m.put(AccountRole.PARKING_INCOME, AccountType.INCOME);
+        m.put(AccountRole.ADDITIONAL_PARKING_INCOME, AccountType.INCOME);
         m.put(AccountRole.COOLING_CHARGES, AccountType.INCOME);
         m.put(AccountRole.MAINTENANCE_CHARGES, AccountType.INCOME);
         m.put(AccountRole.RENT_PENALTY, AccountType.INCOME);
