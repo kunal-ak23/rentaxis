@@ -585,7 +585,6 @@ public class ContractGenerationService {
         }
     }
 
-    @Transactional
     /**
      * Changeset 219: the separate parking contract of each additional bay the lease
      * rents, in line order ("12-P1", "12-P2"), rendered but not stored. Empty when the
@@ -634,6 +633,7 @@ public class ContractGenerationService {
         }
     }
 
+    @Transactional
     public byte[] previewContract(UUID leaseId) {
         Lease lease = leaseRepository.findById(leaseId)
                 .orElseThrow(() -> new NotFoundException("Lease not found"));
@@ -1178,7 +1178,6 @@ public class ContractGenerationService {
         return parkingSpots.findActiveAttachedTo(lease.getTenantId(), List.of(unit.getId()));
     }
 
-    /** "Bay P-12 (Vehicle: Dubai A 12345), Bay P-13", escaped; "" with no bay. */
     /** Clause 17's opening sentence as shipped (contract-terms-en/-ar.html, and every addendum seeded from them). */
     static final String CLAUSE_17_EN = "One Parking Space will be allotted for each Flat.";
     static final String CLAUSE_17_AR = "يتم تخصيص موقف سيارة واحد لكل شقة";
@@ -1200,6 +1199,7 @@ public class ContractGenerationService {
                 .replace(CLAUSE_17_AR, ar);
     }
 
+    /** "Bay P-12 (Vehicle: Dubai A 12345), Bay P-13", escaped; "" with no bay. */
     static String parkingText(List<ParkingSpot> bays) {
         return bays.stream()
                 .map(b -> "Bay " + escapeUserText(b.getSpotNumber())
