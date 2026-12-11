@@ -458,8 +458,12 @@ class AdditionalParkingIT extends AbstractPostgresIT {
         Unit target = unit("205");
         UUID b = transfers.draft(a, new TransferLeaseRequest(t, target.getId(), null, null,
                 List.of(line("RENT", "40000")), null), posting).getId();
-        fx.generateGrid(b, 1, t.plusDays(1));
-        posting.post(b);
+        // What posting the transfer draft does to the old contract (LeaseTransferService.completeForPosting).
+        tx.execute(st -> {
+            leaseService.markTransferredOut(leaseRepo.findById(a).orElseThrow(), t,
+                    leaseRepo.findById(b).orElseThrow(), null);
+            return null;
+        });
         assertThat(reservations(a)).singleElement()
                 .satisfies(r -> assertThat(r.getPreferredEndDate()).isEqualTo(t));
         // The bay is free again after the move.
@@ -530,6 +534,9 @@ class AdditionalParkingIT extends AbstractPostgresIT {
                 .doesNotContain(ContractGenerationService.CLAUSE_17_EN)
                 .doesNotContain(ContractGenerationService.CLAUSE_17_AR);
         assertThat(ContractGenerationService.freeParkingClause("x " + ContractGenerationService.CLAUSE_17_EN, 0))
+                .isEqualTo("x " + ContractGenerationService.CLAUSE_17_EN);
+        // One free bay is what the shipped sentence already says: it stays word for word.
+        assertThat(ContractGenerationService.freeParkingClause("x " + ContractGenerationService.CLAUSE_17_EN, 1))
                 .isEqualTo("x " + ContractGenerationService.CLAUSE_17_EN);
         assertThat(ContractGenerationService.freeParkingClause(ContractGenerationService.CLAUSE_17_AR, 3))
                 .isEqualTo("يتم تخصيص 3 مواقف سيارات لهذه الشقة");

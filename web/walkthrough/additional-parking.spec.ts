@@ -78,6 +78,12 @@ test.beforeAll(async () => {
         await api(s, 'POST', '/api/v1/parking-spots', { propertyId: tower, spotNumber: 'B-07', level: 'P2' });
     }
 
+    // A rerun starts clean: an earlier take's draft on A-202 is deleted, freeing its bay.
+    const earlier = await api<{ id: string; unitId: string; status: string }[]>(s, 'GET', '/api/v1/leases');
+    for (const l of earlier.filter(x => x.unitId === a202 && x.status === 'DRAFT')) {
+        await api(s, 'DELETE', `/api/v1/leases/${l.id}`);
+    }
+
     // A draft contract on A-202 for an invented tenant.
     const renterName = `TEST-Omar Khalil ${SUFFIX}`;
     const r = await api<{ id: string }>(s, 'POST', '/api/v1/renters', {
@@ -138,6 +144,8 @@ test('01 a contract with a free bay and an additional bay', async ({ page }) => 
     await uiLogin(page);
     await openDraft(page);
 
+    // The draft editor opens collapsed.
+    await page.getByTestId('lease-draft-editor').getByRole('button', { name: 'Edit draft' }).click();
     const section = page.getByTestId('additional-parking');
     await section.scrollIntoViewIfNeeded();
     await pause(page);
@@ -219,7 +227,9 @@ test('03 the fee lands on the Additional Parking Fee ledger', async ({ page }) =
     const id = fx.leaseId;
     await api(fx.s, 'POST', `/api/v1/leases/${id}/cheques/generate`,
         { installments: 4, firstDueDate: START, payeeBank: 'Emirates NBD', foldDepositsAndFeesIntoFirst: true });
-    await api(fx.s, 'POST', `/api/v1/leases/${id}/cheques/numbers`, { startingNumber: '730001' });
+    // Cheque numbers with the cheque book's MICR pair (routing and account numbers), as posting requires.
+    await api(fx.s, 'POST', `/api/v1/leases/${id}/cheques/numbers`,
+        { startingNumber: '730001', routingNumber: '033020515', accountNo: '0011223344556' });
     await api(fx.s, 'POST', `/api/v1/leases/${id}/post`);
     await api(fx.s, 'POST', `/api/v1/finance/recognition/run?to=2026-11-30`);
 
