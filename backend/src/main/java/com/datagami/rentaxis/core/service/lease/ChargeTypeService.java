@@ -47,8 +47,10 @@ public class ChargeTypeService {
                     AccountRole.ADVANCE_RENT, ChargeBehaviour.RENT, false, true, 10),
             new ChargeTypeDTO(null, "SECURITY_DEPOSIT", "Security Deposit", "مبلغ التأمين",
                     AccountRole.SECURITY_DEPOSIT, ChargeBehaviour.DEPOSIT, false, true, 20),
+            // VAT on (client, 11 Dec 2026: "admin fee AED 1,500 + 5% VAT"); changeset 216
+            // turns it on in catalogues still as seeded.
             new ChargeTypeDTO(null, "ADMIN_FEE", "Admin Fee", "رسوم إدارية",
-                    AccountRole.ADMIN_FEE, ChargeBehaviour.FEE, false, true, 30, ChargeRecognition.ONE_OFF),
+                    AccountRole.ADMIN_FEE, ChargeBehaviour.FEE, true, true, 30, ChargeRecognition.ONE_OFF),
             // Spec §4c: added to a renewal, never copied by the next one. VAT on (client,
             // 11 Dec 2026: the renewal / extension fee carries 5% VAT and gets a tax
             // invoice); changeset 216 turns it on in catalogues still as seeded.

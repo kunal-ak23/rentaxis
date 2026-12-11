@@ -50,6 +50,13 @@ describe("withContractDefaults", () => {
         ]);
         expect(r.track.feeAdded).toBe(true);
     });
+
+    it("takes the fee's VAT from the catalogue, ticked or not", () => {
+        // ADMIN_FEE defaults to VAT (changeset 216); an organisation that turned it off keeps that.
+        const off = TYPES.map(t => t.code === "ADMIN_FEE" ? { ...t, vatApplicableDefault: false } : t);
+        const r = withContractDefaults([rent(60000)], off, 3000, 1500, NO_DEFAULTS_TRACK);
+        expect(r.rows.find(l => l.chargeTypeId === "ct-fee")?.vatApplicable).toBe(false);
+    });
     it("re-prices its own deposit and returns the same rows when nothing changes", () => {
         const a = withContractDefaults([rent(60000)], TYPES, 3000, 1500, NO_DEFAULTS_TRACK);
         const b = withContractDefaults(a.rows, TYPES, 3000, 1500, a.track);

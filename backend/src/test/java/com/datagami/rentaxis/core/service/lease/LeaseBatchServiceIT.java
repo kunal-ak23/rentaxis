@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -110,7 +111,7 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
     // ------------------------------------------------------------------ fixtures
 
     private static List<LeaseLineInput> terms() {
-        return List.of(line("RENT", "85000", "5000"), line("ADMIN_FEE", "1500"), line("SECURITY_DEPOSIT", "5000"));
+        return List.of(line("RENT", "85000", "5000"), noVatLine("ADMIN_FEE", "1500"), line("SECURITY_DEPOSIT", "5000"));
     }
 
     /** A posted contract on a new unit of {@code property} for a new renter. */

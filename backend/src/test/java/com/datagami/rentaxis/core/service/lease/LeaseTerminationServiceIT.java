@@ -76,6 +76,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -200,7 +201,7 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
      */
     private UUID sampleResidences() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
                 row("100041", CONTRACT_DATE, RENT_1, "12750"),
@@ -987,7 +988,7 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
         termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, null), null);
 
         assertThatThrownBy(() -> posting.amendLines(leaseId,
-                List.of(line("RENT", "60000"), line("ADMIN_FEE", "2000")), "after the fact"))
+                List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "2000")), "after the fact"))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Only an ACTIVE lease can have its lines amended");
 

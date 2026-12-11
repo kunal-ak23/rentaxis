@@ -70,6 +70,7 @@ import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.chequeRow;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.linePeriod;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -172,7 +173,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
     /** Year one on the books: 51,000 of rent plus a 2,000 admin fee, no deposit. */
     private UUID postedWithFee() {
         return fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, null)
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, null)
                 .lease().getId();
     }
 
@@ -285,7 +286,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
     @Test
     void renewCopiesLinesIntoDraftWithChain() {
         UUID firstId = fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("MAINTENANCE", "2000"), line("ADMIN_FEE", "1500")), 4, null)
+                List.of(line("RENT", "51000"), line("MAINTENANCE", "2000"), noVatLine("ADMIN_FEE", "1500")), 4, null)
                 .lease().getId();
         Lease first = reread(firstId);
 
@@ -1198,7 +1199,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         // and the extension's own rent line restated exactly as it stands.
         posting.amendLines(leaseId, List.of(
                 line("RENT", "50000"),
-                line("ADMIN_FEE", "3000"),
+                noVatLine("ADMIN_FEE", "3000"),
                 linePeriod("RENT", "12000", END.plusDays(1), NEW_END)), "Fee split corrected");
 
         // ---- one live TCO, both old ones reversed -------------------------
@@ -1248,12 +1249,12 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         renewal.extend(leaseId, extension("12000", "12000"));
         posting.amendLines(leaseId, List.of(
                 line("RENT", "50000"),
-                line("ADMIN_FEE", "3000"),
+                noVatLine("ADMIN_FEE", "3000"),
                 linePeriod("RENT", "12000", END.plusDays(1), NEW_END)), "First correction");
 
         posting.amendLines(leaseId, List.of(
                 line("RENT", "49000"),
-                line("ADMIN_FEE", "4000"),
+                noVatLine("ADMIN_FEE", "4000"),
                 linePeriod("RENT", "12000", END.plusDays(1), NEW_END)), "Second correction");
 
         assertThat(tcosOf(leaseId).stream().filter(e -> e.getStatus() == JournalStatus.POSTED).toList())
@@ -1267,7 +1268,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
     @Test
     void extendAppliesTheSameChequeRowRulesAsEverywhereElse() {
         UUID leaseId = fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, "100040").lease().getId();
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, "100040").lease().getId();
 
         ChequeRowInput duplicate = new ChequeRowInput(null, null, null, "100041",
                 LocalDate.of(2027, 10, 2), "Emirates NBD", null, null, new BigDecimal("12000"), null, null).withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
@@ -1384,7 +1385,7 @@ class LeaseRenewalServiceIT extends AbstractPostgresIT {
         UUID leaseA = postedWithFee();
         UUID leaseB = fixtures.postedLease(fixtures.createUnit(fixtures.property(), "102"),
                 fixtures.createRenter("Second Renter"), CONTRACT_DATE, START, END,
-                List.of(line("RENT", "24000"), line("ADMIN_FEE", "1000")), 2, null).lease().getId();
+                List.of(line("RENT", "24000"), noVatLine("ADMIN_FEE", "1000")), 2, null).lease().getId();
         UUID foreign = parkingAddendum(leaseB).addendum().id();
 
         List<LeaseLineDTO> before = leaseLines(leaseA);

@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -97,7 +98,7 @@ class YearEndCloseIT extends AbstractPostgresIT {
 
     private void twoYears(boolean recognise) {
         fixtures.postedLease(LocalDate.of(2024, 6, 20), LocalDate.of(2024, 7, 1), LocalDate.of(2025, 6, 30),
-                List.of(line("RENT", "36500"), line("ADMIN_FEE", "1000")), 4, null);
+                List.of(line("RENT", "36500"), noVatLine("ADMIN_FEE", "1000")), 4, null);
         expense(LocalDate.of(2024, 12, 15), "200");
         expense(LocalDate.of(2025, 3, 10), "300");
         if (recognise) recognition.runTo(LocalDate.of(2025, 12, 31), false);

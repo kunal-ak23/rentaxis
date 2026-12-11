@@ -15,8 +15,9 @@
 # alone. A row saved unchanged through the catalogue screen cannot be told apart from an
 # untouched one and is turned on. Lines already on contracts keep their own VAT flag.
 #
-# The Admin Fee is NOT turned on here: doing so changes the golden PACT replays (their
-# contracts carry an admin fee with no VAT), which is held for a ruling.
+# 216-admin-fee-vat-default: the Admin Fee likewise ("admin fee AED 1,500 + 5% VAT"),
+# with the same rule: only a row still exactly as seeded. The golden PACT replays name
+# their admin fee lines VAT-free outright, as the PACT history charged them.
 databaseChangeLog:
   - changeSet:
       id: 216-org-contract-defaults
@@ -59,3 +60,25 @@ databaseChangeLog:
                  AND name_en = 'Renewal Fee' AND name_ar = 'رسوم التجديد'
                  AND role = 'ADMIN_FEE' AND behaviour = 'FEE' AND recognition = 'ONE_OFF'
                  AND active = TRUE AND display_order = 35
+
+  - changeSet:
+      id: 216-admin-fee-vat-default
+      author: claude
+      changes:
+        - sql:
+            comment: Admin Fee VAT on, in catalogues where the row is still as seeded
+            sql: >-
+              UPDATE charge_types SET vat_applicable_default = TRUE
+               WHERE code = 'ADMIN_FEE' AND vat_applicable_default = FALSE
+                 AND name_en = 'Admin Fee' AND name_ar = 'رسوم إدارية'
+                 AND role = 'ADMIN_FEE' AND behaviour = 'FEE' AND recognition = 'ONE_OFF'
+                 AND active = TRUE AND display_order = 30
+      # Best effort, as for the Renewal Fee above.
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE charge_types SET vat_applicable_default = FALSE
+               WHERE code = 'ADMIN_FEE' AND vat_applicable_default = TRUE
+                 AND name_en = 'Admin Fee' AND name_ar = 'رسوم إدارية'
+                 AND role = 'ADMIN_FEE' AND behaviour = 'FEE' AND recognition = 'ONE_OFF'
+                 AND active = TRUE AND display_order = 30

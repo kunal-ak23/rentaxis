@@ -62,6 +62,7 @@ import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.chequeRow;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.linePeriod;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -155,7 +156,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
     /** 51,000 of rent over the client's 365-day term plus a 2,000 admin fee, on the books. */
     private UUID sampleResidences() {
         return fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, null)
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, null)
                 .lease().getId();
     }
 
@@ -484,7 +485,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
         assertThat(postedJournals).hasSize(2);
 
         setChequeTotalTo(leaseId, "62000");
-        posting.amendLines(leaseId, List.of(line("RENT", "60000"), line("ADMIN_FEE", "2000")), "Rent corrected");
+        posting.amendLines(leaseId, List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "2000")), "Rent corrected");
 
         // ---- the two posted rows were reversed in the ledger --------------
         for (UUID journalId : postedJournals) {
@@ -557,7 +558,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
                 LeaseTestFixtures.authenticateAsTenantAdmin();
                 try {
                     return posting.amendLines(leaseId,
-                            List.of(line("RENT", "60000"), line("ADMIN_FEE", "2000")), "Rent corrected");
+                            List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "2000")), "Rent corrected");
                 } finally {
                     TenantContextHolder.clear();
                     LeaseTestFixtures.clearAuth();
@@ -619,7 +620,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
             assertThat(managed).hasSize(1);
             assertThat(managed.get(0).getLeaseLineId()).isEqualTo(originalLineId);
             posting.amendLines(leaseId,
-                    List.of(line("RENT", "60000"), line("ADMIN_FEE", "2000")), "Rent corrected");
+                    List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "2000")), "Rent corrected");
         });
 
         List<RentSegment> after = segmentsOf(leaseId);
@@ -656,7 +657,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
     void segmentsOnTheSameStartDateReadInTheOrderTheyWereMadeWhateverTheHeapOrder() {
         UUID leaseId = sampleResidences();
         setChequeTotalTo(leaseId, "62000");
-        posting.amendLines(leaseId, List.of(line("RENT", "60000"), line("ADMIN_FEE", "2000")), "Rent corrected");
+        posting.amendLines(leaseId, List.of(line("RENT", "60000"), noVatLine("ADMIN_FEE", "2000")), "Rent corrected");
         UUID cancelledId = jdbc.queryForObject(
                 "select id from rent_segments where lease_id = ? and status = 'CANCELLED'", UUID.class, leaseId);
         assertThat(jdbc.queryForObject("select count(distinct from_date) from rent_segments where lease_id = ?",
@@ -749,7 +750,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
         setChequeTotalTo(leaseId, "69000");
         posting.amendLines(leaseId, List.of(
                 line("RENT", "52000"),
-                line("ADMIN_FEE", "2000"),
+                noVatLine("ADMIN_FEE", "2000"),
                 linePeriod("RENT", "15000", windowStart, newEnd)), "Rent corrected");
 
         List<RentSegment> live = segmentsOf(leaseId).stream()
@@ -810,7 +811,7 @@ class RecognitionServiceIT extends AbstractPostgresIT {
 
         UUID leaseId = fixtures.postedLease(CONTRACT_DATE, START, END,
                 List.of(LeaseTestFixtures.lineCreditedTo("RENT", "51000", override.getId()),
-                        line("ADMIN_FEE", "2000")), 4, null)
+                        noVatLine("ADMIN_FEE", "2000")), 4, null)
                 .lease().getId();
 
         // The TCO deferred into the override, so that is where the rent is parked.

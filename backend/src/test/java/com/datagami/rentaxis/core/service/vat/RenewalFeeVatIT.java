@@ -107,10 +107,9 @@ class RenewalFeeVatIT extends AbstractPostgresIT {
     }
 
     @Test
-    void aNewCatalogueChargesVatOnTheRenewalFeeButNotYetOnTheAdminFee() {
+    void aNewCatalogueChargesVatOnTheRenewalFeeAndTheAdminFee() {
         assertThat(type("RENEWAL_FEE").vatApplicableDefault()).isTrue();
-        // Held: turning the admin fee on changes the golden PACT replays (see changeset 216).
-        assertThat(type("ADMIN_FEE").vatApplicableDefault()).isFalse();
+        assertThat(type("ADMIN_FEE").vatApplicableDefault()).isTrue();
     }
 
     @Test
@@ -180,66 +179,99 @@ class RenewalFeeVatIT extends AbstractPostgresIT {
 
     // ---- changeset 216: existing catalogues ---------------------------------------------
 
-    /** The changeSet's UPDATE, read from the file Liquibase runs. */
+    /** A changeSet's UPDATE, read from the file Liquibase runs. */
     @SuppressWarnings("unchecked")
-    private static String renewalFeeVatSql() {
+    private static String changeSetSql(String id) {
         try (var in = RenewalFeeVatIT.class.getResourceAsStream(
                 "/db/changelog/changesets/216-contract-defaults-and-renewal-fee-vat.yaml")) {
             Map<String, Object> doc = new org.yaml.snakeyaml.Yaml().load(in);
             for (Map<String, Object> entry : (List<Map<String, Object>>) doc.get("databaseChangeLog")) {
                 var changeSet = (Map<String, Object>) entry.get("changeSet");
-                if (!"216-renewal-fee-vat-default".equals(changeSet.get("id"))) continue;
+                if (!id.equals(changeSet.get("id"))) continue;
                 for (Map<String, Object> change : (List<Map<String, Object>>) changeSet.get("changes")) {
                     if (change.containsKey("sql")) return (String) ((Map<String, Object>) change.get("sql")).get("sql");
                 }
             }
-            throw new IllegalStateException("no 216-renewal-fee-vat-default sql");
+            throw new IllegalStateException("no " + id + " sql");
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
     }
 
-    private boolean renewalFeeVat(UUID tenantId) {
+    private boolean vat(UUID tenantId, String code) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-                "select vat_applicable_default from charge_types where tenant_id = ? and code = 'RENEWAL_FEE'",
-                Boolean.class, tenantId));
+                "select vat_applicable_default from charge_types where tenant_id = ? and code = ?",
+                Boolean.class, tenantId, code));
     }
 
-    /** A catalogue as an organisation had it before 216: the seeded Renewal Fee with VAT off. */
+    private void customise(UUID tenantId, String code, String set) {
+        jdbc.update("update charge_types set " + set + " where tenant_id = ? and code = ?", tenantId, code);
+    }
+
+    /** A catalogue as an organisation had it before 216: the seeded fees with VAT off. */
     private UUID catalogueBefore216() {
         UUID tenantId = fixtures.newTenant();
         TenantContextHolder.setTenantId(tenantId);
         chargeTypeService.seedDefaults();
-        jdbc.update("update charge_types set vat_applicable_default = false where tenant_id = ? and code = 'RENEWAL_FEE'",
-                tenantId);
+        jdbc.update("""
+                update charge_types set vat_applicable_default = false
+                 where tenant_id = ? and code in ('RENEWAL_FEE', 'ADMIN_FEE')""", tenantId);
         return tenantId;
     }
 
-    @Test
-    void changeset216TurnsTheFeeOnOnlyWhereTheCatalogueIsStillAsSeeded() {
+    /**
+     * Runs one 216 changeSet on fresh catalogues: one untouched, the others each customised
+     * in one column. Only the untouched one is turned on, the other fee is left alone, and a
+     * re-run changes nothing. The statement runs on this test's catalogues only (the test
+     * database is shared: other tests' catalogues are not this test's to change).
+     */
+    private void turnsOnOnlyWhereStillAsSeeded(String changeSetId, String code, String otherCode,
+                                               List<String> customisations) {
         UUID untouched = catalogueBefore216();
-        UUID renamed = catalogueBefore216();
-        jdbc.update("update charge_types set name_en = 'Renewal charges' where tenant_id = ? and code = 'RENEWAL_FEE'", renamed);
-        UUID deactivated = catalogueBefore216();
-        jdbc.update("update charge_types set active = false where tenant_id = ? and code = 'RENEWAL_FEE'", deactivated);
-        UUID moved = catalogueBefore216();
-        jdbc.update("update charge_types set display_order = 99 where tenant_id = ? and code = 'RENEWAL_FEE'", moved);
+        List<UUID> customised = new java.util.ArrayList<>();
+        for (String set : customisations) {
+            UUID t = catalogueBefore216();
+            customise(t, code, set);
+            customised.add(t);
+        }
+        List<UUID> all = new java.util.ArrayList<>(customised);
+        all.add(0, untouched);
+        String scoped = changeSetSql(changeSetId) + " AND tenant_id IN ("
+                + String.join(", ", java.util.Collections.nCopies(all.size(), "?")) + ")";
 
-        // The migration's own statement, run on this test's four catalogues only (the test
-        // database is shared: other tests' catalogues are not this test's to change).
-        String scoped = renewalFeeVatSql() + " AND tenant_id IN (?, ?, ?, ?)";
-        int changed = jdbc.update(scoped, untouched, renamed, deactivated, moved);
+        int changed = jdbc.update(scoped, all.toArray());
 
-        assertThat(renewalFeeVat(untouched)).isTrue();
-        assertThat(renewalFeeVat(renamed)).as("customised: left as the organisation set it").isFalse();
-        assertThat(renewalFeeVat(deactivated)).isFalse();
-        assertThat(renewalFeeVat(moved)).isFalse();
         assertThat(changed).isEqualTo(1);
-        // The admin fee is not touched by 216.
-        assertThat(jdbc.queryForObject("select vat_applicable_default from charge_types where tenant_id = ? and code = 'ADMIN_FEE'",
-                Boolean.class, untouched)).isFalse();
-        // Re-running changes nothing more for these organisations.
-        assertThat(jdbc.update(scoped, untouched, renamed, deactivated, moved)).isZero();
-        assertThat(renewalFeeVat(renamed)).isFalse();
+        assertThat(vat(untouched, code)).isTrue();
+        for (int i = 0; i < customised.size(); i++) {
+            assertThat(vat(customised.get(i), code))
+                    .as("customised (%s): left as the organisation set it", customisations.get(i)).isFalse();
+        }
+        assertThat(vat(untouched, otherCode)).as("the other fee is another changeSet's").isFalse();
+        assertThat(jdbc.update(scoped, all.toArray())).as("a re-run").isZero();
+    }
+
+    @Test
+    void changeset216TurnsTheRenewalFeeOnOnlyWhereTheCatalogueIsStillAsSeeded() {
+        turnsOnOnlyWhereStillAsSeeded("216-renewal-fee-vat-default", "RENEWAL_FEE", "ADMIN_FEE", List.of(
+                "name_en = 'Renewal charges'",
+                "name_ar = 'رسوم'",
+                "active = false",
+                "display_order = 99",
+                "role = 'RENTAL_INCOME'",
+                "behaviour = 'RENT'",
+                "recognition = 'RENT_LIKE'"));
+    }
+
+    @Test
+    void changeset216TurnsTheAdminFeeOnOnlyWhereTheCatalogueIsStillAsSeeded() {
+        turnsOnOnlyWhereStillAsSeeded("216-admin-fee-vat-default", "ADMIN_FEE", "RENEWAL_FEE", List.of(
+                "name_en = 'Processing fee'",
+                "name_ar = 'رسوم'",
+                "active = false",
+                "display_order = 99",
+                "role = 'RENTAL_INCOME'",
+                "behaviour = 'RENT'",
+                "recognition = 'RENT_LIKE'"));
     }
 }

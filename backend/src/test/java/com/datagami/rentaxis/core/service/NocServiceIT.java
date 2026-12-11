@@ -74,6 +74,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -167,7 +168,7 @@ class NocServiceIT extends AbstractPostgresIT {
     private UUID postedContract(Unit unit, Renter renter, String numbers) {
         fixtures.asTenantAdmin();
         UUID leaseId = fixtures.draftLease(unit, renter, CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"), line("SECURITY_DEPOSIT", "3000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"), line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row(numbers + "40", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
                 row(numbers + "45", DEPOSIT_CHEQUE, DEPOSIT_CHEQUE, "3000"),

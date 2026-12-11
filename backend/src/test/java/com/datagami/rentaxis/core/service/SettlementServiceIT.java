@@ -81,6 +81,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -214,7 +215,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
      */
     private UUID sampleResidences() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"),
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"),
                         line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
@@ -258,7 +259,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
      */
     private UUID sampleResidencesWithAKeptCheque() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"),
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"),
                         line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
@@ -286,7 +287,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
      */
     private UUID sampleResidencesKeptAndFined() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"),
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"),
                         line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
@@ -309,7 +310,7 @@ class SettlementServiceIT extends AbstractPostgresIT {
     /** The Sample Residences lease with a 1,500 parking deposit on its own leaf, then terminated. */
     private UUID sampleResidencesWithParkingDeposit() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"),
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"),
                         line("SECURITY_DEPOSIT", "3000"), line("PARKING_DEPOSIT", "1500")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),

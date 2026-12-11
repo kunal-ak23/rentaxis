@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -100,7 +101,7 @@ class LeaseLinesIT extends AbstractPostgresIT {
     void draftWithLinesDerivesTotalsAndDefaultCreditAccounts() {
         CreateLeaseDTO dto = fixtures.draftDto(fixtures.unit(), fixtures.renter(), START, END, List.of(
                 line("RENT", "51000"),
-                line("ADMIN_FEE", "2000"),
+                noVatLine("ADMIN_FEE", "2000"),
                 line("SECURITY_DEPOSIT", "3000")));
 
         LeaseDTO lease = leaseService.createDraftLease(dto);
@@ -156,7 +157,7 @@ class LeaseLinesIT extends AbstractPostgresIT {
                 line("RENT", "50000"),
                 new LeaseLineInput(null, "RENT", new BigDecimal("1000"), BigDecimal.ZERO,
                         null, false, null, null, null),
-                line("ADMIN_FEE", "2000"),
+                noVatLine("ADMIN_FEE", "2000"),
                 line("SECURITY_DEPOSIT", "3000")));
         dto.setRentVatApplicable(true);
 
@@ -254,13 +255,13 @@ class LeaseLinesIT extends AbstractPostgresIT {
     void updateDraftReplacesLinesAndRecomputes() {
         LeaseDTO lease = draft(
                 line("RENT", "51000"),
-                line("ADMIN_FEE", "2000"),
+                noVatLine("ADMIN_FEE", "2000"),
                 line("SECURITY_DEPOSIT", "3000"));
         assertThat(lease.getDepositAmount()).isEqualByComparingTo("3000");
 
         CreateLeaseDTO update = fixtures.draftDto(START, END, List.of(
                 line("RENT", "50000"),
-                line("ADMIN_FEE", "3000")));
+                noVatLine("ADMIN_FEE", "3000")));
         LeaseDTO updated = leaseService.updateDraftLease(lease.getId(), update);
 
         // Delete-then-insert: the deposit line is gone, not merged with.

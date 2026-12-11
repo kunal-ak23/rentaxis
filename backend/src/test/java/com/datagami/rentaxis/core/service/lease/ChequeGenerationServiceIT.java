@@ -51,6 +51,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -103,7 +104,7 @@ class ChequeGenerationServiceIT extends AbstractPostgresIT {
     private LeaseDTO draft() {
         return leaseService.createDraftLease(fixtures.draftDto(START, END, List.of(
                 line("RENT", "51000"),
-                line("ADMIN_FEE", "2000"),
+                noVatLine("ADMIN_FEE", "2000"),
                 line("SECURITY_DEPOSIT", "3000"))));
     }
 

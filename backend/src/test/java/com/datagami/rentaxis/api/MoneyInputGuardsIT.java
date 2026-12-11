@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -96,7 +97,7 @@ class MoneyInputGuardsIT extends AbstractPostgresIT {
                 .bootstrap()
                 .withLeaseServices(leaseService, chequeGenerationService, leasePostingService);
         leaseId = fixtures.postedLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")), 4, null)
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")), 4, null)
                 .lease().getId();
         bankId = accountService.createLeaf("ENBD Main", accountService.getAccountByCode("A-02-02"), null)
                 .getId().toString();

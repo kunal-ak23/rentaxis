@@ -67,6 +67,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -197,7 +198,7 @@ class ChequeOnEndedLeaseIT extends AbstractPostgresIT {
     /** The same contract with October's cheque banked but not yet cleared. */
     private UUID sampleResidencesWithOctoberBanked() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"),
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"),
                         line("SECURITY_DEPOSIT", "3000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("100040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),

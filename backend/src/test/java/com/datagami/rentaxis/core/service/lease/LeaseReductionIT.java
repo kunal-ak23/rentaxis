@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.line;
+import static com.datagami.rentaxis.testsupport.LeaseTestFixtures.noVatLine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -441,7 +442,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
         assertThat(recognition.scheduleFor(leaseId).stream()
                 .filter(r -> r.status() == RecognitionStatus.PLANNED && !r.periodStart().isBefore(E))).isEmpty();
         // An amendment would repost the lines without the credit.
-        List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> same = List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000"));
+        List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> same = List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000"));
         assertThatThrownBy(() -> posting.amendLines(leaseId, same, "x"))
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode()).isEqualTo("lease.amendAfterCredit");
     }
@@ -463,7 +464,7 @@ class LeaseReductionIT extends AbstractPostgresIT {
 
     private UUID sampleResidences() {
         UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, END,
-                List.of(line("RENT", "51000"), line("ADMIN_FEE", "2000")));
+                List.of(line("RENT", "51000"), noVatLine("ADMIN_FEE", "2000")));
         chequeGeneration.saveRows(leaseId, List.of(
                 row("300040", ADMIN_CHEQUE, ADMIN_CHEQUE, "2000"),
                 row("300041", CONTRACT_DATE, RENT_1, "12750"),

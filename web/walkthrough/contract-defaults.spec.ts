@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
  * The client's answers of 11 Dec 2026, #1 and #3.1:
  *
  *   01 Settings › Organisation › Contract defaults reads 5% and AED 1,500; the new-contract
- *      wizard prefills a 3,000 deposit (5% of 60,000, no VAT) and a 1,500 admin fee, and the
+ *      wizard prefills a 3,000 deposit (5% of 60,000, no VAT) and a 1,500 admin fee + VAT, and the
  *      deposit follows the rent (72,000 → 3,600) until it is changed by hand
  *   02 a renewal of a residential contract opens with the Renewal Fee at 1,500 and VAT
  *      ticked; the successor posts; the VAT run posts the fee's tax point and the contract
@@ -223,6 +223,8 @@ test('01 a new contract prefills the deposit and the admin fee', async ({ browse
         await expect(wizard.getByTestId('lease-line-net-1')).toContainText('3,000.00');
         await expect(wizard.getByTestId('lease-line-net-2')).toContainText('1,500.00');
         await expect(wizard.getByTestId('lease-line-vat-1')).not.toBeChecked();
+        // The admin fee carries 5% VAT (the catalogue's default since changeset 216).
+        await expect(wizard.getByTestId('lease-line-vat-2')).toBeChecked();
         await expect(wizard.getByTestId('wizard-defaults-hint')).toContainText('5% of the annual rent');
         await wizard.getByTestId('wizard-defaults-hint').scrollIntoViewIfNeeded();
         await beat(page, 3000);

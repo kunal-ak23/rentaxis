@@ -245,12 +245,18 @@ public class LeaseTestFixtures {
 
     /**
      * A VAT-applicable line. The flag is set explicitly rather than left to the
-     * charge type's default: only the Renewal Fee defaults to VAT (changeset 216),
-     * and a test about VAT should not depend on a catalogue default.
+     * charge type's default (the Admin Fee and the Renewal Fee default to VAT,
+     * changeset 216), and a test about VAT should not depend on a catalogue default.
      */
     public static LeaseLineInput vatLine(String chargeTypeCode, String gross) {
         return new LeaseLineInput(null, chargeTypeCode, new BigDecimal(gross), BigDecimal.ZERO,
                 null, true, null, null, null);
+    }
+
+    /** A VAT-free line, the flag set explicitly whatever the charge type's default. */
+    public static LeaseLineInput noVatLine(String chargeTypeCode, String gross) {
+        return new LeaseLineInput(null, chargeTypeCode, new BigDecimal(gross), BigDecimal.ZERO,
+                null, false, null, null, null);
     }
 
     /** A line whose credit account is named outright rather than resolved from the role. */
