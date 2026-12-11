@@ -359,25 +359,27 @@ test('01 the calendar year in one click: day columns, RRA, both totals tie to th
         await expectTies(page, 117_150, 31_600);
 
         const g = await readGrid(page);
-        expect(g.headers).toEqual(expect.arrayContaining(['Lease type', 'Unit type', 'Total days', 'Revenue days (in period)',
-            'Recognised in period', 'RRA days (after period end)', RRA]));
+        expect(g.headers).toEqual(expect.arrayContaining(['Contract type', 'Unit type', 'Total days', 'Revenue days (in period)',
+            'Recognised in period', 'Other income in period', 'RRA days (after period end)', RRA]));
+        await expect(page.getByTestId('rr-info-note')).toContainText('Contract rent and total days are for information');
         expect(g.headers).not.toContain('Deferred at period end');
         expect(g.rows.map(r => r['Unit'])).toEqual([U.faris, U.hala, U.ines, U.jad]);
 
         const faris = rowOf(g, U.faris);   // straddles the year end
         expect([faris['Total days'], faris['Revenue days (in period)'], faris['RRA days (after period end)']]).toEqual(['365', '184', '181']);
         expect([amt(faris['Recognised in period']), amt(faris[RRA])]).toEqual([18_400, 18_100]);
-        expect([faris['Lease type'], faris['Unit type']]).toEqual(['Residential', '1 BHK']);
+        expect([faris['Contract type'], faris['Unit type']]).toEqual(['Residential', '1 BHK']);
         const hala = rowOf(g, U.hala);     // terminated
         expect([hala['Total days'], hala['Revenue days (in period)'], hala['RRA days (after period end)']]).toEqual(['365', '105', '0']);
         expect([amt(hala['Recognised in period']), amt(hala[RRA])]).toEqual([21_000, 0]);
-        expect([hala['Lease type'], hala['Unit type'], hala['Status']]).toEqual(['Commercial', 'Office', 'Terminated 15/04/2025']);
+        expect([hala['Contract type'], hala['Unit type'], hala['Status']]).toEqual(['Commercial', 'Office', 'Terminated 15/04/2025']);
         const jad = rowOf(g, U.jad);
         expect([jad['Revenue days (in period)'], jad['RRA days (after period end)']]).toEqual(['275', '90']);
         expect([amt(jad['Recognised in period']), amt(jad[RRA])]).toEqual([41_250, 13_500]);
 
         // The accountant's own formulas hold on every row: revenue = rent ÷ total days × revenue days, RRA = … × RRA days.
         for (const r of g.rows) {
+            expect(amt(r['Other income in period']), `other income ${r['Unit']}`).toBe(0);
             const rate = amt(r['Contract rent']) / Number(r['Total days']);
             expect(amt(r['Recognised in period']), `revenue ${r['Unit']}`).toBeCloseTo(rate * Number(r['Revenue days (in period)']), 2);
             expect(amt(r[RRA]), `RRA ${r['Unit']}`).toBeCloseTo(rate * Number(r['RRA days (after period end)']), 2);

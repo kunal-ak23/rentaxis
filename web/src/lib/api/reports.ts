@@ -196,6 +196,10 @@ export interface RevenueTieOut {
     applicable: boolean;
     /** The same two tie-outs per building (`propertyId` null: GL lines on no building); they add up to the above. */
     buildings: RevenueBuildingTie[];
+    /** Rental income on the contracts that is not recognition (use and occupation, journal vouchers). */
+    otherIncomeInPeriod: number;
+    /** `recognisedInPeriod` + `otherIncomeInPeriod`: what the GL's rental income is compared with. */
+    incomeInPeriod: number;
 }
 
 export interface RevenueBuildingTie {
@@ -210,6 +214,8 @@ export interface RevenueBuildingTie {
     glDeferredAtEnd: number;
     deferredDifference: number;
     deferredTies: boolean;
+    otherIncomeInPeriod: number;
+    incomeInPeriod: number;
 }
 
 export const revenueRecognitionApi = {

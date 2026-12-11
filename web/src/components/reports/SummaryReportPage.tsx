@@ -66,7 +66,7 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "revenue-recognition": { title: "revenueRecognition", desc: "descRevenueRecognition", permission: "canAccessFinance",
         dates: "period", fromLabel: "periodFrom", property: true, onlyWithBalance: false, search: true,
         yearPreset: true, groupByBuilding: true,
-        hideable: ["leaseType", "unitType", "building", "contractRent", "recognisedBefore", "status"], count: "sumRows" },
+        hideable: ["leaseType", "unitType", "building", "contractRent", "recognisedBefore", "otherIncome", "status"], count: "sumRows" },
 };
 
 /** The first day of the month `iso` falls in. */

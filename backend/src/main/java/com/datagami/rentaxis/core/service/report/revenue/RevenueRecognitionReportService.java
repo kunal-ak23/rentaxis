@@ -49,6 +49,11 @@ import java.util.UUID;
  * the books say. Two tie-outs prove it is complete: Σ recognised in the period = the rental-income movement of the
  * general ledger for the same period and buildings, and Σ deferred = the advance-rent balance on the period end.</p>
  *
+ * <p>Recognised means the recognition engine's own postings (doc type {@code CIL}). Other rental income on the
+ * contract (a holdover's use-and-occupation charge, a journal voucher) is shown as other income: it is outside the
+ * per-day comparison, so it never flags a contract ahead, but it is inside the income tie-out, which compares
+ * recognised + other income with the GL.</p>
+ *
  * <p>A contract is listed when its term overlaps the period, or its ledger moved in the period, or it still holds
  * advance rent at the period end, or it differs from the per-day rule (a run behind on a contract that has ended).
  * A contract that was fully recognised before the period and does none of these is left out. The expected figure
@@ -118,30 +123,38 @@ public class RevenueRecognitionReportService {
     public static final String GROUP_BY_BUILDING = "building";
 
     /**
-     * The two tie-outs and the counts the page shows above the table. {@code applicable} is false while a contract
+     * The two tie-outs and the counts the page shows above the table. {@code recognisedInPeriod} is the recognition
+     * engine's income alone, {@code otherIncomeInPeriod} the other rental income on the contracts (use and
+     * occupation, journal vouchers), and {@code incomeInPeriod} their sum: the figure the GL's rental income is
+     * compared with. {@code applicable} is false while a contract
      * search narrows the rows (the general ledger is not narrowed by it, so a difference would mean nothing).
      */
     public record TieOut(LocalDate from, LocalDate to, LocalDate expectedThrough, int contracts, int flagged,
                          BigDecimal recognisedInPeriod, BigDecimal glIncomeInPeriod, BigDecimal incomeDifference,
                          boolean incomeTies, BigDecimal deferredAtEnd, BigDecimal glDeferredAtEnd,
                          BigDecimal deferredDifference, boolean deferredTies, boolean applicable,
-                         List<BuildingTie> buildings) {}
+                         List<BuildingTie> buildings, BigDecimal otherIncomeInPeriod, BigDecimal incomeInPeriod) {}
 
     /**
      * One building's share of the two tie-outs: its contracts' sums against the general ledger's lines carrying its
      * property dimension. {@code propertyId} is {@code null} for the lines that carry no building (no contract row
      * can hold them, so that entry never ties unless they net to zero). The entries add up to the whole-book tie-out.
+     * As there, the income compared with the GL is {@code incomeInPeriod}: the recognition plus the other income.
      */
     public record BuildingTie(UUID propertyId, String building, int contracts, BigDecimal recognisedInPeriod,
                               BigDecimal glIncomeInPeriod, BigDecimal incomeDifference, boolean incomeTies,
                               BigDecimal deferredAtEnd, BigDecimal glDeferredAtEnd, BigDecimal deferredDifference,
-                              boolean deferredTies) {}
+                              boolean deferredTies, BigDecimal otherIncomeInPeriod, BigDecimal incomeInPeriod) {}
 
     /**
      * The accountant's sheet's columns, in its order where it has them: the day counts sit beside the amounts they
      * explain (term days by the rent, the period's days by the revenue, the days after the period by the RRA), so
-     * rent ÷ term days × days can be checked on the row. The tenant has no number or code in the model, so the
-     * sheet's "Tenant Number" has no column.
+     * rent ÷ term days × days can be checked on the row. The contract rent and total days are information only: an
+     * extended or amended contract earns each rent segment at its own day rate, and the expected column follows the
+     * segments (said in the title band, {@code revrec.infoNote}). The tenant has no number or code in the model, so
+     * the sheet's "Tenant Number" has no column. "Other income in period" is the contract's rental income that is
+     * not the recognition engine's (use and occupation, a journal voucher): outside the per-day check, inside the
+     * GL tie-out.
      */
     static final List<ReportColumn> COLUMNS = List.of(
             ReportColumn.idText("contract", "col.contract", 18, "lease"),
@@ -157,6 +170,7 @@ public class RevenueRecognitionReportService {
             ReportColumn.money("recognisedBefore", "col.recognisedBefore", 15),
             ReportColumn.integer("periodDays", "col.periodDays", 9, TotalRule.NONE),
             ReportColumn.money("recognisedInPeriod", "col.recognisedInPeriod", 15),
+            ReportColumn.money("otherIncome", "col.otherIncome", 15),
             ReportColumn.money("recognisedToDate", "col.recognisedToDate", 15),
             ReportColumn.integer("rraDays", "col.rraDays", 9, TotalRule.NONE),
             ReportColumn.money("deferred", "col.deferredAtEnd", 15),
@@ -166,7 +180,7 @@ public class RevenueRecognitionReportService {
             ReportColumn.text("status", "col.contractStatus", 20));
 
     static final Set<String> HIDEABLE = Set.of("leaseType", "unitType", "building", "contractRent",
-            "recognisedBefore", "status");
+            "recognisedBefore", "otherIncome", "status");
 
     /**
      * One contract's line, before it is printed. The day counts are calendar facts of its term: {@code termDays}
@@ -215,7 +229,7 @@ public class RevenueRecognitionReportService {
                     l.incomeFromDate(), l.acquiredOn(), through);
             BigDecimal difference = toDate.subtract(expected).setScale(2, RoundingMode.HALF_UP);
             boolean overlaps = !l.startDate().isAfter(f.to()) && !effectiveEnd(l).isBefore(f.from());
-            boolean moved = nz(l.recognisedInPeriod()).signum() != 0;
+            boolean moved = nz(l.recognisedInPeriod()).signum() != 0 || nz(l.otherInPeriod()).signum() != 0;
             boolean deferred = nz(l.deferred()).signum() != 0;
             if (!overlaps && !moved && !deferred && difference.signum() == 0) {
                 continue;
@@ -267,6 +281,7 @@ public class RevenueRecognitionReportService {
             cells.put("recognisedBefore", nz(le.recognisedBefore()));
             cells.put("periodDays", x.periodDays());
             cells.put("recognisedInPeriod", nz(le.recognisedInPeriod()));
+            cells.put("otherIncome", nz(le.otherInPeriod()));
             cells.put("recognisedToDate", x.recognisedToDate());
             cells.put("rraDays", x.rraDays());
             cells.put("deferred", nz(le.deferred()));
@@ -283,6 +298,7 @@ public class RevenueRecognitionReportService {
         TieOut tie = tieOut(r);
         List<ReportFilter> lines = new ArrayList<>(r.filters());
         lines.add(new ReportFilter("revrec.expectedThrough", r.expectedThrough().format(DAY_FORMAT)));
+        lines.add(new ReportFilter("revrec.info", l.get("revrec.infoNote")));
         if (tie.applicable()) {
             lines.add(new ReportFilter("revrec.tieIncome", tieText(l, tie.incomeTies(), tie.incomeDifference(),
                     tie.glIncomeInPeriod())));
@@ -325,24 +341,28 @@ public class RevenueRecognitionReportService {
 
     private static TieOut tieOut(Run r) {
         BigDecimal inPeriod = BigDecimal.ZERO;
+        BigDecimal other = BigDecimal.ZERO;
         BigDecimal deferred = BigDecimal.ZERO;
         int flagged = 0;
         for (Line x : r.lines()) {
             inPeriod = inPeriod.add(nz(x.lease().recognisedInPeriod()));
+            other = other.add(nz(x.lease().otherInPeriod()));
             deferred = deferred.add(nz(x.lease().deferred()));
             if (x.difference().signum() != 0) {
                 flagged++;
             }
         }
         inPeriod = inPeriod.setScale(2, RoundingMode.HALF_UP);
+        other = other.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal income = inPeriod.add(other);
         deferred = deferred.setScale(2, RoundingMode.HALF_UP);
         BigDecimal glIncome = nz(r.gl().incomeInPeriod()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal glDeferred = nz(r.gl().deferredAtEnd()).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal incomeDiff = inPeriod.subtract(glIncome);
+        BigDecimal incomeDiff = income.subtract(glIncome);
         BigDecimal deferredDiff = deferred.subtract(glDeferred);
         return new TieOut(r.filter().from(), r.filter().to(), r.expectedThrough(), r.lines().size(), flagged,
                 inPeriod, glIncome, incomeDiff, incomeDiff.signum() == 0, deferred, glDeferred, deferredDiff,
-                deferredDiff.signum() == 0, r.filter().search() == null, buildingTies(r));
+                deferredDiff.signum() == 0, r.filter().search() == null, buildingTies(r), other, income);
     }
 
     /**
@@ -351,13 +371,14 @@ public class RevenueRecognitionReportService {
      */
     private static List<BuildingTie> buildingTies(Run r) {
         boolean ar = "ar".equals(r.filter().lang());
-        Map<UUID, BigDecimal[]> sums = new LinkedHashMap<>();       // income, deferred, contracts
+        Map<UUID, BigDecimal[]> sums = new LinkedHashMap<>();       // recognised, deferred, contracts, other
         Map<UUID, String> names = new LinkedHashMap<>();
         for (Line x : r.lines()) {
             LeaseLedger le = x.lease();
             BigDecimal[] s = sums.computeIfAbsent(le.propertyId(),
-                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             s[0] = s[0].add(nz(le.recognisedInPeriod()));
+            s[3] = s[3].add(nz(le.otherInPeriod()));
             s[1] = s[1].add(nz(le.deferred()));
             s[2] = s[2].add(BigDecimal.ONE);
             names.putIfAbsent(le.propertyId(), buildingName(le, ar));
@@ -366,7 +387,7 @@ public class RevenueRecognitionReportService {
         for (GlByProperty g : r.glByProperty()) {
             gl.put(g.propertyId(), g);
             if (!sums.containsKey(g.propertyId())) {
-                sums.put(g.propertyId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                sums.put(g.propertyId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
                 names.put(g.propertyId(), g.propertyId() == null ? null
                         : buildingName(pick(ar, g.name(), g.nameAr()), g.code()));
             }
@@ -376,14 +397,16 @@ public class RevenueRecognitionReportService {
         for (Map.Entry<UUID, BigDecimal[]> e : sums.entrySet()) {
             GlByProperty g = gl.get(e.getKey());
             BigDecimal inPeriod = e.getValue()[0].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal other = e.getValue()[3].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal income = inPeriod.add(other);
             BigDecimal deferred = e.getValue()[1].setScale(2, RoundingMode.HALF_UP);
             BigDecimal glIncome = (g == null ? BigDecimal.ZERO : nz(g.incomeInPeriod())).setScale(2, RoundingMode.HALF_UP);
             BigDecimal glDeferred = (g == null ? BigDecimal.ZERO : nz(g.deferredAtEnd())).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal incomeDiff = inPeriod.subtract(glIncome);
+            BigDecimal incomeDiff = income.subtract(glIncome);
             BigDecimal deferredDiff = deferred.subtract(glDeferred);
             BuildingTie b = new BuildingTie(e.getKey(), names.get(e.getKey()), e.getValue()[2].intValue(), inPeriod,
                     glIncome, incomeDiff, incomeDiff.signum() == 0, deferred, glDeferred, deferredDiff,
-                    deferredDiff.signum() == 0);
+                    deferredDiff.signum() == 0, other, income);
             if (e.getKey() == null) {
                 if (incomeDiff.signum() != 0 || deferredDiff.signum() != 0) {
                     unassigned.add(b);

@@ -20,6 +20,7 @@ import com.datagami.rentaxis.core.service.lease.LeasePostingService;
 import com.datagami.rentaxis.core.service.lease.LeaseRenewalService;
 import com.datagami.rentaxis.core.service.lease.LeaseTerminationService;
 import com.datagami.rentaxis.core.service.lease.LeaseTransferService;
+import com.datagami.rentaxis.core.service.lease.HoldoverService;
 import com.datagami.rentaxis.core.service.ledger.AccountResolver;
 import com.datagami.rentaxis.core.service.ledger.PostingRequest;
 import com.datagami.rentaxis.core.service.ledger.PostingService;
@@ -122,6 +123,8 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
     @Autowired UnitRepository unitRepo;
     @Autowired UserPropertyAssignmentRepository assignmentRepo;
     @Autowired TransactionTemplate tx;
+    @Autowired com.datagami.rentaxis.core.service.LeaseExpirationJob expiry;
+    @Autowired com.datagami.rentaxis.core.service.lease.HoldoverService holdover;
     @Autowired JdbcTemplate jdbc;
 
     LeaseTestFixtures fx;
@@ -141,6 +144,11 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         fx = fixtures().bootstrap().withLeaseServices(leaseService, grid, leasePosting);
         gla = fx.property();
         twr = fx.createProperty("TWR");
+        // The report sorts by building name; the fixture's names end in a random suffix, so pin the order here.
+        jdbc.update("update properties set name_en = 'A ' || name_en where id = ?", gla.getId());
+        gla.setNameEn("A " + gla.getNameEn());
+        jdbc.update("update properties set name_en = 'B ' || name_en where id = ?", twr.getId());
+        twr.setNameEn("B " + twr.getNameEn());
 
         steady = posted(fx.unit(), "Tenant Steady", "2025-12-20", "2026-01-01", "2026-12-31",
                 List.of(line("RENT", "36500"), line("PARKING_FEE", "1200")), 4);
@@ -308,8 +316,13 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
         assertThat(service.tieOut(new Filter(may1, may31, null, null, "en"), LATER).flagged()).isZero();
     }
 
+    /**
+     * A journal on the contract to a rental-income leaf is not the recognition engine's: it shows as other income,
+     * outside the per-day check (the row stays OK), and inside the GL tie-out (still tied). One on no contract breaks
+     * the tie.
+     */
     @Test
-    void anAdjustmentOnTheContractIsFlaggedAheadAndOneOffTheContractBreaksTheTies() {
+    void anAdjustmentOnTheContractIsOtherIncomeAndOneOffTheContractBreaksTheTies() {
         UUID income = tx.execute(s -> resolver.resolve(AccountRole.RENTAL_INCOME, gla.getId()).getId());
         UUID receivable = tx.execute(s -> resolver.resolve(AccountRole.RENT_RECEIVABLE, gla.getId()).getId());
         // A journal crediting rental income on Tenant Steady's contract: the books now say more than the per-day rule.
@@ -319,9 +332,16 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
                 List.of(PostingRequest.dr(receivable, new BigDecimal("250")),
                         PostingRequest.cr(income, new BigDecimal("250")))));
         Map<String, String> row = byLease(json(sheet(APR_1, APR_30, null, null))).get(steady);
-        assertThat(row).containsEntry("recognisedInPeriod", "3250.00").containsEntry("difference", "250.00")
-                .containsEntry("check", "Ahead");
-        assertThat(service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER).incomeTies()).isTrue();
+        assertThat(row).containsEntry("recognisedInPeriod", "3000.00").containsEntry("otherIncome", "250.00")
+                .containsEntry("recognisedToDate", "12000.00").containsEntry("difference", "0.00")
+                .containsEntry("check", "OK");
+        TieOut withJv = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
+        assertThat(withJv.incomeTies()).isTrue();
+        assertThat(withJv.flagged()).isZero();
+        assertThat(withJv.recognisedInPeriod()).isEqualByComparingTo("15600.00");
+        assertThat(withJv.otherIncomeInPeriod()).isEqualByComparingTo("250.00");
+        assertThat(withJv.incomeInPeriod()).isEqualByComparingTo("15850.00")
+                .isEqualByComparingTo(withJv.glIncomeInPeriod());
 
         // Rental income credited on no contract at all: the GL has it, no row does, and the page says so.
         postingService.post(new PostingRequest(JournalDocType.JV, D("2026-04-21"), "TEST unassigned rent",
@@ -532,6 +552,123 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
                 .hasMessageContaining("groups by building only");
     }
 
+    // ------------------------------------------------------------------ review round: other income, edges
+
+    /**
+     * A holdover: a 2025 contract runs out, the renter stays to 15 Jan 2026 and is charged use and occupation (15 days
+     * at the old 100 a day) as a PEN on the contract's rental-income leaf. That is not recognition: the row shows it as
+     * other income, is not flagged, and the tie-out still ties because the other income is inside it.
+     */
+    @Test
+    void aHoldoverChargedUseAndOccupationIsOtherIncomeNotFlaggedAndStillTies() {
+        UUID hold = posted(fx.createUnit(gla, "105"), "Tenant Hold", "2024-12-20", "2025-01-01", "2025-12-31",
+                List.of(line("RENT", "36500")), 4);
+        recognition.runTo(D("2025-12-31"), false);
+        TenantContextHolder.clear();
+        LeaseTestFixtures.clearAuth();
+        expiry.runFor(D("2026-01-20"));
+        TenantContextHolder.setTenantId(fx.tenantId());
+        LeaseTestFixtures.authenticateAsTenantAdmin();
+        assertThat(jdbc.queryForObject("select status from leases where id = ?", String.class, hold)).isEqualTo("ON_HOLD");
+
+        HoldoverService.VacateResult vacated = holdover.vacate(hold,
+                new HoldoverService.VacateRequest(D("2026-01-15"), new BigDecimal("1500.00")));
+        assertThat(vacated.amount()).isEqualByComparingTo("1500.00");
+        LocalDate chargedOn = jdbc.queryForObject(
+                "select entry_date from journal_entries where lease_id = ? and doc_type = 'PEN'", LocalDate.class, hold);
+        LocalDate from = chargedOn.withDayOfMonth(1);
+        LocalDate to = chargedOn.withDayOfMonth(chargedOn.lengthOfMonth());
+
+        Map<String, String> row = byLease(json(sheet(from, to, null, null))).get(hold);
+        assertThat(row).containsEntry("recognisedInPeriod", "0.00").containsEntry("otherIncome", "1500.00")
+                .containsEntry("recognisedToDate", "36500.00").containsEntry("expected", "36500.00")
+                .containsEntry("difference", "0.00").containsEntry("check", "OK");
+        TieOut t = service.tieOut(new Filter(from, to, null, null, "en"), LATER);
+        assertThat(t.incomeTies()).isTrue();
+        assertThat(t.otherIncomeInPeriod()).isEqualByComparingTo("1500.00");
+        assertThat(t.glIncomeInPeriod()).isEqualByComparingTo(rentalIncomeMovement(from, to, null));
+        RevenueRecognitionReportService.BuildingTie glaTie = t.buildings().stream()
+                .filter(b -> gla.getId().equals(b.propertyId())).findFirst().orElseThrow();
+        assertThat(glaTie.otherIncomeInPeriod()).isEqualByComparingTo("1500.00");
+        assertThat(glaTie.incomeTies()).isTrue();
+    }
+
+    /**
+     * Rental income and advance rent posted with no building on the line: the whole book lists them as their own
+     * entry (no row can hold them, so they do not tie); filtered to a building they are not that building's, so the
+     * filtered tie-out shows no false difference.
+     */
+    @Test
+    void linesOnNoBuildingAreListedUnfilteredAndLeaveAFilteredTieAlone() {
+        UUID income = tx.execute(s -> resolver.resolve(AccountRole.RENTAL_INCOME, gla.getId()).getId());
+        UUID advance = tx.execute(s -> resolver.resolve(AccountRole.ADVANCE_RENT, gla.getId()).getId());
+        UUID receivable = tx.execute(s -> resolver.resolve(AccountRole.RENT_RECEIVABLE, gla.getId()).getId());
+        postingService.post(new PostingRequest(JournalDocType.JV, D("2026-04-25"), "TEST no building",
+                PostingRequest.Dimensions.none(), JournalSourceType.MANUAL, null, null,
+                List.of(PostingRequest.dr(receivable, new BigDecimal("100")),
+                        PostingRequest.cr(income, new BigDecimal("70")),
+                        PostingRequest.cr(advance, new BigDecimal("30")))));
+        assertThat(jdbc.queryForObject("""
+                select count(*) from journal_lines l join journal_entries e on e.id = l.journal_entry_id
+                where e.tenant_id = ? and e.narration = 'TEST no building' and l.property_id is null""",
+                Integer.class, fx.tenantId())).isGreaterThanOrEqualTo(2);
+
+        TieOut all = service.tieOut(new Filter(APR_1, APR_30, null, null, "en"), LATER);
+        assertThat(all.incomeDifference()).isEqualByComparingTo("-70.00");
+        assertThat(all.deferredDifference()).isEqualByComparingTo("-30.00");
+        RevenueRecognitionReportService.BuildingTie none = all.buildings().get(all.buildings().size() - 1);
+        assertThat(none.propertyId()).isNull();
+        assertThat(none.contracts()).isZero();
+        assertThat(none.glIncomeInPeriod()).isEqualByComparingTo("70.00");
+        assertThat(none.glDeferredAtEnd()).isEqualByComparingTo("30.00");
+        assertThat(none.incomeTies()).isFalse();
+        assertThat(all.buildings()).extracting(RevenueRecognitionReportService.BuildingTie::propertyId)
+                .containsExactly(gla.getId(), twr.getId(), null);
+        assertThat(all.buildings().subList(0, 2)).allMatch(b -> b.incomeTies() && b.deferredTies());
+
+        TieOut glaOnly = service.tieOut(new Filter(APR_1, APR_30, gla.getId(), null, "en"), LATER);
+        assertThat(glaOnly.incomeTies()).isTrue();
+        assertThat(glaOnly.deferredTies()).isTrue();
+        assertThat(glaOnly.buildings()).extracting(RevenueRecognitionReportService.BuildingTie::propertyId)
+                .containsExactly(gla.getId());
+    }
+
+    /**
+     * A leap year and an odd rent: 10,000 for 2024 (366 days) does not divide into whole fils, so each month is
+     * rounded and December absorbs the rest. The report's months are the engine's to the fils, and the year sums to
+     * the rent exactly.
+     */
+    @Test
+    void aLeapYearOddRentRoundsMonthByMonthAndTheLastMonthAbsorbsTheRest() {
+        UUID leap = posted(fx.createUnit(gla, "106"), "Tenant Leap", "2023-12-20", "2024-01-01", "2024-12-31",
+                List.of(line("RENT", "10000")), 4);
+        recognition.runTo(D("2024-12-31"), false);
+        List<com.datagami.rentaxis.core.service.recognition.ProrationEngine.Slice> months =
+                com.datagami.rentaxis.core.service.recognition.ProrationEngine.slice(new BigDecimal("10000"),
+                        D("2024-01-01"), D("2024-12-31"));
+
+        Map<String, String> feb = byLease(json(sheet(D("2024-02-01"), D("2024-02-29"), null, null))).get(leap);
+        assertThat(feb).containsEntry("termDays", "366").containsEntry("periodDays", "29").containsEntry("rraDays", "306")
+                .containsEntry("recognisedInPeriod", months.get(1).amount().toPlainString())
+                .containsEntry("difference", "0.00").containsEntry("check", "OK");
+        assertThat(months.get(1).amount()).isEqualByComparingTo("792.35");
+
+        Map<String, String> dec = byLease(json(sheet(D("2024-12-01"), D("2024-12-31"), null, null))).get(leap);
+        assertThat(dec).containsEntry("recognisedInPeriod", months.get(11).amount().toPlainString())
+                .containsEntry("recognisedToDate", "10000.00").containsEntry("deferred", "0.00")
+                .containsEntry("check", "OK");
+        // October and December both have 31 days: 846.99 at the day rate; December absorbs the rounding, 847.03.
+        assertThat(months.get(9).amount()).isEqualByComparingTo("846.99");
+        assertThat(dec).containsEntry("recognisedInPeriod", "847.03");
+
+        Map<String, String> year = byLease(json(sheet(D("2024-01-01"), D("2024-12-31"), null, null))).get(leap);
+        assertThat(year).containsEntry("periodDays", "366").containsEntry("recognisedInPeriod", "10000.00")
+                .containsEntry("rraDays", "0");
+        TieOut t = service.tieOut(new Filter(D("2024-01-01"), D("2024-12-31"), null, null, "en"), LATER);
+        assertThat(t.incomeTies()).isTrue();
+        assertThat(t.deferredTies()).isTrue();
+    }
+
     // ------------------------------------------------------------------ files
 
     @Test
@@ -548,7 +685,8 @@ class RevenueRecognitionReportIT extends AbstractPostgresIT {
                 "Total days", "Revenue days (in period)", "RRA days (after period end)", "Tenant Steady")
                 .doesNotContain("Building").doesNotContain("Deferred at period end");
         assertThat(xlsxTitle(s)).contains("Revenue recognition reconciliation", "01/04/2026",
-                "Recognised in period vs rental income in the GL: Ties to GL: yes (GL 15,600.00)",
+                "Revenue in period (recognised + other income) vs rental income in the GL: Ties to GL: yes (GL 15,600.00)",
+                "Contract rent and total days are for information",
                 "RRA (rent received in advance) at period end vs advance rent in the GL: Ties to GL: yes (GL 130,200.00)");
         assertThat(s.filename(ExportFormat.XLSX)).isEqualTo("revenue-recognition-2026-04-01-2026-04-30.xlsx");
         ReportGridDTO ar = json(service.sheet(new Filter(APR_1, APR_30, null, null, "ar"), "it", LATER));

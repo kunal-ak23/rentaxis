@@ -52,8 +52,9 @@ export function RevenueTieOutPanel({ query, run }: { query: SummaryQuery; run: n
         <section aria-label={t("rrTieTitle")} className="mb-6 space-y-3" data-testid="rr-tie-out">
             {tie.applicable ? (
                 <div className="grid gap-3 md:grid-cols-2">
-                    <TieCard testId="rr-tie-income" title={t("rrTieIncome")} report={tie.recognisedInPeriod}
-                        ledger={tie.glIncomeInPeriod} ties={tie.incomeTies} difference={tie.incomeDifference} />
+                    <TieCard testId="rr-tie-income" title={t("rrTieIncome")} report={tie.incomeInPeriod}
+                        ledger={tie.glIncomeInPeriod} ties={tie.incomeTies} difference={tie.incomeDifference}
+                        note={tie.otherIncomeInPeriod ? t("rrOtherIncome", { amount: money(tie.otherIncomeInPeriod) }) : undefined} />
                     <TieCard testId="rr-tie-deferred" title={t("rrTieDeferred")} report={tie.deferredAtEnd}
                         ledger={tie.glDeferredAtEnd} ties={tie.deferredTies} difference={tie.deferredDifference} />
                 </div>
@@ -77,13 +78,14 @@ export function RevenueTieOutPanel({ query, run }: { query: SummaryQuery; run: n
                     {t("rrExpectedThrough", { date: fmtReportDate(tie.expectedThrough) })}
                 </span>
             </div>
+            <p className="text-xs text-muted" data-testid="rr-info-note">{t("rrInfoNote")}</p>
         </section>
     );
 
 }
 
-function TieCard({ testId, title, report, ledger, ties, difference }: {
-    testId: string; title: string; report: number; ledger: number; ties: boolean; difference: number;
+function TieCard({ testId, title, report, ledger, ties, difference, note }: {
+    testId: string; title: string; report: number; ledger: number; ties: boolean; difference: number; note?: string;
 }) {
     const t = useTranslations("Reports");
     return (
@@ -100,6 +102,7 @@ function TieCard({ testId, title, report, ledger, ties, difference }: {
                     <dd className="font-semibold tabular-nums" dir="ltr" data-testid={`${testId}-gl`}>{money(ledger)}</dd>
                 </div>
             </dl>
+            {note && <p className="mt-2 text-xs text-muted" data-testid={`${testId}-note`}>{note}</p>}
             <p data-testid={`${testId}-status`}
                 className={`mt-3 inline-flex items-center gap-1.5 text-xs font-bold ${ties ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
                 {ties ? <CheckCircle2 size={14} aria-hidden /> : <AlertTriangle size={14} aria-hidden />}
@@ -142,7 +145,7 @@ function BuildingTies({ buildings }: { buildings: RevenueBuildingTie[] }) {
                         <tr key={b.propertyId ?? "none"} className="border-b border-border last:border-0"
                             data-testid={`rr-building-tie-${b.propertyId ?? "none"}`}>
                             <th scope="row" className="px-3 py-2 text-start font-medium">{b.building ?? t("rrNoBuilding")}</th>
-                            <td className={num} dir="ltr">{money(b.recognisedInPeriod)}</td>
+                            <td className={num} dir="ltr">{money(b.incomeInPeriod)}</td>
                             <td className={num} dir="ltr">{money(b.glIncomeInPeriod)}</td>
                             <td className="px-3 py-2">{status(b.incomeTies, b.incomeDifference)}</td>
                             <td className={num} dir="ltr">{money(b.deferredAtEnd)}</td>

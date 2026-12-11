@@ -144,6 +144,8 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
         assertThat(((Number) body.get("glIncomeInPeriod")).doubleValue()).isEqualTo(3000.0);
         assertThat(((Number) body.get("deferredAtEnd")).doubleValue()).isEqualTo(24500.0);
         assertThat(((Number) body.get("glDeferredAtEnd")).doubleValue()).isEqualTo(24500.0);
+        assertThat(((Number) body.get("otherIncomeInPeriod")).doubleValue()).isEqualTo(0.0);
+        assertThat(((Number) body.get("incomeInPeriod")).doubleValue()).isEqualTo(3000.0);
         List<Map> buildings = (List<Map>) body.get("buildings");
         assertThat(buildings).hasSize(1);
         assertThat(buildings.get(0)).containsEntry("incomeTies", true).containsEntry("deferredTies", true)
@@ -181,9 +183,9 @@ class RevenueRecognitionReportControllerIT extends AbstractPostgresIT {
         assertThat(title).contains("Revenue recognition reconciliation", "Ties to GL: yes (GL 3,000.00)",
                 "Ties to GL: yes (GL 24,500.00)");
         List<String> headers = texts(s.getRow(1));
-        assertThat(headers).containsSubsequence("Contract", "Tenant", "Lease type", "Unit type", "Unit", "Building",
+        assertThat(headers).containsSubsequence("Contract", "Tenant", "Contract type", "Unit type", "Unit", "Building",
                 "Term start", "Term end", "Contract rent", "Total days", "Recognised before period",
-                "Revenue days (in period)", "Recognised in period", "Recognised to period end",
+                "Revenue days (in period)", "Recognised in period", "Other income in period", "Recognised to period end",
                 "RRA days (after period end)", "RRA (rent received in advance)", "Expected recognised to date",
                 "Difference", "Recognition check", "Status");
         assertThat(headers).doesNotContain("Deferred at period end");

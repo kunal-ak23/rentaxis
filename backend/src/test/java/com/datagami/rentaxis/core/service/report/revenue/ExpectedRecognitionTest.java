@@ -76,6 +76,32 @@ class ExpectedRecognitionTest {
         assertThat(ExpectedRecognition.catchUpOn(contract, D("2026-11-01"))).isEqualTo(D("2026-11-30"));
     }
 
+    /**
+     * A segment truncated before original_amount / original_to_date were stored (both null): the engine's schedule is
+     * still its original months at the stored day rate, then the cut month. 10,000 over the same year cut on 15 Feb 2027
+     * is the case where re-slicing the earned amount over the shortened window drifts: October would be 849.31, the
+     * engine posted 849.32.
+     */
+    @Test
+    void aLegacyTruncatedSegmentWithoutItsOriginalWindowFollowsTheEngineToTheCent() {
+        BigDecimal rent = new BigDecimal("10000");
+        LocalDate cutOn = D("2027-02-15");
+        BigDecimal rate = ProrationEngine.dayRate(rent, FROM, TO);
+        BigDecimal earned = ProrationEngine.earnedThrough(rent, FROM, TO, cutOn);
+        Segment legacy = new Segment(LEASE, FROM, cutOn, earned, rate, "TRUNCATED", null, null);
+        List<ProrationEngine.Slice> engine = ProrationEngine.truncate(ProrationEngine.slice(rent, FROM, TO), rate, cutOn);
+
+        BigDecimal posted = BigDecimal.ZERO;
+        for (ProrationEngine.Slice month : engine) {
+            posted = posted.add(month.amount());
+            assertThat(through(List.of(legacy), month.periodEnd().toString())).as("through %s", month.periodEnd())
+                    .isEqualByComparingTo(posted);
+        }
+        assertThat(engine.get(1).amount()).isEqualByComparingTo("849.32");
+        assertThat(through(List.of(legacy), "2026-10-31")).isEqualByComparingTo("1041.10");
+        assertThat(posted).isEqualByComparingTo(earned);
+    }
+
     private static BigDecimal through(List<Segment> segments, String day) {
         return ExpectedRecognition.through(segments, D("2026-09-01"), null, null, D(day));
     }

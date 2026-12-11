@@ -40,9 +40,12 @@ public class RevenueRecognitionQueries {
 
     /**
      * A contract with rent on the books by {@code to}: its header, unit, building and renter, and what its own ledger
-     * lines say. Amounts are credit-positive: {@code recognisedBefore} the rental income credited before {@code from},
-     * {@code recognisedInPeriod} from {@code from} to {@code to}, {@code deferred} the advance-rent balance on
-     * {@code to}.
+     * lines say. Amounts are credit-positive: {@code recognisedBefore} the rental income the recognition engine
+     * credited before {@code from}, {@code recognisedInPeriod} from {@code from} to {@code to}, {@code deferred} the
+     * advance-rent balance on {@code to}. "The recognition engine" is its {@code CIL} entries (a reversal of one is a
+     * {@code CIL} too): the only lines the per-day rule speaks for. {@code otherInPeriod} is every other line on a
+     * rental-income leaf carrying the contract in the period (a use-and-occupation charge on a holdover, a journal
+     * voucher to a rental-income leaf, a credit note): outside the per-day check, inside the GL tie-out.
      */
     public record LeaseLedger(UUID leaseId, Long contractNumber, String externalRef, LocalDate startDate,
                               LocalDate endDate, LocalDate terminatedOn, String status, LocalDate contractDate,
@@ -50,7 +53,7 @@ public class RevenueRecognitionQueries {
                               UUID renterId, String renterName, String renterNameAr, UUID unitId, String unitNumber,
                               UUID propertyId, String propertyName, String propertyNameAr, String propertyCode,
                               BigDecimal recognisedBefore, BigDecimal recognisedInPeriod, BigDecimal deferred,
-                              String unitType, String propertyType) {}
+                              String unitType, String propertyType, BigDecimal otherInPeriod) {}
 
     /**
      * Every contract on the caller's properties with a line on a rental-income or advance-rent leaf dated on or
@@ -71,10 +74,15 @@ public class RevenueRecognitionQueries {
         return jdbc.query("""
                 with sums as (
                     select l.lease_id,
-                           coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.entry_date < :from
+                           coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.doc_type = 'CIL'
+                                                  and e.entry_date < :from
                                              then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as before_period,
-                           coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.entry_date >= :from
+                           coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.doc_type = 'CIL'
+                                                  and e.entry_date >= :from
                                              then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as in_period,
+                           coalesce(sum(case when a.report_line = 'RENTAL_INCOME' and e.doc_type <> 'CIL'
+                                                  and e.entry_date >= :from
+                                             then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as other_in_period,
                            coalesce(sum(case when a.report_line = 'ADVANCE_RENT'
                                              then coalesce(l.credit, 0) - coalesce(l.debit, 0) end), 0) as deferred
                     from journal_lines l
@@ -93,7 +101,8 @@ public class RevenueRecognitionQueries {
                        coalesce(ls.current_rent_amount, ls.rent_amount) as contract_rent,
                        r.id as renter_id, r.name_en as renter_name, r.name_ar as renter_name_ar,
                        u.id as unit_id, u.unit_number, u.type as unit_type, pr.id as property_id, pr.name_en,
-                       pr.name_ar, pr.code, pr.type as property_type, s.before_period, s.in_period, s.deferred
+                       pr.name_ar, pr.code, pr.type as property_type, s.before_period, s.in_period, s.deferred,
+                       s.other_in_period
                 from sums s
                 join leases ls on ls.id = s.lease_id and ls.tenant_id = :t
                 left join renters r on r.id = ls.renter_id and r.tenant_id = :t
@@ -115,7 +124,7 @@ public class RevenueRecognitionQueries {
                 uuid(rs, "unit_id"), rs.getString("unit_number"), uuid(rs, "property_id"), rs.getString("name_en"),
                 rs.getString("name_ar"), rs.getString("code"), rs.getBigDecimal("before_period"),
                 rs.getBigDecimal("in_period"), rs.getBigDecimal("deferred"), rs.getString("unit_type"),
-                rs.getString("property_type")));
+                rs.getString("property_type"), rs.getBigDecimal("other_in_period")));
     }
 
     /**

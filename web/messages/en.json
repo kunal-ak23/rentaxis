@@ -6462,7 +6462,7 @@
     "contractSearch": "Contract, tenant or unit",
     "contractSearchPlaceholder": "Search contracts",
     "rrTieTitle": "Ties to the general ledger",
-    "rrTieIncome": "Recognised in period vs rental income (GL)",
+    "rrTieIncome": "Revenue in period (recognised + other income) vs rental income (GL)",
     "rrTieDeferred": "RRA (rent received in advance) at period end vs advance rent (GL)",
     "rrReport": "Report",
     "rrLedger": "GL",
@@ -6483,7 +6483,9 @@
     "rrRraReport": "RRA (report)",
     "rrRraGl": "RRA (GL)",
     "rrRraTie": "RRA tie",
-    "rrNoBuilding": "No building on the GL line"
+    "rrNoBuilding": "No building on the GL line",
+    "rrOtherIncome": "Includes other income on the contracts (use and occupation, journal vouchers): {amount}",
+    "rrInfoNote": "Contract rent and total days are for information: Expected follows each rent segment at its own day rate (an extended or amended contract has more than one). Other income is outside the per-day check and inside the GL tie-out."
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",

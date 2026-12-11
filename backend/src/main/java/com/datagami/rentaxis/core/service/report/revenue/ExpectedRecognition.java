@@ -68,6 +68,11 @@ public final class ExpectedRecognition {
                     && s.originalAmount().signum() >= 0) {
                 slices = ProrationEngine.truncate(ProrationEngine.slice(s.originalAmount(), s.from(), s.originalTo()),
                         s.dayRate(), s.to());
+            } else if (perDay && "TRUNCATED".equals(s.status()) && s.originalTo() == null
+                    && s.amount().signum() >= 0 && !s.to().isBefore(s.from())) {
+                // A segment cut short before original_amount / original_to_date were kept: its months were sliced at
+                // the stored day rate, not at its earned amount ÷ its shortened days.
+                slices = atDayRate(s.amount(), s.dayRate(), s.from(), s.to());
             } else if (s.amount().signum() >= 0 && !s.to().isBefore(s.from())) {
                 slices = ProrationEngine.slice(s.amount(), s.from(), s.to());
             } else {
@@ -84,6 +89,29 @@ public final class ExpectedRecognition {
             }
         }
         return total.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * What the engine's schedule holds for a segment truncated before its original figures were stored: every month
+     * {@code round(dayRate × its days, 2)} ({@link ProrationEngine#truncate} keeps the original months, sliced at that
+     * same stored rate), the month of the cut {@code amount} less the months before it ({@code amount} is
+     * {@code earnedThrough}, so this is the cut slice {@code truncate} computes).
+     */
+    static List<ProrationEngine.Slice> atDayRate(BigDecimal amount, BigDecimal dayRate, LocalDate from, LocalDate to) {
+        List<ProrationEngine.Slice> out = new java.util.ArrayList<>();
+        BigDecimal running = BigDecimal.ZERO;
+        LocalDate cursor = from;
+        while (!cursor.isAfter(to)) {
+            LocalDate monthEnd = cursor.withDayOfMonth(cursor.lengthOfMonth());
+            LocalDate end = monthEnd.isBefore(to) ? monthEnd : to;
+            int days = ProrationEngine.daysInclusive(cursor, end);
+            BigDecimal v = end.isEqual(to) ? amount.subtract(running).setScale(2, RoundingMode.HALF_UP)
+                    : dayRate.multiply(BigDecimal.valueOf(days)).setScale(2, RoundingMode.HALF_UP);
+            out.add(new ProrationEngine.Slice(cursor, end, days, v));
+            running = running.add(v);
+            cursor = end.plusDays(1);
+        }
+        return out;
     }
 
     /** {@code BackdatedIncome.catchUpOn}: the contract date when income starts in its month, else that month's end. */

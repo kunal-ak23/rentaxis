@@ -21,13 +21,14 @@ const tie = (over: Record<string, unknown> = {}) => ({
     from: "2026-11-01", to: "2026-11-30", expectedThrough: "2026-11-30", contracts: 3, flagged: 0,
     recognisedInPeriod: 15600, glIncomeInPeriod: 15600, incomeDifference: 0, incomeTies: true,
     deferredAtEnd: 130200, glDeferredAtEnd: 130200, deferredDifference: 0, deferredTies: true, applicable: true,
+    otherIncomeInPeriod: 0, incomeInPeriod: 15600,
     buildings: [
         { propertyId: "p1", building: "Sample Tower (ST)", contracts: 2, recognisedInPeriod: 9600, glIncomeInPeriod: 9600,
             incomeDifference: 0, incomeTies: true, deferredAtEnd: 69200, glDeferredAtEnd: 69200, deferredDifference: 0,
-            deferredTies: true },
+            deferredTies: true, otherIncomeInPeriod: 0, incomeInPeriod: 9600 },
         { propertyId: "p2", building: "Second Court (SC)", contracts: 1, recognisedInPeriod: 6000, glIncomeInPeriod: 6040,
             incomeDifference: -40, incomeTies: false, deferredAtEnd: 61000, glDeferredAtEnd: 61000, deferredDifference: 0,
-            deferredTies: true },
+            deferredTies: true, otherIncomeInPeriod: 0, incomeInPeriod: 6000 },
     ],
     ...over,
 });
@@ -117,6 +118,15 @@ describe("Revenue recognition reconciliation", () => {
         expect(summaryReportsApi.fileUrl("revenue-recognition", "xlsx", { from: "2026-01-01", to: "2026-12-31", groupBy: "building" }, "en"))
             .toBe("/api/proxy/v1/finance/reports/revenue-recognition.xlsx?from=2026-01-01&to=2026-12-31&groupBy=building&lang=en");
         expect(screen.getByTestId("rr-tie-deferred")).toHaveTextContent("RRA (rent received in advance)");
+    });
+
+    it("compares recognition plus other income with the GL and says how much is other income", async () => {
+        serve(tie({ recognisedInPeriod: 15600, otherIncomeInPeriod: 1500, incomeInPeriod: 17100, glIncomeInPeriod: 17100 }), []);
+        render(<Page />);
+        await waitFor(() => expect(screen.getByTestId("rr-tie-income-report")).toHaveTextContent("17,100.00"));
+        expect(screen.getByTestId("rr-tie-income-gl")).toHaveTextContent("17,100.00");
+        expect(screen.getByTestId("rr-tie-income-note")).toHaveTextContent("1,500.00");
+        expect(screen.getByTestId("rr-info-note")).toHaveTextContent("for information");
     });
 
     it("refuses a property manager and asks the server nothing", () => {
