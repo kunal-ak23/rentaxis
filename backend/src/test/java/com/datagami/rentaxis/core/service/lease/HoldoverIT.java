@@ -313,6 +313,8 @@ class HoldoverIT extends AbstractPostgresIT {
         assertThat(dto.amount()).isEqualByComparingTo("5000.00");
         assertThat(dto.overstayBasis().computedAmount()).isEqualByComparingTo("7561.64");
         assertThat(dto.overstayBasis().overrideReason()).isEqualTo("Agreed with the tenant");
+        assertThat(dto.description()).as("review #534 m5: the description says what is charged")
+                .contains("46 days at 164.38/day = 7,561.64; changed to 5,000.00");
         assertThat(penJournals()).as("nothing posted while it waits").isZero();
 
         assertThatThrownBy(() -> penalties.approve(r.chargeId(), TODAY, new BigDecimal("5000.00")))
@@ -326,6 +328,84 @@ class HoldoverIT extends AbstractPostgresIT {
                 select sum(l.credit) from journal_entries j join journal_lines l on l.journal_entry_id = j.id
                 where j.lease_id = ? and j.doc_type = 'PEN'""", BigDecimal.class, oldLease))
                 .isEqualByComparingTo("5000.00");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.datagami.rentaxis.core.service.SettlementService settlements;
+
+    private static void assertCode(Throwable e, String code) {
+        assertThat(e).isInstanceOf(BusinessRuleViolationException.class);
+        assertThat(((BusinessRuleViolationException) e).getCode()).isEqualTo(code);
+    }
+
+    /** A changed overstay proposed by a fixed maker; returns the charge id. */
+    private UUID changedOverstay() {
+        authenticate(UUID.randomUUID(), "ROLE_TENANT_ADMIN");
+        return holdover.vacate(oldLease, new HoldoverService.VacateRequest(LocalDate.of(2025, 11, 15),
+                new BigDecimal("7561.64"), new BigDecimal("5000"), "Agreed with the tenant")).chargeId();
+    }
+
+    private com.datagami.rentaxis.api.dto.settlement.FinalizeSettlementRequest finaliseToday() {
+        return new com.datagami.rentaxis.api.dto.settlement.FinalizeSettlementRequest(TODAY, null, true);
+    }
+
+    /**
+     * Review #534 I1: finalising lapses every proposal, so a changed overstay still waiting
+     * for approval would be waived unseen and the deposit refunded over it. Finalise is
+     * refused until it is decided; once approved, the settlement finalises and charges it.
+     */
+    @Test
+    void aChangedOverstayWaitingForApprovalHoldsUpTheSettlement() {
+        UUID charge = changedOverstay();
+        assertThat(settlements.statement(oldLease).overstayPending()).isEqualByComparingTo("5000.00");
+
+        assertThatThrownBy(() -> settlements.finalizeSettlement(oldLease, finaliseToday(), null))
+                .satisfies(e -> assertCode(e, com.datagami.rentaxis.core.service.SettlementService.OVERSTAY_PENDING))
+                .hasMessageContaining("5000.00");
+        assertThat(penaltyDto(charge).status().name()).as("still waiting, not lapsed").isEqualTo("PROPOSED");
+
+        authenticate(UUID.randomUUID(), "ROLE_ACCOUNTANT");
+        penalties.approve(charge, TODAY, new BigDecimal("5000.00"));
+        assertThat(settlements.statement(oldLease).overstayPending()).isEqualByComparingTo("0.00");
+        assertThat(settlements.finalizeSettlement(oldLease, finaliseToday(), null).getStatus())
+                .isEqualTo("FINALIZED");
+        assertThat(penaltyDto(charge).status().name()).isEqualTo("APPROVED");
+    }
+
+    /** Review #534 N8: no days held over, nothing to re-price — a typed amount is refused. */
+    @Test
+    void aMoveOutOnTheOldEndHasNoOverstayToChange() {
+        assertThatThrownBy(() -> holdover.vacate(oldLease, new HoldoverService.VacateRequest(
+                OLD_END, BigDecimal.ZERO, new BigDecimal("100"), "Agreed")))
+                .satisfies(e -> assertCode(e, HoldoverService.NOTHING_TO_CHARGE));
+        assertThat(lease(oldLease).getStatus()).isEqualTo(LeaseStatus.ON_HOLD);
+        assertThat(chargeCount()).isZero();
+    }
+
+    /** Review #534 N9: at most ten times the computed amount, as a coded refusal and never a 500. */
+    @Test
+    void aChangedAmountIsAtMostTenTimesTheComputed() {
+        for (String typed : new String[]{"75616.41", "99999999999999999999.99"}) {
+            assertThatThrownBy(() -> holdover.vacate(oldLease, new HoldoverService.VacateRequest(
+                    LocalDate.of(2025, 11, 15), new BigDecimal("7561.64"), new BigDecimal(typed), "Agreed")))
+                    .satisfies(e -> assertCode(e, HoldoverService.AMOUNT_TOO_HIGH))
+                    .hasMessageContaining("at most 75616.40");
+        }
+        assertThat(lease(oldLease).getStatus()).isEqualTo(LeaseStatus.ON_HOLD);
+        assertThat(chargeCount()).isZero();
+    }
+
+    /** Review #534 m6: the tenant's own list shows the basis but never the landlord's reason. */
+    @Test
+    void theTenantNeverSeesWhyTheAmountWasChanged() {
+        UUID charge = changedOverstay();
+        authenticate(UUID.randomUUID(), "ROLE_ACCOUNTANT");
+        penalties.approve(charge, TODAY, new BigDecimal("5000.00"));
+
+        assertThat(penaltyDto(charge).overstayBasis().overrideReason()).isEqualTo("Agreed with the tenant");
+        var mine = penalties.forRenter(f.renter().getId()).stream().filter(d -> d.id().equals(charge)).findFirst().orElseThrow();
+        assertThat(mine.overstayBasis().computedAmount()).isEqualByComparingTo("7561.64");
+        assertThat(mine.overstayBasis().overrideReason()).isNull();
     }
 
     private com.datagami.rentaxis.api.dto.penalty.PenaltyAssessmentDTO penaltyDto(UUID id) {

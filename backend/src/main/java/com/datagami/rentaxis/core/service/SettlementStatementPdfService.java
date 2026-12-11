@@ -212,9 +212,14 @@ public class SettlementStatementPdfService {
         if (f.depositApplied()) {
             depositNote = "The deposit is applied against the balance above. / تم خصم التأمين من الرصيد أعلاه.";
             if (forfeited) {
-                depositNote += " The deposit left after the deductions, " + fmt(f.depositForfeited())
-                        + ", is forfeited on termination and not refunded. / يُصادَر ما تبقى من التأمين بعد"
-                        + " الخصومات عند إنهاء العقد ولا يُسترد.";
+                // Review #534 m7: a partial forfeit refunds the rest, so say only what is kept.
+                depositNote += f.netRefund().signum() > 0
+                        ? " " + fmt(f.depositForfeited()) + " of the deposit is forfeited on termination; the rest, "
+                                + fmt(f.netRefund()) + ", is refunded. / يُصادَر " + fmt(f.depositForfeited())
+                                + " من التأمين عند إنهاء العقد، ويُسترد الباقي وقدره " + fmt(f.netRefund()) + "."
+                        : " " + fmt(f.depositForfeited()) + " of the deposit is forfeited on termination and is not"
+                                + " refunded. / يُصادَر " + fmt(f.depositForfeited())
+                                + " من التأمين عند إنهاء العقد ولا يُسترد.";
             }
             deposit.append("<tr class=\"total\"><td>")
                     .append(f.netRefund().signum() < 0 ? "Net payable by the tenant / صافي المستحق على المستأجر"

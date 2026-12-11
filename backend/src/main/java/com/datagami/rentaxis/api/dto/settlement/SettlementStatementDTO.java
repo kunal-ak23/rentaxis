@@ -116,5 +116,7 @@ public record SettlementStatementDTO(
         /* #15: the deposit left after the deductions — the most that can be forfeited (0 unless allowed). */
         BigDecimal depositForfeitable,
         /* #15: what finalise credits to FORFEITED_INCOME; already taken off netRefund and refundPayable. */
-        BigDecimal depositForfeited) {
+        BigDecimal depositForfeited,
+        /* Review #534 I1: overstay charges still PROPOSED on this contract; finalise waits for them. */
+        BigDecimal overstayPending) {
 }

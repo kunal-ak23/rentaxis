@@ -35,11 +35,20 @@ import java.util.UUID;
  *                             it through {@link #acknowledged()}.</p>
  * @param expectedNetRefund     break-it R2 money2 F5: the net refund the page showed
  *                             (negative when the renter owes); null = not checked.
+ * @param expectedDepositForfeited review #534 m2: the forfeited deposit the page showed;
+ *                             null = not checked. A "forfeit all" floats with the ledger,
+ *                             so the net refund alone would not notice it moving.
  */
 public record FinalizeSettlementRequest(LocalDate settlementDate,
                                         UUID refundBankAccountId,
                                         Boolean acknowledgeOutstanding,
-                                        BigDecimal expectedNetRefund) {
+                                        BigDecimal expectedNetRefund,
+                                        BigDecimal expectedDepositForfeited) {
+
+    public FinalizeSettlementRequest(LocalDate settlementDate, UUID refundBankAccountId, Boolean acknowledgeOutstanding,
+                                     BigDecimal expectedNetRefund) {
+        this(settlementDate, refundBankAccountId, acknowledgeOutstanding, expectedNetRefund, null);
+    }
 
     /**
      * Break-it round 2 (money2) F5: {@code expectedNetRefund} is the statement's
@@ -49,7 +58,7 @@ public record FinalizeSettlementRequest(LocalDate settlementDate,
      * checked.
      */
     public FinalizeSettlementRequest(LocalDate settlementDate, UUID refundBankAccountId, Boolean acknowledgeOutstanding) {
-        this(settlementDate, refundBankAccountId, acknowledgeOutstanding, null);
+        this(settlementDate, refundBankAccountId, acknowledgeOutstanding, null, null);
     }
 
     /** Absent or null is "not acknowledged": this flag is opt-in and fails closed. */

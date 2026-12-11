@@ -1148,6 +1148,8 @@ export type SettlementStatement = {
   depositForfeitable?: number;
   /** #15: what finalise credits to forfeited income; already off netRefund and refundPayable. */
   depositForfeited?: number;
+  /** Review #534 I1: overstay charges still PROPOSED; finalise is refused while above 0. */
+  overstayPending?: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */
@@ -1314,6 +1316,8 @@ export type FinalizeSettlementInput = {
    * `settlement.changed` instead of posting figures nobody reviewed.
    */
   expectedNetRefund?: number;
+  /** Review #534 m2: the forfeited deposit the page showed; a moved forfeit is refused the same way. */
+  expectedDepositForfeited?: number;
 };
 
 /** PostLeaseResponse — the lease and its cheques re-read after a post, an amend, or an extend. */

@@ -454,7 +454,11 @@ export default function SettlementPage() {
     // Absent means 0 — the same thing the screen shows when the register really
     // is empty, and finalise re-checks it either way.
     const instrumentsOutstanding = statement?.instrumentsOutstanding ?? 0;
-    const needsAcknowledgement = refunds && (instrumentsOutstanding > 0 || ackDemanded);
+    // Review #534 m4: forfeiting hands the deposit over for good too, so it asks as a refund does.
+    const forfeits = (shown?.depositForfeited ?? 0) > 0;
+    const needsAcknowledgement = (refunds || forfeits) && (instrumentsOutstanding > 0 || ackDemanded);
+    // Review #534 I1: a changed overstay still waiting for approval would lapse on finalise.
+    const overstayPending = statement?.overstayPending ?? 0;
 
     // Break-it R3 money3 N5: a settlement records a move-out that has happened and
     // cannot be undone, so it is not dated after today (Dubai) — the server refuses it too.
@@ -466,6 +470,7 @@ export default function SettlementPage() {
         && !dirty
         && !!settlementDate
         && !settlementAfterToday
+        && overstayPending <= 0
         && (!needsAcknowledgement || acknowledged);
 
     /**
@@ -479,6 +484,7 @@ export default function SettlementPage() {
      */
     const finalizeReasons = [
         needsAcknowledgement && !acknowledged ? "settlement-acknowledge-required" : null,
+        overstayPending > 0 ? "settlement-overstay-pending" : null,
         dirty ? "settlement-unsaved" : null,
     ].filter(Boolean) as string[];
 
@@ -553,7 +559,8 @@ export default function SettlementPage() {
             // The lines moved, so the ledger's answer did too.
             setStatement(await settlementApi.statement(leaseId));
         } catch (e) {
-            setSaveError(e instanceof ApiError ? e.message : t("saveFailed"));
+            // Review #534 N11: a coded refusal in the user's language; English is the fallback.
+            setSaveError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("saveFailed"));
         } finally {
             setSaving(false);
         }
@@ -570,6 +577,8 @@ export default function SettlementPage() {
                 // Break-it R2 money2 F5: the net refund this page showed; a settlement
                 // changed since (another tab saved a deduction) is refused, not posted.
                 expectedNetRefund: statement?.netRefund,
+                // Review #534 m2: and the forfeit it showed, which "forfeit all" lets float.
+                expectedDepositForfeited: statement?.depositForfeited,
             });
             setStoredRow(saved);
             setRows(rowsOf(saved));
@@ -1328,8 +1337,8 @@ export default function SettlementPage() {
                                   asks without inventing an amount.
                                 */}
                                 {instrumentsOutstanding > 0
-                                    ? t("acknowledgeOutstanding", { amount: fmtAmount(instrumentsOutstanding) })
-                                    : t("acknowledgeOutstandingUnknown")}
+                                    ? t(refunds ? "acknowledgeOutstanding" : "acknowledgeForfeit", { amount: fmtAmount(instrumentsOutstanding) })
+                                    : t(refunds ? "acknowledgeOutstandingUnknown" : "acknowledgeForfeitUnknown")}
                                 {!acknowledged && (
                                     <span id="settlement-acknowledge-required" className="block mt-0.5">
                                         {t("acknowledgeRequired")}
@@ -1341,6 +1350,11 @@ export default function SettlementPage() {
 
                     {saveError && <p className="text-xs text-error" data-testid="settlement-save-error">{saveError}</p>}
                     {finalizeError && <p className="text-xs text-error" data-testid="settlement-finalize-error">{finalizeError}</p>}
+                    {editable && overstayPending > 0 && (
+                        <p id="settlement-overstay-pending" className="text-xs text-warning" data-testid="settlement-overstay-pending">
+                            {t("overstayPending", { amount: fmtAmount(overstayPending) })}
+                        </p>
+                    )}
                     {dirty && (
                         <p id="settlement-unsaved" className="text-[11px] text-warning" data-testid="settlement-unsaved">
                             {t("unsavedChanges")}
@@ -1393,6 +1407,12 @@ export default function SettlementPage() {
                         {statement.netRefund >= 0
                             ? t("confirmRefund", { amount: fmtAmount(statement.netRefund) })
                             : t("confirmBalanceDue", { amount: fmtAmount(-statement.netRefund) })}
+                    </p>
+                )}
+                {/* Review #534 m3: an STL is never reversed, so the forfeit is named before it posts. */}
+                {statement && (statement.depositForfeited ?? 0) > 0 && (
+                    <p className="text-xs font-semibold tabular-nums text-error" data-testid="settlement-finalize-forfeited">
+                        {t("confirmForfeited", { amount: fmtAmount(statement.depositForfeited ?? 0) })}
                     </p>
                 )}
                 {statement && !statement.depositApplied && (statement.depositRefundable ?? 0) > 0 && (

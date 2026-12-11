@@ -442,7 +442,24 @@ public class SettlementService {
                 forfeitAllowed,
                 forfeit.on(),
                 forfeitable,
-                money(forfeited));
+                money(forfeited),
+                money(penaltyAssessmentService.proposedOverstay(lease.getId())));
+    }
+
+    /** Review #534 I1: the 422 code for a finalise while an overstay charge waits for approval. */
+    public static final String OVERSTAY_PENDING = "settlement.overstayPending";
+
+    /**
+     * Review #534 I1: a changed overstay stays PROPOSED until another user approves it, and
+     * finalising lapses every proposal (WAIVED, never charged). Finalising first would drop
+     * the overstay and refund the deposit it should have come out of, so it is refused.
+     */
+    static void requireNoPendingOverstay(SettlementStatementDTO statement) {
+        if (statement.overstayPending() == null || statement.overstayPending().signum() <= 0) return;
+        String amount = money(statement.overstayPending()).toPlainString();
+        throw new BusinessRuleViolationException("An overstay charge of " + amount + " is waiting for approval."
+                + " Approve or waive it in the contract's penalties before finalising the settlement.",
+                OVERSTAY_PENDING, Map.of("amount", amount));
     }
 
     /**
@@ -765,12 +782,28 @@ public class SettlementService {
      * is what is compared, under the lease row lock that serialises save and finalise.
      */
     static void requireFiguresSeen(SettlementStatementDTO statement, BigDecimal expectedNetRefund) {
-        if (expectedNetRefund == null) return;
-        if (money(expectedNetRefund).compareTo(money(statement.netRefund())) != 0) {
+        requireFiguresSeen(statement, expectedNetRefund, null);
+    }
+
+    /**
+     * Review #534 m2: the forfeited deposit too. "Forfeit all" floats with the ledger, so a
+     * credit posted after the page was drawn moves the forfeit and leaves the net refund (0)
+     * where it was; the forfeit the page showed is compared on its own.
+     */
+    static void requireFiguresSeen(SettlementStatementDTO statement, BigDecimal expectedNetRefund,
+                                   BigDecimal expectedDepositForfeited) {
+        if (expectedNetRefund != null && money(expectedNetRefund).compareTo(money(statement.netRefund())) != 0) {
             throw new com.datagami.rentaxis.api.exception.FiguresChangedException(SETTLEMENT_CHANGED,
                     "This settlement changed since you opened it: the net refund is now "
                             + money(statement.netRefund()).toPlainString() + ", not "
                             + money(expectedNetRefund).toPlainString() + ". Review it again; nothing was posted.");
+        }
+        if (expectedDepositForfeited != null
+                && money(expectedDepositForfeited).compareTo(money(statement.depositForfeited())) != 0) {
+            throw new com.datagami.rentaxis.api.exception.FiguresChangedException(SETTLEMENT_CHANGED,
+                    "This settlement changed since you opened it: the forfeited deposit is now "
+                            + money(statement.depositForfeited()).toPlainString() + ", not "
+                            + money(expectedDepositForfeited).toPlainString() + ". Review it again; nothing was posted.");
         }
     }
 
@@ -839,7 +872,8 @@ public class SettlementService {
         SettlementStatementDTO statement = buildStatement(lease, lines, settlement.isApplyDeposit(),
                 Forfeit.of(settlement));
         requireForfeitable(settlement, statement);
-        requireFiguresSeen(statement, request.expectedNetRefund());
+        requireNoPendingOverstay(statement);
+        requireFiguresSeen(statement, request.expectedNetRefund(), request.expectedDepositForfeited());
         // F14-36: the refund is not paid here. It is owed to the renter (Cr
         // RENTER_REFUND_PAYABLE) and paid by a payment voucher that names this
         // settlement, by cheque (possibly post-dated) or transfer, so the bank moves
@@ -1397,13 +1431,17 @@ public class SettlementService {
      */
     private static boolean requireOutstandingAcknowledged(SettlementStatementDTO statement,
                                                           FinalizeSettlementRequest request) {
-        if (statement.refundPayable().signum() <= 0 || statement.instrumentsOutstanding().signum() <= 0) {
+        // Review #534 m4: forfeiting the deposit hands it over for good too, so it asks as a refund does.
+        boolean forfeits = statement.depositForfeited() != null && statement.depositForfeited().signum() > 0;
+        if ((statement.refundPayable().signum() <= 0 && !forfeits) || statement.instrumentsOutstanding().signum() <= 0) {
             return false;
         }
         if (!request.acknowledged()) {
             throw new BusinessRuleViolationException("AED " + formatMoney(statement.instrumentsOutstanding())
                     + " is still outstanding on the cheque register;"
-                    + " acknowledge it to refund the deposit anyway");
+                    + (statement.refundPayable().signum() > 0
+                        ? " acknowledge it to refund the deposit anyway"
+                        : " acknowledge it to forfeit the deposit anyway"));
         }
         return true;
     }

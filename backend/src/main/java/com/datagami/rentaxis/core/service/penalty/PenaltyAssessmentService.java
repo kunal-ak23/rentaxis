@@ -885,8 +885,22 @@ public class PenaltyAssessmentService {
         if (renterId == null) return List.of();
         return repository.findByRenter_IdAndStatusOrderByProposedAtAsc(
                         renterId, PenaltyAssessmentStatus.APPROVED).stream()
-                .map(this::dto)
+                .map(a -> dto(a, false))
                 .toList();
+    }
+
+    /**
+     * Review #534 I1: Σ of this lease's overstay charges still PROPOSED. A changed overstay
+     * waits for another approver; finalising the settlement would lapse it (WAIVED, never
+     * charged), so the settlement refuses to finalise while this is above zero.
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal proposedOverstay(UUID leaseId) {
+        return repository.findByLease_Id(leaseId).stream()
+                .filter(a -> a.getStatus() == PenaltyAssessmentStatus.PROPOSED
+                        && a.getReason() == PenaltyReason.USE_AND_OCCUPATION)
+                .map(a -> a.getAmount() == null ? BigDecimal.ZERO : a.getAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**
@@ -1050,6 +1064,14 @@ public class PenaltyAssessmentService {
     }
 
     private PenaltyAssessmentDTO dto(PenaltyAssessment a) {
+        return dto(a, true);
+    }
+
+    /**
+     * @param internal false for the tenant's own list: review #534 m6, the reason an overstay
+     *                 amount was changed is the landlord's note, never shown to the tenant
+     */
+    private PenaltyAssessmentDTO dto(PenaltyAssessment a, boolean internal) {
         Cheque cheque = a.getCheque();
         Cheque collection = a.getCollectionCheque();
         // F14-31 leftover: a system proposal written before description codes existed
@@ -1094,6 +1116,6 @@ public class PenaltyAssessmentService {
                         : a.isVatable() && a.getAmount() != null ? LeaseVat.vatOfNet(a.getAmount()) : BigDecimal.ZERO,
                 a.getComputedAmount() == null ? null : new PenaltyAssessmentDTO.OverstayBasis(a.getBasisRent(),
                         a.getBasisRentFrom(), a.getBasisRentTo(), a.getBasisDayRate(), a.getBasisDays(),
-                        a.getComputedAmount(), a.getAmountOverrideReason()));
+                        a.getComputedAmount(), internal ? a.getAmountOverrideReason() : null));
     }
 }

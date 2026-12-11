@@ -755,6 +755,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
 
     @Autowired com.datagami.rentaxis.core.service.noc.NocEligibilityService nocEligibility;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService penalties;
 
     /**
      * An early-termination fee of 6,000 against the 5,239.73 the landlord owes leaves the
@@ -806,7 +807,7 @@ class TerminationSettlementIT extends AbstractPostgresIT {
 
         String pdf = statementHtml(leaseId);
         assertThat(pdf).contains("FINALISED").contains("Security deposit forfeited").contains("2,239.73")
-                .contains("forfeited on termination and not refunded");
+                .contains("2,239.73 of the deposit is forfeited on termination and is not refunded");
     }
 
     @Test
@@ -822,6 +823,64 @@ class TerminationSettlementIT extends AbstractPostgresIT {
         assertThat(creditOn(done.getJournalId(), leaf(AccountRole.FORFEITED_INCOME))).isEqualByComparingTo("1000.00");
         assertThat(creditOn(done.getJournalId(), leaf(AccountRole.RENTER_REFUND_PAYABLE))).isEqualByComparingTo("1239.73");
         assertTrialBalanceBalances();
+        // Review #534 m7: a partial forfeit says the rest is refunded, never "not refunded".
+        assertThat(statementHtml(leaseId))
+                .contains("1,000.00 of the deposit is forfeited on termination; the rest, 1,239.73, is refunded")
+                .doesNotContain("not refunded");
+    }
+
+    /**
+     * Review #534 m2: "forfeit all" floats with the ledger, so a change after the page was drawn
+     * moves the forfeit while the net refund stays 0. The forfeit the page showed is compared too.
+     */
+    @Test
+    void aForfeitThatMovedSinceThePageIsRefused() {
+        UUID leaseId = terminatedAndRecognised();
+        draftForfeit(leaseId, true, null);
+        assertThat(settlement.statement(leaseId).depositForfeited()).isEqualByComparingTo("2239.73");
+        // Another hand lowers the fee by 500: 500 more of the deposit is left, and forfeited.
+        jdbc.update("update lease_settlement_deductions set amount = 5500 where settlement_id ="
+                + " (select id from lease_settlements where lease_id = ?)", leaseId);
+
+        assertThatThrownBy(() -> settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(SETTLED_ON, null, false, new BigDecimal("0.00"), new BigDecimal("2239.73")), null))
+                .isInstanceOf(com.datagami.rentaxis.api.exception.FiguresChangedException.class)
+                .hasMessageContaining("forfeited deposit is now 2739.73");
+
+        SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(SETTLED_ON, null, false, new BigDecimal("0.00"), new BigDecimal("2739.73")), null);
+        assertThat(done.getDepositForfeited()).isEqualByComparingTo("2739.73");
+    }
+
+    /**
+     * Review #534 m4: forfeiting hands the deposit over for good, as a refund does, so an
+     * instrument still outstanding on the register is acknowledged first.
+     */
+    @Test
+    void aForfeitOverAnOutstandingInstrumentIsAcknowledged() {
+        // A late-payment fine approved while the contract ran: its collection row is still on the register.
+        UUID leaseId = sampleResidences();
+        recognition.runTo(RECOGNISED_TO, false);
+        var fine = penalties.propose(new com.datagami.rentaxis.api.dto.penalty.ProposePenaltyRequest(leaseId, null,
+                com.datagami.rentaxis.domain.entity.enums.PenaltyReason.LATE_PAYMENT, new BigDecimal("600"),
+                "Late rent"), null);
+        penalties.approve(fine.id(), T.minusDays(5));
+        termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Tenant relocating"), null);
+        recognition.runForEndedLease(leaseId, SETTLED_ON);
+        draftForfeit(leaseId, true, null);
+        SettlementStatementDTO st = settlement.statement(leaseId);
+        assertThat(st.instrumentsOutstanding()).isPositive();
+        assertThat(st.depositForfeited()).isPositive();
+        assertThat(st.refundPayable()).isEqualByComparingTo("0.00");
+
+        assertThatThrownBy(() -> settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(SETTLED_ON, null, false, st.netRefund()), null))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("acknowledge it to forfeit the deposit anyway");
+
+        SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(SETTLED_ON, null, true, st.netRefund()), null);
+        assertThat(done.getDepositForfeited()).isEqualByComparingTo(st.depositForfeited());
     }
 
     /** Rent paid ahead is the tenant's money, not deposit: at most the 3,000 deposit is forfeited. */

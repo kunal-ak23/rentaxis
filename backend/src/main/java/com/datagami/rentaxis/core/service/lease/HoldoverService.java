@@ -98,6 +98,17 @@ public class HoldoverService {
     record RentBasis(BigDecimal rent, LocalDate from, LocalDate to, BigDecimal dayRate) { }
 
     public static final String REASON_REQUIRED = "holdover.reasonRequired";
+    public static final String NOTHING_TO_CHARGE = "holdover.nothingToCharge";
+    public static final String AMOUNT_TOO_HIGH = "holdover.amountTooHigh";
+
+    /** Review #534 N9: a changed overstay amount is at most ten times the computed one. */
+    static BigDecimal maxCharge(BigDecimal computed) {
+        return computed.multiply(BigDecimal.TEN).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static String money(BigDecimal value) {
+        return String.format(java.util.Locale.ENGLISH, "%,.2f", value);
+    }
 
     @Transactional(readOnly = true)
     public VacatePreview previewVacate(UUID leaseId, LocalDate movedOutOn) {
@@ -123,8 +134,21 @@ public class HoldoverService {
         boolean changed = charged.compareTo(p.amount()) != 0;
         String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().trim();
         if (changed) {
+            if (p.amount().signum() <= 0) {
+                // Review #534 N8: no days held over, so there is no overstay to re-price.
+                throw new BusinessRuleViolationException("The tenant did not stay past the old end date, so there"
+                        + " is no overstay to charge.", NOTHING_TO_CHARGE, Map.of());
+            }
             if (charged.signum() <= 0 || charged.stripTrailingZeros().scale() > 2) {
                 throw new BusinessRuleViolationException("Enter an overstay amount above zero, in dirhams and fils.");
+            }
+            BigDecimal max = maxCharge(p.amount());
+            if (charged.compareTo(max) > 0) {
+                // Review #534 N9: a changed amount is a negotiated figure near the computed one,
+                // never a typo ten times over (and never past what the column holds).
+                throw new BusinessRuleViolationException("An overstay amount can be at most " + max.toPlainString()
+                        + " (ten times the computed " + p.amount().toPlainString() + ").",
+                        AMOUNT_TOO_HIGH, Map.of("max", max.toPlainString()));
             }
             if (reason == null) {
                 throw new BusinessRuleViolationException("Say why the overstay amount was changed from "
@@ -137,7 +161,7 @@ public class HoldoverService {
         if (charged.signum() > 0) {
             String description = "Use and occupation " + p.holdFrom().format(DMY) + " – " + p.movedOutOn().format(DMY)
                     + " (" + p.days() + " days at " + p.dayRate().setScale(2, RoundingMode.HALF_UP).toPlainString()
-                    + "/day)";
+                    + "/day" + (changed ? " = " + money(p.amount()) + "; changed to " + money(charged) : "") + ")";
             PenaltyAssessmentDTO proposed = charges.proposeFromSource(new ProposePenaltyRequest(leaseId, null,
                             PenaltyReason.USE_AND_OCCUPATION, charged, description, p.movedOutOn(), null),
                     currentUserId(), SOURCE, leaseId, false);
