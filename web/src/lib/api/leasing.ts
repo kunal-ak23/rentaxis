@@ -1140,6 +1140,14 @@ export type SettlementStatement = {
   depositRefundable?: number;
   /** Plan A7: what finalise books to refunds payable: max(netRefund, 0) + depositRefundable. */
   refundPayable?: number;
+  /** Client answer #15: the deposit may be forfeited (a terminated contract). */
+  forfeitAllowed?: boolean;
+  /** #15: the draft forfeits the deposit. */
+  forfeitDeposit?: boolean;
+  /** #15: the deposit left after the deductions — the most that can be forfeited. */
+  depositForfeitable?: number;
+  /** #15: what finalise credits to forfeited income; already off netRefund and refundPayable. */
+  depositForfeited?: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */
@@ -1224,6 +1232,12 @@ export type SettlementResponse = {
   receivableOutstanding?: number | null;
   /** Plan A7 review: deposit applied against the balance after finalise. */
   depositAppliedAfter?: number | null;
+  /** Client answer #15: the deposit left after the deductions is forfeited. */
+  forfeitDeposit?: boolean;
+  /** #15: the part asked for; null = all of it. */
+  forfeitAmount?: number | null;
+  /** #15: credited to forfeited income (once FINALIZED, by the STL). */
+  depositForfeited?: number | null;
   deductions: SettlementLine[];
 };
 
@@ -1246,6 +1260,10 @@ export type SaveSettlementInput = {
   deductions: SaveSettlementLine[];
   /** Plan A7: apply the deposit against the balance; absent keeps the draft's choice. */
   applyDeposit?: boolean;
+  /** Client answer #15: forfeit the deposit left after the deductions (needs applyDeposit). */
+  forfeitDeposit?: boolean;
+  /** #15: the part to forfeit; null = all of it. */
+  forfeitAmount?: number | null;
 };
 
 /** Plan A7: SettlementPaymentRequest — the tenant paid the balance a finalised settlement left. */
@@ -1361,9 +1379,16 @@ export type HoldoverVacatePreview = {
   dayRate: number;
   months: { month: string; days: number; amount: number }[];
   amount: number;
+  /** Client answer #14: the rent the day rate came from (the RENT line(s) covering the old end) and its window. */
+  basisRent: number;
+  basisRentFrom: string | null;
+  basisRentTo: string | null;
 };
 
-export type HoldoverVacateResult = { leaseId: string; amount: number; chargeId: string | null };
+/** `approved` false: the amount was changed, and the charge waits for approval. */
+export type HoldoverVacateResult = {
+  leaseId: string; amount: number; chargeId: string | null; computedAmount: number; approved: boolean;
+};
 
 /** PostLeaseDryRunResponse — every validation a real post would run, nothing written. */
 export type PostLeaseDryRunResponse = {
@@ -1534,6 +1559,19 @@ export type PenaltyAssessment = {
   /** F14-49 / F14-50: what raised the charge. */
   sourceType?: "TICKET" | "BOOKING" | null;
   sourceId?: string | null;
+  /** Client answer #14: an overstay's pricing; null on every other charge. */
+  overstayBasis?: OverstayBasis | null;
+};
+
+/** PenaltyAssessmentDTO.OverstayBasis — the rent an overstay was priced from, and any change to it. */
+export type OverstayBasis = {
+  rent: number | null;
+  rentFrom: string | null;
+  rentTo: string | null;
+  dayRate: number | null;
+  days: number | null;
+  computedAmount: number;
+  overrideReason: string | null;
 };
 
 /** LeaseJournalVoucherRequest: `amount` is net; `vatable` adds 5 % (refused on a lease without VAT). */
@@ -1775,8 +1813,9 @@ export const leaseApi = {
   /** A lease on hold whose renter left: the use-and-occupation charge for a move-out date. */
   holdoverVacatePreview: (id: string, movedOutOn: string) =>
     get<HoldoverVacatePreview>(`/leases/${id}/holdover/vacate-preview${qs({ movedOutOn })}`),
-  holdoverVacate: (id: string, movedOutOn: string, expectedAmount: number) =>
-    send<HoldoverVacateResult>("POST", `/leases/${id}/holdover/vacate`, { movedOutOn, expectedAmount }),
+  /** `amount`/`reason`: #14 — charge a different amount than computed (needs a reason; waits for approval). */
+  holdoverVacate: (id: string, movedOutOn: string, expectedAmount: number, amount?: number, reason?: string) =>
+    send<HoldoverVacateResult>("POST", `/leases/${id}/holdover/vacate`, { movedOutOn, expectedAmount, amount, reason }),
   /** `?dryRun=true` — every validation a post would run, nothing written. */
   dryRunPost: (id: string) => send<PostLeaseDryRunResponse>("POST", `/leases/${id}/post${qs({ dryRun: true })}`),
   amendLines: (id: string, body: AmendLeaseLinesInput) => send<PostLeaseResponse>("POST", `/leases/${id}/amend-lines`, body),

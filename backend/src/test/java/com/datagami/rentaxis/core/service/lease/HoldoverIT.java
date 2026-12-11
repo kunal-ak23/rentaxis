@@ -236,6 +236,117 @@ class HoldoverIT extends AbstractPostgresIT {
     }
 
     // ------------------------------------------------------------------
+    // Client answer #14 (11 Dec 2026): basis shown, amount editable, a change needs approval
+    // ------------------------------------------------------------------
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService penalties;
+
+    /** The preview names the rent the day rate came from: the expiring 60,000 line over its own year. */
+    @Test
+    void thePreviewShowsTheRentTheDayRateCameFrom() {
+        HoldoverService.VacatePreview p = holdover.previewVacate(oldLease, LocalDate.of(2025, 11, 15));
+        assertThat(p.basisRent()).isEqualByComparingTo("60000.00");
+        assertThat(p.basisRentFrom()).isEqualTo(OLD_START);
+        assertThat(p.basisRentTo()).isEqualTo(OLD_END);
+        assertThat(p.dayRate().multiply(BigDecimal.valueOf(365)).setScale(2, java.math.RoundingMode.HALF_UP))
+                .isEqualByComparingTo("60000.00");
+    }
+
+    /** The computed amount is approved at once, as before, and the charge keeps its basis. */
+    @Test
+    void anUnchangedAmountIsApprovedAtOnceAndKeepsItsBasis() {
+        LocalDate movedOut = LocalDate.of(2025, 11, 15);
+        HoldoverService.VacateResult r = holdover.vacate(oldLease,
+                new HoldoverService.VacateRequest(movedOut, new BigDecimal("7561.64"), new BigDecimal("7561.640"), null));
+
+        assertThat(r.approved()).isTrue();
+        var dto = penaltyDto(r.chargeId());
+        assertThat(dto.status().name()).isEqualTo("APPROVED");
+        assertThat(dto.overstayBasis()).isNotNull();
+        assertThat(dto.overstayBasis().rent()).isEqualByComparingTo("60000.00");
+        assertThat(dto.overstayBasis().rentFrom()).isEqualTo(OLD_START);
+        assertThat(dto.overstayBasis().rentTo()).isEqualTo(OLD_END);
+        assertThat(dto.overstayBasis().days()).isEqualTo(46);
+        assertThat(dto.overstayBasis().computedAmount()).isEqualByComparingTo("7561.64");
+        assertThat(dto.overstayBasis().overrideReason()).isNull();
+    }
+
+    /** A changed amount without a reason is refused, and nothing is charged or expired. */
+    @Test
+    void aChangedAmountNeedsAReason() {
+        assertThatThrownBy(() -> holdover.vacate(oldLease, new HoldoverService.VacateRequest(
+                LocalDate.of(2025, 11, 15), new BigDecimal("7561.64"), new BigDecimal("5000"), "  ")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Say why");
+        assertThat(lease(oldLease).getStatus()).isEqualTo(LeaseStatus.ON_HOLD);
+        assertThat(chargeCount()).isZero();
+    }
+
+    /** The stale-figure guard is still on the computed amount, whatever amount is charged. */
+    @Test
+    void aStaleComputedFigureIsStillRefused() {
+        assertThatThrownBy(() -> holdover.vacate(oldLease, new HoldoverService.VacateRequest(
+                LocalDate.of(2025, 11, 15), new BigDecimal("7000.00"), new BigDecimal("5000"), "agreed")))
+                .isInstanceOf(com.datagami.rentaxis.api.exception.FiguresChangedException.class);
+        assertThat(lease(oldLease).getStatus()).isEqualTo(LeaseStatus.ON_HOLD);
+    }
+
+    /**
+     * 5,000 instead of 7,561.64, with a reason: the charge stays PROPOSED with both figures and
+     * the reason, nothing is posted, the lease still expires. The user who changed it cannot
+     * approve it; another admin or accountant can, and the PEN is the changed amount.
+     */
+    @Test
+    void aChangedAmountWaitsForAnotherApprover() {
+        UUID maker = UUID.randomUUID();
+        authenticate(maker, "ROLE_TENANT_ADMIN");
+        HoldoverService.VacateResult r = holdover.vacate(oldLease, new HoldoverService.VacateRequest(
+                LocalDate.of(2025, 11, 15), new BigDecimal("7561.64"), new BigDecimal("5000"), "Agreed with the tenant"));
+
+        assertThat(r.approved()).isFalse();
+        assertThat(r.amount()).isEqualByComparingTo("5000.00");
+        assertThat(r.computedAmount()).isEqualByComparingTo("7561.64");
+        assertThat(lease(oldLease).getStatus()).isEqualTo(LeaseStatus.EXPIRED);
+        var dto = penaltyDto(r.chargeId());
+        assertThat(dto.status().name()).isEqualTo("PROPOSED");
+        assertThat(dto.amount()).isEqualByComparingTo("5000.00");
+        assertThat(dto.overstayBasis().computedAmount()).isEqualByComparingTo("7561.64");
+        assertThat(dto.overstayBasis().overrideReason()).isEqualTo("Agreed with the tenant");
+        assertThat(penJournals()).as("nothing posted while it waits").isZero();
+
+        assertThatThrownBy(() -> penalties.approve(r.chargeId(), TODAY, new BigDecimal("5000.00")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("another admin or accountant");
+        assertThat(penJournals()).isZero();
+
+        authenticate(UUID.randomUUID(), "ROLE_ACCOUNTANT");
+        assertThat(penalties.approve(r.chargeId(), TODAY, new BigDecimal("5000.00")).status().name()).isEqualTo("APPROVED");
+        assertThat(jdbc.queryForObject("""
+                select sum(l.credit) from journal_entries j join journal_lines l on l.journal_entry_id = j.id
+                where j.lease_id = ? and j.doc_type = 'PEN'""", BigDecimal.class, oldLease))
+                .isEqualByComparingTo("5000.00");
+    }
+
+    private com.datagami.rentaxis.api.dto.penalty.PenaltyAssessmentDTO penaltyDto(UUID id) {
+        return penalties.forSource(HoldoverService.SOURCE, oldLease).stream()
+                .filter(d -> d.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private long chargeCount() {
+        return jdbc.queryForObject("select count(*) from penalty_assessments where lease_id = ?", Long.class, oldLease);
+    }
+
+    private long penJournals() {
+        return jdbc.queryForObject("select count(*) from journal_entries where lease_id = ? and doc_type = 'PEN'",
+                Long.class, oldLease);
+    }
+
+    private static void authenticate(UUID user, String role) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.toString(), null,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(role))));
+    }
 
     private Lease lease(UUID id) {
         return tx.execute(s -> leaseRepo.findById(id).orElseThrow());

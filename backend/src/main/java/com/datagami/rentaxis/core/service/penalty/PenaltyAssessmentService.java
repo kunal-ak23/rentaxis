@@ -447,6 +447,7 @@ public class PenaltyAssessmentService {
         Lease lease = a.getLease();
         if (checkAccess) leaseAccessPolicy.requireManageable(lease);
         requireStatus(a, "approve", PenaltyAssessmentStatus.PROPOSED);
+        requireOtherApprover(a);
         // Read under the row lock, so a reduce that commits first is seen here.
         if (expectedAmount != null && expectedAmount.compareTo(a.getAmount()) != 0) {
             throw new com.datagami.rentaxis.api.exception.FiguresChangedException(PENALTY_CHANGED,
@@ -550,6 +551,38 @@ public class PenaltyAssessmentService {
                     approved.getId(), e.getMessage());
         }
         return dto(approved);
+    }
+
+    /**
+     * Client answer #14 (assumed segregation): an overstay charged at an amount other than the
+     * one computed is approved by someone other than the user who changed it. Every other
+     * charge keeps its existing rule.
+     */
+    private static void requireOtherApprover(PenaltyAssessment a) {
+        if (a.getAmountOverrideReason() == null || a.getProposedBy() == null) return;
+        if (a.getProposedBy().equals(currentUserId())) {
+            throw new BusinessRuleViolationException("You changed this overstay charge's amount, so another admin or"
+                    + " accountant must approve it.", "penalty.approverIsProposer", java.util.Map.of());
+        }
+    }
+
+    /**
+     * Client answer #14: what an overstay was priced from, recorded on the charge a holdover
+     * move-out raised, in the caller's transaction. {@code overrideReason} non-null means the
+     * user charged an amount other than {@code computed}.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordOverstayBasis(UUID id, BigDecimal rent, LocalDate rentFrom, LocalDate rentTo,
+                                    BigDecimal dayRate, int days, BigDecimal computed, String overrideReason) {
+        PenaltyAssessment a = repository.findById(id).orElseThrow(() -> new NotFoundException("Charge not found"));
+        a.setBasisRent(rent);
+        a.setBasisRentFrom(rentFrom);
+        a.setBasisRentTo(rentTo);
+        a.setBasisDayRate(dayRate);
+        a.setBasisDays(days);
+        a.setComputedAmount(computed);
+        a.setAmountOverrideReason(overrideReason);
+        repository.save(a);
     }
 
     // ------------------------------------------------------------------
@@ -1058,6 +1091,9 @@ public class PenaltyAssessmentService {
                 a.isVatable(), a.getVatAmount(), a.getSourceType(), a.getSourceId(),
                 // F15-18: VAT is set at approval; a proposal shows what approval will add.
                 a.getStatus() != PenaltyAssessmentStatus.PROPOSED ? (a.getVatAmount() == null ? BigDecimal.ZERO : a.getVatAmount())
-                        : a.isVatable() && a.getAmount() != null ? LeaseVat.vatOfNet(a.getAmount()) : BigDecimal.ZERO);
+                        : a.isVatable() && a.getAmount() != null ? LeaseVat.vatOfNet(a.getAmount()) : BigDecimal.ZERO,
+                a.getComputedAmount() == null ? null : new PenaltyAssessmentDTO.OverstayBasis(a.getBasisRent(),
+                        a.getBasisRentFrom(), a.getBasisRentTo(), a.getBasisDayRate(), a.getBasisDays(),
+                        a.getComputedAmount(), a.getAmountOverrideReason()));
     }
 }

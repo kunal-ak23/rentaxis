@@ -750,6 +750,159 @@ class TerminationSettlementIT extends AbstractPostgresIT {
     }
 
     // ------------------------------------------------------------------
+    // Client answer #15 (11 Dec 2026): forfeit the security deposit on a termination
+    // ------------------------------------------------------------------
+
+    @Autowired com.datagami.rentaxis.core.service.noc.NocEligibilityService nocEligibility;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /**
+     * An early-termination fee of 6,000 against the 5,239.73 the landlord owes leaves the
+     * tenant owing 760.27; the 3,000 deposit pays that first, and the 2,239.73 left is
+     * forfeited (the default: all of it) instead of refunded.
+     */
+    private void draftForfeit(UUID leaseId, Boolean apply, String amount) {
+        SaveSettlementDTO dto = new SaveSettlementDTO();
+        dto.setDeductions(List.of(deduction(DeductionCategory.EARLY_TERMINATION_FEE, "6000")));
+        dto.setApplyDeposit(apply);
+        dto.setForfeitDeposit(true);
+        dto.setForfeitAmount(amount == null ? null : new BigDecimal(amount));
+        settlement.saveDraft(leaseId, dto, null);
+    }
+
+    @Test
+    void aForfeitedDepositIsWhatTheDeductionsLeaveAndIsCreditedToForfeitedIncome() {
+        UUID leaseId = terminatedAndRecognised();
+        draftForfeit(leaseId, true, null);
+
+        SettlementStatementDTO statement = settlement.statement(leaseId);
+        assertThat(statement.forfeitAllowed()).isTrue();
+        assertThat(statement.forfeitDeposit()).isTrue();
+        assertThat(statement.balanceBeforeDeposit()).as("−5,239.73 + 6,000").isEqualByComparingTo("760.27");
+        assertThat(statement.depositForfeitable()).as("3,000 − 760.27").isEqualByComparingTo("2239.73");
+        assertThat(statement.depositForfeited()).isEqualByComparingTo("2239.73");
+        assertThat(statement.netRefund()).isEqualByComparingTo("0.00");
+        assertThat(statement.refundPayable()).isEqualByComparingTo("0.00");
+
+        SettlementResponseDTO done = finalizeAt(leaseId, "0.00");
+
+        assertThat(done.getDepositForfeited()).isEqualByComparingTo("2239.73");
+        assertThat(done.getRefundAmount()).isEqualByComparingTo("0.00");
+        assertThat(done.getBalanceDue()).isEqualByComparingTo("0.00");
+        UUID stl = done.getJournalId();
+        assertThat(debitOn(stl, leaf(AccountRole.SECURITY_DEPOSIT))).isEqualByComparingTo("3000.00");
+        assertThat(creditOn(stl, leaf(AccountRole.FORFEITED_INCOME))).isEqualByComparingTo("2239.73");
+        assertThat(creditOn(stl, leaf(AccountRole.RENT_PENALTY))).isEqualByComparingTo("6000.00");
+        assertThat(creditOn(stl, leaf(AccountRole.RENTER_REFUND_PAYABLE))).isEqualByComparingTo("0.00");
+        assertThat(creditOn(stl, leaf(AccountRole.OUTPUT_VAT))).as("a forfeited deposit carries no VAT")
+                .isEqualByComparingTo("0.00");
+        assertThat(linesOf(stl)).filteredOn(l -> SettlementService.FORFEIT_NARRATION.equals(l.getNarration()))
+                .as("one forfeited-income line, on the contract's property").hasSize(1)
+                .allSatisfy(l -> assertThat(l.getPropertyId()).isEqualTo(fixtures.property().getId()));
+        assertThat(balanceOf(AccountRole.SECURITY_DEPOSIT, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.RENTER_REFUND_PAYABLE, leaseId)).isEqualByComparingTo("0.00");
+        assertThat(balanceOf(AccountRole.FORFEITED_INCOME, leaseId)).isEqualByComparingTo("-2239.73");
+        assertTrialBalanceBalances();
+
+        String pdf = statementHtml(leaseId);
+        assertThat(pdf).contains("FINALISED").contains("Security deposit forfeited").contains("2,239.73")
+                .contains("forfeited on termination and not refunded");
+    }
+
+    @Test
+    void aPartialForfeitRefundsTheRest() {
+        UUID leaseId = terminatedAndRecognised();
+        draftForfeit(leaseId, true, "1000");
+        assertThat(statementHtml(leaseId)).contains("DRAFT").contains("Security deposit forfeited").contains("1,000.00");
+
+        SettlementResponseDTO done = finalizeAt(leaseId, "1239.73");
+
+        assertThat(done.getDepositForfeited()).isEqualByComparingTo("1000.00");
+        assertThat(done.getRefundAmount()).isEqualByComparingTo("1239.73");
+        assertThat(creditOn(done.getJournalId(), leaf(AccountRole.FORFEITED_INCOME))).isEqualByComparingTo("1000.00");
+        assertThat(creditOn(done.getJournalId(), leaf(AccountRole.RENTER_REFUND_PAYABLE))).isEqualByComparingTo("1239.73");
+        assertTrialBalanceBalances();
+    }
+
+    /** Rent paid ahead is the tenant's money, not deposit: at most the 3,000 deposit is forfeited. */
+    @Test
+    void aForfeitNeverTakesMoreThanTheDeposit() {
+        UUID leaseId = terminatedAndRecognised();
+        SaveSettlementDTO dto = new SaveSettlementDTO();
+        dto.setDeductions(List.of());
+        dto.setApplyDeposit(true);
+        dto.setForfeitDeposit(true);
+        settlement.saveDraft(leaseId, dto, null);
+
+        SettlementStatementDTO statement = settlement.statement(leaseId);
+        assertThat(statement.depositForfeited()).isEqualByComparingTo("3000.00");
+        assertThat(statement.netRefund()).as("the 5,239.73 paid ahead is still refunded").isEqualByComparingTo("5239.73");
+    }
+
+    @Test
+    void aForfeitIsRefusedWithoutTheDepositAppliedBeyondTheRemainderOrWithNothingLeft() {
+        UUID leaseId = terminatedAndRecognised();
+        assertThatThrownBy(() -> draftForfeit(leaseId, false, null))
+                .isInstanceOf(BusinessRuleViolationException.class).hasMessageContaining("apply it against the balance");
+        assertThatThrownBy(() -> draftForfeit(leaseId, true, "2239.74"))
+                .isInstanceOf(BusinessRuleViolationException.class).hasMessageContaining("at most 2,239.73");
+
+        SaveSettlementDTO eaten = new SaveSettlementDTO();
+        eaten.setDeductions(List.of(deduction(DeductionCategory.EARLY_TERMINATION_FEE, "9000")));
+        eaten.setApplyDeposit(true);
+        eaten.setForfeitDeposit(true);
+        assertThatThrownBy(() -> settlement.saveDraft(leaseId, eaten, null))
+                .isInstanceOf(BusinessRuleViolationException.class).hasMessageContaining("Nothing is left of the deposit");
+    }
+
+    /** A contract that simply expired refunds its deposit: forfeiting is a termination's. */
+    @Test
+    void aForfeitIsOnlyForATermination() {
+        UUID leaseId = sampleResidences();
+        jdbc.update("update leases set not_renewing_at = now() where id = ?", leaseId);
+        leaseService.markExpired(leaseId, END.plusDays(1));
+
+        assertThat(settlement.statement(leaseId).forfeitAllowed()).isFalse();
+        SaveSettlementDTO dto = new SaveSettlementDTO();
+        dto.setDeductions(List.of());
+        dto.setApplyDeposit(true);
+        dto.setForfeitDeposit(true);
+        assertThatThrownBy(() -> settlement.saveDraft(leaseId, dto, null))
+                .isInstanceOf(BusinessRuleViolationException.class).hasMessageContaining("terminated contract");
+    }
+
+    /**
+     * A forfeit changed after saving is asked again at finalise: the ledger moved (here, a
+     * draft saved before the fee was raised), and the stored amount is now beyond what is left.
+     */
+    @Test
+    void finaliseAsksTheForfeitAgain() {
+        UUID leaseId = terminatedAndRecognised();
+        draftForfeit(leaseId, true, "2000");
+        jdbc.update("update lease_settlement_deductions set amount = 6500 where settlement_id ="
+                + " (select id from lease_settlements where lease_id = ?)", leaseId);
+        assertThatThrownBy(() -> finalizeAt(leaseId, "0.00"))
+                .isInstanceOf(BusinessRuleViolationException.class).hasMessageContaining("at most 1,739.73");
+    }
+
+    /** NOC: a forfeited deposit is settled — no "deposit still held" blocker once finalised. */
+    @Test
+    void aForfeitedDepositDoesNotHoldUpTheNoc() {
+        UUID leaseId = terminatedAndRecognised();
+        draftForfeit(leaseId, true, null);
+        var before = tx.execute(s -> nocEligibility.evaluate(leaseRepo.findById(leaseId).orElseThrow()));
+        assertThat(before.blockers()).extracting(com.datagami.rentaxis.api.dto.noc.NocBlockerDTO::code)
+                .contains("SETTLEMENT_DRAFT");
+
+        finalizeAt(leaseId, "0.00");
+
+        var after = tx.execute(s -> nocEligibility.evaluate(leaseRepo.findById(leaseId).orElseThrow()));
+        assertThat(after.blockers()).extracting(com.datagami.rentaxis.api.dto.noc.NocBlockerDTO::code)
+                .doesNotContain("DEPOSIT_HELD", "NOT_SETTLED");
+        assertThat(after.eligible()).as(after.summary()).isTrue();
+    }
+
+    // ------------------------------------------------------------------
     // tenant scoping
     // ------------------------------------------------------------------
 
