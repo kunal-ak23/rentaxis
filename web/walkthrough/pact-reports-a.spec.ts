@@ -667,6 +667,7 @@ test('00 provision a tenant, three roles, Sample Tower, two tenants, two posted 
             chequeNumber: transfer ? null : String(CHQ_BASE + n++),
             chequeDate: dueToday.has(c.id) ? TODAY : c.chequeDate,
             payeeBank: transfer ? null : 'Sample Bank',
+            ...(transfer ? {} : { routingNumber: '302620122', draweeAccountNo: '1012345678901' }), // MICR line, required to post
         };
     });
     await adminApi('PUT', `/api/v1/leases/${draftA.id}/cheques`, editedA);
