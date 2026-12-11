@@ -64,6 +64,13 @@ services:
       # stack behaves exactly as before until the secrets are configured.
       - APP_AUTH_TOKEN_SECRET=${APP_AUTH_TOKEN_SECRET:-}
       - INTERNAL_PROXY_SECRET=${INTERNAL_PROXY_SECRET:-}
+      # Who may authenticate with the legacy X-User-* headers. "internal": only
+      # the web server (X-Internal-Auth = INTERNAL_PROXY_SECRET, over this
+      # Docker network); every other caller needs a bearer token. The backend
+      # refuses to start in this mode unless INTERNAL_PROXY_SECRET and
+      # APP_AUTH_TOKEN_SECRET are both set: failing the deploy is safer than
+      # silently trusting forged headers again. Local dev defaults to "allow".
+      - APP_AUTH_LEGACY_HEADERS=${APP_AUTH_LEGACY_HEADERS:-internal}
       # Signs the public renewal-intent links (audit B-F5, #129). Required: under
       # the prod profile the backend refuses to start when it is unset or equals
       # the dev default committed in application.yml.
@@ -107,9 +114,10 @@ services:
       - NEXTAUTH_URL=${NEXTAUTH_URL}
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
       - BACKEND_URL=http://backend:8080
-      # Attached as X-Internal-Auth by the Next.js proxy so the backend can tell
-      # proxy-asserted SUPER_ADMIN headers from client-forged ones. Empty
-      # default = gate off (pre-rollout behaviour unchanged).
+      # Attached as X-Internal-Auth by the Next.js server on every backend call.
+      # With the backend on APP_AUTH_LEGACY_HEADERS=internal it is the only thing
+      # that lets the web's X-User-* headers through, so it must equal the
+      # backend's INTERNAL_PROXY_SECRET or the whole dashboard gets 401.
       - INTERNAL_PROXY_SECRET=${INTERNAL_PROXY_SECRET:-}
       # Guard phone sign-in on the web (/auth/guard): the Firebase web app of the
       # project the backend verifies guard tokens for. Public values, served to the

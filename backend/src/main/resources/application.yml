@@ -176,12 +176,19 @@ app:
     # NO dev fallback here (unlike app.renewal.token-secret): a baked-in
     # secret reaching prod IS the header-spoofing vulnerability this fixes.
     token-secret: ${APP_AUTH_TOKEN_SECRET:}
-    # Shared secret the web proxy attaches as X-Internal-Auth when asserting
-    # SUPER_ADMIN via legacy headers. Empty => gate off (compat); set => any
-    # legacy SUPER_ADMIN request without the matching header gets 403.
+    # Shared secret the web server attaches as X-Internal-Auth on every
+    # legacy-header request. Empty => gate off (compat); set => any legacy
+    # SUPER_ADMIN request without the matching header gets 403, and under
+    # legacy-headers=internal any request without it needs a bearer token.
     internal-proxy-secret: ${INTERNAL_PROXY_SECRET:}
-    # Phase-2 kill switch. "allow" (default) keeps the legacy header path;
-    # "deny" rejects any non-public request lacking a valid bearer token.
+    # Who may authenticate with the legacy X-User-* headers (ApiSecurityFilter):
+    #   allow    (default, local dev) anyone — open to forgery behind a public edge;
+    #   internal (production) only the web server, proven by X-Internal-Auth =
+    #            internal-proxy-secret; everyone else needs a bearer token. The
+    #            backend refuses to start in this mode unless BOTH
+    #            INTERNAL_PROXY_SECRET and APP_AUTH_TOKEN_SECRET are set;
+    #   deny     no one — 401s the web dashboard too, which has no bearer token.
+    # Any other value is a startup error.
     legacy-headers: ${APP_AUTH_LEGACY_HEADERS:allow}
     apple:
       # Sign in with Apple server-to-server credentials (Apple Developer ->
