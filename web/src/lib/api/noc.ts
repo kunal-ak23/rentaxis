@@ -51,6 +51,8 @@ export const nocApi = {
   reject: (id: string, note: string) => apiSend<NocRequest>("POST", `/noc-requests/${id}/reject`, { note }),
   revoke: (id: string, note: string) => apiSend<NocRequest>("POST", `/noc-requests/${id}/revoke`, { note }),
   certificateUrl: (id: string) => `/api/proxy/v1/noc-requests/${id}/certificate`,
+  /** The move-out letter to the security team: approved requests only, staff only. */
+  securityLetterUrl: (id: string) => `/api/proxy/v1/noc-requests/${id}/security-letter`,
 };
 
 /** The blockers a refusal carried (`noc.blocked`), so the panel can list them; empty otherwise. */

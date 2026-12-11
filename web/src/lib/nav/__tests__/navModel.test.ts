@@ -24,8 +24,8 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
                 "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger",
                 "purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques", "opening-items",
                 "aging", "advances-paid", "vendors", "customers",
-                "accounts", "journals", "general-ledger", "opening-balances", "recognition", "bank-accounts", "bank-reconciliation",
-                "reports-hub", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return",
+                "accounts", "journals", "general-ledger", "opening-balances", "recognition", "revenue-recognition", "bank-accounts", "bank-reconciliation",
+                "reports-hub", "lease-dump", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return",
                 "fiscal", "account-template", "charge-types", "import-batches", "reconciliation"]],
             ["operations", ["tickets", "bookings", "staff"]],
             ["settings", ["organisation", "users", "rent", "payments"]],
@@ -47,7 +47,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
             ["leasing", ["contracts", "renewal-season", "noc-requests", "contract-files", "tenants", "properties", "enquiry"]],
             ["collection", ["deposit", "due", "overdue", "returned", "post-dated", "penalties", "all"]],
             // Penalties stays on the Collection rail; Accounting no longer repeats it beside AP ageing.
-            ["accounting", ["aging", "reports-hub", "property-pl", "property-statement", "balance-sheet"]],
+            ["accounting", ["aging", "reports-hub", "lease-dump", "property-pl", "property-statement", "balance-sheet"]],
             ["operations", ["tickets", "bookings"]],
             ["more", ["meetings", "gatepass", "gatepass-approvals", "gatepass-settings"]],
         ]);

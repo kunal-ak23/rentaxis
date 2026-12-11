@@ -129,6 +129,14 @@ public class NocRequest extends BaseTenantEntity {
     @Column(name = "document_id")
     private UUID documentId;
 
+    /** The security letter's {@code yyyy/mm/nnn} reference, assigned at its first generation (changeset 213). */
+    @Column(name = "security_letter_ref", length = 20)
+    private String securityLetterRef;
+
+    /** The day the letter was numbered: printed on it, and the reference's year and month. */
+    @Column(name = "security_letter_issued_on")
+    private LocalDate securityLetterIssuedOn;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 

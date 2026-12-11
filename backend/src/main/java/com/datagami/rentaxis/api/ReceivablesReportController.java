@@ -5,7 +5,10 @@ import com.datagami.rentaxis.core.service.report.grid.ExportFormat;
 import com.datagami.rentaxis.core.service.report.grid.ReportCaps;
 import com.datagami.rentaxis.core.service.report.grid.ReportFiles;
 import com.datagami.rentaxis.core.service.report.grid.ReportLabels;
+import com.datagami.rentaxis.core.service.report.receivables.ReceivableAgeing;
 import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService;
+import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.AgeingOptions;
+import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.AgeingView;
 import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.ArFilter;
 import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.BounceFilter;
 import com.datagami.rentaxis.core.service.report.receivables.ReportSheet;
@@ -27,7 +30,9 @@ import java.util.UUID;
  * Accounting › Accounts Receivable and Accounts Payable reports (the client accountant's list of 5 Dec 2026): Tenant
  * Outstanding, AR Ageing, Unit-wise Receivables, Cheque Bounce and Advance Paid. Each has a JSON endpoint for one
  * screen page and one {@code /<key>.{format}} handler for its xlsx, pdf and csv files ({@code hide} names the columns
- * hidden on screen, left out of the file). Read-only.
+ * hidden on screen, left out of the file). Read-only. The AR Ageing defaults to the client's year-end ageing (10 Dec
+ * 2026): by invoice day, 30-day buckets up to a year, one row per tenant; {@code basis=DUE&buckets=STANDARD&view=CONTRACT}
+ * is #508's report.
  *
  * <p>Finance roles only, as the other finance registers, with an explicit {@code @PreAuthorize} on every method.
  * Organisation required ({@code OrganisationRequiredInterceptor}). A file over its format's row cap is a 422.</p>
@@ -82,9 +87,13 @@ public class ReceivablesReportController {
     public ReportGridDTO arAgeing(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
             @RequestParam(required = false) UUID propertyId,
+            @RequestParam(defaultValue = "INVOICE") ReceivableAgeing.Basis basis,
+            @RequestParam(defaultValue = "MONTHLY") ReceivableAgeing.Buckets buckets,
+            @RequestParam(defaultValue = "TENANT") AgeingView view,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "en") String lang) {
-        return json(service.ageing(new ArFilter(asOf, propertyId, true, lang), callerName()), page);
+        return json(service.ageing(new ArFilter(asOf, propertyId, true, lang), new AgeingOptions(basis, buckets, view),
+                callerName()), page);
     }
 
     @GetMapping("/ar-ageing.{format:xlsx|pdf|csv}")
@@ -93,9 +102,13 @@ public class ReceivablesReportController {
             @PathVariable String format,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
             @RequestParam(required = false) UUID propertyId,
+            @RequestParam(defaultValue = "INVOICE") ReceivableAgeing.Basis basis,
+            @RequestParam(defaultValue = "MONTHLY") ReceivableAgeing.Buckets buckets,
+            @RequestParam(defaultValue = "TENANT") AgeingView view,
             @RequestParam(required = false) List<String> hide,
             @RequestParam(defaultValue = "en") String lang) {
-        return file(format, service.ageing(new ArFilter(asOf, propertyId, true, lang), callerName()), hide);
+        return file(format, service.ageing(new ArFilter(asOf, propertyId, true, lang),
+                new AgeingOptions(basis, buckets, view), callerName()), hide);
     }
 
     // ------------------------------------------------------------------ Unit-wise Receivables

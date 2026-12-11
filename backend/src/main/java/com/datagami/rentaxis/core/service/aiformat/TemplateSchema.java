@@ -65,7 +65,7 @@ public record TemplateSchema(List<SheetSpec> sheets) {
             "renters", Set.of("name", "email", "phone"),
             "tenancy contracts", Set.of("propertyname", "unitnumber", "renteremail", "startdate", "enddate"),
             "leases", Set.of("propertyname", "unitnumber", "renteremail", "startdate", "enddate"),
-            "cheques", Set.of("propertyname", "unitnumber", "renteremail", "duedate", "amount"),
+            "cheques", Set.of("propertyname", "unitnumber", "renteremail", "duedate", "amount", "routingno", "accountno"),
             "parking", Set.of("propertyname", "baynumber"));
 
     /** Older sheet names a model (or a person) may still use, mapped to the template's names when those exist. */

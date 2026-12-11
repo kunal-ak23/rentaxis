@@ -12,7 +12,8 @@ import java.io.IOException;
  * A synthetic "client-style" rent roll — every name, number and address is invented.
  * One row per contract, cheques spread across repeated columns, day-first two-digit
  * dates, an Arabic name column, TT / Cheque / Cash modes, "Tower A - G01" unit strings,
- * one bank per contract (the import needs it on cheque and transfer rows),
+ * one bank per contract (the import needs it on cheque and transfer rows)
+ * with its MICR routing (9 digits) and account number (every cheque row needs both),
  * a merged title row above the headers and a totals row at the bottom.
  */
 final class ClientStyleFixture {
@@ -22,21 +23,21 @@ final class ClientStyleFixture {
     static final String[] HEADERS = {
             "S.No", "Tenant Name", "اسم المستأجر", "Unit", "Mobile", "Email",
             "Start", "End", "Annual Rent", "Mode",
-            "Chq1 No", "Chq1 Date", "Chq1 Amt", "Chq2 No", "Chq2 Date", "Chq2 Amt", "Remarks", "Bank"};
+            "Chq1 No", "Chq1 Date", "Chq1 Amt", "Chq2 No", "Chq2 Date", "Chq2 Amt", "Remarks", "Bank", "Routing", "Acct"};
 
     static final String[][] ROWS = {
             {"1", "Omar Haddad", "عمر حداد", "Tower A - G01", "050 111 2233", "Omar@Example.com",
                     "01/03/25", "28/02/26", "AED 60,000", "Cheque",
-                    "000101", "01/03/25", "30,000", "000102", "01/09/25", "30,000", "corner unit", "Emirates NBD"},
+                    "000101", "01/03/25", "30,000", "000102", "01/09/25", "30,000", "corner unit", "Emirates NBD", "302620122", "1012345678901"},
             {"2", "Lina Saeed", "لينا سعيد", "Tower A - G02", "+971 50 222 3344", "lina@example.com",
                     "15/04/25", "14/04/26", "48000", "TT",
-                    "TT-REF-1", "15/04/25", "48,000", "", "", "", "", "ADCB"},
+                    "TT-REF-1", "15/04/25", "48,000", "", "", "", "", "ADCB", "302620122", "1012345678902"},
             {"3", "Karim Nassar", "كريم نصار", "Tower B / 101", "٠٥٥٣٣٣٤٤٥٥", "karim@example.com",
                     "1/6/2025", "31/5/2026", "36,500.00", "Cash",
-                    "", "01/06/25", "36,500", "", "", "", "", ""},
+                    "", "01/06/25", "36,500", "", "", "", "", "", "302620122", "1012345678903"},
             {"4", "Omar Haddad", "عمر حداد", "Tower A - G03", "050 111 2233", "omar@example.com",
                     "01/03/25", "28/02/26", "AED 20,000", "Cheque",
-                    "000201", "01/03/25", "20,000", "", "", "", "", "Emirates NBD"},
+                    "000201", "01/03/25", "20,000", "", "", "", "", "Emirates NBD", "302620122", "1012345678901"},
     };
 
     private ClientStyleFixture() {
@@ -106,7 +107,7 @@ final class ClientStyleFixture {
                   {"sheet":"Tenancy Contracts","sourceSheet":"Tenancy List","dedupeBy":[],"groups":[],
                    "columns":[%s,%s,%s,%s,%s,%s,%s,%s]},
                   {"sheet":"Cheques","sourceSheet":"Tenancy List","dedupeBy":[],
-                   "columns":[%s,%s,%s,%s,%s,%s],
+                   "columns":[%s,%s,%s,%s,%s,%s,%s,%s],
                    "groups":[
                     {"label":"Cheque 1","columns":[%s,%s,%s,%s]},
                     {"label":"Cheque 2","columns":[%s,%s,%s,%s]}]},
@@ -127,6 +128,8 @@ final class ClientStyleFixture {
                 property, unit, email, col("Method", "SOURCE", "J", "", "ENUM", "AUTO", "", 0, MODES, "HIGH"),
                 col("InstallmentNo", "GROUP_NUMBER", "", "", "NONE", "AUTO", "", 0, "[]", "HIGH"),
                 src("Bank", "R"),
+                src("RoutingNo", "S"),
+                src("AccountNo", "T"),
                 src("UniqueId", "K"),
                 col("DueDate", "SOURCE", "L", "", "DATE", "DMY", "", 0, "[]", "HIGH"),
                 col("ChequeOrPaymentDate", "SOURCE", "L", "", "DATE", "DMY", "", 0, "[]", "HIGH"),

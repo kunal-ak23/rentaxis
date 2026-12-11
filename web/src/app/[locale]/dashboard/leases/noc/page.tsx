@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Download, ExternalLink } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, ShieldCheck } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { Link } from "@/i18n/routing";
 import { hasPermission, type UserRole } from "@/lib/rbac";
@@ -55,11 +55,12 @@ export default function NocRequestsPage() {
         return () => { alive = false; };
     }, [status, propertyId, page, size, canView]);
 
-    const download = async (id: string, number: string | null) => {
+    const download = async (id: string, number: string | null, letter = false) => {
         setDownloadFailed(false);
-        const res = await fetch(nocApi.certificateUrl(id)).catch(() => null);
+        const res = await fetch(letter ? nocApi.securityLetterUrl(id) : nocApi.certificateUrl(id)).catch(() => null);
         if (!res?.ok) { setDownloadFailed(true); return; }
-        await saveResponse(res, `${(number ?? "NOC").replace(/[^A-Za-z0-9-]/g, "-")}.pdf`);
+        const base = (number ?? "NOC").replace(/[^A-Za-z0-9-]/g, "-");
+        await saveResponse(res, letter ? `${base}-security-letter.pdf` : `${base}.pdf`);
     };
 
     return (
@@ -133,6 +134,14 @@ export default function NocRequestsPage() {
                                             <button type="button" onClick={() => void download(r.id, r.nocNumber)}
                                                 aria-label={t("download")} className="p-1 text-primary hover:text-primary/80 cursor-pointer">
                                                 <Download size={14} />
+                                            </button>
+                                        )}
+                                        {r.status === "APPROVED" && (
+                                            <button type="button" data-testid="noc-security-letter"
+                                                onClick={() => void download(r.id, r.nocNumber, true)}
+                                                aria-label={t("securityLetter")} title={t("securityLetter")}
+                                                className="p-1 text-primary hover:text-primary/80 cursor-pointer">
+                                                <ShieldCheck size={14} />
                                             </button>
                                         )}
                                         <Link href={`/dashboard/leases/${r.leaseId}?tab=noc`} data-testid="noc-open"

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertTriangle, CheckCircle2, Download, FileCheck2, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, FileCheck2, ShieldCheck, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { hasRole, type UserRole } from "@/lib/rbac";
 import { formatCurrency, formatDate } from "@/lib/format";
 
@@ -219,6 +219,20 @@ export default function NocPanel({ leaseId, userRole, userId }: {
                         }}
                         className={`${button} bg-primary text-white`}>
                         <Download size={14} /> {t("download")}
+                    </button>
+                    <button type="button" data-testid="noc-security-letter" disabled={busy}
+                        onClick={async () => {
+                            setError(null);
+                            try {
+                                const res = await fetch(nocApi.securityLetterUrl(current.id));
+                                if (!res.ok) throw new Error(String(res.status));
+                                await saveResponse(res, `${(current.nocNumber ?? "NOC").replace(/[^A-Za-z0-9-]/g, "-")}-security-letter.pdf`);
+                            } catch {
+                                setError(t("actionFailed"));
+                            }
+                        }}
+                        className={`${button} border border-primary text-primary`}>
+                        <ShieldCheck size={14} /> {t("securityLetter")}
                     </button>
                     {canRevoke && revokeBox(current)}
                 </div>

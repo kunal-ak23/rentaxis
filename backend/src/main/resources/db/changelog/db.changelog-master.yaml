@@ -424,4 +424,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/212-follow-up-due-notified.yaml
   - include:
+      file: db/changelog/changesets/213-noc-security-letter-ref.yaml
+  - include:
       file: db/changelog/changesets/215-import-previews.yaml
