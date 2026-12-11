@@ -118,7 +118,9 @@ export async function revealCursor(page) {
  *   from global search; the contract journey ones (47-51) pass through it.
  */
 export const PRIVACY_SENSITIVE_TUTORIALS = new Set(['02', '10', '11', '12', '13', '14', '17', '18', '19', '20', '34', '35', '36',
-  '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51']);
+  '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51',
+  // Silent client-demo flows (tutorials/record-silent.sh, scenarios 60-69).
+  '60', '61', '62', '63', '64', '65', '66', '67', '68', '69']);
 
 export const CAPTURE_STYLE_RULES = [
   'nextjs-portal, [data-nextjs-toast], #__next-build-watcher { display: none !important; }',
