@@ -25,7 +25,7 @@ describe("report catalog", () => {
     });
 
     it("filters by role", () => {
-        expect(visibleReports("PROPERTY_MANAGER").map(e => e.key)).toEqual(["property-pl", "property-statement", "balance-sheet", "payables-aging"]);
+        expect(visibleReports("PROPERTY_MANAGER").map(e => e.key)).toEqual(["lease-dump", "property-pl", "property-statement", "balance-sheet", "payables-aging"]);
         expect(visibleReports("ACCOUNTANT").map(e => e.key)).toEqual(expect.arrayContaining([
             "tenant-ledger", "tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "advances-paid"]));
         expect(visibleReports("RENTER")).toEqual([]);
@@ -38,14 +38,14 @@ describe("report catalog", () => {
         expect(ids("receivable")).toEqual(expect.arrayContaining(["tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "tenant-ledger"]));
         expect(ids("payable")).toEqual(expect.arrayContaining(["advances-paid"]));
         expect(ids("generalLedger")).toEqual(expect.arrayContaining(["general-ledger"]));
-        expect(ids("reports")).toEqual(["reports-hub", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]);
+        expect(ids("reports")).toEqual(["reports-hub", "lease-dump", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]);
         const all = nav.flatMap(g => g.items.map(i => i.id));
         for (const e of REPORT_CATALOG.filter(r => r.nav)) {
             expect(all.filter(id => id === e.key), e.key).toHaveLength(1);
             expect(ids(e.nav!.group), e.key).toContain(e.key);
         }
         expect(catalogNavItems("reports").map(i => i.testId))
-            .toEqual(["sidebar-trial-balance", "sidebar-company-pl", "sidebar-property-pl", "sidebar-property-statement", "sidebar-balance-sheet", "sidebar-vat-return"]);
+            .toEqual(["sidebar-lease-dump", "sidebar-trial-balance", "sidebar-company-pl", "sidebar-property-pl", "sidebar-property-statement", "sidebar-balance-sheet", "sidebar-vat-return"]);
         expect(() => catalogNavItem("payables-aging")).toThrow();
     });
 

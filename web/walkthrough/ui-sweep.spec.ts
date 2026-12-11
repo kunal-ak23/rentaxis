@@ -160,6 +160,7 @@ test('00 provision an organisation, the three roles and a posted contract', asyn
         id: c.id, seqNo: c.seqNo, amount: c.amount, mode: c.mode, debitAccountId: c.debitAccountId, narration: c.narration,
         postingDate: c.postingDate, chequeNumber: `SW${SUFFIX}${c.seqNo}`,
         chequeDate: c.chequeDate ?? c.dueDate ?? c.postingDate, payeeBank: c.payeeBank ?? 'Emirates NBD', payerName: c.payerName,
+        routingNumber: '302620122', draweeAccountNo: '1012345678901', // MICR line, required to post
     })));
     const posted = await postLease(admin.id, admin.role, tenant.id, draft.id);
 

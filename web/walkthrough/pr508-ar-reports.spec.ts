@@ -391,6 +391,7 @@ test('00 provision a tenant, three roles, two buildings, three contracts and a s
                 debitAccountId: c.debitAccountId, payerName: c.payerName, rowKind: c.rowKind, vatAmount: c.vatAmount,
                 mode, chequeNumber: mode === 'PDC' ? String(chq++) : null, chequeDate: e.chequeDate ?? c.chequeDate,
                 payeeBank: mode === 'PDC' ? 'Sample Bank' : null,
+                ...(mode === 'PDC' ? { routingNumber: '302620122', draweeAccountNo: '1012345678901' } : {}), // MICR line, required to post
             };
         }));
         const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);

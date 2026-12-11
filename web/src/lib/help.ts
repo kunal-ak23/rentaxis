@@ -124,6 +124,7 @@ export const HELP_PAGE_MAP: Record<string, PageHelpEntry> = {
   '/dashboard/finance/general-ledger': { article: 'finance--ledgers-and-reports', videos: ['18', '37'] },
   '/dashboard/finance/tenant-ledger': { article: 'finance--ledgers-and-reports', videos: ['37'] },
   '/dashboard/finance/trial-balance': { article: 'finance--ledgers-and-reports', videos: ['37'] },
+  '/dashboard/finance/reports/lease-dump': { article: 'finance--ledgers-and-reports' },
   '/dashboard/finance/recognition': { article: 'finance--month-end', videos: ['36'] },
   '/dashboard/finance/bank-accounts': { article: 'finance--payables', videos: ['19'] },
   '/dashboard/finance/bank-reconciliation': { article: 'finance--month-end', videos: ['45'] },

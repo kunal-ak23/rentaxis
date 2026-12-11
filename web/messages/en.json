@@ -6485,7 +6485,21 @@
     "rrRraTie": "RRA tie",
     "rrNoBuilding": "No building on the GL line",
     "rrOtherIncome": "Includes other income on the contracts (use and occupation, journal vouchers): {amount}",
-    "rrInfoNote": "Contract rent and total days are for information: Expected follows each rent segment at its own day rate (an extended or amended contract has more than one). Other income is outside the per-day check and inside the GL tie-out."
+    "rrInfoNote": "Contract rent and total days are for information: Expected follows each rent segment at its own day rate (an extended or amended contract has more than one). Other income is outside the per-day check and inside the GL tie-out.",
+    "leaseDump": "Contract Dump",
+    "descLeaseDump": "Every contract ever created, one row each, in any status: dates, rent, discounts, other charges, VAT, deposit, instalments, Ejari reference, parking and who created and posted it. A renewal is its own row and names the contract it renews.",
+    "sumContracts": "Contracts {from}–{to} of {total}",
+    "leaseStatusFilter": "Contract status",
+    "allStatuses": "All statuses",
+    "lsDRAFT": "Draft",
+    "lsPENDING_SIGNATURE": "Pending signature",
+    "lsACTIVE": "Active",
+    "lsNOTICE_GIVEN": "Notice given",
+    "lsON_HOLD": "On hold",
+    "lsEXPIRED": "Expired",
+    "lsTERMINATED": "Terminated",
+    "lsRENEWED": "Renewed",
+    "lsCLOSED": "Closed"
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",

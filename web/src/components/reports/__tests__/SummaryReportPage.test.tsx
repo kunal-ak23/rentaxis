@@ -38,6 +38,7 @@ describe("summary reports", () => {
         const backendKey: Record<string, string> = {
             "tenant-outstanding": "tenant-outstanding", "ar-ageing": "ar-ageing", "unit-receivables": "unit-receivables",
             "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid", "revenue-recognition": "revenue-recognition",
+            "lease-dump": "lease-dump",
         };
         for (const key of Object.keys(SUMMARY_REPORTS)) {
             const entry = REPORT_CATALOG.find(r => r.key === backendKey[key]);
@@ -69,5 +70,66 @@ describe("summary reports", () => {
         global.fetch = vi.fn() as typeof fetch;
         render(<SummaryReportPage report="advances-paid" />);
         expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    describe("Lease Dump", () => {
+        const respond = (calls: string[]) => {
+            global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+                calls.push(String(url));
+                return new Response(JSON.stringify(grid), { status: 200, headers: { "Content-Type": "application/json" } });
+            }) as typeof fetch;
+        };
+
+        it("takes no date and reads the status from the address", () => {
+            expect(readSummaryQuery(new URLSearchParams(""), SUMMARY_REPORTS["lease-dump"], "2026-12-10")).toEqual({});
+            expect(readSummaryQuery(new URLSearchParams("status=TERMINATED&propertyId=p1"), SUMMARY_REPORTS["lease-dump"], "2026-12-10"))
+                .toEqual({ propertyId: "p1", status: "TERMINATED" });
+            // A status the backend does not know is dropped, not sent.
+            expect(readSummaryQuery(new URLSearchParams("status=NOPE"), SUMMARY_REPORTS["lease-dump"], "2026-12-10")).toEqual({});
+        });
+
+        it("asks for the whole report as Excel or CSV with the filter and the hidden columns", () => {
+            expect(summaryReportsApi.fileUrl("lease-dump", "xlsx", { propertyId: "p1", status: "ACTIVE" }, "ar", ["ejari"]))
+                .toBe("/api/proxy/v1/finance/reports/lease-dump.xlsx?propertyId=p1&status=ACTIVE&hide=ejari&lang=ar");
+            expect(summaryReportsApi.fileUrl("lease-dump", "csv", {}, "en"))
+                .toBe("/api/proxy/v1/finance/reports/lease-dump.csv?lang=en");
+        });
+
+        it("is open to the lease readers, a property manager included, and to nobody else", () => {
+            const entry = REPORT_CATALOG.find(r => r.key === "lease-dump")!;
+            expect(entry.permission).toBe("canViewLeases");
+            expect(entry.pmScoped).toBe(true);
+            expect(entry.formats).toEqual(["xlsx", "csv"]);
+        });
+
+        it("loads every contract at once, narrows by building and status, and exports Excel and CSV only", async () => {
+            role.current = "PROPERTY_MANAGER";
+            const calls: string[] = [];
+            respond(calls);
+            render(<SummaryReportPage report="lease-dump" />);
+            await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+            expect(calls[0]).toBe("/api/proxy/v1/finance/reports/lease-dump?page=0&lang=en");
+            // No date field: the report runs from the beginning.
+            expect(screen.queryByLabelText("As of")).toBeNull();
+
+            fireEvent.change(screen.getByLabelText("Property"), { target: { value: "p1" } });
+            fireEvent.change(screen.getByLabelText("Contract status"), { target: { value: "TERMINATED" } });
+            fireEvent.click(screen.getByTestId("summary-apply"));
+            await waitFor(() => expect(calls).toHaveLength(2));
+            expect(calls[1]).toContain("propertyId=p1");
+            expect(calls[1]).toContain("status=TERMINATED");
+
+            fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+            expect(screen.getByText("Excel (PACT layout)")).toBeInTheDocument();
+            expect(screen.getByText("CSV")).toBeInTheDocument();
+            expect(screen.queryByText(/PDF/)).toBeNull();
+        });
+
+        it("refuses a role that cannot read contracts, and asks the server nothing", () => {
+            role.current = "TENANT_USER";
+            global.fetch = vi.fn() as typeof fetch;
+            render(<SummaryReportPage report="lease-dump" />);
+            expect(global.fetch).not.toHaveBeenCalled();
+        });
     });
 });

@@ -133,7 +133,7 @@ export const reportsApi = {
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
 export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid"
-    | "revenue-recognition";
+    | "revenue-recognition" | "lease-dump";
 
 /**
  * A summary report's filter. `asOf` for the balance reports, `from`/`to` for the period reports (the
@@ -149,6 +149,8 @@ export interface SummaryQuery {
     search?: string;
     /** `building`: a band, Sub Total and tie-outs per building (the revenue recognition reconciliation). */
     groupBy?: "building";
+    /** Lease Dump: one contract status (`LeaseStatus`); empty means every status. */
+    status?: string;
 }
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
@@ -161,6 +163,7 @@ export function summaryParams(q: SummaryQuery) {
         onlyWithBalance: q.onlyWithBalance ? true : undefined,
         search: q.search?.trim() || undefined,
         groupBy: q.groupBy || undefined,
+        status: q.status || undefined,
     };
 }
 

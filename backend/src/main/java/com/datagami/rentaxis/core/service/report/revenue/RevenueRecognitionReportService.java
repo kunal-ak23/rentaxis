@@ -166,7 +166,7 @@ public class RevenueRecognitionReportService {
             ReportColumn.date("termStart", "col.termStart", 12, DAY),
             ReportColumn.date("termEnd", "col.termEnd", 12, DAY),
             ReportColumn.money("contractRent", "col.contractRent", 15),
-            ReportColumn.integer("termDays", "col.termDays", 9, TotalRule.NONE),
+            ReportColumn.integer("termDays", "col.totalDays", 9, TotalRule.NONE),
             ReportColumn.money("recognisedBefore", "col.recognisedBefore", 15),
             ReportColumn.integer("periodDays", "col.periodDays", 9, TotalRule.NONE),
             ReportColumn.money("recognisedInPeriod", "col.recognisedInPeriod", 15),

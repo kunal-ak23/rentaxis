@@ -59,6 +59,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     entry("revenue-recognition", "registers", { ns: "Reports", key: "revenueRecognition" }, "descRevenueRecognition", `${F}/revenue-recognition`,
         "canAccessFinance", ["xlsx", "pdf", "csv"], false, { group: "generalLedger", testId: "sidebar-revenue-recognition" }),
     // Reports
+    // Every contract ever created, one row each (client accountant, 9 Dec 2026). A property manager sees their own buildings.
+    entry("lease-dump", "registers", { ns: "Reports", key: "leaseDump" }, "descLeaseDump", `${F}/reports/lease-dump`,
+        "canViewLeases", ["xlsx", "csv"], true, { group: "reports", testId: "sidebar-lease-dump" }),
     entry("trial-balance", "registers", { ns: "Ledger", key: "trialBalance" }, "descTrialBalance", `${F}/trial-balance`,
         "canAccessFinance", ["csv"], false, { group: "reports", testId: "sidebar-trial-balance" }),
     entry("company-pl", "final", { ns: "PropertyReports", key: "companyPl" }, "descCompanyPl", `${F}/reports/company-pl`,
