@@ -26,6 +26,7 @@ import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportSe
 import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.AgeingView;
 import com.datagami.rentaxis.core.service.report.receivables.ReceivablesReportService.ArFilter;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
+import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Renter;
 import com.datagami.rentaxis.domain.entity.Unit;
 import com.datagami.rentaxis.domain.entity.enums.AccountRole;
@@ -76,8 +77,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (client, 10 Dec 2026), on synthetic postings, as of 31 Dec 2027:
  * <ul>
  *   <li><b>Tenant Invoice</b> (unit IA1): a contract of 12,000 in four cheques of 3,000 (2 Oct, 2 Jan, 2 Apr, 2 Jul).
- *       The 2 Jan cheque was banked late and returned on 20 Mar 2027: raised (invoiced) 20 Mar, 286 days; due 2 Jan,
- *       363 days. The other three cleared. Charges of 800 (15 Oct 2026, over a year), 1,000 (20 Nov 2027) and 500
+ *       The 2 Jan cheque was banked late and returned on 20 Mar 2027: an instalment is invoiced on its cheque's
+ *       date, so the bounce is invoiced and due 2 Jan, 363 days, as it was while it sat past due. The other three
+ *       cleared. Charges of 800 (15 Oct 2026, over a year), 1,000 (20 Nov 2027) and 500
  *       (15 Dec 2027); a part payment of 300 on 20 Dec 2027 settles the oldest open debit first, so 500 of the 800
  *       is still open. Net due 5,000.</li>
  *   <li><b>Tenant Credit</b> (unit IB1): a contract of 6,000 in two cheques of 3,000; the first cleared, the second
@@ -120,12 +122,14 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
     @Autowired JdbcTemplate jdbc;
 
     LeaseTestFixtures fx;
+    Renter invoiceTenant;
 
     @BeforeEach
     void setUp() {
         fx = fixtures().bootstrap().withLeaseServices(leaseService, grid, leasePosting);
 
         Renter a = fx.createRenter("Tenant Invoice");
+        invoiceTenant = a;
         Unit ua = fx.createUnit(fx.property(), "IA1");
         UUID leaseA = fx.draftLease(ua, a, CONTRACT, START, END, List.of(line("RENT", "12000")));
         grid.saveRows(leaseA, List.of(pdc(1, "000601", "2026-10-02"), pdc(2, "000602", "2027-01-02"),
@@ -177,10 +181,10 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         List<Map<String, String>> rows = rows(g);
         assertThat(rows).extracting(r -> r.get("tenant")).containsExactly("Tenant Credit", "Tenant Invoice");
 
-        // 500 (16 days), 1,000 (41 days), the bounce raised 20 Mar (286 days), 500 of the 800 of 15 Oct 2026 (442 days).
+        // 500 (16 days), 1,000 (41 days); the bounce invoiced on its cheque's date, 2 Jan (363 days), and 500 of the
+        // 800 of 15 Oct 2026 (442 days): both over a year.
         assertThat(nonZero(rows.get(1))).containsExactly(Map.entry("m0to30", "500.00"), Map.entry("m31to60", "1000.00"),
-                Map.entry("m271to300", "3000.00"), Map.entry("m360plus", "500.00"), Map.entry("netDue", "5000.00"),
-                Map.entry("total", "5000.00"));
+                Map.entry("m360plus", "3500.00"), Map.entry("netDue", "5000.00"), Map.entry("total", "5000.00"));
         // The credit balance sits in the first bucket, negative; the instalment past due from its own day (107 days).
         assertThat(nonZero(rows.get(0))).containsExactly(Map.entry("m0to30", "-750.00"),
                 Map.entry("m91to120", "3000.00"), Map.entry("netDue", "-750.00"), Map.entry("pastDue", "3000.00"),
@@ -188,7 +192,7 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         assertBucketsAddUp(g, Buckets.MONTHLY);
     }
 
-    /** By due day the bounce ages from its cheque's date (2 Jan: 363 days), over a year. */
+    /** By due day the bounce ages from its cheque's date too (2 Jan: 363 days), over a year. */
     @Test
     void byDueDayTheLateBankedBounceAgesFromTheChequeDate() {
         Map<String, String> a = rows(json(service.ageing(filter(AS_OF), DUE_MONTHLY_TENANT, "it"))).get(1);
@@ -203,8 +207,14 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         assertThat(nonZero(rows(due).get(0))).containsEntry("current", "-750.00").containsEntry("d90plus", "3000.00");
         assertThat(rows(json(service.ageing(filter(AS_OF), "it")))).isEqualTo(rows(due));
 
-        // The standard buckets by invoice day: everything late is over 90 days either way.
-        Map<String, String> inv = rows(json(service.ageing(filter(AS_OF), INVOICE_STANDARD_CONTRACT, "it"))).get(1);
+        // The standard buckets by invoice day: everything late is over 90 days either way. By invoice day the first
+        // bucket is what is invoiced today or later, not "Current" (not due yet).
+        ReportGridDTO byInvoice = json(service.ageing(filter(AS_OF), INVOICE_STANDARD_CONTRACT, "it"));
+        assertThat(byInvoice.columns()).filteredOn(c -> c.key().equals("current"))
+                .extracting(ReportGridDTO.Column::label).containsExactly("Today or later");
+        assertThat(due.columns()).filteredOn(c -> c.key().equals("current"))
+                .extracting(ReportGridDTO.Column::label).containsExactly("Current");
+        Map<String, String> inv = rows(byInvoice).get(1);
         assertThat(nonZero(inv)).containsEntry("d1to30", "500.00").containsEntry("d31to60", "1000.00")
                 .containsEntry("d90plus", "3500.00");
         assertBucketsAddUp(due, Buckets.STANDARD);
@@ -215,12 +225,50 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
     void aPartPaymentSettlesTheOldestOpenDebitFirst() {
         Map<String, String> before = rows(json(service.ageing(filter(D("2027-12-19")), INVOICE_MONTHLY_TENANT, "it"))).get(1);
         // On 19 Dec the 1,000 of 20 Nov is 29 days old: 0-30 holds it and the 500.
-        assertThat(before).containsEntry("m0to30", "1500.00").containsEntry("m271to300", "3000.00")
+        assertThat(before).containsEntry("m0to30", "1500.00").containsEntry("m331to360", "3000.00")
                 .containsEntry("m360plus", "800.00").containsEntry("total", "5300.00");
         Map<String, String> after = rows(json(service.ageing(filter(D("2027-12-20")), INVOICE_MONTHLY_TENANT, "it"))).get(1);
         // The 300 paid on 20 Dec takes 300 of the 800 (the oldest); the newer debits keep their buckets.
-        assertThat(after).containsEntry("m0to30", "1500.00").containsEntry("m271to300", "3000.00")
+        assertThat(after).containsEntry("m0to30", "1500.00").containsEntry("m331to360", "3000.00")
                 .containsEntry("m360plus", "500.00").containsEntry("total", "5000.00");
+    }
+
+    /**
+     * A cheque keeps its age when it bounces: an instalment is invoiced on its cheque's date, so the bounce never
+     * makes the debt younger. A one-cheque contract, the cheque dated 15 Nov 2027 and never banked: past due 45 days
+     * on 30 Dec. Banked and returned on 31 Dec, it is a debit on the ledger, 46 days old, and 47 on 1 Jan: 31-60 on
+     * each day, by invoice day and by due day. (The report reads a cheque's status today, so the day before is read
+     * before the bounce is posted.)
+     */
+    @Test
+    void aBouncedChequeKeepsItsBucketTheDayBeforeAndTheDayAfterTheBounce() {
+        Renter r = fx.createRenter("Tenant Bounce");
+        Unit u = fx.createUnit(fx.property(), "IC1");
+        UUID lease = fx.draftLease(u, r, D("2027-10-01"), D("2027-10-15"), D("2028-10-14"), List.of(line("RENT", "3000")));
+        jdbc.update("update leases set grace_period_days = 0 where id = ?", lease);
+        grid.saveRows(lease, List.of(new ChequeRowInput(null, 1, D("2027-10-01"), "000901", D("2027-11-15"),
+                "Emirates NBD", null, null, new BigDecimal("3000"), "Rent 1", ChequeMode.PDC)
+                .withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT)));
+        leasePosting.post(lease);
+        List<AgeingOptions> both = List.of(INVOICE_MONTHLY_TENANT, DUE_MONTHLY_TENANT);
+        for (AgeingOptions o : both) {
+            assertThat(nonZero(row(service.ageing(filter(D("2027-12-30")), o, "it"), "Tenant Bounce")))
+                    .as("%s, past due", o).containsExactly(Map.entry("m31to60", "3000.00"),
+                            Map.entry("pastDue", "3000.00"), Map.entry("total", "3000.00"));
+        }
+
+        ChequeDTO c = grid.list(lease).get(0);
+        cheques.deposit(c.id(), ChequeActionRequest.on(D("2027-12-31")));
+        cheques.bounce(c.id(), new ChequeActionRequest(D("2027-12-31"), null, ChequeFailureReason.BOUNCE, null));
+        for (AgeingOptions o : both) {
+            for (String day : List.of("2027-12-31", "2028-01-01")) {
+                assertThat(nonZero(row(service.ageing(filter(D(day)), o, "it"), "Tenant Bounce")))
+                        .as("%s, bounced, on %s", o, day).containsExactly(Map.entry("m31to60", "3000.00"),
+                                Map.entry("netDue", "3000.00"), Map.entry("total", "3000.00"));
+            }
+        }
+        assertThat(row(service.ageing(filter(D("2028-01-01")), INVOICE_STANDARD_CONTRACT, "it"), "Tenant Bounce"))
+                .containsEntry("d31to60", "3000.00").containsEntry("current", "0.00");
     }
 
     /** Every option gives the same net due, instalments past due and total; per tenant = Σ its contracts. */
@@ -286,6 +334,56 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
                 .isEqualByComparingTo("7250.00");
     }
 
+    /**
+     * Tenant Invoice also rents in a second building. Filtered to one building, the debit and credit are that
+     * building's postings only, and debit − credit is that building's ledger balance; a building outside the
+     * selection gives nothing.
+     */
+    @Test
+    void filteredToOneBuildingTheDebitAndCreditAreThatBuildingsOnly() {
+        Property two = fx.createProperty("TWO");
+        Unit u2 = fx.createUnit(two, "T1");
+        UUID lease2 = fx.draftLease(u2, invoiceTenant, CONTRACT, START, END, List.of(line("RENT", "4000")));
+        grid.saveRows(lease2, List.of(new ChequeRowInput(null, 1, CONTRACT, "000801", D("2027-06-01"), "Emirates NBD",
+                null, null, new BigDecimal("4000"), "Rent 1", ChequeMode.PDC).withMicr(LeaseTestFixtures.ROUTING,
+                LeaseTestFixtures.ACCOUNT)));
+        leasePosting.post(lease2);
+        ChequeDTO c = grid.list(lease2).get(0);
+        cheques.deposit(c.id(), ChequeActionRequest.on(c.chequeDate()));
+        cheques.clear(c.id(), ChequeActionRequest.on(c.chequeDate()));
+        Dimensions dims2 = new Dimensions(two.getId(), u2.getId(), lease2, invoiceTenant.getId(), null);
+        charge(dims2, "2027-11-01", "2000");
+        receipt(dims2, "2027-12-01", "400");
+
+        // Building one: the figures before the second building existed; Σ debit − credit is its trial balance.
+        ReportGridDTO inOne = json(service.tenantOutstanding(new ArFilter(AS_OF, fx.property().getId(), false, "en"),
+                "it"));
+        assertThat(rows(inOne).get(1)).containsEntry("tenant", "Tenant Invoice").containsEntry("totalDebit", "14300.00")
+                .containsEntry("totalCredit", "9300.00").containsEntry("ledgerBalance", "5000.00");
+        assertThat(debitLessCredit(total(inOne))).isEqualByComparingTo(receivables(AS_OF, fx.property().getId()))
+                .isEqualByComparingTo("7250.00");
+
+        // Building two: billed 4,000 + 2,000; paid the cleared 4,000 and 400. Nothing of building one.
+        List<Map<String, String>> inTwo = rows(json(service.tenantOutstanding(
+                new ArFilter(AS_OF, two.getId(), false, "en"), "it")));
+        assertThat(inTwo).extracting(r -> r.get("tenant")).containsExactly("Tenant Invoice");
+        assertThat(inTwo.get(0)).containsEntry("totalDebit", "6000.00").containsEntry("totalCredit", "4400.00")
+                .containsEntry("ledgerBalance", "1600.00");
+        assertThat(debitLessCredit(inTwo.get(0))).isEqualByComparingTo(receivables(AS_OF, two.getId()))
+                .isEqualByComparingTo("1600.00");
+
+        // Both buildings: the sum.
+        Map<String, String> all = rows(json(service.tenantOutstanding(filter(AS_OF), "it"))).get(1);
+        assertThat(all).containsEntry("totalDebit", "20300.00").containsEntry("totalCredit", "13700.00")
+                .containsEntry("ledgerBalance", "6600.00");
+
+        // The read itself: one building listed, and an empty selection.
+        assertThat(queries.debitCredit(fx.tenantId(), AS_OF, new PropertyScope.Selection(false, List.of(two.getId()),
+                false))).containsOnlyKeys(invoiceTenant.getId());
+        assertThat(queries.debitCredit(fx.tenantId(), AS_OF, new PropertyScope.Selection(false, List.of(), true)))
+                .isEmpty();
+    }
+
     // ------------------------------------------------------------------ isolation and files
 
     @Test
@@ -349,6 +447,8 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         ReportSheet ar = service.ageing(new ArFilter(AS_OF, null, true, "ar"), INVOICE_MONTHLY_TENANT, "it");
         assertThat(xlsxHeaders(ar)).contains("0-30 يومًا", "أكثر من 360 يومًا");
         assertThat(String.join("\n", xlsxHeaders(ar))).contains("تاريخ الفاتورة", "حسب المستأجر");
+        ReportSheet arStandard = service.ageing(new ArFilter(AS_OF, null, true, "ar"), INVOICE_STANDARD_CONTRACT, "it");
+        assertThat(xlsxHeaders(arStandard)).contains("اليوم أو لاحقًا").doesNotContain("جاري");
 
         ReportSheet out = service.tenantOutstanding(filter(AS_OF), "it");
         String outCsv = new String(out.file(ExportFormat.CSV, labels, 50_000, List.of()), StandardCharsets.UTF_8);
@@ -407,6 +507,38 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
             }
             return out;
         }
+    }
+
+    /** A tenant's row; by contract, the row under the tenant's band. */
+    private Map<String, String> row(ReportSheet s, String tenant) {
+        ReportGridDTO g = json(s);
+        if (g.columns().stream().anyMatch(c -> c.key().equals("tenant"))) {
+            return rows(g).stream().filter(r -> tenant.equals(r.get("tenant"))).findFirst().orElseThrow();
+        }
+        boolean inBand = false;
+        for (ReportGridDTO.Item i : g.items()) {
+            if (i.type().equals("band")) {
+                inBand = i.label().endsWith(": " + tenant);
+            } else if (inBand && i.type().equals("row")) {
+                return i.cells();
+            }
+        }
+        throw new AssertionError("no row for " + tenant);
+    }
+
+    private static BigDecimal debitLessCredit(Map<String, String> row) {
+        return new BigDecimal(row.get("totalDebit")).subtract(new BigDecimal(row.get("totalCredit")));
+    }
+
+    /** One building's trial balance of its two receivable roles. */
+    private BigDecimal receivables(LocalDate asOf, UUID propertyId) {
+        Set<UUID> accounts = new HashSet<>(jdbc.queryForList("""
+                select account_id from property_account_mappings
+                where tenant_id = ? and property_id = ? and role in ('RENT_RECEIVABLE', 'PDC_RECEIVABLE')""",
+                UUID.class, fx.tenantId(), propertyId));
+        assertThat(accounts).hasSize(2);
+        return ledger.trialBalance(asOf, propertyId).stream().filter(r -> accounts.contains(r.accountId()))
+                .map(TrialBalanceRowDTO::balance).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private BigDecimal trialBalance(LocalDate asOf, String role) {

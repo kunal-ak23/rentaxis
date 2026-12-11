@@ -99,6 +99,34 @@ describe("summary reports", () => {
         expect(calls[1]).toContain("basis=DUE&buckets=STANDARD&view=CONTRACT");
     });
 
+    it("sends no hidden Unit with the AR Ageing by tenant, which has no Unit column; by contract it does", async () => {
+        localStorage.setItem("summaryReport.ar-ageing.hiddenColumns", JSON.stringify(["unit", "pastDue"]));
+        const calls: string[] = [];
+        global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+            calls.push(String(url));
+            return new Response(JSON.stringify(grid), { status: 200, headers: { "Content-Type": "application/json" } });
+        }) as typeof fetch;
+        const exportCsv = async () => {
+            const before = calls.length;
+            fireEvent.click(screen.getByTestId("report-export"));
+            fireEvent.click(screen.getByRole("menuitem", { name: "CSV" }));
+            await waitFor(() => expect(calls.length).toBe(before + 1));
+            return calls[before];
+        };
+        render(<SummaryReportPage report="ar-ageing" />);
+        await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+        const byTenant = await exportCsv();
+        expect(byTenant).toContain("hide=pastDue");
+        expect(byTenant).not.toContain("unit");
+
+        fireEvent.change(screen.getByTestId("ageing-view"), { target: { value: "CONTRACT" } });
+        fireEvent.click(screen.getByTestId("summary-apply"));
+        await waitFor(() => expect(calls.some(u => u.includes("view=CONTRACT") && !u.includes(".csv"))).toBe(true));
+        const byContract = await exportCsv();
+        expect(byContract).toMatch(/hide=unit/);
+        expect(byContract).toContain("pastDue");
+    });
+
     it("shows no ageing pickers on the other summary reports", async () => {
         global.fetch = vi.fn(async () => new Response(JSON.stringify(grid), { status: 200,
             headers: { "Content-Type": "application/json" } })) as typeof fetch;

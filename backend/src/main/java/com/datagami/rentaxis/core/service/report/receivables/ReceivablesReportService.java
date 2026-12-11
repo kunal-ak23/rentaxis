@@ -166,7 +166,11 @@ public class ReceivablesReportService {
         }
         int width = o.buckets() == ReceivableAgeing.Buckets.MONTHLY ? 12 : 14;
         for (String k : o.buckets().keys()) {
-            cols.add(ReportColumn.money(k, bucketLabel(k), width));
+            // By invoice day the first standard bucket is what was invoiced today (or is dated later), not
+            // "not due yet".
+            String label = "current".equals(k) && o.basis() == ReceivableAgeing.Basis.INVOICE
+                    ? "col.ageToday" : bucketLabel(k);
+            cols.add(ReportColumn.money(k, label, width));
         }
         cols.add(ReportColumn.money("netDue", "col.netDue", 16));
         cols.add(ReportColumn.money("pastDue", "col.pastDue", 18));
@@ -295,7 +299,7 @@ public class ReceivablesReportService {
         for (ReceivablesQueries.PastDue d : queries.pastDue(t, asOf, selection)) {
             Acc a = byKey.computeIfAbsent(new Key(d.renterId(), d.leaseId(), null, null), x -> new Acc());
             a.pastDue = a.pastDue.add(d.amount());
-            // An instalment's invoice is the instalment itself: raised and due on its own day.
+            // An instalment is invoiced on its cheque's date: invoiced and due on the same day.
             a.pastDueItems.add(new Debit(d.due(), d.amount()));
         }
         List<Position> positions = new ArrayList<>(byKey.size());

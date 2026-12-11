@@ -8,10 +8,11 @@ import { randomBytes } from 'node:crypto';
  * on the Tenant Outstanding (client WhatsApp, 10 Dec 2026):
  *
  *   01 the AR Ageing opens by invoice date, 30-day buckets to a year, one row per
- *      tenant: each open debit in the bucket of the day it was raised; a credit
- *      balance negative in 0-30; an instalment past due from its own date
- *   02 switching to the due-date basis moves the late-banked bounce to its cheque's
- *      date; the standard buckets fold the year into Over 90; the totals never move
+ *      tenant: each open debit in the bucket of its invoice day (an instalment's is
+ *      its cheque's date, so a bounce keeps its age); a credit balance negative in
+ *      0-30; an instalment past due from its own date
+ *   02 the due-date basis; the standard buckets fold the year into Over 90; by invoice
+ *      date their first column reads "Today or later"; the totals never move
  *   03 the Tenant Outstanding: total debit, total credit, ledger balance (their
  *      difference), PDCs and net due
  *   04 both reports in Arabic, right to left
@@ -282,10 +283,11 @@ test('01 AR Ageing by invoice date, 30-day buckets to a year, one row per tenant
         expect(g.headers).toEqual(['Tenant', ...MONTHLY, 'Net due', 'Instalments past due (not received)', 'Total']);
         expect(g.bands, 'one row per tenant, no bands').toEqual([]);
 
-        // Raised T−10, T−45, the bounce on T−200 and what is left of the T−338 charge.
+        // Raised T−10 and T−45; the bounce from its cheque's date (T−240), not its return (T−200);
+        // what is left of the T−338 charge.
         const inv = rowOf(g, 'Tenant', INVOICE);
         expect(nonZero(inv, MONTHLY)).toEqual({
-            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(200)]: 3000, [monthly(338)]: 500,
+            [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(240)]: 3000, [monthly(338)]: 500,
         });
         expect(amt(inv['Total'])).toBe(5000);
         expect(BUCKETS_SUM(inv, MONTHLY)).toBe(5000);
@@ -324,7 +326,7 @@ test('02 the due-date basis and the standard buckets: the totals stay the same',
         await openAgeing(page);
         const before = await readGrid(page);
 
-        // By due date the late-banked bounce ages from its cheque's date (T−240), not the return (T−200).
+        // By due date the late-banked bounce ages from its cheque's date (T−240) too: the same buckets.
         await page.getByTestId('ageing-basis').selectOption('DUE');
         await apply(page);
         await expect(page).toHaveURL(/basis=DUE/);
@@ -333,6 +335,7 @@ test('02 the due-date basis and the standard buckets: the totals stay the same',
         expect(nonZero(inv, MONTHLY)).toEqual({
             [monthly(10)]: 500, [monthly(45)]: 1000, [monthly(240)]: 3000, [monthly(338)]: 500,
         });
+        expect(nonZero(inv, MONTHLY)).toEqual(nonZero(rowOf(before, 'Tenant', INVOICE), MONTHLY));
         expect(due.total['Total']).toBe(before.total['Total']);
         expect(due.total['Net due']).toBe(before.total['Net due']);
         await page.locator('table').first().evaluate(el => el.parentElement?.scrollBy({ left: 900 }));
@@ -347,6 +350,17 @@ test('02 the due-date basis and the standard buckets: the totals stay the same',
         expect(nonZero(rowOf(std, 'Tenant', CREDIT), STANDARD)).toEqual({ 'Current': -750, 'Over 90 days': 3000 });
         expect(std.total['Total']).toBe(before.total['Total']);
         expect(BUCKETS_SUM(std.total, STANDARD)).toBe(amt(before.total['Total']));
+        await beat(page, 2500);
+
+        // The standard buckets by invoice date: the first column is what is invoiced today or later.
+        await page.getByTestId('ageing-basis').selectOption('INVOICE');
+        await apply(page);
+        const stdInv = await readGrid(page);
+        expect(stdInv.headers).toEqual(['Tenant', 'Today or later', ...STANDARD.slice(1), 'Net due',
+            'Instalments past due (not received)', 'Total']);
+        expect(nonZero(rowOf(stdInv, 'Tenant', CREDIT), ['Today or later', ...STANDARD.slice(1)]))
+            .toEqual({ 'Today or later': -750, 'Over 90 days': 3000 });
+        expect(stdInv.total['Total']).toBe(before.total['Total']);
         await beat(page, 2500);
 
         // By contract: a band per tenant, the same figures.

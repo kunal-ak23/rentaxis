@@ -19,7 +19,9 @@ import java.util.Objects;
  * piece is aged from one of its debit's two days, the {@link Basis}:</p>
  * <ul>
  *   <li>{@link Basis#DUE}: the day it fell due (#508's report): the cheque's date for a line about a cheque;</li>
- *   <li>{@link Basis#INVOICE}: the day the debit was raised: its journal's entry (document) date.</li>
+ *   <li>{@link Basis#INVOICE}: the invoice day: the cheque's date for a line about a cheque (an instalment is
+ *       invoiced on its date, so a bounce or a cancellation never makes the debt younger), else the day the debit
+ *       was raised, its journal's entry (document) date.</li>
  * </ul>
  * <p>"Oldest" and "newest" follow the same day, and the age in days (as-of day − that day) falls in one of the
  * {@link Buckets}:</p>
@@ -36,7 +38,10 @@ public final class ReceivableAgeing {
 
     /** Which of a debit's two days ages it. */
     public enum Basis {
-        /** The day the debit was raised (its journal's entry date): the client's "ageing by invoice open". */
+        /**
+         * The invoice day, the client's "ageing by invoice open": the cheque's date for a line about a cheque, else the
+         * day the debit was raised (its journal's entry date).
+         */
         INVOICE,
         /** The day it fell due (#508's report). */
         DUE

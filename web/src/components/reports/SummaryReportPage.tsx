@@ -194,8 +194,12 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
         writePage(next);
     };
 
+    // The AR Ageing by tenant has no Unit column: a Unit hidden in the contract view is not sent with it.
+    const hideable = cfg.ageing && (applied.view ?? AGEING_DEFAULTS.view) === "TENANT"
+        ? cfg.hideable.filter(k => k !== "unit") : cfg.hideable;
+    const hiddenHere = hidden.filter(k => hideable.includes(k));
     const fileUrl = (format: "xlsx" | "pdf" | "csv", lang: string) =>
-        summaryReportsApi.fileUrl(report, format, applied, lang, hidden);
+        summaryReportsApi.fileUrl(report, format, applied, lang, hiddenHere);
     const exportOptions: ExportOption[] = [
         { id: "xlsx", url: fileUrl("xlsx", locale), fallbackName: `${report}.xlsx` },
         { id: "pdfEn", url: fileUrl("pdf", "en"), fallbackName: `${report}.pdf` },
@@ -304,7 +308,8 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
             }
             exportMenu={
                 <div className="flex items-center gap-2">
-                    {grid && <ColumnPicker columns={grid.columns} hideable={cfg.hideable} hidden={hidden} onChange={setHidden} />}
+                    {grid && <ColumnPicker columns={grid.columns} hideable={hideable} hidden={hiddenHere}
+                        onChange={next => setHidden([...next, ...hidden.filter(k => !hideable.includes(k))])} />}
                     <ExportMenu options={exportOptions} disabled={!grid} />
                 </div>
             }
@@ -314,7 +319,7 @@ function SummaryReport({ report }: { report: SummaryReportKey }) {
             onRetry={() => setRun(r => r + 1)}
             truncated={grid?.page.truncated ? { shown: grid.page.pageRows, total: grid.page.totalRows } : null}
         >
-            {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hidden} />}
+            {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hiddenHere} />}
         </ReportShell>
     );
 }
