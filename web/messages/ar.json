@@ -3311,7 +3311,7 @@
       "BOOKING_FEE": "رسوم حجز",
       "JOURNAL_VOUCHER": "قيد يومية",
       "CHEQUE_RETURN": "ارتداد شيك",
-      "LATE_PAYMENT": "تأخر السداد",
+      "USE_AND_OCCUPATION": "البقاء بعد انتهاء العقد (انتفاع وإشغال)", "LATE_PAYMENT": "تأخر السداد",
       "OTHER": "أخرى"
     },
     "penaltyDescription": {

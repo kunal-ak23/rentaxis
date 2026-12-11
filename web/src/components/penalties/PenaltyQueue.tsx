@@ -396,6 +396,10 @@ export default function PenaltyQueue({ userRole, leaseId, propertyId, status }: 
                 confirmTestId={decision ? `penalty-${decision.action}-confirm` : "penalty-decision-confirm"}
             >
                 <div className="space-y-3">
+                    {/* A refusal reads inside the dialog that caused it, not behind it. */}
+                    {actionError && (
+                        <p role="alert" className="text-[11px] text-error" data-testid="penalty-dialog-error">{actionError}</p>
+                    )}
                     {decision?.action === "approve" && (
                         // F15-18: what approval charges the renter, VAT included, before it is approved.
                         <dl className="grid grid-cols-3 gap-2 text-xs bg-input/60 rounded-lg px-3 py-2" data-testid="penalty-approve-breakdown">

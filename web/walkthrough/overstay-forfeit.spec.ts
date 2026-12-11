@@ -70,6 +70,28 @@ async function signInApi() {
     if (u.token) headers.Authorization = `Bearer ${u.token}`;
 }
 
+/** Retries a call refused while the contract's posting is still finishing in the background. */
+async function apiWhenPosted<T = unknown>(method: string, apiPath: string, body?: unknown): Promise<T> {
+    for (let i = 0; ; i++) {
+        try {
+            return await api<T>(method, apiPath, body);
+        } catch (e) {
+            if (i > 60 || !String(e).includes('being posted')) throw e;
+            await new Promise(r => setTimeout(r, 2000));
+        }
+    }
+}
+
+/** Waits until the background posting has finished: the contract is no longer a draft. */
+async function waitPosted(leaseId: string) {
+    for (let i = 0; i < 90; i++) {
+        const l = await api<{ status: string; postingJournalId: string | null }>('GET', `/api/v1/leases/${leaseId}`);
+        if (l.postingJournalId && l.status !== 'DRAFT') return;
+        await new Promise(r => setTimeout(r, 2000));
+    }
+    throw new Error('contract never finished posting');
+}
+
 function sql(statement: string) {
     execFileSync('psql', ['-h', '127.0.0.1', '-U', 'postgres', '-d', DB, '-v', 'ON_ERROR_STOP=1', '-c', statement]);
 }
@@ -119,8 +141,8 @@ async function postedLease(key: string, start: Date, deposit: number) {
 }
 
 async function clearCheque(c: ChequeRow) {
-    await api('PUT', `/api/v1/cheques/${c.id}/deposit`, { date: c.chequeDate });
-    await api('PUT', `/api/v1/cheques/${c.id}/clear`, { date: c.chequeDate });
+    await apiWhenPosted('PUT', `/api/v1/cheques/${c.id}/deposit`, { date: c.chequeDate });
+    await apiWhenPosted('PUT', `/api/v1/cheques/${c.id}/clear`, { date: c.chequeDate });
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -132,7 +154,7 @@ test.beforeAll(async () => {
         nameEn: name, nameAr: name, address: '14 Harbour Road, Dubai', emirate: 'DUBAI', type: 'RESIDENTIAL',
     });
     propertyId = property.id;
-    await api('POST', '/api/v1/users', {
+    await api('POST', '/api/admin/users', {
         email: accountant.email, password: accountant.password, name: `TEST-OF Accountant ${SUFFIX}`, role: 'ACCOUNTANT',
     });
 
@@ -141,6 +163,7 @@ test.beforeAll(async () => {
     const holdStart = new Date(TODAY.getFullYear() - 1, TODAY.getMonth() - 1, 1, 12);
     const holdEnd = addDays(addMonths(holdStart, 12), -1);
     leases.overstay = await postedLease('hold', addDays(TODAY, 3), 0);
+    await waitPosted(leases.overstay);
     sql(`update lease_lines set period_start = null, period_end = null where lease_id = '${leases.overstay}';
          update leases set start_date = '${iso(holdStart)}', end_date = '${iso(holdEnd)}', original_end_date = '${iso(holdEnd)}',
                 status = 'ON_HOLD' where id = '${leases.overstay}'`);
@@ -153,10 +176,10 @@ test.beforeAll(async () => {
     const register = await api<ChequeRow[]>('GET', `/api/v1/leases/${leases.terminated}/cheques`);
     for (const c of register.filter(c => c.chequeDate === iso(start))) await clearCheque(c);
     const later = register.filter(c => c.chequeDate !== iso(start)).map(c => c.id);
-    await api('POST', `/api/v1/leases/${leases.terminated}/terminate`, {
+    await apiWhenPosted('POST', `/api/v1/leases/${leases.terminated}/terminate`, {
         terminationDate: iso(addDays(TODAY, -1)), returnChequeIds: later, keepChequeIds: [], notes: 'Tenant leaving early',
     });
-    await api('POST', `/api/v1/leases/${leases.terminated}/recognition/run`);
+    await apiWhenPosted('POST', `/api/v1/leases/${leases.terminated}/recognition/run`);
 });
 
 // ── recording helpers ────────────────────────────────────────────────────────
@@ -272,8 +295,10 @@ test('01 overstay: the basis is shown, a changed amount needs a reason and anoth
         // The admin who changed it cannot approve it.
         await queue.getByTestId('penalty-approve-0').click();
         await page.getByTestId('penalty-approve-confirm').click();
-        await expect(page.getByTestId('penalty-error')).toContainText('another admin or accountant');
-        await beat(page, 3000);
+        await expect(page.getByTestId('penalty-dialog-error')).toContainText('another admin or accountant');
+        await beat(page, 3500);
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        await beat(page);
 
         // An accountant can.
         await page.context().clearCookies();
