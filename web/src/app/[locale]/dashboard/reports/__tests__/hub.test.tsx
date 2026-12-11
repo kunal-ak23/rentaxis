@@ -29,7 +29,8 @@ describe("Reports hub", () => {
         expect(cards()).toEqual([
             "report-card-tenant-outstanding", "report-card-ar-ageing", "report-card-unit-receivables",
             "report-card-cheque-bounces", "report-card-tenant-ledger", "report-card-advances-paid",
-            "report-card-general-ledger", "report-card-lease-dump", "report-card-trial-balance",
+            "report-card-general-ledger", "report-card-revenue-recognition", "report-card-lease-dump",
+            "report-card-trial-balance",
             "report-card-company-pl", "report-card-property-pl", "report-card-property-statement",
             "report-card-balance-sheet", "report-card-vat-return", "report-card-payables-aging",
         ]);

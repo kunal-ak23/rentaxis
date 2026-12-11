@@ -71,9 +71,11 @@ const GROUPS: { id: AccountingGroupId; key: string; items: ItemDef[] }[] = [
     { id: "generalLedger", key: "groupGeneralLedger", items: [
         item("accounts", `${F}/accounts`, "MasterData", "chartOfAccounts", "sidebar-accounts", "canAccessFinance"),
         item("journals", `${F}/journals`, "Ledger", "journals", "sidebar-journals", "canAccessFinance"),
-        ...catalogNavItems("generalLedger"),
+        catalogNavItem("general-ledger"),
         item("opening-balances", `${F}/opening-balances`, "Cutover", "openingBalances", "sidebar-opening-balances", "canManageOpeningBalances"),
         item("recognition", `${F}/recognition`, "AccountingNav", "revenueRecognition", "sidebar-recognition", "canRunRecognition"),
+        // The accountant's "Revenue recurring reconciliation", beside the recognition run it checks.
+        catalogNavItem("revenue-recognition"),
         item("bank-accounts", `${F}/bank-accounts`, "BankAccounts", "title", "sidebar-bank-accounts", "canViewBankAccounts"),
         item("bank-reconciliation", `${F}/bank-reconciliation`, "BankRec", "sidebar", "sidebar-bank-reconciliation", "canReconcileBank"),
     ] },

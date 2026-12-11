@@ -55,6 +55,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     // General Ledger
     entry("general-ledger", "registers", { ns: "Ledger", key: "generalLedger" }, "descGeneralLedger", `${F}/general-ledger`,
         "canAccessFinance", ["csv"], false, { group: "generalLedger", testId: "sidebar-general-ledger" }),
+    // The accountant's "Revenue recurring reconciliation": per contract, recognised and deferred against the GL.
+    entry("revenue-recognition", "registers", { ns: "Reports", key: "revenueRecognition" }, "descRevenueRecognition", `${F}/revenue-recognition`,
+        "canAccessFinance", ["xlsx", "pdf", "csv"], false, { group: "generalLedger", testId: "sidebar-revenue-recognition" }),
     // Reports
     // Every contract ever created, one row each (client accountant, 9 Dec 2026). A property manager sees their own buildings.
     entry("lease-dump", "registers", { ns: "Reports", key: "leaseDump" }, "descLeaseDump", `${F}/reports/lease-dump`,
