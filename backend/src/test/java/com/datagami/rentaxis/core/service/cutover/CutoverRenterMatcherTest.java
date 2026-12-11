@@ -52,7 +52,7 @@ class CutoverRenterMatcherTest {
         held(renter("Gulf Trading LLC"), renter("Gulf Logistics LLC"));
         CutoverRenterMatcher.Match m = matcher.match(tenant, "accounts@group.ae", "Gulf Trading LLC");
         assertThat(m.reusable()).isFalse();
-        assertThat(m.problem()).contains("2 renters").contains("Gulf Logistics LLC");
+        assertThat(m.problem()).contains("2 tenants").contains("Gulf Logistics LLC");
     }
 
     @Test
@@ -62,7 +62,7 @@ class CutoverRenterMatcherTest {
         CutoverRenterMatcher.Match m = matcher.match(tenant, "accounts@group.ae", "Ahmed Al Mansoori");
         assertThat(m.reusable()).isTrue();
         assertThat(m.renterId()).isEqualTo(r.getId());
-        assertThat(m.warning()).contains("Gulf Trading LLC").contains("Ahmed Al Mansoori").contains("not changed");
+        assertThat(m.warning()).contains("Gulf Trading LLC").contains("Ahmed Al Mansoori").contains("not renamed");
     }
 
     @Test

@@ -181,7 +181,7 @@ public class ContractImportPersistService {
         // bays to, in this same transaction.
         PortfolioImportPersistService.ParkingImportCounts parking = parkingImport == null
                 ? PortfolioImportPersistService.ParkingImportCounts.NONE
-                : parkingImport.persistParkingSheet(wb);
+                : parkingImport.persistParkingSheet(wb, true);
         for (UUID spotId : parking.createdIds()) {
             batches.linkEntity(batch.getId(), ImportedEntityType.PARKING_SPOT, spotId);
         }

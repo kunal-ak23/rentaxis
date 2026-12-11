@@ -1003,9 +1003,9 @@ public class PortfolioImportService {
             Integer rowNum = renterRows.get(e.getKey());
             if (matches.size() > 1) {
                 errors.add(new ImportErrorDTO("Renters", rowNum, "Email", matches.size()
-                        + " renters of this organisation share the email '" + e.getKey() + "' ("
+                        + " tenants of this organisation share the email '" + e.getKey() + "' ("
                         + matches.stream().map(Renter::getNameEn).collect(Collectors.joining(", "))
-                        + "), so this row cannot be attached to one of them; give this renter an email of their own."));
+                        + "), so this row cannot be attached to one of them; give this tenant an email of their own."));
                 continue;
             }
             Renter r = matches.get(0);
@@ -1013,12 +1013,12 @@ public class PortfolioImportService {
             if (sheetName != null && !sheetName.isBlank()
                     && !com.datagami.rentaxis.core.service.cutover.CutoverRenterMatcher.sameName(r.getNameEn(), sheetName)) {
                 warnings.add(new ImportErrorDTO("Renters", rowNum, "Name", "The email '" + e.getKey()
-                        + "' belongs to the existing renter '" + r.getNameEn() + "', but this row names '"
-                        + sheetName.trim() + "'. The existing renter is used and is not changed;"
+                        + "' belongs to the existing tenant '" + r.getNameEn() + "', but this row names '"
+                        + sheetName.trim() + "'. The existing tenant is used and is not changed;"
                         + " if this is somebody else, give them an email of their own."));
             } else {
                 warnings.add(new ImportErrorDTO("Renters", rowNum, "Email", "'" + e.getKey()
-                        + "' uses existing renter '" + r.getNameEn() + "': their details are not changed"));
+                        + "' uses existing tenant '" + r.getNameEn() + "': their details are not changed"));
             }
         }
     }
@@ -1050,8 +1050,9 @@ public class PortfolioImportService {
             com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
                     new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
             ValidationOutcome outcome = withParkingSheet(workbook, contractValidator.validate(workbook, plan));
-            planner.planParking(plan, workbook, tenantId);
-            return plan.finish(outcome.errors(), outcome.warnings());
+            List<ImportErrorDTO> errors = new ArrayList<>(outcome.errors());
+            planner.planParking(plan, workbook, tenantId, errors);
+            return plan.finish(errors, outcome.warnings());
         }
         ValidationOutcome outcome = validateAll(workbook);
         com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planner.planPortfolio(workbook, tenantId);
@@ -1185,9 +1186,14 @@ public class PortfolioImportService {
                 }
                 outcome = new ValidationOutcome(again.errors(), again.warnings());
             } else {
-                outcome = forceCutover
-                        ? withParkingSheet(workbook, contractValidator.validate(workbook))
-                        : validateAll(workbook);
+                if (forceCutover) {
+                    // The cut-over door without a preview: the same checks the preview
+                    // makes, the existing-bay rules included (review of #528, I1).
+                    com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview checked = preview(workbook, true);
+                    outcome = new ValidationOutcome(checked.errors(), checked.warnings());
+                } else {
+                    outcome = validateAll(workbook);
+                }
             }
             if (!outcome.errors().isEmpty()) {
                 job.setStatus("VALIDATION_FAILED");

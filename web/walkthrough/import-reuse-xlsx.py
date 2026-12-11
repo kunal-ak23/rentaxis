@@ -59,6 +59,17 @@ def cutover(src, dst, suffix, mode):
         for c, h in enumerate(header, start=1):
             if h in values:
                 units.cell(row=new_row, column=c).value = values[h]
+        # Review of #528 (I1): the sheet now says P-001 is on level B9. The bay exists,
+        # so the import keeps it on B1 and the preview lists the difference; P-002 (free)
+        # is attached to A-102.
+        parking = wb["Parking"]
+        ph = [c.value for c in parking[1]]
+        for r in range(2, parking.max_row + 1):
+            bay = parking.cell(row=r, column=ph.index("BayNumber") + 1).value
+            if bay == "P-001":
+                parking.cell(row=r, column=ph.index("Level") + 1).value = "B9"
+            if bay == "P-002":
+                parking.cell(row=r, column=ph.index("AttachedUnitNumber") + 1).value = "A-102"
     wb.save(dst)
 
 

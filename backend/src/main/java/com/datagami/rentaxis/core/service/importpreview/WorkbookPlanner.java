@@ -59,15 +59,24 @@ public class WorkbookPlanner {
     private final RenterRepository renters;
     private final LeaseRepository leases;
     private final ParkingSpotRepository spots;
+    private final com.datagami.rentaxis.domain.repository.ParkingSpotBuildingScopeRepository spotScopes;
+    private final com.datagami.rentaxis.domain.repository.BookingRequestRepository bookings;
+    private final java.time.Clock clock;
 
     public WorkbookPlanner(PropertyRepository properties, UnitRepository units, BuildingRepository buildings,
-                           RenterRepository renters, LeaseRepository leases, ParkingSpotRepository spots) {
+                           RenterRepository renters, LeaseRepository leases, ParkingSpotRepository spots,
+                           com.datagami.rentaxis.domain.repository.ParkingSpotBuildingScopeRepository spotScopes,
+                           com.datagami.rentaxis.domain.repository.BookingRequestRepository bookings,
+                           java.time.Clock clock) {
         this.properties = properties;
         this.units = units;
         this.buildings = buildings;
         this.renters = renters;
         this.leases = leases;
         this.spots = spots;
+        this.spotScopes = spotScopes;
+        this.bookings = bookings;
+        this.clock = clock;
     }
 
     /** The portfolio (v1) workbook's plan. Sheets it lacks are left out; the validator reports them. */
@@ -118,7 +127,7 @@ public class WorkbookPlanner {
             List<Renter> matches = held.getOrDefault(email, List.of());
             if (matches.size() == 1) {
                 plan.add(tenantsSheet.getSheetName(), rowNum, ImportPlan.Kind.RENTER, email, ImportPlan.Action.REUSE,
-                        "Uses existing renter '" + matches.get(0).getNameEn() + "': their details are not changed",
+                        "Uses existing tenant '" + matches.get(0).getNameEn() + "': their details are not changed",
                         List.of(), matches.get(0).getId());
             } else {
                 plan.add(tenantsSheet.getSheetName(), rowNum, ImportPlan.Kind.RENTER, email,
@@ -177,17 +186,22 @@ public class WorkbookPlanner {
             }
         }
 
-        parkingRows(plan, wb, existing, tenantId);
+        parkingRows(plan, wb, existing, tenantId, false, new ArrayList<>());
         return plan;
     }
 
-    /** The cut-over workbook's Parking rows, added to the plan its validator recorded. */
+    /**
+     * The cut-over workbook's Parking rows, added to the plan its validator recorded.
+     * An existing bay follows {@link com.datagami.rentaxis.core.service.ExistingBayRules}
+     * (review of #528, I1); a bay it may not attach is added to {@code errors}, which
+     * block the Approve as the validator's do.
+     */
     @Transactional(readOnly = true)
-    public void planParking(ImportPlan plan, Workbook wb, UUID tenantId) {
+    public void planParking(ImportPlan plan, Workbook wb, UUID tenantId, List<ImportErrorDTO> errors) {
         requireTenant(tenantId);
         if (PortfolioSheets.parking(wb) == null) return;
         PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units, propertyNames(wb));
-        parkingRows(plan, wb, existing, tenantId);
+        parkingRows(plan, wb, existing, tenantId, true, errors);
     }
 
     /** The Units sheet's buildings and units: each existing one used, with the differences listed. */
@@ -237,7 +251,8 @@ public class WorkbookPlanner {
      * The Parking sheet: a bay the property already has is updated in place (its level,
      * covered flag and attached unit from the row), any other is created.
      */
-    private void parkingRows(ImportPlan plan, Workbook wb, PortfolioExisting existing, UUID tenantId) {
+    private void parkingRows(ImportPlan plan, Workbook wb, PortfolioExisting existing, UUID tenantId,
+                             boolean keepExisting, List<ImportErrorDTO> errors) {
         Sheet sheet = PortfolioSheets.parking(wb);
         if (sheet == null) return;
         for (ParkingSheet.Row r : ParkingSheet.read(sheet, new ArrayList<>())) {
@@ -245,7 +260,9 @@ public class WorkbookPlanner {
             Optional<ParkingSpot> held = p == null ? Optional.empty()
                     : spots.findByTenantIdAndPropertyIdAndSpotNumber(tenantId, p.getId(), r.bay());
             String label = r.property() + " / " + r.bay() + (r.unit() == null || r.unit().isBlank() ? "" : " (unit " + r.unit() + ")");
-            if (held.isPresent()) {
+            if (held.isPresent() && keepExisting) {
+                existingBayRow(plan, r, p, held.get(), label, existing, tenantId, errors);
+            } else if (held.isPresent()) {
                 plan.add(PortfolioSheets.PARKING, r.rowNum(), ImportPlan.Kind.PARKING, label, ImportPlan.Action.REUSE,
                         "Uses existing bay " + r.bay() + ": its level, covered flag and attached unit are set from this row",
                         List.of(), held.get().getId());
@@ -254,6 +271,66 @@ public class WorkbookPlanner {
                         null);
             }
         }
+    }
+
+    /**
+     * Review of #528 (I1): one cut-over Parking row naming a bay the property already has.
+     * The bay's attachment, active flag and visitor flag go into the row's state, so a
+     * bay attached, detached or retired between the preview and the Approve makes the
+     * Approve stale.
+     */
+    private void existingBayRow(ImportPlan plan, ParkingSheet.Row r, Property p, ParkingSpot bay, String label,
+                                PortfolioExisting existing, UUID tenantId, List<ImportErrorDTO> errors) {
+        Map<UUID, String> towerNames = new java.util.HashMap<>();
+        for (Building b : buildings.findByPropertyId(p.getId())) {
+            if (tenantId.equals(b.getTenantId()) && b.getNameEn() != null) towerNames.put(b.getId(), b.getNameEn().trim());
+        }
+        List<UUID> bayTowerIds = spotScopes.findByParkingSpotId(bay.getId()).stream()
+                .filter(s -> tenantId.equals(s.getTenantId()))
+                .map(com.datagami.rentaxis.domain.entity.ParkingSpotBuildingScope::getBuildingId).toList();
+        String bayTowers = bayTowerIds.stream().map(id -> towerNames.getOrDefault(id, "?")).sorted()
+                .collect(java.util.stream.Collectors.joining(", "));
+        List<ImportPlan.Difference> diffs = new ArrayList<>(com.datagami.rentaxis.core.service.ExistingBayRules
+                .differences(bay, r, r.building() == null ? "" : r.building().trim(), bayTowers));
+        String state = "attached=" + bay.getAttachedUnitId() + ";active=" + bay.isActive() + ";visitor=" + bay.isVisitor();
+
+        if (r.unit() == null || r.unit().isBlank()) {
+            if (bay.getAttachedUnitId() != null) {
+                String number = units.findWithPlaceByTenantIdAndId(tenantId, bay.getAttachedUnitId())
+                        .map(Unit::getUnitNumber).orElse("?");
+                diffs.add(new ImportPlan.Difference("AttachedUnitNumber", "(none)", number));
+            }
+            plan.add(PortfolioSheets.PARKING, r.rowNum(), ImportPlan.Kind.PARKING, label, ImportPlan.Action.SKIP,
+                    "Uses existing bay " + r.bay() + ": kept as it is; an import never detaches a bay", diffs,
+                    bay.getId(), state);
+            return;
+        }
+        List<Unit> candidates = r.building() == null || r.building().isBlank()
+                ? existing.unitsNumbered(r.property(), r.unit())
+                : java.util.Optional.ofNullable(existing.unit(r.property(), r.building(), r.unit())).stream().toList();
+        Unit unit = candidates.size() == 1 ? candidates.get(0) : null;
+        if (unit != null && unit.getId().equals(bay.getAttachedUnitId())) {
+            plan.add(PortfolioSheets.PARKING, r.rowNum(), ImportPlan.Kind.PARKING, label, ImportPlan.Action.SKIP,
+                    "Uses existing bay " + r.bay() + ": already attached to unit " + unit.getUnitNumber()
+                            + "; its details are not changed", diffs, bay.getId(), state);
+            return;
+        }
+        LocalDate today = LocalDate.now(clock);
+        String problem = com.datagami.rentaxis.core.service.ExistingBayRules.attachProblem(bay, r.bay(),
+                () -> bookings.existsOpenSpotBookingReaching(tenantId, bay.getId(), today));
+        if (problem == null && unit != null && !bayTowerIds.isEmpty()
+                && (unit.getBuilding() == null || !bayTowerIds.contains(unit.getBuilding().getId()))) {
+            problem = "Unit " + unit.getUnitNumber() + " is not in the towers of parking bay '" + r.bay() + "'";
+        }
+        if (problem != null) {
+            errors.add(new ImportErrorDTO(PortfolioSheets.PARKING, r.rowNum(), "AttachedUnitNumber", problem));
+            plan.add(PortfolioSheets.PARKING, r.rowNum(), ImportPlan.Kind.PARKING, label, ImportPlan.Action.ERROR,
+                    null, diffs, bay.getId(), state);
+            return;
+        }
+        plan.add(PortfolioSheets.PARKING, r.rowNum(), ImportPlan.Kind.PARKING, label, ImportPlan.Action.REUSE,
+                "Uses existing bay " + r.bay() + ": attached to unit " + r.unit()
+                        + "; its level, covered flag, types and towers are not changed", diffs, bay.getId(), state);
     }
 
     private static Lease sameContract(List<Lease> open, String email, LocalDate start, LocalDate end) {

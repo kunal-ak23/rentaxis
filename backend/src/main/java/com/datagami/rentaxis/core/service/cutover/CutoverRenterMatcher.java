@@ -39,14 +39,21 @@ public class CutoverRenterMatcher {
      * @param problem     why the existing renter may not be used, phrased for the row
      * @param nameProblem the problem is the name, not the email
      * @param warning     a fact to report beside a match that is used (the row names somebody else)
+     * @param phoneMissing the matched renter has no mobile on record, so a Renters row's
+     *                     phone fills it in (#454); the preview lists that as a change
      */
-    public record Match(UUID renterId, String name, String problem, boolean nameProblem, String warning) {
+    public record Match(UUID renterId, String name, String problem, boolean nameProblem, String warning,
+                        boolean phoneMissing) {
         public Match(UUID renterId, String name, String problem) {
-            this(renterId, name, problem, false, null);
+            this(renterId, name, problem, false, null, false);
         }
 
         public Match(UUID renterId, String name, String problem, boolean nameProblem) {
-            this(renterId, name, problem, nameProblem, null);
+            this(renterId, name, problem, nameProblem, null, false);
+        }
+
+        public Match(UUID renterId, String name, String problem, boolean nameProblem, String warning) {
+            this(renterId, name, problem, nameProblem, warning, false);
         }
 
         public boolean reusable() {
@@ -72,18 +79,19 @@ public class CutoverRenterMatcher {
         if (held.isEmpty()) return null;
         String shown = email.trim();
         if (held.size() > 1) {
-            return new Match(null, null, held.size() + " renters of this organisation share the email '" + shown + "' ("
+            return new Match(null, null, held.size() + " tenants of this organisation share the email '" + shown + "' ("
                     + held.stream().map(Renter::getNameEn).collect(Collectors.joining(", "))
-                    + "), so the contract cannot be attached to one of them; give this renter an email of their own.");
+                    + "), so the contract cannot be attached to one of them; give this tenant an email of their own.");
         }
         Renter r = held.get(0);
+        boolean phoneMissing = r.getPhone() == null || r.getPhone().isBlank();
         if (sheetName != null && !sheetName.isBlank() && !sameName(r.getNameEn(), sheetName)) {
             return new Match(r.getId(), r.getNameEn(), null, false, "The email '" + shown
-                    + "' belongs to the existing renter '" + r.getNameEn() + "', but this row names '"
-                    + sheetName.trim() + "'. The existing renter is used and is not changed;"
-                    + " if this is somebody else, give them an email of their own.");
+                    + "' belongs to the existing tenant '" + r.getNameEn() + "', but this row names '"
+                    + sheetName.trim() + "'. The existing tenant is used and is not renamed;"
+                    + " if this is somebody else, give them an email of their own.", phoneMissing);
         }
-        return new Match(r.getId(), r.getNameEn(), null);
+        return new Match(r.getId(), r.getNameEn(), null, false, null, phoneMissing);
     }
 
     /** Names compared as a person would: case, repeated spaces and surrounding blanks ignored. */

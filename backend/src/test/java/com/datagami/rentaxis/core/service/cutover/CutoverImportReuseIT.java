@@ -351,6 +351,139 @@ class CutoverImportReuseIT extends AbstractPostgresIT {
                         e -> assertThat(e.code()).isEqualTo(ImportPreviewService.STALE_CODE));
     }
 
+    // ------------------------------------------------------------------
+    // review of #528, I1: the Parking sheet keeps an existing bay as it is
+    // ------------------------------------------------------------------
+
+    /** Parking sheet columns: 3 Level, 4 Covered, 5 AttachedUnitNumber, 8 EvCharging; rows 1 (P-001), 2 (P-002). */
+    private static void parking(Workbook wb, int row, int col, String value) {
+        CutoverFixture.set(wb, "Parking", row, col, value);
+    }
+
+    private Map<String, Object> bay(String number) {
+        return jdbc.queryForMap("select level, covered, handicap, visitor, ev_charging, attached_unit_id"
+                + " from parking_spots where tenant_id = ? and spot_number = ?", tenantId, number);
+    }
+
+    private ImportPlan.Row parkingRow(ImportPlan.Preview p, String bay) {
+        return p.rows().stream().filter(r -> r.kind() == ImportPlan.Kind.PARKING && r.label().contains(bay))
+                .findFirst().orElseThrow(() -> new AssertionError("no Parking row for " + bay));
+    }
+
+    @Test
+    void anExistingBayAttachedToAnotherUnitIsAnErrorAndNothingIsImported() throws Exception {
+        importApproved(workbook1());
+        // P-002 came free from workbook 1; somebody attaches it to A-104 by hand.
+        jdbc.update("update parking_spots set attached_unit_id = ? where tenant_id = ? and spot_number = 'P-002'",
+                unitId("A-104"), tenantId);
+        Map<String, Long> before = counts();
+        UUID previewId;
+        try (Workbook wb = workbook2()) {
+            parking(wb, 2, 5, "A-102");
+            previewId = preview(wb);
+        }
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.canApprove()).isFalse();
+        ImportPlan.Row row = parkingRow(p, "P-002");
+        assertThat(row.action()).isEqualTo(ImportPlan.Action.ERROR);
+        assertThat(row.errors()).singleElement().asString().contains("already attached to another unit");
+        assertThat(counts()).isEqualTo(before);
+        assertThatThrownBy(() -> previews.approveWorkbook(previewId, ImportPreview.Kind.CUTOVER, userId))
+                .isInstanceOfSatisfying(ImportPreviewService.PreviewRefusedException.class,
+                        e -> assertThat(e.code()).isEqualTo("import.previewHasErrors"));
+        assertThat(bay("P-002").get("attached_unit_id")).isEqualTo(unitId("A-104"));
+    }
+
+    @Test
+    void anExistingBaysOwnDetailsAreKeptAndAFreeOneIsOnlyAttached() throws Exception {
+        importApproved(workbook1());
+        Map<String, Object> p001 = bay("P-001");
+        Map<String, Object> p002 = bay("P-002");
+        UUID previewId;
+        try (Workbook wb = workbook2()) {
+            parking(wb, 1, 3, "B9");      // P-001: a new level,
+            parking(wb, 1, 4, "FALSE");   // uncovered,
+            parking(wb, 1, 8, "FALSE");   // no EV charging; still A-101's
+            parking(wb, 2, 3, "B7");      // P-002: a new level, and attached to A-104
+            parking(wb, 2, 5, "A-104");
+            previewId = preview(wb);
+        }
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.canApprove()).isTrue();
+        ImportPlan.Row first = parkingRow(p, "P-001");
+        assertThat(first.action()).isEqualTo(ImportPlan.Action.SKIP);
+        assertThat(first.differences()).extracting(ImportPlan.Difference::field)
+                .containsExactlyInAnyOrder("Level", "Covered", "EvCharging");
+        assertThat(first.differences()).filteredOn(d -> d.field().equals("Level")).singleElement()
+                .satisfies(d -> {
+                    assertThat(d.sheetValue()).isEqualTo("B9");
+                    assertThat(d.storedValue()).isEqualTo("B1");
+                    assertThat(d.changed()).isFalse();
+                });
+        ImportPlan.Row second = parkingRow(p, "P-002");
+        assertThat(second.action()).isEqualTo(ImportPlan.Action.REUSE);
+        assertThat(second.differences()).extracting(ImportPlan.Difference::field).containsExactly("Level");
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        // Nothing of either bay changed but P-002's unit.
+        assertThat(bay("P-001")).isEqualTo(p001);
+        Map<String, Object> expected = new LinkedHashMap<>(p002);
+        expected.put("attached_unit_id", unitId("A-104"));
+        assertThat(bay("P-002")).isEqualTo(expected);
+    }
+
+    @Test
+    void aBayAttachedBetweenThePreviewAndTheApproveMakesItStale() throws Exception {
+        importApproved(workbook1());
+        UUID previewId;
+        try (Workbook wb = workbook2()) {
+            parking(wb, 2, 5, "A-104");
+            previewId = preview(wb);
+        }
+        assertThat(parkingRow(plan(previewId), "P-002").action()).isEqualTo(ImportPlan.Action.REUSE);
+        // Somebody attaches P-002 to A-102 meanwhile.
+        jdbc.update("update parking_spots set attached_unit_id = ? where tenant_id = ? and spot_number = 'P-002'",
+                unitId("A-102"), tenantId);
+        Map<String, Long> before = counts();
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).isEqualTo("VALIDATION_FAILED");
+        assertThat(job.getErrors()).contains(ImportPreviewService.STALE_MESSAGE);
+        assertThat(counts()).isEqualTo(before);
+        assertThat(bay("P-002").get("attached_unit_id")).isEqualTo(unitId("A-102"));
+    }
+
+    /** Review of #528 (M6): the one field a re-import writes on an existing tenant is shown as a change. */
+    @Test
+    void aBlankPhoneFilledFromTheSheetIsListedAsAChange() throws Exception {
+        importApproved(workbook1());
+        jdbc.update("update renters set phone = null where tenant_id = ? and email = 'sample.renter.three@example.com'",
+                tenantId);
+        UUID previewId;
+        try (Workbook wb = workbook2()) {
+            previewId = preview(wb);
+        }
+        ImportPlan.Row three = plan(previewId).rows().stream()
+                .filter(r -> r.kind() == ImportPlan.Kind.RENTER && r.sheet().equals("Renters")
+                        && r.label().equals("sample.renter.three@example.com"))
+                .findFirst().orElseThrow();
+        assertThat(three.action()).isEqualTo(ImportPlan.Action.REUSE);
+        assertThat(three.reason()).contains("filled in from the sheet").doesNotContain("not changed");
+        assertThat(three.differences()).singleElement().satisfies(d -> {
+            assertThat(d.field()).isEqualTo("Phone");
+            assertThat(d.changed()).isTrue();
+        });
+        // The others still say their details are not changed.
+        assertThat(plan(previewId).rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.RENTER
+                        && r.sheet().equals("Renters") && !r.label().equals("sample.renter.three@example.com"))
+                .allSatisfy(r -> assertThat(r.reason()).contains("Uses existing tenant").contains("not changed"));
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select phone from renters where tenant_id = ? and email = ?", String.class,
+                tenantId, "sample.renter.three@example.com")).isNotBlank();
+    }
+
     @Test
     void approvingTwiceImportsOnce() throws Exception {
         UUID previewId;

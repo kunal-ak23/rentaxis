@@ -107,6 +107,24 @@ public final class PortfolioExisting {
     }
 
     /**
+     * The existing property's units with this number in any building: a Parking row
+     * with no BuildingName names its unit this way. Compared as {@link #placeKey} does.
+     */
+    public List<Unit> unitsNumbered(String propertyName, String unitNumber) {
+        Property p = property(propertyName);
+        if (p == null || unitNumber == null) return List.of();
+        String wanted = UnitRules.normalise(unitNumber).toLowerCase(Locale.ROOT);
+        List<Unit> out = new ArrayList<>();
+        for (Unit u : unitsByPlace.values()) {
+            if (u.getProperty() != null && p.getId().equals(u.getProperty().getId()) && u.getUnitNumber() != null
+                    && UnitRules.normalise(u.getUnitNumber()).toLowerCase(Locale.ROOT).equals(wanted)) {
+                out.add(u);
+            }
+        }
+        return out;
+    }
+
+    /**
      * Ruling 10 Dec 2026 (the cut-over reuses, too): the existing properties' own
      * buildings, by name (case ignored), so a building the organisation already has is
      * used and a building with no units yet is not made twice. Each building is read

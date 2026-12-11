@@ -172,6 +172,8 @@ public class UnitController {
             @RequestParam("file") MultipartFile file,
             @RequestParam("propertyId") UUID propertyId,
             @RequestParam(value = "buildingId", required = false) UUID buildingId) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", true, "message", "CSV file is empty", "status", 400));
         }
@@ -189,6 +191,8 @@ public class UnitController {
             UUID userId = currentUserId();
             return ResponseEntity.ok(csvPreview.preview(propertyId, buildingId,
                     file.getOriginalFilename() == null ? "units.csv" : file.getOriginalFilename(), bytes, userId));
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return PortfolioImportController.refused(e);
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(Map.of(
                     "error", true,
@@ -200,6 +204,8 @@ public class UnitController {
     @GetMapping("/bulk/preview/{previewId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
     public ResponseEntity<?> getUnitsPreview(@PathVariable UUID previewId) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
         return ResponseEntity.ok(previewService.get(previewId,
                 com.datagami.rentaxis.domain.entity.ImportPreview.Kind.UNITS_CSV));
     }
@@ -212,6 +218,8 @@ public class UnitController {
     @PostMapping("/bulk/preview/{previewId}/approve")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
     public ResponseEntity<?> approveUnitsPreview(@PathVariable UUID previewId) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
         try {
             var approval = csvPreview.approve(previewId, currentUserId());
             if (approval.stale()) {
@@ -236,12 +244,26 @@ public class UnitController {
     @PostMapping("/bulk/preview/{previewId}/cancel")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
     public ResponseEntity<?> cancelUnitsPreview(@PathVariable UUID previewId) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
         try {
             return ResponseEntity.ok(previewService.cancel(previewId,
                     com.datagami.rentaxis.domain.entity.ImportPreview.Kind.UNITS_CSV));
         } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
             return PortfolioImportController.refused(e);
         }
+    }
+
+    /**
+     * Review of #528 (M7): a SUPER_ADMIN with no organisation picked has no tenant in
+     * context; the preview service refuses unscoped work, and this answers 400 for it
+     * instead of letting that surface as a 500. Same guard as {@link PortfolioImportController}.
+     */
+    private static ResponseEntity<?> tenantMissing() {
+        return com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId() == null
+                ? ResponseEntity.badRequest().body(Map.of("error", true,
+                "message", PortfolioImportController.NO_TENANT, "status", 400))
+                : null;
     }
 
     /** The authenticated principal's id, or null; attribution only. */

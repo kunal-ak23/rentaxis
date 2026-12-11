@@ -46,7 +46,11 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
     const [filter, setFilter] = useState<PreviewAction | "ALL">("ALL");
     const [page, setPage] = useState(0);
 
-    const kinds = PREVIEW_KINDS.filter(k => plan.summary[k]);
+    // Ruling on #528 (Q4): a kind with nothing in it gets no card.
+    const kinds = PREVIEW_KINDS.filter(k => {
+        const c = plan.summary[k];
+        return !!c && c.create + c.reuse + c.skip + c.error > 0;
+    });
     const rows = useMemo(
         () => (filter === "ALL" ? plan.rows : plan.rows.filter(r => r.action === filter)),
         [plan.rows, filter],
@@ -79,10 +83,12 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
                         </div>
                     );
                 })}
-                <div className="rounded-lg border border-border bg-surface p-3" data-testid="preview-card-warnings">
-                    <div className="text-xs font-bold text-foreground mb-1">{t("warnings")}</div>
-                    <div className={cn("text-lg font-bold", plan.warningCount > 0 ? "text-amber-600" : "text-foreground")}>{plan.warningCount}</div>
-                </div>
+                {plan.warningCount > 0 && (
+                    <div className="rounded-lg border border-border bg-surface p-3" data-testid="preview-card-warnings">
+                        <div className="text-xs font-bold text-foreground mb-1">{t("warnings")}</div>
+                        <div className="text-lg font-bold text-amber-600">{plan.warningCount}</div>
+                    </div>
+                )}
             </div>
 
             {fileLevel.length > 0 && (
@@ -188,8 +194,12 @@ function PreviewTableRow({ row }: { row: PreviewRow }) {
                 {row.differences.length > 0 && (
                     <ul className="space-y-0.5" data-testid="import-preview-differences">
                         {row.differences.map(d => (
-                            <li key={d.field} className="text-amber-700 dark:text-amber-300">
-                                {t("difference", { field: d.field, sheet: d.sheetValue, stored: d.storedValue })}
+                            <li key={d.field} className={d.changed ? "text-blue-700 dark:text-blue-300" : "text-amber-700 dark:text-amber-300"}
+                                data-changed={d.changed ? "true" : undefined}>
+                                {d.changed
+                                    ? t("differenceFilled", { field: d.field, sheet: d.sheetValue })
+                                    : t(row.kind === "PARKING" ? "differenceBay" : "difference",
+                                        { field: d.field, sheet: d.sheetValue, stored: d.storedValue })}
                             </li>
                         ))}
                     </ul>

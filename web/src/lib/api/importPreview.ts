@@ -19,8 +19,11 @@ export type PreviewAction = "CREATE" | "REUSE" | "SKIP" | "ERROR";
 export const PREVIEW_KINDS: PreviewKind[] = ["PROPERTY", "BUILDING", "UNIT", "RENTER", "CONTRACT", "CHEQUE", "PARKING"];
 export const PREVIEW_ACTIONS: PreviewAction[] = ["CREATE", "REUSE", "SKIP", "ERROR"];
 
-/** "Sheet says X, unit has Y: not changed." */
-export type PreviewDifference = { field: string; sheetValue: string; storedValue: string };
+/**
+ * "Sheet says X, unit has Y: not changed", or, with `changed`, a value the import
+ * writes on the existing record (a blank tenant phone filled in from the sheet).
+ */
+export type PreviewDifference = { field: string; sheetValue: string; storedValue: string; changed?: boolean };
 
 export type PreviewRow = {
     sheet: string;
@@ -33,6 +36,7 @@ export type PreviewRow = {
     errors: string[];
     warnings: string[];
     target: string | null;
+    state?: string | null;
 };
 
 export type PreviewCounts = { create: number; reuse: number; skip: number; error: number };

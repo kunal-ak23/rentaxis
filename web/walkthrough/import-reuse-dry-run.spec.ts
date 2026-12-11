@@ -175,6 +175,9 @@ test('01 cut-over: the second workbook reuses the first one\'s property and unit
         expect(await card(page, 'UNIT')).toEqual({ create: '1', reuse: '2', skip: '0', error: '0' });
         expect(await card(page, 'RENTER')).toEqual({ create: '0', reuse: '2', skip: '0', error: '0' });
         expect(await card(page, 'CONTRACT')).toEqual({ create: '0', reuse: '0', skip: '2', error: '0' });
+        // Review of #528 (I1): P-001 is kept as it is (the sheet's level is listed, not
+        // written); P-002 was free and is only attached to A-102.
+        expect(await card(page, 'PARKING')).toEqual({ create: '0', reuse: '1', skip: '1', error: '0' });
         await preview.scrollIntoViewIfNeeded();
         await beat(page, 2500);
         await page.getByTestId('preview-filter-REUSE').click();
@@ -186,7 +189,10 @@ test('01 cut-over: the second workbook reuses the first one\'s property and unit
         await beat(page, 2500);
         await page.getByTestId('preview-filter-SKIP').click();
         await expect(preview.locator('[data-testid="import-preview-row"][data-kind="CONTRACT"]')).toHaveCount(2);
-        await beat(page, 2500);
+        await expect(preview.locator('[data-testid="import-preview-row"][data-kind="PARKING"]'))
+            .toContainText('Level: sheet says B9, bay has B1: not changed');
+        await preview.locator('[data-testid="import-preview-row"][data-kind="PARKING"]').scrollIntoViewIfNeeded();
+        await beat(page, 3500);
         await page.getByTestId('import-preview-approve').click();
         await expect(page.getByTestId('import-success')).toBeVisible({ timeout: 180_000 });
         await page.getByTestId('import-success').scrollIntoViewIfNeeded();
@@ -197,6 +203,8 @@ test('01 cut-over: the second workbook reuses the first one\'s property and unit
         expect(unitsOfTower()).toEqual(['A-101', 'A-102', 'A-103']);
         expect(sql(`select count(*) from leases where unit_id in (select id from units where property_id = '${towerId()}')`)).toBe('2');
         expect(sql(`select expected_rent from units where property_id = '${towerId()}' and unit_number = 'A-102'`)).toBe(rentBefore);
+        expect(sql(`select level from parking_spots where property_id = '${towerId()}' and spot_number = 'P-001'`)).toBe('B1');
+        expect(sql(`select u.unit_number from parking_spots p join units u on u.id = p.attached_unit_id where p.property_id = '${towerId()}' and p.spot_number = 'P-002'`)).toBe('A-102');
 
         // Discard the second batch: only A-103 goes.
         const view = page.locator('[data-testid^="import-view-batch-"]');

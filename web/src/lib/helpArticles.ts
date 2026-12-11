@@ -369,7 +369,7 @@ A tenant books a bookable bay from **Facilities & Parking** in the tenant portal
 
 ### The Parking sheet
 
-The portfolio import workbook (**Leasing › Properties & Units › More › Import Portfolio**) and the cut-over workbook have an optional **Parking** sheet. Each row adds or updates a bay; re-importing a bay updates it in place. Fill **AttachedUnitNumber** to attach the bay to a unit, or leave it blank for a bookable bay. The import result counts the bays created and updated.
+The portfolio import workbook (**Leasing › Properties & Units › More › Import Portfolio**) and the cut-over workbook have an optional **Parking** sheet. Each row adds or updates a bay; in the portfolio workbook, re-importing a bay updates it in place. In the cut-over workbook a bay the project already has is never changed: it is only attached to the row's unit when it is free, and the preview lists where the sheet differs from it. Fill **AttachedUnitNumber** to attach the bay to a unit, or leave it blank for a bookable bay. The import result counts the bays created and updated.
 `);
 
 // ─── Leases ─────────────────────────────────────────────────────────────────

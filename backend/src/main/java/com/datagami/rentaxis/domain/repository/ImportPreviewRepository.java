@@ -26,4 +26,20 @@ public interface ImportPreviewRepository extends JpaRepository<ImportPreview, UU
     @Modifying
     @Query("delete from ImportPreview p where p.tenantId = :tenantId and p.expiresAt < :before")
     int deleteExpired(@Param("tenantId") UUID tenantId, @Param("before") Instant before);
+
+    /**
+     * The scheduled purge ({@code ImportPreviewPurgeJob}): every organisation's expired
+     * rows, file bytes and all. Deliberately not tenant-scoped: it runs with no tenant
+     * in context and touches only rows past their {@code expires_at}.
+     */
+    @Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("delete from ImportPreview p where p.expiresAt < :before")
+    int deleteAllExpired(@Param("before") Instant before);
+
+    /** The organisation's previews still open (running or waiting for Approve) and not yet expired. */
+    @Query("select count(p) from ImportPreview p where p.tenantId = :tenantId and p.expiresAt >= :now"
+            + " and p.status in (com.datagami.rentaxis.domain.entity.ImportPreview.Status.PREVIEWING,"
+            + " com.datagami.rentaxis.domain.entity.ImportPreview.Status.READY)")
+    long countOpen(@Param("tenantId") UUID tenantId, @Param("now") Instant now);
 }

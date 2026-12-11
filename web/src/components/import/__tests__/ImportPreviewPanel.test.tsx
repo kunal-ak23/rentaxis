@@ -65,6 +65,35 @@ describe("ImportPreviewPanel", () => {
             .toHaveTextContent("ExpectedRent: sheet says 25,000.00, unit has 21,000.00: not changed");
     });
 
+    it("hides a kind whose counts are all zero, and the warnings card when there are none (review of #528, Q4)", () => {
+        renderPanel({
+            ...PLAN,
+            summary: { ...PLAN.summary, CHEQUE: { create: 0, reuse: 0, skip: 0, error: 0 } },
+            warningCount: 0,
+            warnings: [],
+        });
+        expect(screen.queryByTestId("preview-card-CHEQUE")).toBeNull();
+        expect(screen.getByTestId("preview-card-UNIT")).toBeInTheDocument();
+        expect(screen.queryByTestId("preview-card-warnings")).toBeNull();
+    });
+
+    it("says what an import writes on an existing record, and a bay's differences as the bay's (review of #528)", () => {
+        renderPanel({
+            ...PLAN,
+            rows: [
+                { sheet: "Renters", row: 2, kind: "RENTER", label: "one@example.invalid", action: "REUSE", reason: null,
+                  differences: [{ field: "Phone", sheetValue: "+971501234567", storedValue: "", changed: true }],
+                  errors: [], warnings: [], target: null },
+                { sheet: "Parking", row: 2, kind: "PARKING", label: "Sample Tower / P-001", action: "SKIP", reason: null,
+                  differences: [{ field: "Level", sheetValue: "B2", storedValue: "B1" }], errors: [], warnings: [], target: null },
+            ],
+        });
+        const lines = screen.getAllByTestId("import-preview-differences");
+        expect(lines[0]).toHaveTextContent("Phone: was blank, filled in from the sheet (+971501234567)");
+        expect(lines[0]).not.toHaveTextContent("not changed");
+        expect(lines[1]).toHaveTextContent("Level: sheet says B2, bay has B1: not changed");
+    });
+
     it("filters the rows by action", () => {
         renderPanel(PLAN);
         expect(screen.getAllByTestId("import-preview-row")).toHaveLength(5);

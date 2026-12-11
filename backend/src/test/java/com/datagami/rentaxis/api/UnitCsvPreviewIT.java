@@ -278,4 +278,40 @@ class UnitCsvPreviewIT extends AbstractPostgresIT {
                 .getStatusCode().value()).isEqualTo(200);
         assertThat(approve(admin, id).getBody()).containsEntry("code", "import.previewCancelled");
     }
+
+    /**
+     * Review of #528 (M7): a SUPER_ADMIN with no organisation picked reaches these routes
+     * authorised but with no tenant in context. A clean 400, as the workbook routes give,
+     * never a 500 from the service's "refusing unscoped work".
+     */
+    @Test
+    void aSuperAdminWithNoOrganisationGetsABadRequestOnEveryPreviewRoute() {
+        User superAdmin = http.user(tenant, UserRole.SUPER_ADMIN);
+        TenantContextHolder.clear();
+        String id = UUID.randomUUID().toString();
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource(FILE.getBytes(StandardCharsets.UTF_8)) {
+            @Override public String getFilename() { return "units.csv"; }
+        });
+        form.add("propertyId", propertyId.toString());
+        Map<String, org.springframework.web.client.RestClient.RequestBodySpec> calls = new LinkedHashMap<>();
+        calls.put("preview", noTenant(superAdmin, HttpMethod.POST, "/api/v1/units/bulk/preview")
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(form));
+        calls.put("get", noTenant(superAdmin, HttpMethod.GET, "/api/v1/units/bulk/preview/" + id));
+        calls.put("approve", noTenant(superAdmin, HttpMethod.POST, "/api/v1/units/bulk/preview/" + id + "/approve"));
+        calls.put("cancel", noTenant(superAdmin, HttpMethod.POST, "/api/v1/units/bulk/preview/" + id + "/cancel"));
+        calls.forEach((name, spec) -> {
+            ResponseEntity<String> res = spec.retrieve().onStatus(st -> true, (req, r) -> { }).toEntity(String.class);
+            assertThat(res.getStatusCode().value()).as(name).isEqualTo(400);
+            assertThat(res.getBody()).as(name).contains("Select an organisation first");
+        });
+    }
+
+    /** What the proxy sends for a SUPER_ADMIN who has not picked an organisation. */
+    private org.springframework.web.client.RestClient.RequestBodySpec noTenant(User caller, HttpMethod method, String path) {
+        return org.springframework.web.client.RestClient.builder().baseUrl("http://localhost:" + port).build()
+                .method(method).uri(path)
+                .header("X-User-Id", caller.getId().toString())
+                .header("X-User-Role", caller.getRole().name());
+    }
 }

@@ -87,6 +87,17 @@ public class PortfolioImportPersistService {
      */
     @Transactional
     public ParkingImportCounts persistParkingSheet(Workbook workbook) {
+        return persistParkingSheet(workbook, false);
+    }
+
+    /**
+     * @param keepExisting review of #528 (I1), the cut-over: a bay the property already
+     *                     has is kept as it is and only attached when free
+     *                     ({@link FacilityService#importExistingParkingSpot}); a new bay
+     *                     is created from its row. Off (the v1 workbook): a bay is
+     *                     updated in place from its row, as since changeset 175.
+     */
+    public ParkingImportCounts persistParkingSheet(Workbook workbook, boolean keepExisting) {
         Sheet sheet = PortfolioSheets.parking(workbook);
         if (sheet == null || facilityService == null) return ParkingImportCounts.NONE;
         UUID tenantId = com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId();
@@ -101,6 +112,15 @@ public class PortfolioImportPersistService {
         for (ParkingSheet.Resolved r : rows) {
             ParkingSheet.Row row = r.row();
             try {
+                if (keepExisting) {
+                    java.util.Optional<FacilityService.ExistingBayImport> kept = facilityService
+                            .importExistingParkingSpot(tenantId, r.propertyId(), row.bay(), r.unitId());
+                    if (kept.isPresent()) {
+                        // Only an attach is a change to the bay; KEPT and ALREADY_ATTACHED did nothing.
+                        if (kept.get() == FacilityService.ExistingBayImport.ATTACHED) updated++;
+                        continue;
+                    }
+                }
                 FacilityService.ImportedSpot spot = facilityService.importParkingSpot(tenantId, r.propertyId(),
                         row.bay(), row.level(), row.covered(), r.buildingId(), r.unitId(),
                         row.handicap(), row.visitor(), row.evCharging());

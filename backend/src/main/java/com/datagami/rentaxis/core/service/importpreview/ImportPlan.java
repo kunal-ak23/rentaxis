@@ -18,10 +18,10 @@ import java.util.Objects;
  * merged with the validator's errors and warnings: a row an error names becomes
  * {@link Action#ERROR}, and any error blocks Approve; a warning is shown and does not.
  *
- * <p>The plan writes nothing. Its {@link #fingerprint(byte[]) fingerprint} — the file's
- * bytes and every row's action, target and message — is what Approve compares against a
- * fresh plan of the same bytes: a database that changed in a way the import would notice
- * changes the plan, and Approve refuses.</p>
+ * <p>The plan writes nothing. Its {@link #fingerprint fingerprint} — the file's bytes and
+ * every row's structure: action, target, state and differences, never the wording — is
+ * what Approve compares against a fresh plan of the same bytes: a database that changed
+ * in a way the import would notice changes the plan, and Approve refuses.</p>
  */
 public final class ImportPlan {
 
@@ -30,17 +30,27 @@ public final class ImportPlan {
 
     public enum Action { CREATE, REUSE, SKIP, ERROR }
 
-    /** "sheet says X, unit has Y: not changed". */
-    public record Difference(String field, String sheetValue, String storedValue) {}
+    /**
+     * "sheet says X, unit has Y: not changed", or, with {@code changed}, a value the import
+     * does write on an existing record ("phone filled in from the sheet", review of #528 M6).
+     */
+    public record Difference(String field, String sheetValue, String storedValue, boolean changed) {
+        public Difference(String field, String sheetValue, String storedValue) {
+            this(field, sheetValue, storedValue, false);
+        }
+    }
 
     /**
      * One row of the preview's table.
      *
      * @param target the existing row it uses (REUSE, SKIP), or null; part of the fingerprint,
      *               so a different unit answering to the same number refuses the Approve
+     * @param state  what of the existing row the import depends on beyond its id (a bay's
+     *               current unit, say), or null; fingerprinted, not shown
      */
     public record Row(String sheet, Integer row, Kind kind, String label, Action action, String reason,
-                      List<Difference> differences, List<String> errors, List<String> warnings, String target) {}
+                      List<Difference> differences, List<String> errors, List<String> warnings, String target,
+                      String state) {}
 
     /** Per kind: how many rows of each action. */
     public record Counts(int create, int reuse, int skip, int error) {}
@@ -54,9 +64,15 @@ public final class ImportPlan {
     /** Add a row. {@code target} may be null. */
     public ImportPlan add(String sheet, Integer row, Kind kind, String label, Action action, String reason,
                           List<Difference> differences, Object target) {
+        return add(sheet, row, kind, label, action, reason, differences, target, null);
+    }
+
+    /** Add a row with the existing row's {@code state} the import depends on (see {@link Row#state}). */
+    public ImportPlan add(String sheet, Integer row, Kind kind, String label, Action action, String reason,
+                          List<Difference> differences, Object target, String state) {
         rows.add(new Row(sheet, row, kind, label, action, reason,
                 differences == null ? List.of() : List.copyOf(differences), List.of(), List.of(),
-                target == null ? null : target.toString()));
+                target == null ? null : target.toString(), state));
         return this;
     }
 
@@ -73,7 +89,7 @@ public final class ImportPlan {
         if (from == null || to == null || from.equals(to)) return;
         rows.replaceAll(r -> from.equals(r.sheet())
                 ? new Row(to, r.row(), r.kind(), r.label(), r.action(), r.reason(), r.differences(), r.errors(),
-                r.warnings(), r.target())
+                r.warnings(), r.target(), r.state())
                 : r);
     }
 
@@ -96,7 +112,7 @@ public final class ImportPlan {
             List<Integer> hit = bySheetRow.get(key(e.getSheet(), e.getRow()));
             if (hit == null) {
                 out.add(new Row(e.getSheet(), e.getRow(), kindOf(e.getSheet()), e.getField(), Action.ERROR, null,
-                        List.of(), List.of(e.getMessage()), List.of(), null));
+                        List.of(), List.of(e.getMessage()), List.of(), null, null));
                 continue;
             }
             for (int i : hit) {
@@ -104,7 +120,7 @@ public final class ImportPlan {
                 List<String> errs = new ArrayList<>(r.errors());
                 errs.add(e.getMessage());
                 out.set(i, new Row(r.sheet(), r.row(), r.kind(), r.label(), Action.ERROR, r.reason(), r.differences(),
-                        List.copyOf(errs), r.warnings(), r.target()));
+                        List.copyOf(errs), r.warnings(), r.target(), r.state()));
             }
         }
         for (ImportErrorDTO w : warnings == null ? List.<ImportErrorDTO>of() : warnings) {
@@ -116,7 +132,7 @@ public final class ImportPlan {
                 List<String> ws = new ArrayList<>(r.warnings());
                 ws.add(w.getMessage());
                 out.set(i, new Row(r.sheet(), r.row(), r.kind(), r.label(), r.action(), r.reason(), r.differences(),
-                        r.errors(), List.copyOf(ws), r.target()));
+                        r.errors(), List.copyOf(ws), r.target(), r.state()));
             }
         }
         Map<Kind, int[]> tally = new EnumMap<>(Kind.class);
@@ -154,10 +170,15 @@ public final class ImportPlan {
     }
 
     /**
-     * SHA-256 of the file and the plan: every row's sheet, row, kind, action, target,
-     * differences and messages, and every error and warning, in order. Two previews of
-     * the same bytes against the same database agree; anything the import would do
-     * differently does not.
+     * SHA-256 of the file and the plan's structure: every row's sheet, row, kind, label,
+     * action, target, state and differences, and where each error is (sheet, row, field).
+     * Two previews of the same bytes against the same database agree; anything the import
+     * would do differently does not.
+     *
+     * <p>Review of #528 (M3): no message text and no warnings. Their wording can depend on
+     * the day (a contract "ended N days ago"), and a preview approved after midnight must
+     * go stale only when the data moved, not the clock. What a warning reports that the
+     * import acts on is already in an action, a target or a state.</p>
      */
     public static String fingerprint(byte[] file, Preview preview) {
         try {
@@ -167,15 +188,14 @@ public final class ImportPlan {
             for (Row r : preview.rows()) {
                 sb.append('\n').append(r.sheet()).append('|').append(r.row()).append('|').append(r.kind())
                         .append('|').append(r.label()).append('|').append(r.action()).append('|')
-                        .append(r.target()).append('|').append(r.reason());
+                        .append(r.target()).append('|').append(r.state());
                 for (Difference d : r.differences()) {
-                    sb.append("|d:").append(d.field()).append('=').append(d.sheetValue()).append('/').append(d.storedValue());
+                    sb.append("|d:").append(d.field()).append('=').append(d.sheetValue()).append('/')
+                            .append(d.storedValue()).append(d.changed() ? "!" : "");
                 }
-                for (String e : r.errors()) sb.append("|e:").append(e);
-                for (String w : r.warnings()) sb.append("|w:").append(w);
+                sb.append("|e:").append(r.errors().size());
             }
-            for (ImportErrorDTO e : preview.errors()) sb.append("\nE:").append(describe(e));
-            for (ImportErrorDTO w : preview.warnings()) sb.append("\nW:").append(describe(w));
+            for (ImportErrorDTO e : preview.errors()) sb.append("\nE:").append(where(e));
             md.update(sb.toString().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(md.digest());
         } catch (java.security.NoSuchAlgorithmException e) {
@@ -183,7 +203,7 @@ public final class ImportPlan {
         }
     }
 
-    private static String describe(ImportErrorDTO e) {
-        return Objects.toString(e.getSheet()) + "|" + e.getRow() + "|" + e.getField() + "|" + e.getMessage();
+    private static String where(ImportErrorDTO e) {
+        return Objects.toString(e.getSheet()) + "|" + e.getRow() + "|" + e.getField();
     }
 }

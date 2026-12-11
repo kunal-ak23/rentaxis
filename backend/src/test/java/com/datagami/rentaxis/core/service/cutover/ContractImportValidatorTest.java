@@ -130,10 +130,10 @@ class ContractImportValidatorTest {
                     return name == null || name.isBlank() || CutoverRenterMatcher.sameName(held, name)
                             ? new CutoverRenterMatcher.Match(UUID.randomUUID(), held, null)
                             : new CutoverRenterMatcher.Match(UUID.randomUUID(), held, null, false,
-                            "belongs to the existing renter '" + held + "'");
+                            "belongs to the existing tenant '" + held + "'");
                 }
                 if (existingRenterEmails.stream().anyMatch(x -> x.equalsIgnoreCase(e))) {
-                    return new CutoverRenterMatcher.Match(null, null, "2 renters of this organisation share the email '"
+                    return new CutoverRenterMatcher.Match(null, null, "2 tenants of this organisation share the email '"
                             + email + "', so the contract cannot be attached to one of them.");
                 }
                 return null;

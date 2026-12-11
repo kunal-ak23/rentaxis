@@ -30,6 +30,8 @@ import java.util.*;
 @RequiredArgsConstructor
 public class PortfolioImportController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PortfolioImportController.class);
+
     private final PortfolioImportService importService;
     private final PortfolioTemplateService templateService;
     private final ImportJobRepository importJobRepository;
@@ -300,9 +302,24 @@ public class PortfolioImportController {
         }
         String filename = file.getOriginalFilename();
         UUID userId = currentUserId(SecurityContextHolder.getContext().getAuthentication());
-        var staged = previewService.startWorkbook(kind, filename == null || filename.isBlank() ? "import.xlsx" : filename,
-                bytes, userId);
-        importService.previewAsync(staged.getId(), TenantContextHolder.getTenantId());
+        com.datagami.rentaxis.domain.entity.ImportPreview staged;
+        try {
+            staged = previewService.startWorkbook(kind, filename == null || filename.isBlank() ? "import.xlsx" : filename,
+                    bytes, userId);
+        } catch (com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException e) {
+            return refused(e);
+        }
+        try {
+            importService.previewAsync(staged.getId(), TenantContextHolder.getTenantId());
+        } catch (org.springframework.core.task.TaskRejectedException e) {
+            // Review of #528 (M2): the executor is full. The preview and its job are
+            // marked FAILED rather than left PREVIEWING for ever; uploading again retries.
+            log.warn("Import preview {} not started: import executor saturated", staged.getId());
+            previewService.failed(staged.getId(), TenantContextHolder.getTenantId());
+            return refused(new com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException(
+                    503, com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.BUSY_CODE,
+                    "The importer is busy; upload the file again in a minute."));
+        }
         return ResponseEntity.ok(Map.of("previewId", staged.getId(), "jobId", staged.getImportJobId()));
     }
 
@@ -321,8 +338,17 @@ public class PortfolioImportController {
             // Only the call that moved the preview to APPROVED starts the import, and only
             // once that move has committed: a second click is answered with the same job.
             if (approved.started()) {
-                importService.applyPreviewAsync(previewId, TenantContextHolder.getTenantId(),
-                        kind == com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO ? auth : null);
+                try {
+                    importService.applyPreviewAsync(previewId, TenantContextHolder.getTenantId(),
+                            kind == com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO ? auth : null);
+                } catch (org.springframework.core.task.TaskRejectedException e) {
+                    // Review of #528 (M2): nothing ran. Back to READY, so Approve can be pressed again.
+                    log.warn("Import preview {} approved but not started: import executor saturated", previewId);
+                    previewService.approvalNotStarted(previewId, TenantContextHolder.getTenantId());
+                    return refused(new com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.PreviewRefusedException(
+                            503, com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.BUSY_CODE,
+                            "The importer is busy; press Approve again in a minute."));
+                }
             }
             return ResponseEntity.ok(Map.of("previewId", approved.previewId(), "jobId", approved.jobId(),
                     "started", approved.started()));

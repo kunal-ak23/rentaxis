@@ -652,8 +652,16 @@ public class ContractImportValidator {
                     plan.add("Renters", rowNum, ImportPlan.Kind.RENTER, email, ImportPlan.Action.ERROR, null);
                 } else if (m != null) {
                     if (m.warning() != null) warnings.add(new ImportErrorDTO("Renters", rowNum, "Name", m.warning()));
+                    // Review of #528 (M6): a tenant with no mobile on record takes this row's
+                    // (#454) — a change to an existing record, so the preview says so.
+                    boolean fillsPhone = m.phoneMissing() && phone != null
+                            && com.datagami.rentaxis.core.util.PhoneNumbers.isPlausible(phone);
                     plan.add("Renters", rowNum, ImportPlan.Kind.RENTER, email, ImportPlan.Action.REUSE,
-                            "Uses existing renter '" + m.name() + "': their details are not changed", List.of(),
+                            fillsPhone
+                                    ? "Uses existing tenant '" + m.name() + "': their phone was blank and is filled in"
+                                    + " from the sheet; nothing else is changed"
+                                    : "Uses existing tenant '" + m.name() + "': their details are not changed",
+                            fillsPhone ? List.of(new ImportPlan.Difference("Phone", phone, "", true)) : List.of(),
                             m.renterId());
                 } else {
                     plan.add("Renters", rowNum, ImportPlan.Kind.RENTER, email, ImportPlan.Action.CREATE, null);
@@ -880,14 +888,14 @@ public class ContractImportValidator {
                         : lk.renterMatch(renterEmail, SheetCells.cell(row, hi, "RenterName"));
                 if (m == null) {
                     errors.add(new ImportErrorDTO("Contracts", rowNum, "RenterEmail",
-                            "Renter email '" + renterEmail + "' is not on the Renters sheet and is not a renter of this organisation"));
+                            "Tenant email '" + renterEmail + "' is not on the Renters sheet and is not a tenant of this organisation"));
                 } else if (!m.reusable()) {
                     errors.add(new ImportErrorDTO("Contracts", rowNum, "RenterEmail",
-                            "Renter email '" + renterEmail + "' is not on the Renters sheet. " + m.problem()));
+                            "Tenant email '" + renterEmail + "' is not on the Renters sheet. " + m.problem()));
                 } else {
                     if (m.warning() != null) warnings.add(new ImportErrorDTO("Contracts", rowNum, "RenterName", m.warning()));
                     plan.add("Contracts", rowNum, ImportPlan.Kind.RENTER, renterEmail, ImportPlan.Action.REUSE,
-                            "Uses existing renter '" + m.name() + "': their details are not changed", List.of(),
+                            "Uses existing tenant '" + m.name() + "': their details are not changed", List.of(),
                             m.renterId());
                 }
             }

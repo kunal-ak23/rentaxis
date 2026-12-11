@@ -50,6 +50,19 @@ public class ImportPreviewService {
     public static final String STALE_CODE = "import.previewStale";
     public static final String STALE_MESSAGE = "The data changed since the preview; run the preview again.";
 
+    /**
+     * Review of #528 (M1): at most this many previews open (running or waiting for
+     * Approve) per organisation at once. Each holds its file until it ends or expires.
+     */
+    public static final int MAX_OPEN = 20;
+    public static final String LIMIT_CODE = "import.previewLimit";
+    public static final String LIMIT_MESSAGE = "This organisation already has " + MAX_OPEN
+            + " import previews waiting for Approve. Approve or cancel one, or wait for them to expire"
+            + " (24 hours after upload), then upload the file again.";
+
+    /** Review of #528 (M2): the import executor refused the work; nothing was lost, try again. */
+    public static final String BUSY_CODE = "import.busy";
+
     private static final ObjectMapper JSON = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .findAndRegisterModules();
@@ -101,7 +114,7 @@ public class ImportPreviewService {
     @Transactional
     public ImportPreview startWorkbook(ImportPreview.Kind kind, String fileName, byte[] bytes, UUID userId) {
         UUID tenantId = requireTenant();
-        previews.deleteExpired(tenantId, Instant.now());
+        requireRoomForAnother(tenantId);
         ImportJob job = new ImportJob();
         job.setStatus("PREVIEWING");
         job.setFileName(fileName);
@@ -143,13 +156,50 @@ public class ImportPreviewService {
         }
     }
 
-    /** The preview could not be computed at all (an unreadable file is a plan with errors, not this). */
+    /**
+     * The preview could not be computed at all (an unreadable file is a plan with errors,
+     * not this), or the executor refused to run it. The preview is FAILED and its job
+     * FAILED, so neither is left waiting: uploading the file again starts a new preview.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void failed(UUID previewId, UUID tenantId) {
         previews.findByIdAndTenantId(previewId, tenantId).ifPresent(p -> {
             p.setStatus(ImportPreview.Status.FAILED);
             p.setFileBytes(null);
             previews.save(p);
+            if (p.getImportJobId() != null) {
+                jobs.findById(p.getImportJobId()).filter(j -> tenantId.equals(j.getTenantId()))
+                        .filter(j -> "PREVIEWING".equals(j.getStatus()) || "PREVIEW_READY".equals(j.getStatus()))
+                        .ifPresent(j -> {
+                            j.setStatus("FAILED");
+                            j.setCompletedAt(Instant.now());
+                            jobs.save(j);
+                        });
+            }
+        });
+    }
+
+    /**
+     * Review of #528 (M2): the executor refused the approved import, so nothing ran. The
+     * preview goes back to READY and its job to PREVIEW_READY, so pressing Approve again
+     * (the same fingerprint check applies) is all a retry needs.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void approvalNotStarted(UUID previewId, UUID tenantId) {
+        previews.lockByIdAndTenantId(previewId, tenantId).ifPresent(p -> {
+            if (p.getStatus() != ImportPreview.Status.APPROVED) return;
+            p.setStatus(ImportPreview.Status.READY);
+            p.setApprovedAt(null);
+            p.setApprovedBy(null);
+            previews.save(p);
+            if (p.getImportJobId() != null) {
+                jobs.findById(p.getImportJobId()).filter(j -> tenantId.equals(j.getTenantId()))
+                        .filter(j -> "VALIDATING".equals(j.getStatus()))
+                        .ifPresent(j -> {
+                            j.setStatus("PREVIEW_READY");
+                            jobs.save(j);
+                        });
+            }
         });
     }
 
@@ -198,7 +248,7 @@ public class ImportPreviewService {
     public ImportPreview stageUnitsCsv(UUID propertyId, UUID buildingId, String fileName, byte[] bytes, UUID userId,
                                        ImportPlan.Preview plan, String fingerprint) {
         UUID tenantId = requireTenant();
-        previews.deleteExpired(tenantId, Instant.now());
+        requireRoomForAnother(tenantId);
         ImportPreview p = new ImportPreview();
         p.setKind(ImportPreview.Kind.UNITS_CSV);
         p.setStatus(ImportPreview.Status.READY);
@@ -292,6 +342,15 @@ public class ImportPreviewService {
         return previews.lockByIdAndTenantId(previewId, tenantId)
                 .filter(x -> x.getKind() == kind)
                 .orElseThrow(() -> new NotFoundException("Import preview not found"));
+    }
+
+    /** Housekeeping, then the open-preview cap (review of #528, M1). */
+    private void requireRoomForAnother(UUID tenantId) {
+        Instant now = Instant.now();
+        previews.deleteExpired(tenantId, now);
+        if (previews.countOpen(tenantId, now) >= MAX_OPEN) {
+            throw new PreviewRefusedException(409, LIMIT_CODE, LIMIT_MESSAGE);
+        }
     }
 
     private static void requireApprovable(ImportPreview p) {

@@ -8,8 +8,8 @@
 # One row per preview; the status moves PREVIEWING -> READY -> APPROVED (or CANCELLED,
 # STALE, FAILED). The row lock Approve takes on it is what makes a double click import
 # once. file_bytes is cleared when the preview reaches an end state, and a preview is
-# refused after expires_at; old rows are removed when the same organisation starts a
-# new preview.
+# refused after expires_at; expired rows are removed by a scheduled purge
+# (ImportPreviewPurgeJob) and when the same organisation starts a new preview.
 databaseChangeLog:
   - changeSet:
       id: 215-import-previews
@@ -64,3 +64,7 @@ databaseChangeLog:
             columns:
               - column: { name: tenant_id }
               - column: { name: created_at }
+      rollback:
+        - dropTable:
+            tableName: import_previews
+            cascadeConstraints: true

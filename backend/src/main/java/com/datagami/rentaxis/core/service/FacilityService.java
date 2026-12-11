@@ -627,6 +627,40 @@ public class FacilityService {
     public record ImportedSpot(UUID id, boolean created) {
     }
 
+    /** What {@link #importExistingParkingSpot} did to a bay the property already had. */
+    public enum ExistingBayImport { KEPT, ALREADY_ATTACHED, ATTACHED }
+
+    /**
+     * Review of #528 (I1): the cut-over Parking sheet's rule for a bay the property
+     * already has ({@link ExistingBayRules}). Its level, covered flag, types and towers
+     * are kept and it is never detached; it is only attached to the row's unit when it
+     * is free. Joins the import's transaction.
+     *
+     * @return empty when the property has no such bay (the caller creates it), else
+     *         what was done to it
+     * @throws BusinessRuleViolationException when the bay is attached to another unit,
+     *         a visitor bay, inactive or held by a booking
+     */
+    public java.util.Optional<ExistingBayImport> importExistingParkingSpot(UUID tenantId, UUID propertyId,
+                                                                          String spotNumber, UUID unitId) {
+        requirePropertyInTenant(tenantId, propertyId);
+        java.util.Optional<ParkingSpot> found =
+                spotRepository.findByTenantIdAndPropertyIdAndSpotNumber(tenantId, propertyId, spotNumber)
+                        .map(s -> lockParkingSpot(tenantId, s.getId()));
+        if (found.isEmpty()) return java.util.Optional.empty();
+        ParkingSpot spot = found.get();
+        if (unitId == null) return java.util.Optional.of(ExistingBayImport.KEPT);
+        if (unitId.equals(spot.getAttachedUnitId())) return java.util.Optional.of(ExistingBayImport.ALREADY_ATTACHED);
+        String problem = ExistingBayRules.attachProblem(spot, spotNumber,
+                () -> bookingRepository != null
+                        && bookingRepository.existsOpenSpotBookingReaching(tenantId, spot.getId(), LocalDate.now(clock)));
+        if (problem != null) {
+            throw new BusinessRuleViolationException(problem, "parking.importExistingBay", Map.of("spot", spotNumber));
+        }
+        setParkingSpotAttachment(tenantId, spot.getId(), unitId);
+        return java.util.Optional.of(ExistingBayImport.ATTACHED);
+    }
+
     /** The unit is in the bay's property and, when the bay is scoped to towers, in one of them. */
     private void requireUnitInBayPlace(ParkingSpot spot, Unit unit) {
         boolean sameProperty = unit.getProperty() != null
