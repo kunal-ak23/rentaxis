@@ -111,20 +111,17 @@ describe("summary reports", () => {
             fireEvent.click(screen.getByTestId("report-export"));
             fireEvent.click(screen.getByRole("menuitem", { name: "CSV" }));
             await waitFor(() => expect(calls.length).toBe(before + 1));
-            return calls[before];
+            const hide = new URL(calls[before], "http://x").searchParams.getAll("hide");
+            return hide.flatMap(h => h.split(",")).sort();
         };
         render(<SummaryReportPage report="ar-ageing" />);
         await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
-        const byTenant = await exportCsv();
-        expect(byTenant).toContain("hide=pastDue");
-        expect(byTenant).not.toContain("unit");
+        expect(await exportCsv()).toEqual(["pastDue"]);
 
         fireEvent.change(screen.getByTestId("ageing-view"), { target: { value: "CONTRACT" } });
         fireEvent.click(screen.getByTestId("summary-apply"));
         await waitFor(() => expect(calls.some(u => u.includes("view=CONTRACT") && !u.includes(".csv"))).toBe(true));
-        const byContract = await exportCsv();
-        expect(byContract).toMatch(/hide=unit/);
-        expect(byContract).toContain("pastDue");
+        expect(await exportCsv()).toEqual(["pastDue", "unit"]);
     });
 
     it("shows no ageing pickers on the other summary reports", async () => {
