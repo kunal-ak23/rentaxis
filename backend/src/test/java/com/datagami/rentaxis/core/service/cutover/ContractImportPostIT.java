@@ -116,6 +116,7 @@ class ContractImportPostIT extends AbstractPostgresIT {
     @Autowired TenantDefaultAccountMappingRepository defaultMappings;
     @Autowired EmailRecorder emails;
     @Autowired TransactionTemplate tx;
+    @Autowired ImportBatchDiscardService discardService;
 
     UUID tenantId;
 
@@ -403,11 +404,11 @@ class ContractImportPostIT extends AbstractPostgresIT {
         try (Workbook wb = secondWorkbook()) {
             wb.getSheet("Renters").getRow(1).getCell(3, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
                     .setCellValue("٠٥٠ ٧٧٧ ١٢٣٤");
-            // While the first batch is still a DRAFT its renters are not reused: that is
-            // the same data loaded twice, and discarding it would pull them away.
+            // Ruling 10 Dec 2026 (#528): a renter a DRAFT batch made is reused too. Discarding
+            // that batch keeps them while a lease names them — see
+            // discardingTheFirstDraftBatchKeepsTheRentersTheSecondReused.
             var early = tx.execute(s -> contractValidator.validate(wb));
-            assertThat(early.errors()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getField)
-                    .contains("RenterEmail", "Email");
+            assertThat(early.errors()).as("validation errors while the first batch is a DRAFT").isEmpty();
             assertThat(postService.post(first).leasesFailed()).isZero();
 
             var outcome = tx.execute(s -> contractValidator.validate(wb));
@@ -424,6 +425,41 @@ class ContractImportPostIT extends AbstractPostgresIT {
         assertThat(wb2Two).isEqualTo(renterTwo);
         String phoneNow = tx.execute(s -> renterRepo.findById(renterOne).orElseThrow().getPhone());
         assertThat(phoneNow).as("the matched tenant takes the sheet's mobile, normalized").isEqualTo("050 777 1234");
+    }
+
+    /**
+     * #528: the second workbook reuses the renters a first batch made while that batch is
+     * still a DRAFT. Discarding the first batch must not pull them away from the second:
+     * the reusing batch never links them as its own, and the discard keeps a renter a
+     * lease still names. The second batch then posts as if nothing happened.
+     */
+    @Test
+    void discardingTheFirstDraftBatchKeepsTheRentersTheSecondReused() throws Exception {
+        UUID first = importTheTemplate();
+        UUID renterOne = tx.execute(s -> leaseOf("SAMPLE-0001").getRenter().getId());
+        UUID renterTwo = tx.execute(s -> leaseOf("SAMPLE-0002").getRenter().getId());
+        UUID second;
+        try (Workbook wb = secondWorkbook()) {
+            assertThat(tx.execute(s -> contractValidator.validate(wb)).errors()).isEmpty();
+            second = contractPersist.persist(wb, fixture.newJob()).batchId();
+        }
+        assertThat(batches.createdEntities(second)).extracting(e -> e.getEntityType().name())
+                .doesNotContain("RENTER");
+
+        var result = discardService.discard(first);
+
+        assertThat(result.rentersDeleted()).isZero();
+        assertThat(result.kept()).filteredOn(k -> "RENTER".equals(k.type()))
+                .extracting(ImportBatchDiscardService.Kept::id).containsExactlyInAnyOrder(renterOne, renterTwo);
+        assertThat(result.kept()).filteredOn(k -> "RENTER".equals(k.type()))
+                .allSatisfy(k -> assertThat(k.reason()).contains("lease(s) still belong to this renter"));
+        assertThat(renterRepo.existsById(renterOne)).isTrue();
+        assertThat(renterRepo.existsById(renterTwo)).isTrue();
+        UUID wb2One = tx.execute(s -> leaseOf("WB2-0001").getRenter().getId());
+        UUID wb2Two = tx.execute(s -> leaseOf("WB2-0002").getRenter().getId());
+        assertThat(wb2One).isEqualTo(renterOne);
+        assertThat(wb2Two).isEqualTo(renterTwo);
+        assertThat(postService.post(second).leasesFailed()).isZero();
     }
 
     /**
@@ -472,7 +508,7 @@ class ContractImportPostIT extends AbstractPostgresIT {
             var outcome = tx.execute(s -> contractValidator.validate(wb));
             assertThat(outcome.errors()).anySatisfy(e -> {
                 assertThat(e.getField()).isEqualTo("RenterEmail");
-                assertThat(e.getMessage()).contains("2 renters").contains("Sample Renter Two Holdings");
+                assertThat(e.getMessage()).contains("2 tenants").contains("Sample Renter Two Holdings");
             });
         }
     }
@@ -500,7 +536,7 @@ class ContractImportPostIT extends AbstractPostgresIT {
                         assertThat(e.row().getSheet()).isEqualTo("Contracts");
                         assertThat(e.row().getField()).isEqualTo("RenterEmail");
                         assertThat(e.row().getRow()).isEqualTo(4);
-                        assertThat(e.row().getMessage()).contains("2 renters");
+                        assertThat(e.row().getMessage()).contains("2 tenants");
                     });
         }
     }

@@ -6,6 +6,7 @@ import com.datagami.rentaxis.domain.entity.ImportJob;
 import com.datagami.rentaxis.domain.repository.ImportJobRepository;
 import com.datagami.rentaxis.domain.repository.PropertyRepository;
 import com.datagami.rentaxis.domain.repository.RenterRepository;
+import com.datagami.rentaxis.core.service.importpreview.ImportPlan;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -827,14 +828,19 @@ class PortfolioImportServiceTest {
         wb.createSheet("Cheques");
         byte[] bytes = toBytes(wb);
 
-        when(contractValidator.validate(any())).thenReturn(new PortfolioImportService.ValidationOutcome(
-                List.of(ImportErrorDTO.file("Contracts", "Sheet", "Sheet 'Contracts' is missing")),
-                Collections.emptyList()));
+        // The cut-over path validates through the preview planner (#528): the 2-arg call,
+        // then the planner's Parking rules (a mock here: no Parking sheet).
+        service.setPreviewServices(org.mockito.Mockito.mock(com.datagami.rentaxis.core.service.importpreview.WorkbookPlanner.class),
+                org.mockito.Mockito.mock(com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.class));
+        when(contractValidator.validate(any(Workbook.class), any(ImportPlan.class))).thenReturn(
+                new PortfolioImportService.ValidationOutcome(
+                        List.of(ImportErrorDTO.file("Contracts", "Sheet", "Sheet 'Contracts' is missing")),
+                        Collections.emptyList()));
 
         ImportJob job = new ImportJob();
         service.processCutoverImportAsync(bytes, job, UUID.randomUUID());
 
-        verify(contractValidator).validate(any());
+        verify(contractValidator).validate(any(Workbook.class), any(ImportPlan.class));
         assertThat(job.getStatus()).isEqualTo("VALIDATION_FAILED");
         assertThat(job.getErrors()).contains("Sheet 'Contracts' is missing");
         assertThat(job.getErrors()).doesNotContain("Leases");
