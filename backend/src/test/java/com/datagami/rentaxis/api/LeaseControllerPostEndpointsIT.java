@@ -62,6 +62,7 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
     @LocalServerPort int port;
 
     @Autowired LeaseService leaseService;
+    @Autowired com.datagami.rentaxis.core.service.OrgSettingsService orgSettings;
     @Autowired ChequeGenerationService chequeGenerationService;
     @Autowired LandlordOrgRepository orgRepo;
     @Autowired UserRepository userRepo;
@@ -109,6 +110,10 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
         assignment.setUserId(propertyManager.getId());
         assignment.setPropertyId(fixtures.property().getId());
         assignmentRepo.save(assignment);
+        // These pin the post door as it was before client answer #2; the accounts approval
+        // in front of it has its own IT (ContractAccountsApprovalIT).
+        TenantContextHolder.setTenantId(fixtures.tenantId());
+        orgSettings.updateContractsNeedAccountsApproval(false);
     }
 
     @AfterEach
