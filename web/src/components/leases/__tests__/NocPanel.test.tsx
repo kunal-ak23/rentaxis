@@ -218,11 +218,25 @@ describe("NOC panel", () => {
         const calls: string[] = [];
         const inner = global.fetch;
         global.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
-            if (String(url).includes("/security-letter")) { calls.push(String(url)); return new Response("%PDF-", { status: 200 }); }
+            if (String(url).includes("/security-letter")) {
+                calls.push(String(url));
+                return new Response("%PDF-", { status: 200, headers: {
+                    "Content-Disposition": 'attachment; filename="NOC-security-letter-2027-02-003.pdf"' } });
+            }
             return inner(url as string, init);
         }) as unknown as typeof fetch;
-        fireEvent.click(await screen.findByTestId("noc-security-letter"));
-        await waitFor(() => expect(calls).toEqual(["/api/proxy/v1/noc-requests/n1/security-letter"]));
+        const names: string[] = [];
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { names.push(this.download); };
+        URL.createObjectURL = vi.fn(() => "blob:x");
+        URL.revokeObjectURL = vi.fn();
+        try {
+            fireEvent.click(await screen.findByTestId("noc-security-letter"));
+            await waitFor(() => expect(calls).toEqual(["/api/proxy/v1/noc-requests/n1/security-letter"]));
+            await waitFor(() => expect(names).toEqual(["NOC-security-letter-2027-02-003.pdf"]));
+        } finally {
+            HTMLAnchorElement.prototype.click = click;
+        }
     });
 
     it("an admin revokes an issued NOC with a reason; a property manager cannot", async () => {

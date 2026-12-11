@@ -914,7 +914,8 @@ class NocServiceIT extends AbstractPostgresIT {
                 .contains("Approved: TENANT_ADMIN")
                 .contains("Any damage caused during the move-out shall be the responsibility of the tenant")
                 .contains("Property Management")
-                .contains("Ref: " + thisMonth() + "/001");
+                .contains("Ref: " + thisMonth() + "/001")
+                .contains("Date: " + java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy").format(LocalDate.now(clock)));
         assertThat(letter.fileName()).isEqualTo("NOC-security-letter-" + thisMonth().replace('/', '-') + "-001.pdf");
         assertThat(ContractGenerationService.pdfText(noc.certificate(a.id()).pdf())).contains("NO OBJECTION CERTIFICATE");
 
@@ -1031,6 +1032,23 @@ class NocServiceIT extends AbstractPostgresIT {
         as(renterUser, UserRole.RENTER);
         assertThat(contractDocuments.getDocuments(leaseId)).extracting(d -> String.valueOf(d.getLabel()) + d.getDocumentUrl())
                 .noneMatch(n -> n.toLowerCase().contains("security"));
+    }
+
+    @Test
+    void aManagerOfAnotherBuildingInTheSameOrganisationHasNoLetter() {
+        NocRequestDTO a = issued(clearContract());
+        com.datagami.rentaxis.domain.entity.Property other = fixtures.createProperty("OTH");
+        UUID otherManager = TestIdentities.user(userRepo, UserRole.PROPERTY_MANAGER, fixtures.tenantId());
+        com.datagami.rentaxis.domain.entity.UserPropertyAssignment assignment =
+                new com.datagami.rentaxis.domain.entity.UserPropertyAssignment();
+        assignment.setUserId(otherManager);
+        assignment.setPropertyId(other.getId());
+        assignments.save(assignment);
+
+        as(otherManager, UserRole.PROPERTY_MANAGER);
+        assertThatThrownBy(() -> noc.securityLetter(a.id())).isInstanceOf(NotFoundException.class);
+        as(maker, UserRole.PROPERTY_MANAGER);
+        assertThat(letterText(a.id())).as("the building's own manager still reads it").contains("Dear Security Team");
     }
 
     @Test

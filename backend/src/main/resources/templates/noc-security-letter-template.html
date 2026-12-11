@@ -10,8 +10,9 @@
     here. The {{PLACEHOLDERS}} are filled by the service; every value is already escaped.
 
     ORG_LOGO ORG_NAME                  letterhead (organisation settings)
-    ORG_ADDRESS ORG_PHONE ORG_EMAIL    footer (settings; an empty value prints nothing)
-    LETTER_REF                         yyyy/mm/nnn, per organisation, restarting each month
+    ORG_ADDRESS ORG_CONTACT            footer (settings; ORG_CONTACT is the phone line, empty prints nothing)
+    LETTER_REF LETTER_DATE             yyyy/mm/nnn (per organisation, restarting each month) and the
+                                       day it was numbered, dd-mm-yyyy
     RENTER_NAME RENTER_NAME_AR BUILDING BUILDING_AR UNIT   the fields
     MOVE_OUT_DATE                      dd-mm-yyyy
     PAYMENTS_BOX                       the ticked box of the Accounts Confirmation
@@ -50,8 +51,8 @@
             <div class="org-name">{{ORG_NAME}}</div>
         </td>
         <td class="ref">
-            Ref: <b>{{LETTER_REF}}</b><br/>
-            <span class="ref-ar">المرجع</span>
+            Ref: <b>{{LETTER_REF}}</b> <span class="ref-ar">المرجع</span><br/>
+            Date: {{LETTER_DATE}} <span class="ref-ar">التاريخ</span>
         </td>
     </tr>
 </table>

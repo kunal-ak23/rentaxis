@@ -81,6 +81,7 @@ public class NocSecurityLetterPdfService {
                 .replace("{{ORG_ADDRESS}}", org != null ? esc(org.getAddress()) : "")
                 .replace("{{ORG_CONTACT}}", phone)
                 .replace("{{LETTER_REF}}", esc(request.getSecurityLetterRef()))
+                .replace("{{LETTER_DATE}}", request.getSecurityLetterIssuedOn() == null ? "—" : DAY.format(request.getSecurityLetterIssuedOn()))
                 .replace("{{RENTER_NAME}}", esc(renterEn))
                 .replace("{{RENTER_NAME_AR}}", esc(renterAr))
                 .replace("{{BUILDING}}", esc(buildingEn))

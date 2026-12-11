@@ -190,8 +190,8 @@ public class NocService {
     /**
      * The move-out letter to the security team, from an APPROVED request only (a rejected,
      * revoked or still-open one is a 409). Its {@code yyyy/mm/nnn} reference is assigned the
-     * first time it is generated and kept on the request: the request row is locked first, so
-     * two downloads of one request cannot number it twice, and the counter row is locked, so
+     * first time it is generated and kept on the request (with the day it was numbered). Numbering
+     * locks the request row, so two downloads of one request cannot number it twice, and the counter row is locked, so
      * two requests cannot share a number (the unique index in changeset 213 is the backstop).
      * nnn restarts each month, per organisation.
      */
@@ -200,22 +200,31 @@ public class NocService {
         UUID tenant = tenantId();
         NocRequest request = requests.findScoped(id, tenant).orElseThrow(NocService::notFound);
         requireReadable(request.getLease());
-        em.refresh(request, LockModeType.PESSIMISTIC_WRITE);
-        if (request.getStatus() != NocStatus.APPROVED) {
-            throw new BusinessRuleViolationException("The security letter is only available for an approved NOC; this one is "
-                    + request.getStatus() + ".", "noc.letterNotAvailable", Map.of("status", request.getStatus().name()));
-        }
+        requireLetterAllowed(request);
         if (request.getSecurityLetterRef() == null) {
-            LocalDate today = LocalDate.now(clock);
-            long n = numbers.nextValueForPeriod(tenant, LETTER_SERIES, today.getYear() * 100 + today.getMonthValue());
-            request.setSecurityLetterRef(String.format(Locale.ROOT, "%04d/%02d/%03d", today.getYear(), today.getMonthValue(), n));
-            request = requests.saveAndFlush(request);
-            log.info("NOC {} security letter numbered {}", request.getNocNumber(), request.getSecurityLetterRef());
+            // First numbering: lock the row, then look again (someone may have numbered or revoked it meanwhile).
+            em.refresh(request, LockModeType.PESSIMISTIC_WRITE);
+            requireLetterAllowed(request);
+            if (request.getSecurityLetterRef() == null) {
+                LocalDate today = LocalDate.now(clock);
+                long n = numbers.nextValueForPeriod(tenant, LETTER_SERIES, today.getYear() * 100 + today.getMonthValue());
+                request.setSecurityLetterRef(String.format(Locale.ROOT, "%04d/%02d/%03d", today.getYear(), today.getMonthValue(), n));
+                request.setSecurityLetterIssuedOn(today);
+                request = requests.saveAndFlush(request);
+                log.info("NOC {} security letter numbered {}", request.getNocNumber(), request.getSecurityLetterRef());
+            }
         }
         Lease lease = request.getLease();
         LandlordOrg org = orgs.findById(lease.getTenantId()).orElse(null);
         return new Certificate(securityLetters.render(request, lease, org),
                 NocSecurityLetterPdfService.fileName(request, lease.getId()));
+    }
+
+    private static void requireLetterAllowed(NocRequest request) {
+        if (request.getStatus() != NocStatus.APPROVED) {
+            throw new BusinessRuleViolationException("The security letter is only available for an approved NOC; this one is "
+                    + request.getStatus() + ".", "noc.letterNotAvailable", Map.of("status", request.getStatus().name()));
+        }
     }
 
     // ---------------------------------------------------------------- steps
