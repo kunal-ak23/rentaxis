@@ -157,14 +157,15 @@ test.beforeAll(async () => {
         await api('PUT', `/api/v1/leases/${lease.id}/cheques`, [{
             seqNo: 1, postingDate: start, chequeNumber: p.chequeNo, chequeDate: start, payeeBank: 'Emirates NBD',
             amount: p.amount, narration: 'Rent - 1st Installment', mode: 'PDC',
+            // MICR line (changeset 210): routing and account are required on every cheque row.
+            routingNumber: '302620122', draweeAccountNo: p.drawee,
         }]);
         await api('POST', `/api/v1/leases/${lease.id}/post`);
-        const cheques = await api<{ id: string; status: string }[]>('GET', `/api/v1/leases/${lease.id}/cheques`);
+        const cheques = await api<{ id: string; status: string; draweeAccountNo: string | null }[]>('GET', `/api/v1/leases/${lease.id}/cheques`);
         expect(cheques, `contract ${p.key} has its one cheque`).toHaveLength(1);
         const chequeId = cheques[0].id;
-        // The account the cheque is drawn on, as the bulk upload or the details dialog takes it.
-        const withDrawee = await api<{ draweeAccountNo: string | null }>('PUT', `/api/v1/cheques/${chequeId}/details`, { draweeAccountNo: p.drawee });
-        expect(withDrawee.draweeAccountNo).toBe(p.drawee);
+        // The account the cheque is drawn on went in with the grid row; it is stored without the separators.
+        expect(cheques[0].draweeAccountNo).toBe(p.drawee.replace(/[\s-]+/g, ''));
         payers.push({ ...p, chequeId });
     }
     fs.mkdirSync(FILES_DIR, { recursive: true });
