@@ -29,7 +29,7 @@ describe("Reports hub", () => {
         expect(cards()).toEqual([
             "report-card-tenant-outstanding", "report-card-ar-ageing", "report-card-unit-receivables",
             "report-card-cheque-bounces", "report-card-tenant-ledger", "report-card-advances-paid",
-            "report-card-general-ledger", "report-card-trial-balance",
+            "report-card-general-ledger", "report-card-lease-dump", "report-card-trial-balance",
             "report-card-company-pl", "report-card-property-pl", "report-card-property-statement",
             "report-card-balance-sheet", "report-card-vat-return", "report-card-payables-aging",
         ]);
@@ -45,10 +45,11 @@ describe("Reports hub", () => {
         session.role = "PROPERTY_MANAGER";
         render(<Page />);
         expect(screen.queryByTestId("report-card-tenant-ledger")).toBeNull();
-        expect(cards()).toEqual(["report-card-property-pl", "report-card-property-statement", "report-card-balance-sheet", "report-card-payables-aging"]);
+        expect(cards()).toEqual(["report-card-lease-dump", "report-card-property-pl", "report-card-property-statement", "report-card-balance-sheet", "report-card-payables-aging"]);
         for (const id of cards()) expect(screen.getByTestId(id!)).toHaveTextContent("Your assigned properties only");
-        // No register is open to a manager, so the section is not shown empty.
-        expect(screen.queryByRole("heading", { name: "Registers & ledgers" })).toBeNull();
+        // The only register a manager can open is the Lease Dump (their buildings), so the section holds that alone.
+        expect(screen.getByRole("heading", { name: "Registers & ledgers" })).toBeInTheDocument();
+        expect(screen.queryByTestId("report-card-tenant-ledger")).toBeNull();
     });
 
     it("searches titles and descriptions", () => {

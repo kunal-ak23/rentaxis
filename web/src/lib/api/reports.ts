@@ -132,7 +132,7 @@ export const reportsApi = {
 // ---- Receivables and payables summaries (the accountant's list, 5 Dec 2026) ----
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
-export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid";
+export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid" | "lease-dump";
 
 /**
  * A summary report's filter. `asOf` for the balance reports, `from`/`to` (the returned day) for the
@@ -144,6 +144,8 @@ export interface SummaryQuery {
     to?: string;
     propertyId?: string;
     onlyWithBalance?: boolean;
+    /** Lease Dump: one contract status (`LeaseStatus`); empty means every status. */
+    status?: string;
 }
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
@@ -154,6 +156,7 @@ export function summaryParams(q: SummaryQuery) {
         to: q.to || undefined,
         propertyId: q.propertyId || undefined,
         onlyWithBalance: q.onlyWithBalance ? true : undefined,
+        status: q.status || undefined,
     };
 }
 

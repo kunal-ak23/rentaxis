@@ -46,6 +46,8 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/finance/receivables/ageing": "/dashboard/finance/tenant-ledger",
     "/dashboard/finance/receivables/unit-wise": "/dashboard/finance/tenant-ledger",
     "/dashboard/finance/receivables/cheque-bounces": "/dashboard/finance/tenant-ledger",
+    // Lease Dump lists the contracts the Contracts list already shows, under its gate (canViewLeases); a manager is narrowed server-side.
+    "/dashboard/finance/reports/lease-dump": "/dashboard/leases",
     // Advance Paid lists the advances the payables aging and the vendor pages already show (canManagePayables).
     "/dashboard/finance/payables/advances": "/dashboard/finance/payables/payment-runs",
     // Masters › Customer master: the tenants list the accountant reads (RenterController GETs, route canViewLeases).

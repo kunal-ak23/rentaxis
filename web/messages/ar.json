@@ -6455,7 +6455,21 @@
     "sumRows": "الصفوف {from}–{to} من {total}",
     "sumTenants": "المستأجرون {from}–{to} من {total}",
     "sumBuildings": "المباني {from}–{to} من {total}",
-    "sumVendors": "الموردون {from}–{to} من {total}"
+    "sumVendors": "الموردون {from}–{to} من {total}",
+    "leaseDump": "تفريغ العقود",
+    "descLeaseDump": "كل عقد أُنشئ على الإطلاق، في صف واحد لكل عقد وبأي حالة: التواريخ والإيجار والخصومات والرسوم الأخرى والضريبة والتأمين والأقساط ومرجع إيجاري والمواقف ومن أنشأه ورحّله. التجديد صف مستقل يذكر العقد الذي جدّده.",
+    "sumContracts": "العقود {from}–{to} من {total}",
+    "leaseStatusFilter": "حالة العقد",
+    "allStatuses": "كل الحالات",
+    "lsDRAFT": "مسودة",
+    "lsPENDING_SIGNATURE": "بانتظار التوقيع",
+    "lsACTIVE": "ساري",
+    "lsNOTICE_GIVEN": "تم الإشعار",
+    "lsON_HOLD": "معلق",
+    "lsEXPIRED": "منتهي",
+    "lsTERMINATED": "منتهٍ بالإنهاء",
+    "lsRENEWED": "مجدد",
+    "lsCLOSED": "مغلق"
   },
   "SuperadminApiKeys": {
     "subtitle": "ابحث عن مفتاح API لأي مروّج عبر جميع المؤسسات وأبطِله إذا تسرّب.",
