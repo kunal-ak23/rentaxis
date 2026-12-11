@@ -124,6 +124,7 @@ async function postedLease(o: { unitId: string; renterId: string; start: string;
     await api('PUT', `/api/v1/leases/${lease.id}/cheques`, o.cheques.map((c, i) => ({
         seqNo: i + 1, postingDate: o.start, chequeNumber: `7${SUFFIX.charCodeAt(0)}${i}${Date.now() % 10000}`,
         chequeDate: c.date, payeeBank: 'Emirates NBD', amount: c.amount, narration: `Rent - instalment ${i + 1}`, mode: 'PDC',
+        routingNumber: '302620122', draweeAccountNo: '1012345678901', // MICR line, required to post
     })));
     await api('POST', `/api/v1/leases/${lease.id}/post`);
     return lease.id;

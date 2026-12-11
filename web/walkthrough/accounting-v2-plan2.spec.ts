@@ -471,6 +471,7 @@ test('03 a dry run reports validation errors and writes nothing', async ({ brows
             chequeDate: c.chequeDate,
             payeeBank: c.payeeBank,
             payerName: c.payerName,
+            routingNumber: '302620122', draweeAccountNo: '1012345678901', // MICR line, required to post (changeset 210)
         }));
         await adminApi('PUT', `/api/v1/leases/${draft.id}/cheques`, rows);
 
