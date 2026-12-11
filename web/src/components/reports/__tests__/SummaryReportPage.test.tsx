@@ -65,6 +65,74 @@ describe("summary reports", () => {
         expect(calls[1]).toContain("onlyWithBalance=true");
     });
 
+    it("reads the AR Ageing's basis, buckets and rows from the URL, ignoring anything else", () => {
+        const cfg = SUMMARY_REPORTS["ar-ageing"];
+        expect(readSummaryQuery(new URLSearchParams("basis=DUE&buckets=STANDARD&view=CONTRACT"), cfg, "2027-12-31"))
+            .toEqual({ asOf: "2027-12-31", basis: "DUE", buckets: "STANDARD", view: "CONTRACT" });
+        expect(readSummaryQuery(new URLSearchParams("basis=weekly&view=x"), cfg, "2027-12-31")).toEqual({ asOf: "2027-12-31" });
+        // Another report never picks them up.
+        expect(readSummaryQuery(new URLSearchParams("basis=DUE"), SUMMARY_REPORTS["tenant-outstanding"], "2027-12-31"))
+            .toEqual({ asOf: "2027-12-31" });
+        expect(summaryReportsApi.fileUrl("ar-ageing", "pdf", { asOf: "2027-12-31", basis: "DUE", buckets: "STANDARD", view: "CONTRACT" }, "ar"))
+            .toBe("/api/proxy/v1/finance/reports/ar-ageing.pdf?asOf=2027-12-31&basis=DUE&buckets=STANDARD&view=CONTRACT&lang=ar");
+    });
+
+    it("opens the AR Ageing by invoice date in 30-day buckets per tenant, and Apply sends the pickers", async () => {
+        const calls: string[] = [];
+        global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+            calls.push(String(url));
+            return new Response(JSON.stringify(grid), { status: 200, headers: { "Content-Type": "application/json" } });
+        }) as typeof fetch;
+        render(<SummaryReportPage report="ar-ageing" />);
+        await waitFor(() => expect(calls).toHaveLength(1));
+        // The first call leaves the pickers to the backend's defaults, which the bar shows.
+        expect(calls[0]).not.toMatch(/basis=|buckets=|view=/);
+        expect((screen.getByTestId("ageing-basis") as HTMLSelectElement).value).toBe("INVOICE");
+        expect((screen.getByTestId("ageing-buckets") as HTMLSelectElement).value).toBe("MONTHLY");
+        expect((screen.getByTestId("ageing-view") as HTMLSelectElement).value).toBe("TENANT");
+        expect(screen.getByLabelText("Ageing by")).toBeTruthy();
+
+        fireEvent.change(screen.getByTestId("ageing-basis"), { target: { value: "DUE" } });
+        fireEvent.change(screen.getByTestId("ageing-buckets"), { target: { value: "STANDARD" } });
+        fireEvent.change(screen.getByTestId("ageing-view"), { target: { value: "CONTRACT" } });
+        fireEvent.click(screen.getByTestId("summary-apply"));
+        await waitFor(() => expect(calls).toHaveLength(2));
+        expect(calls[1]).toContain("basis=DUE&buckets=STANDARD&view=CONTRACT");
+    });
+
+    it("sends no hidden Unit with the AR Ageing by tenant, which has no Unit column; by contract it does", async () => {
+        localStorage.setItem("summaryReport.ar-ageing.hiddenColumns", JSON.stringify(["unit", "pastDue"]));
+        const calls: string[] = [];
+        global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+            calls.push(String(url));
+            return new Response(JSON.stringify(grid), { status: 200, headers: { "Content-Type": "application/json" } });
+        }) as typeof fetch;
+        const exportCsv = async () => {
+            const before = calls.length;
+            fireEvent.click(screen.getByTestId("report-export"));
+            fireEvent.click(screen.getByRole("menuitem", { name: "CSV" }));
+            await waitFor(() => expect(calls.length).toBe(before + 1));
+            const hide = new URL(calls[before], "http://x").searchParams.getAll("hide");
+            return hide.flatMap(h => h.split(",")).sort();
+        };
+        render(<SummaryReportPage report="ar-ageing" />);
+        await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+        expect(await exportCsv()).toEqual(["pastDue"]);
+
+        fireEvent.change(screen.getByTestId("ageing-view"), { target: { value: "CONTRACT" } });
+        fireEvent.click(screen.getByTestId("summary-apply"));
+        await waitFor(() => expect(calls.some(u => u.includes("view=CONTRACT") && !u.includes(".csv"))).toBe(true));
+        expect(await exportCsv()).toEqual(["pastDue", "unit"]);
+    });
+
+    it("shows no ageing pickers on the other summary reports", async () => {
+        global.fetch = vi.fn(async () => new Response(JSON.stringify(grid), { status: 200,
+            headers: { "Content-Type": "application/json" } })) as typeof fetch;
+        render(<SummaryReportPage report="tenant-outstanding" />);
+        await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+        expect(screen.queryByTestId("ageing-basis")).toBeNull();
+    });
+
     it("refuses a role without the report's permission, and asks the server nothing", () => {
         role.current = "PROPERTY_MANAGER";
         global.fetch = vi.fn() as typeof fetch;

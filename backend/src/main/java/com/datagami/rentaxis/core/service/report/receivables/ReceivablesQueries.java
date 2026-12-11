@@ -64,10 +64,13 @@ public class ReceivablesQueries {
      * </ul>
      * {@code due} is that cheque date for such a mirror; for another line about a cheque the earlier of the cheque's
      * date and the entry's (a bounce puts the debt back as of the cheque's date, or the bounce day when the cheque
-     * was banked early); else the entry date.
+     * was banked early); else the entry date. {@code invoiced} is the invoice day the invoice-basis ageing reads: for a
+     * line about a cheque, the cheque's date (an instalment is invoiced on its date, so a bounce or a cancellation
+     * never makes the debt younger, and it ages as it did while it sat past due); else the entry date of the line's
+     * journal, the day the debt was raised (the TCO's contract day, a charge's or penalty's posting day).
      */
-    public record Movement(UUID renterId, UUID leaseId, boolean pdc, LocalDate due, boolean item, BigDecimal debit,
-                           BigDecimal credit, UUID unitId, UUID propertyId) {}
+    public record Movement(UUID renterId, UUID leaseId, boolean pdc, LocalDate due, LocalDate invoiced, boolean item,
+                           BigDecimal debit, BigDecimal credit, UUID unitId, UUID propertyId) {}
 
     public List<Movement> movements(UUID tenantId, LocalDate asOf, PropertyScope.Selection selection) {
         if (selection.empty()) {
@@ -83,6 +86,7 @@ public class ReceivablesQueries {
                            case when e.reversal_of_id is not null and c.cheque_date is not null then c.cheque_date
                                 when c.cheque_date is not null then least(c.cheque_date, e.entry_date)
                                 else e.entry_date end as due,
+                           coalesce(c.cheque_date, e.entry_date) as invoiced,
                            (not exists (select 1 from journal_entries m
                                         where m.tenant_id = :t
                                           and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)
@@ -113,13 +117,61 @@ public class ReceivablesQueries {
                       and a.account_sub_type in ('RECEIVABLE', 'PDC_RECEIVABLE')
                       and (:unrestricted or coalesce(l.property_id, a.property_id) in (:propertyIds))
                 )
-                select renter_id, lease_id, pdc, due, item, unit_id, property_id,
+                select renter_id, lease_id, pdc, due, invoiced, item, unit_id, property_id,
                        coalesce(sum(debit), 0) as debit, coalesce(sum(credit), 0) as credit
                 from lines
-                group by 1, 2, 3, 4, 5, 6, 7
+                group by 1, 2, 3, 4, 5, 6, 7, 8
                 """, p, (rs, i) -> new Movement(uuid(rs, "renter_id"), uuid(rs, "lease_id"), rs.getBoolean("pdc"),
-                date(rs, "due"), rs.getBoolean("item"), rs.getBigDecimal("debit"), rs.getBigDecimal("credit"),
-                uuid(rs, "unit_id"), uuid(rs, "property_id")));
+                date(rs, "due"), date(rs, "invoiced"), rs.getBoolean("item"), rs.getBigDecimal("debit"),
+                rs.getBigDecimal("credit"), uuid(rs, "unit_id"), uuid(rs, "property_id")));
+    }
+
+    /** A tenant's receivable movements up to the day: what was charged and what was paid or credited. */
+    public record DebitCredit(BigDecimal debit, BigDecimal credit) {}
+
+    /**
+     * Each tenant's total debit and total credit on the receivable leaves ({@code RECEIVABLE} and
+     * {@code PDC_RECEIVABLE}, the lines {@link #movements} reads) up to {@code asOf}, by the line's renter ({@link #NONE}
+     * for a line without one). The two leaves are one tenant account here: each journal's lines for a tenant are
+     * netted first, so an amount moved between the leaves inside one journal (a PDC registered, a bounce putting it
+     * back, a registration reversed) is neither a debit nor a credit. A journal that raises the tenant's debt (a
+     * contract, a charge, a penalty) is a debit; one that lowers it (a cheque cleared, a receipt, a credit note, a
+     * reversal) a credit. So debit − credit is the tenant's ledger balance, line for line the same sum as the
+     * movements'.
+     */
+    public Map<UUID, DebitCredit> debitCredit(UUID tenantId, LocalDate asOf, PropertyScope.Selection selection) {
+        Map<UUID, DebitCredit> out = new HashMap<>();
+        if (selection.empty()) {
+            return out;
+        }
+        MapSqlParameterSource p = new MapSqlParameterSource("t", tenantId)
+                .addValue("asOf", asOf)
+                .addValue("unrestricted", selection.unrestricted())
+                .addValue("propertyIds", selection.sqlIds());
+        jdbc.query("""
+                with per_entry as (
+                    select l.renter_id, l.journal_entry_id, sum(l.debit) - sum(l.credit) as net
+                    from journal_lines l
+                    join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
+                    join accounts a on a.id = l.account_id and a.tenant_id = :t
+                    where l.tenant_id = :t
+                      and e.entry_date <= :asOf
+                      and a.is_group = false
+                      and a.account_sub_type in ('RECEIVABLE', 'PDC_RECEIVABLE')
+                      and (:unrestricted or coalesce(l.property_id, a.property_id) in (:propertyIds))
+                    group by l.renter_id, l.journal_entry_id
+                )
+                select renter_id,
+                       coalesce(sum(case when net > 0 then net else 0 end), 0) as debit,
+                       coalesce(sum(case when net < 0 then -net else 0 end), 0) as credit
+                from per_entry
+                group by renter_id
+                """, p, rs -> {
+                    UUID renter = uuid(rs, "renter_id");
+                    out.put(renter == null ? NONE : renter,
+                            new DebitCredit(rs.getBigDecimal("debit"), rs.getBigDecimal("credit")));
+                });
+        return out;
     }
 
     /**

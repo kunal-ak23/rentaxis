@@ -12,7 +12,10 @@ import { ReportShell, type ReportState } from "@/components/reports/ReportShell"
 import { useReportQuery } from "@/components/reports/useReportQuery";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import { ApiError } from "@/lib/api/facilities";
-import { summaryReportsApi, type ReportGrid, type SummaryQuery, type SummaryReportKey } from "@/lib/api/reports";
+import {
+    summaryReportsApi, type AgeingBasis, type AgeingBuckets, type AgeingView, type ReportGrid, type SummaryQuery,
+    type SummaryReportKey,
+} from "@/lib/api/reports";
 import { businessTodayIso } from "@/lib/businessDate";
 import { hasPermission, type Permission, type UserRole } from "@/lib/rbac";
 import { fmtReportDate } from "@/lib/reports/format";
@@ -39,6 +42,8 @@ interface ReportConfig {
     fromLabel?: "returnedFrom" | "periodFrom";
     property: boolean;
     onlyWithBalance: boolean;
+    /** The AR Ageing's basis, bucket and row pickers. */
+    ageing?: boolean;
     /** A free-text contract search (contract number, tenant, unit). */
     search?: boolean;
     /** A year picker and a one-click "calendar year" (1 Jan – 31 Dec of the picked year) beside the period. */
@@ -60,7 +65,7 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "tenant-outstanding": { title: "tenantOutstanding", desc: "descTenantOutstanding", permission: "canAccessFinance", dates: "asOf",
         property: true, onlyWithBalance: true, hideable: ["contracts", "units", "overdue", "oldestOverdue"], count: "sumRows" },
     "ar-ageing": { title: "arAgeing", desc: "descArAgeing", permission: "canAccessFinance", dates: "asOf",
-        property: true, onlyWithBalance: false, hideable: ["unit", "netDue", "pastDue"], count: "sumTenants" },
+        property: true, onlyWithBalance: false, ageing: true, hideable: ["unit", "netDue", "pastDue"], count: "sumTenants" },
     "unit-receivables": { title: "unitReceivables", desc: "descUnitReceivables", permission: "canAccessFinance", dates: "asOf",
         property: true, onlyWithBalance: false, hideable: ["contract"], count: "sumBuildings" },
     "cheque-bounces": { title: "chequeBounces", desc: "descChequeBounces", permission: "canAccessFinance", dates: "period",
@@ -90,6 +95,18 @@ function monthStart(iso: string): string {
     return `${iso.slice(0, 8)}01`;
 }
 
+/** The AR Ageing's pickers' defaults: the backend's, the client's year-end ageing (10 Dec 2026). */
+export const AGEING_DEFAULTS = { basis: "INVOICE", buckets: "MONTHLY", view: "TENANT" } as const;
+
+const BASES: readonly AgeingBasis[] = ["INVOICE", "DUE"];
+const BUCKET_SETS: readonly AgeingBuckets[] = ["MONTHLY", "STANDARD"];
+const VIEWS: readonly AgeingView[] = ["TENANT", "CONTRACT"];
+
+/** `v` when it is one of `allowed`, else nothing (the backend default applies). */
+function pick<T extends string>(v: string | null, allowed: readonly T[]): T | undefined {
+    return v !== null && (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
+}
+
 /** The calendar years the picker offers: five back from next year, newest first. */
 export function pickerYears(today = businessTodayIso()): number[] {
     const next = Number(today.slice(0, 4)) + 1;
@@ -102,7 +119,7 @@ export function calendarYear(year: number): { from: string; to: string } {
 }
 
 /** The filter the URL names, with the report's defaults (today; this month) for what it leaves out. */
-export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "dates">, today = businessTodayIso()): SummaryQuery {
+export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "dates" | "ageing">, today = businessTodayIso()): SummaryQuery {
     const q: SummaryQuery = {};
     if (cfg.dates === "asOf") {
         q.asOf = sp.get("asOf") || today;
@@ -113,6 +130,14 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     const propertyId = sp.get("propertyId");
     if (propertyId) q.propertyId = propertyId;
     if (sp.get("onlyWithBalance") === "true") q.onlyWithBalance = true;
+    if (cfg.ageing) {
+        const basis = pick(sp.get("basis"), BASES);
+        const buckets = pick(sp.get("buckets"), BUCKET_SETS);
+        const view = pick(sp.get("view"), VIEWS);
+        if (basis) q.basis = basis;
+        if (buckets) q.buckets = buckets;
+        if (view) q.view = view;
+    }
     const search = sp.get("search")?.trim();
     if (search) q.search = search;
     if (sp.get("groupBy") === "building") q.groupBy = "building";
@@ -126,7 +151,8 @@ function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> 
     return {
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
         onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined,
-        groupBy: q.groupBy || undefined, status: q.status, page: undefined,
+        groupBy: q.groupBy || undefined, status: q.status,
+        basis: q.basis, buckets: q.buckets, view: q.view, page: undefined,
     };
 }
 
@@ -223,8 +249,12 @@ function SummaryReport({ report, summary }: {
         writePage(next);
     };
 
+    // The AR Ageing by tenant has no Unit column: a Unit hidden in the contract view is not sent with it.
+    const hideable = cfg.ageing && (applied.view ?? AGEING_DEFAULTS.view) === "TENANT"
+        ? cfg.hideable.filter(k => k !== "unit") : cfg.hideable;
+    const hiddenHere = hidden.filter(k => hideable.includes(k));
     const fileUrl = (format: "xlsx" | "pdf" | "csv", lang: string) =>
-        summaryReportsApi.fileUrl(report, format, applied, lang, hidden);
+        summaryReportsApi.fileUrl(report, format, applied, lang, hiddenHere);
     const exportOptions: ExportOption[] = ([
         { id: "xlsx", url: fileUrl("xlsx", locale), fallbackName: `${report}.xlsx` },
         { id: "pdfEn", url: fileUrl("pdf", "en"), fallbackName: `${report}.pdf` },
@@ -303,6 +333,37 @@ function SummaryReport({ report, summary }: {
                                 </select>
                             </div>
                         )}
+                        {cfg.ageing && (
+                            <>
+                                <div>
+                                    <label className={label} htmlFor="sr-basis">{t("ageingBasis")}</label>
+                                    <select id="sr-basis" className={field} data-testid="ageing-basis"
+                                        value={draft.basis ?? AGEING_DEFAULTS.basis}
+                                        onChange={ev => setDraft({ ...draft, basis: ev.target.value as AgeingBasis })}>
+                                        <option value="INVOICE">{t("ageingBasisInvoice")}</option>
+                                        <option value="DUE">{t("ageingBasisDue")}</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className={label} htmlFor="sr-buckets">{t("ageingBuckets")}</label>
+                                    <select id="sr-buckets" className={field} data-testid="ageing-buckets"
+                                        value={draft.buckets ?? AGEING_DEFAULTS.buckets}
+                                        onChange={ev => setDraft({ ...draft, buckets: ev.target.value as AgeingBuckets })}>
+                                        <option value="MONTHLY">{t("ageingBucketsMonthly")}</option>
+                                        <option value="STANDARD">{t("ageingBucketsStandard")}</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className={label} htmlFor="sr-view">{t("ageingView")}</label>
+                                    <select id="sr-view" className={field} data-testid="ageing-view"
+                                        value={draft.view ?? AGEING_DEFAULTS.view}
+                                        onChange={ev => setDraft({ ...draft, view: ev.target.value as AgeingView })}>
+                                        <option value="TENANT">{t("ageingViewTenant")}</option>
+                                        <option value="CONTRACT">{t("ageingViewContract")}</option>
+                                    </select>
+                                </div>
+                            </>
+                        )}
                         {cfg.search && (
                             <div className="w-full sm:w-auto">
                                 <label className={label} htmlFor="sr-search">{t("contractSearch")}</label>
@@ -353,7 +414,8 @@ function SummaryReport({ report, summary }: {
             }
             exportMenu={
                 <div className="flex items-center gap-2">
-                    {grid && <ColumnPicker columns={grid.columns} hideable={cfg.hideable} hidden={hidden} onChange={setHidden} />}
+                    {grid && <ColumnPicker columns={grid.columns} hideable={hideable} hidden={hiddenHere}
+                        onChange={next => setHidden([...next, ...hidden.filter(k => !hideable.includes(k))])} />}
                     <ExportMenu options={exportOptions} disabled={!grid} />
                 </div>
             }
@@ -363,7 +425,7 @@ function SummaryReport({ report, summary }: {
             onRetry={() => setRun(r => r + 1)}
             truncated={grid?.page.truncated ? { shown: grid.page.pageRows, total: grid.page.totalRows } : null}
         >
-            {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hidden} />}
+            {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hiddenHere} />}
         </ReportShell>
     );
 }

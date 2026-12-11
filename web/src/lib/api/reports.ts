@@ -146,12 +146,22 @@ export interface SummaryQuery {
     to?: string;
     propertyId?: string;
     onlyWithBalance?: boolean;
+    /** AR Ageing only: what each open invoice ages from (backend default `INVOICE`). */
+    basis?: AgeingBasis;
+    /** AR Ageing only: 30-day buckets to a year, or Current to 90+ (backend default `MONTHLY`). */
+    buckets?: AgeingBuckets;
+    /** AR Ageing only: one row per tenant, or per contract (backend default `TENANT`). */
+    view?: AgeingView;
     search?: string;
     /** `building`: a band, Sub Total and tie-outs per building (the revenue recognition reconciliation). */
     groupBy?: "building";
     /** Lease Dump: one contract status (`LeaseStatus`); empty means every status. */
     status?: string;
 }
+
+export type AgeingBasis = "INVOICE" | "DUE";
+export type AgeingBuckets = "MONTHLY" | "STANDARD";
+export type AgeingView = "TENANT" | "CONTRACT";
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
 export function summaryParams(q: SummaryQuery) {
@@ -161,6 +171,9 @@ export function summaryParams(q: SummaryQuery) {
         to: q.to || undefined,
         propertyId: q.propertyId || undefined,
         onlyWithBalance: q.onlyWithBalance ? true : undefined,
+        basis: q.basis || undefined,
+        buckets: q.buckets || undefined,
+        view: q.view || undefined,
         search: q.search?.trim() || undefined,
         groupBy: q.groupBy || undefined,
         status: q.status || undefined,
