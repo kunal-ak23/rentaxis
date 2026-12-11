@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Move-out notice to security {{LETTER_REF}}</title>
+<meta charset="UTF-8"/>
+<!--
+    The move-out letter to the building's security team (NocSecurityLetterPdfService), a
+    second PDF from an approved NOC request. All the wording is in this file, English and
+    Arabic side by side as the certificate prints it: to change the letter's text, edit it
+    here. The {{PLACEHOLDERS}} are filled by the service; every value is already escaped.
+
+    ORG_LOGO ORG_NAME                  letterhead (organisation settings)
+    ORG_ADDRESS ORG_CONTACT            footer (settings; ORG_CONTACT is the phone line, empty prints nothing)
+    LETTER_REF LETTER_DATE             yyyy/mm/nnn (per organisation, restarting each month) and the
+                                       day it was numbered, dd-mm-yyyy
+    RENTER_NAME RENTER_NAME_AR BUILDING BUILDING_AR UNIT   the fields
+    MOVE_OUT_DATE                      dd-mm-yyyy
+    PAYMENTS_BOX                       the ticked box of the Accounts Confirmation
+    CHECKED_BY CHECKED_ON APPROVED_BY APPROVED_ON   the Verified / Approved lines
+-->
+<style>
+    @page { size: A4; margin: 30px 40px; }
+    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 10.5px; color: #1a1a2e; line-height: 1.6; margin: 0; padding: 0; }
+    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 12px; margin-bottom: 14px; }
+    .org-name { font-size: 18px; font-weight: 700; color: #0F1B2D; }
+    .ref { text-align: right; font-size: 10.5px; color: #444; vertical-align: top; }
+    .ref-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 9px; color: #777; }
+    .letter { width: 100%; border-collapse: collapse; }
+    .letter td { width: 50%; vertical-align: top; padding: 4px 10px; font-size: 10.5px; line-height: 1.75; }
+    .letter td.ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 11px; line-height: 1.9; }
+    .info-table { width: 100%; border-collapse: collapse; margin: 4px 0; }
+    .info-table td { padding: 4px 6px; vertical-align: top; border: 1px solid #E2E0DC; }
+    .label { font-size: 9px; font-weight: 600; color: #777; width: 24%; background: #F8F7F4; }
+    .value { font-size: 10.5px; color: #1a1a2e; width: 26%; }
+    .label-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 9px; font-weight: 600; color: #777; width: 24%; background: #F8F7F4; }
+    .value-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; font-size: 10.5px; width: 26%; }
+    .value-ar-ltr { direction: ltr; text-align: right; font-size: 10.5px; width: 26%; }
+    .confirm { width: 100%; border-collapse: collapse; margin-top: 14px; }
+    .confirm td { border: 1px solid #0F766E; background: #F3FAF9; padding: 6px 10px; vertical-align: top; font-size: 10.5px; }
+    .confirm .title { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; }
+    .tick { display: inline-block; width: 8px; height: 8px; border: 1px solid #0F766E; background: #0F766E; margin: 0 3px; }
+    .sign-line { border-top: 1px solid #1a1a2e; margin-top: 4px; padding-top: 3px; font-size: 9px; color: #444; }
+    .footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #E2E0DC; font-size: 8.5px; color: #777; text-align: center; line-height: 1.8; }
+</style>
+</head>
+<body>
+<table class="header-table" cellpadding="0" cellspacing="0">
+    <tr>
+        <td style="vertical-align: top; width: 60%;">
+            {{ORG_LOGO}}
+            <div class="org-name">{{ORG_NAME}}</div>
+        </td>
+        <td class="ref">
+            Ref: <b>{{LETTER_REF}}</b> <span class="ref-ar">المرجع</span><br/>
+            Date: {{LETTER_DATE}} <span class="ref-ar">التاريخ</span>
+        </td>
+    </tr>
+</table>
+
+<table class="letter" cellpadding="0" cellspacing="0">
+    <tr>
+        <td>Dear Security Team,</td>
+        <td class="ar">فريق الأمن المحترم،</td>
+    </tr>
+    <tr>
+        <td>This is to formally notify you that the following tenant will be vacating the premises.
+            Please extend all necessary cooperation during the move-out process.</td>
+        <td class="ar">نود إبلاغكم رسميًا بأن المستأجر المذكور أدناه سيقوم بإخلاء العقار.
+            نرجو تقديم كل التعاون اللازم أثناء عملية الإخلاء.</td>
+    </tr>
+</table>
+
+<table class="info-table">
+    <tr>
+        <td class="label">Tenant Name</td><td class="value">{{RENTER_NAME}}</td>
+        <td class="value-ar">{{RENTER_NAME_AR}}</td><td class="label-ar">اسم المستأجر</td>
+    </tr>
+    <tr>
+        <td class="label">Building Name</td><td class="value">{{BUILDING}}</td>
+        <td class="value-ar">{{BUILDING_AR}}</td><td class="label-ar">اسم المبنى</td>
+    </tr>
+    <tr>
+        <td class="label">Unit Number</td><td class="value">{{UNIT}}</td>
+        <td class="value-ar-ltr">{{UNIT}}</td><td class="label-ar">رقم الوحدة</td>
+    </tr>
+    <tr>
+        <td class="label">Move-Out Date</td><td class="value">{{MOVE_OUT_DATE}}</td>
+        <td class="value-ar-ltr">{{MOVE_OUT_DATE}}</td><td class="label-ar">تاريخ الإخلاء</td>
+    </tr>
+</table>
+
+<table class="letter" cellpadding="0" cellspacing="0">
+    <tr>
+        <td>The tenant has been authorized by management to proceed with the move-out on the
+            above-mentioned date. Kindly allow access for moving personnel and ensure standard
+            security protocols are followed.</td>
+        <td class="ar">لقد فوّضت الإدارة المستأجر بالمضي في الإخلاء في التاريخ المذكور أعلاه.
+            يرجى السماح بدخول فريق النقل والتأكد من اتباع إجراءات الأمن المعتادة.</td>
+    </tr>
+    <tr>
+        <td>Should you require any further information or verification, please feel free to
+            contact the management office.</td>
+        <td class="ar">إذا احتجتم إلى أي معلومات إضافية أو تحقق، فلا تترددوا في التواصل مع مكتب الإدارة.</td>
+    </tr>
+    <tr>
+        <td>Any damage caused during the move-out shall be the responsibility of the tenant.</td>
+        <td class="ar">يتحمل المستأجر مسؤولية أي ضرر يحدث أثناء الإخلاء.</td>
+    </tr>
+    <tr>
+        <td>Thank you for your cooperation.</td>
+        <td class="ar">شكرًا لتعاونكم.</td>
+    </tr>
+</table>
+
+<table class="confirm" cellpadding="0" cellspacing="0">
+    <tr>
+        <td colspan="2"><span class="title">Accounts Confirmation / تأكيد الحسابات</span></td>
+    </tr>
+    <tr>
+        <td colspan="2">Payment Status: {{PAYMENTS_BOX}} All payments cleared.
+            &#160;/&#160; <span style="font-family: 'Noto Sans Arabic', sans-serif;">حالة السداد: تم سداد جميع المستحقات.</span></td>
+    </tr>
+    <tr>
+        <td style="width: 50%;">Verified: <b>{{CHECKED_BY}}</b><br/>Date: {{CHECKED_ON}}
+            <div class="sign-line">Verified / تم التحقق</div></td>
+        <td style="width: 50%;">Approved: <b>{{APPROVED_BY}}</b><br/>Date: {{APPROVED_ON}}
+            <div class="sign-line">Approved / اعتمد</div></td>
+    </tr>
+</table>
+
+<p style="margin-top: 16px;">Kind regards,<br/><b>Property Management</b><br/>{{ORG_NAME}}</p>
+
+<div class="footer">
+    {{ORG_ADDRESS}}<br/>
+    {{ORG_CONTACT}}
+</div>
+</body>
+</html>

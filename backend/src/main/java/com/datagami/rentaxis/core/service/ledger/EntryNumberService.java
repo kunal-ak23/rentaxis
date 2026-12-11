@@ -53,14 +53,24 @@ public class EntryNumberService {
      */
     @Transactional(propagation = Propagation.REQUIRED)
     public String nextNumberForYear(UUID tenantId, String series, int year) {
+        long value = nextValueForPeriod(tenantId, series, year);
+        return series + "-" + String.format(Locale.ROOT, "%02d", year % 100) + "/" + value;
+    }
+
+    /**
+     * The bare counter value for a series within a period the caller defines (a year, or
+     * yyyymm for a series that restarts each month). Same row lock, same no-duplicates rule.
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public long nextValueForPeriod(UUID tenantId, String series, int period) {
         if (tenantId == null) {
             throw new IllegalStateException("A document number needs a tenant");
         }
-        JournalEntrySequence seq = repo.lock(tenantId, series, year).orElseGet(() -> create(tenantId, series, year));
+        JournalEntrySequence seq = repo.lock(tenantId, series, period).orElseGet(() -> create(tenantId, series, period));
         long value = seq.getNextValue();
         seq.setNextValue(value + 1);
         repo.save(seq);
-        return series + "-" + String.format(Locale.ROOT, "%02d", year % 100) + "/" + value;
+        return value;
     }
 
     /**

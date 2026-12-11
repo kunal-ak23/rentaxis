@@ -1,0 +1,27 @@
+# Move-out letter to the security team: a second PDF from an approved NOC request.
+# The letter's reference ("yyyy/mm/nnn", nnn restarting each month, per organisation) is
+# assigned the first time the letter is generated and stored here, so a re-download shows
+# the same number; security_letter_issued_on is the date it was numbered, which the letter
+# prints and which the reference's year and month come from. The counter is a journal_entry_sequences row (series NOCLETTER,
+# "year" = yyyymm, locked per organisation); the partial unique index below is the backstop
+# that makes a duplicate reference within one organisation impossible even if the counter
+# were bypassed.
+databaseChangeLog:
+  - changeSet:
+      id: 213-noc-security-letter-ref
+      author: claude
+      changes:
+        - addColumn:
+            tableName: noc_requests
+            columns:
+              - column: { name: security_letter_ref, type: varchar(20) }
+              - column: { name: security_letter_issued_on, type: date }
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_noc_requests_security_letter_ref
+              ON noc_requests (tenant_id, security_letter_ref) WHERE security_letter_ref IS NOT NULL
+      rollback:
+        - sql:
+            sql: DROP INDEX ux_noc_requests_security_letter_ref
+        - dropColumn: { tableName: noc_requests, columnName: security_letter_issued_on }
+        - dropColumn: { tableName: noc_requests, columnName: security_letter_ref }
