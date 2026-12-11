@@ -760,9 +760,10 @@ class AdditionalParkingIT extends AbstractPostgresIT {
                 .containsExactlyInAnyOrder(b7.getId(), b8.getId());
         List<LeaseDocumentDTO> parking = contracts.getDocuments(leaseId).stream()
                 .filter(d -> d.getType() == DocumentType.PARKING_CONTRACT).toList();
-        assertThat(parking).singleElement()
-                .satisfies(d -> assertThat(d.getReference()).isEqualTo(number + "-P2 · B-08"));
-        assertThat(text(contracts.getDocumentContent(parking.get(0).getId())))
+        // B-07's from the signed contract saved at posting; B-08's from the addendum, numbered after it.
+        assertThat(parking).extracting(LeaseDocumentDTO::getReference)
+                .containsExactly(number + "-P1 · B-07", number + "-P2 · B-08");
+        assertThat(text(contracts.getDocumentContent(parking.get(1).getId())))
                 .contains("Parking Contract No. : " + number + "-P2").contains("B-08").doesNotContain("B-07");
     }
 
