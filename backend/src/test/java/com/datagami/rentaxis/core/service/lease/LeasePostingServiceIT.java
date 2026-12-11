@@ -841,7 +841,9 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
 
         PostLeaseResponse amended = posting.amendLines(leaseId, List.of(
                 line("RENT", "51000"),
-                lineCreditedTo("ADMIN_FEE", "2000", otherIncome.getId())), "Fee reclassified");
+                // VAT-free outright, as the line it amends: the subject is the account, not VAT.
+                new LeaseLineInput(null, "ADMIN_FEE", new BigDecimal("2000"), BigDecimal.ZERO,
+                        null, false, otherIncome.getId(), null, null)), "Fee reclassified");
 
         // The original is reversed, not edited.
         JournalEntry original = tx.execute(s -> entries.findById(originalTcoId).orElseThrow());
