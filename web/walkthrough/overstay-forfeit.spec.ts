@@ -297,7 +297,7 @@ test('01 overstay: the basis is shown, a changed amount needs a reason and anoth
         await page.getByTestId('penalty-approve-confirm').click();
         await expect(page.getByTestId('penalty-dialog-error')).toContainText('another admin or accountant');
         await beat(page, 3500);
-        await page.getByRole('button', { name: 'Cancel' }).click();
+        await page.getByTestId('lease-dialog-cancel').click();
         await beat(page);
 
         // An accountant can.
