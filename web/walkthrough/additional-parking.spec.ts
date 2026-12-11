@@ -14,6 +14,9 @@ import path from 'node:path';
  *      parking contract prints B-07, its dates, the fee and the VAT.
  *   03 The contract is posted and November's recognition is run: the General Ledger of
  *      "Additional Parking Fee - <building>" shows the bay's November income.
+ *   04 PR #533 review I1: the tenant moves to A-201 (Transfer, no lines sent). The new
+ *      draft contract carries the rent but not the bay or its fee: the move ends the
+ *      old contract's reservation, so nothing is billed for a freed bay.
  *
  * Runs against the local recording stack seeded by tutorials/recording-stack.sh
  * (WT_SEED_MANIFEST). Logins come from that gitignored manifest; all data is invented.
@@ -244,5 +247,44 @@ test('03 the fee lands on the Additional Parking Fee ledger', async ({ page }) =
     await page.waitForURL(/general-ledger/, { timeout: 60_000 });
     await expect(page.getByText(/Additional Parking Fee/).first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('300.00').first()).toBeVisible({ timeout: 60_000 });
+    await pause(page, 3500);
+});
+
+/** Pick in an AsyncSearchSelect (UnitPicker): trigger, type, option. */
+async function pickAsync(page: Page, testId: string, query: string) {
+    await page.getByTestId(testId).click();
+    const search = page.locator('input[role="combobox"]').last();
+    await search.fill(query);
+    await page.getByRole('option').filter({ hasText: query }).first().click();
+    await pause(page, 600);
+}
+
+test('04 a transfer carries the rent but not the additional bay or its fee', async ({ page }) => {
+    await uiLogin(page);
+    await openDraft(page);
+    await page.getByTestId('lease-more-actions').click();
+    await pause(page, 600);
+    await page.getByTestId('lease-transfer').click();
+    await expect(page.getByTestId('transfer-dialog')).toBeVisible();
+    await page.getByTestId('transfer-move-date').fill('2027-01-31');
+    await pickAsync(page, 'transfer-unit', 'A-201');
+    await expect(page.getByTestId('transfer-summary')).toBeVisible({ timeout: 60_000 });
+    await pause(page, 2500);
+    await page.getByTestId('transfer-confirm').click();
+    await page.waitForURL(url => /\/dashboard\/leases\/[0-9a-f-]{36}$/.test(url.pathname)
+        && !url.pathname.endsWith(fx.leaseId), { timeout: 60_000 });
+    const newId = page.url().split('/').pop()!;
+
+    const b = await api<Lease>(fx.s, 'GET', `/api/v1/leases/${newId}`);
+    const codes = b.lines.map(l => l.chargeTypeCode);
+    expect(codes).toContain('RENT');
+    expect(codes).not.toContain('ADDITIONAL_PARKING_FEE');
+    expect(b.lines.every(l => !l.parkingSpotNumber)).toBe(true);
+
+    await expect(page.getByTestId('lease-tab-documents')).toBeVisible({ timeout: 60_000 });
+    const rent = page.getByText(/^Rent$/).first();
+    await rent.scrollIntoViewIfNeeded();
+    await expect(rent).toBeVisible();
+    await expect(page.getByText('Additional Parking Fee')).toHaveCount(0);
     await pause(page, 3500);
 });

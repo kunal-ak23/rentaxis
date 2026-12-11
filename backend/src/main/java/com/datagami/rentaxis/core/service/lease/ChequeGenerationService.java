@@ -92,7 +92,8 @@ public class ChequeGenerationService {
             "SECURITY_DEPOSIT", "SD",
             "ADMIN_FEE", "Admin",
             "PARKING_DEPOSIT", "Parking SD",
-            "ADDITIONAL_PARKING_FEE", "Add. parking");
+            "ADDITIONAL_PARKING_FEE", "Add. parking",
+            ChargeTypeService.ADDITIONAL_BAY_FEE, "Add. parking");
 
     private final LeaseRepository leaseRepository;
     private final LeaseLineRepository leaseLineRepository;

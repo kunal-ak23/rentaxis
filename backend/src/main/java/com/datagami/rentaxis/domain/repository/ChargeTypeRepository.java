@@ -32,5 +32,8 @@ public interface ChargeTypeRepository extends JpaRepository<ChargeType, UUID> {
 
     List<ChargeType> findAllByOrderByDisplayOrderAscCodeAsc();
 
+    /** Changeset 219: whether this tenant has a charge type crediting {@code role}. */
+    boolean existsByRole(com.datagami.rentaxis.domain.entity.enums.AccountRole role);
+
     List<ChargeType> findByActiveTrueOrderByDisplayOrderAscCodeAsc();
 }

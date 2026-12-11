@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -591,6 +592,12 @@ public class ContractGenerationService {
      * lease rents none. {@code withStamp} as for the contract itself.
      */
     List<ParkingContracts.Rendered> renderParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp) {
+        return renderParkingContracts(lease, contractNumberDisplay, withStamp, null);
+    }
+
+    /** @param only the bay lines to render, by id; null renders every one */
+    private List<ParkingContracts.Rendered> renderParkingContracts(Lease lease, String contractNumberDisplay,
+                                                                  boolean withStamp, Set<UUID> only) {
         List<LeaseLine> lines = chargeLines(lease);
         if (ParkingContracts.bayLines(lines).isEmpty()) return List.of();
         LandlordOrg org = landlordOrgRepository.findById(lease.getTenantId())
@@ -611,7 +618,7 @@ public class ContractGenerationService {
         letterhead.put("AGREEMENT_DATE", formatDate(agreementDate));
         letterhead.put("PRINT_DATETIME", formatPrintDateTime(java.time.LocalDateTime.now()));
         return ParkingContracts.render(this, loadResource("templates/parking-contract-template.html"), lease, lines,
-                contractNumberDisplay, letterhead);
+                contractNumberDisplay, letterhead, only);
     }
 
     /** The parking contracts as PDFs, for the contract pack. */
@@ -625,7 +632,26 @@ public class ContractGenerationService {
 
     /** Renders and stores each parking contract as a PARKING_CONTRACT lease document. */
     private void storeParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp) {
-        for (ParkingContracts.Rendered r : renderParkingContracts(lease, contractNumberDisplay, withStamp)) {
+        storeParkingContracts(lease, contractNumberDisplay, withStamp, null);
+    }
+
+    /**
+     * PR #533 review M5: an addendum that rents a bay on a contract already signed
+     * stores that bay's parking contract beside the others (the contract's own were
+     * stored when it was generated). Nothing when the lines rent no bay or the
+     * contract has no number yet.
+     */
+    @Transactional
+    public void storeParkingContractsFor(Lease lease, List<LeaseLine> lines) {
+        if (lease.getContractNumber() == null) return;
+        Set<UUID> ids = new java.util.HashSet<>();
+        for (LeaseLine l : lines) if (l.getParkingSpot() != null && l.getId() != null) ids.add(l.getId());
+        if (ids.isEmpty()) return;
+        storeParkingContracts(lease, String.valueOf(lease.getContractNumber()), true, ids);
+    }
+
+    private void storeParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp, Set<UUID> only) {
+        for (ParkingContracts.Rendered r : renderParkingContracts(lease, contractNumberDisplay, withStamp, only)) {
             LeaseDocument doc = storeLeaseDocument(lease, DocumentType.PARKING_CONTRACT, "PC-" + r.number() + ".pdf",
                     renderPdf(r.html()));
             doc.setReference(r.reference());

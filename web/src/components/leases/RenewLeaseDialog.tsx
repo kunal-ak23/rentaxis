@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import LeaseDialog from "./LeaseDialog";
@@ -8,7 +8,7 @@ import { wholeAed } from "@/components/rentalIndex/format";
 import { serverText, codedOf } from "@/components/finance/bankrec/serverText";
 import LeaseLinesGrid from "./LeaseLinesGrid";
 import AdditionalParkingSection, { bayRowsAreValid } from "./AdditionalParkingSection";
-import { defaultTermEnd, isOneOff, linesAreValid, renewalRows, sameTermEnd, splitLineErrors, toInputs, todayIso, withCarriedDeposit, type LineRow } from "./leaseMath";
+import { bayRenewalAmount, defaultTermEnd, isOneOff, linesAreValid, renewalRows, sameTermEnd, splitLineErrors, toInputs, todayIso, withCarriedDeposit, type LineRow } from "./leaseMath";
 import {
     ApiError, leaseApi, type ChargeType, type LeaseDetail, type LeaseLine, type LeaseLineInput,
     type RenewalPreview, type RentChangeMode,
@@ -100,6 +100,8 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
     const [copyLines, setCopyLines] = useState(true);
     const [carryDeposit, setCarryDeposit] = useState(true);
     const [rows, setRows] = useState<LineRow[]>([]);
+    /** Review M4: the fee last proposed for each copied bay row, by row key. */
+    const proposedBay = useRef<Map<number, number>>(new Map());
     const [mode, setMode] = useState<RentChangeMode>("NONE");
     const [percent, setPercent] = useState("");
     const [amount, setAmount] = useState("");
@@ -144,7 +146,8 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
         setAutoEnd(proposedEnd);
         setCopyLines(true);
         setCarryDeposit(true);
-        setRows(renewalRows(lease.lines, lease.startDate, { carryDepositForward: true }));
+        proposedBay.current = new Map();
+        setRows(renewalRows(lease.lines, lease.startDate, { carryDepositForward: true, newStart: start, newEnd: proposedEnd }));
         setMode("NONE");
         setPercent("");
         setAmount("");
@@ -158,6 +161,23 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
         setServerCap(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- proposeEnd reads only lease.startDate/endDate, listed
     }, [open, lease.startDate, lease.endDate, lease.lines]);
+
+    // PR #533 review M4: a bay copied from the contract is priced at its day rate over the
+    // new term, as the server proposes it, and re-priced when the term changes — until
+    // the fee is edited by hand.
+    useEffect(() => {
+        if (!open || !startDate || !endDate || endDate < startDate) return;
+        setRows(prev => prev.map(r => {
+            if (!r.parkingSpotId || !r.id) return r;
+            const line = (lease.lines ?? []).find(l => l.id === r.id);
+            if (!line) return r;
+            const was = proposedBay.current.get(r.key);
+            if (was !== undefined && was !== r.grossAmount) return r;
+            const next = bayRenewalAmount(line, startDate, endDate);
+            proposedBay.current.set(r.key, next);
+            return next === r.grossAmount ? r : { ...r, grossAmount: next };
+        }));
+    }, [open, startDate, endDate, lease.lines]);
 
     // The live preview of the rent change (spec §4a). Only with copied lines: a
     // hand-edited grid carries its own rent.

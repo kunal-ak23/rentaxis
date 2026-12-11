@@ -84,11 +84,6 @@ public class ParkingSpotController {
                 attached)));
     }
 
-    /**
-     * Demo feedback 2026-09-29: the property Overview's counts — active spots,
-     * assigned (held by an approved booking) and free — in one call. The list is
-     * paged, so counting from it would take a request per page.
-     */
     private com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -109,7 +104,6 @@ public class ParkingSpotController {
             @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
             @RequestParam(required = false) UUID leaseId) {
         checkPropertyManagerAccess(propertyId);
-        UUID tenantId = TenantContextHolder.getTenantId();
         List<ParkingSpot> bays = contractParking.availableBays(propertyId, from, to, leaseId);
         List<UUID> ids = bays.stream().map(ParkingSpot::getId).toList();
         Map<UUID, List<UUID>> buildingIdsBySpot = batchBuildingIds(ids);
@@ -117,6 +111,11 @@ public class ParkingSpotController {
                 buildingIdsBySpot.getOrDefault(s.getId(), List.of()), false, 0L, Map.of())).toList());
     }
 
+    /**
+     * Demo feedback 2026-09-29: the property Overview's counts — active spots,
+     * assigned (held by an approved booking) and free — in one call. The list is
+     * paged, so counting from it would take a request per page.
+     */
     @GetMapping("/summary")
     public ResponseEntity<ParkingSummaryDTO> summary(@RequestParam UUID propertyId) {
         checkPropertyManagerAccess(propertyId);

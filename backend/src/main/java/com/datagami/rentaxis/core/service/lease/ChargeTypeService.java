@@ -42,6 +42,12 @@ public class ChargeTypeService {
      * {@code ADVANCE_RENT} and not {@code RENTAL_INCOME}: rent is unearned when the
      * lease posts and is recognised day by day afterwards (spec §6.1).
      */
+    /**
+     * The additional-parking type's code for a tenant whose own ADDITIONAL_PARKING_FEE
+     * code is on another role (changeset 219, PR #533 review M7b).
+     */
+    public static final String ADDITIONAL_BAY_FEE = "ADDITIONAL_BAY_FEE";
+
     static final List<ChargeTypeDTO> DEFAULTS = List.of(
             new ChargeTypeDTO(null, "RENT", "Rent", "الإيجار",
                     AccountRole.ADVANCE_RENT, ChargeBehaviour.RENT, false, true, 10),
@@ -306,10 +312,18 @@ public class ChargeTypeService {
     public void seedDefaults() {
         int created = 0;
         for (ChargeTypeDTO dto : DEFAULTS) {
-            if (repo.findByCode(dto.code()).isPresent()) continue;
-            validate(dto.code(), dto.nameEn(), dto.role(), dto.behaviour());
+            String code = dto.code();
+            if (dto.role() == AccountRole.ADDITIONAL_PARKING_INCOME) {
+                // PR #533 review M7b: the bay's type is found by its role. A tenant that has
+                // one keeps it; one whose own ADDITIONAL_PARKING_FEE code is on another role
+                // gets the type under ADDITIONAL_BAY_FEE (as changeset 219 does).
+                if (repo.existsByRole(AccountRole.ADDITIONAL_PARKING_INCOME)) continue;
+                if (repo.findByCode(code).isPresent()) code = ADDITIONAL_BAY_FEE;
+            }
+            if (repo.findByCode(code).isPresent()) continue;
+            validate(code, dto.nameEn(), dto.role(), dto.behaviour());
             ChargeType e = new ChargeType();
-            e.setCode(dto.code());
+            e.setCode(code);
             apply(e, dto);
             repo.save(e);
             created++;

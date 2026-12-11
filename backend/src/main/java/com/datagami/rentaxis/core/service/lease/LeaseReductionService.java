@@ -116,6 +116,14 @@ public class LeaseReductionService {
         this.manualDates = manualDates;
     }
 
+    /** Changeset 219: frees a bay whose fee a credit addendum takes to zero. Absent in hand-built tests. */
+    private ContractParkingService contractParking;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setContractParking(ContractParkingService contractParking) {
+        this.contractParking = contractParking;
+    }
+
     public LeaseReductionService(LeaseRepository leaseRepository, LeaseLineRepository leaseLineRepository,
                                  ChequeRepository chequeRepository, LeaseAddendumRepository addendumRepository,
                                  LeaseAddendumCreditRepository creditRepository,
@@ -404,6 +412,13 @@ public class LeaseReductionService {
             c.setCreditAmount(p.credit());
             c.setVatAmount(p.vat());
             creditRepository.save(c);
+        }
+        // PR #533 review M2: a bay whose fee this addendum takes to zero is free from its
+        // effective date; the reservation is rewritten from the lines and their credits.
+        if (contractParking != null && plans.stream().anyMatch(p -> p.line().getParkingSpot() != null
+                && p.newLineAmount() != null && p.newLineAmount().signum() == 0)) {
+            creditRepository.flush();
+            contractParking.sync(lease);
         }
 
         // PR #359 R1 P2-1: the header's current rent, the unit's rent and the dashboard.

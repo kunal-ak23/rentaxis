@@ -80,6 +80,8 @@ class AdditionalParkingIT extends AbstractPostgresIT {
     @Autowired LeasePostingService posting;
     @Autowired LeaseTerminationService termination;
     @Autowired com.datagami.rentaxis.core.service.lease.LeaseTransferService transfers;
+    @Autowired com.datagami.rentaxis.core.service.lease.LeaseReductionService reductions;
+    @Autowired com.datagami.rentaxis.core.service.lease.LeaseVariationService variations;
     @Autowired ChequeGenerationService chequeGeneration;
     @Autowired ContractGenerationService contracts;
     @Autowired ContractPackService packs;
@@ -596,6 +598,191 @@ class AdditionalParkingIT extends AbstractPostgresIT {
         assertThat(legacy.additionalParkingFee()).isEqualByComparingTo("1200");
     }
 
+    // ---- PR #533 review round 1 ---------------------------------------------
+
+    /** I1: a transfer that sends no lines carries the rent, not the bay's fee: the move frees the bay. */
+    @Test
+    void aTransferWithNoLinesSentCarriesNeitherTheBayNorItsFee() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        UUID a = fx.postedLease(fx.unit(), fx.renter(), CONTRACT_DATE, START, END,
+                List.of(line("RENT", "60000"), bayLine("3660", b7.getId(), START, END)), 4, null).lease().getId();
+        LocalDate t = LocalDate.of(2027, 6, 30);
+        Unit target = unit("205");
+        UUID b = transfers.draft(a, new TransferLeaseRequest(t, target.getId(), null, null, null, null), posting).getId();
+
+        assertThat(leaseService.getLines(b)).extracting(LeaseLineDTO::chargeTypeCode)
+                .contains("RENT").doesNotContain("ADDITIONAL_PARKING_FEE");
+        assertThat(leaseService.getLines(b)).allSatisfy(l -> assertThat(l.parkingSpotId()).isNull());
+        assertThat(reservations(b)).isEmpty();
+        tx.execute(st -> {
+            leaseService.markTransferredOut(leaseRepo.findById(a).orElseThrow(), t,
+                    leaseRepo.findById(b).orElseThrow(), null);
+            return null;
+        });
+        assertThat(contractParking.availableBays(fx.property().getId(), t.plusDays(1), END, null))
+                .extracting(ParkingSpot::getSpotNumber).contains("B-07");
+    }
+
+    /** M1: an additional-parking line must name its bay; a bay on any other line stays refused. */
+    @Test
+    void anAdditionalParkingLineWithoutABayIsRefused() {
+        assertThatThrownBy(() -> draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"),
+                bayLine("1500", null, START, END))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("must name the bay it rents")
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.contractBayRequired");
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        assertThatThrownBy(() -> draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"),
+                new LeaseLineInput(null, "PARKING_FEE", new BigDecimal("1500"), BigDecimal.ZERO,
+                        null, null, null, START, END, null, b7.getId()))))
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.contractLineType");
+    }
+
+    private UUID lineIdOf(UUID leaseId, String code) {
+        return leaseService.getLines(leaseId).stream().filter(l -> code.equals(l.chargeTypeCode()))
+                .map(LeaseLineDTO::id).findFirst().orElseThrow();
+    }
+
+    /** M2: a credit addendum that takes the bay's fee to zero frees the bay from its effective date. */
+    @Test
+    void aCreditAddendumThatZeroesTheBayFreesItFromItsEffectiveDate() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        UUID leaseId = fx.postedLease(fx.unit(), fx.renter(), CONTRACT_DATE, START, END,
+                List.of(line("RENT", "60000"), bayLine("3660", b7.getId(), START, END)), 4, null).lease().getId();
+        LocalDate e = LocalDate.of(2027, 9, 1);
+        reductions.reduce(leaseId, new com.datagami.rentaxis.api.dto.lease.ReduceLeaseRequest(e,
+                LocalDate.of(2027, 8, 20), "Bay handed back", null,
+                List.of(new com.datagami.rentaxis.api.dto.lease.ReduceLeaseRequest.LineReduction(
+                        lineIdOf(leaseId, "ADDITIONAL_PARKING_FEE"), BigDecimal.ZERO)),
+                "CREDIT", List.of(), List.of()));
+
+        assertThat(reservations(leaseId)).singleElement().satisfies(r -> {
+            assertThat(r.getPreferredDate()).isEqualTo(START);
+            assertThat(r.getPreferredEndDate()).isEqualTo(e.minusDays(1));
+        });
+        assertThat(contractParking.availableBays(fx.property().getId(), e, END, null))
+                .extracting(ParkingSpot::getSpotNumber).contains("B-07");
+        // Another contract may rent it from that day.
+        Unit u102 = unit("102");
+        UUID next = draft(u102, fx.createRenter("Synthetic Next"), List.of(line("RENT", "50000"),
+                bayLine("1500", b7.getId(), e, END)));
+        assertThat(reservations(next)).hasSize(1);
+    }
+
+    /**
+     * M3: a bay the contract already holds is not checked for rentable again on a
+     * re-save with the same bay and dates, so a bay deactivated since (before the
+     * refusal below existed) does not block every later amendment.
+     */
+    @Test
+    void aHeldBayDeactivatedSinceDoesNotBlockAReSave_butANewOneIsStillChecked() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        UUID leaseId = draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"),
+                bayLine("1500", b7.getId(), START, END)));
+        jdbc.update("update parking_spots set active = false where id = ?", b7.getId());
+
+        var same = fx.draftDto(START, END, List.of(line("RENT", "61000"), bayLine("1500", b7.getId(), START, END)));
+        same.setContractDate(CONTRACT_DATE);
+        leaseService.updateDraftLease(leaseId, same);
+        assertThat(reservations(leaseId)).singleElement()
+                .satisfies(r -> assertThat(r.getPreferredEndDate()).isEqualTo(END));
+
+        // A different start is a new rental of an inactive bay: checked, and refused.
+        var moved = fx.draftDto(START, END, List.of(line("RENT", "61000"),
+                bayLine("1500", b7.getId(), START.plusDays(1), END)));
+        moved.setContractDate(CONTRACT_DATE);
+        assertThatThrownBy(() -> leaseService.updateDraftLease(leaseId, moved))
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.contractBayUnavailable");
+    }
+
+    /** M3: a bay a contract rents today or later cannot be deactivated, by either door. */
+    @Test
+    void aBayAContractRentsCannotBeDeactivated() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"), bayLine("1500", b7.getId(), START, END)));
+        assertThatThrownBy(() -> facilities.deactivateParkingSpot(fx.tenantId(), b7.getId()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("B-07 is rented on contract")
+                .hasMessageContaining("until 29/02/2028")
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.contractBayHeld");
+        assertThatThrownBy(() -> facilities.updateParkingSpot(fx.tenantId(), b7.getId(),
+                new com.datagami.rentaxis.api.dto.ParkingSpotUpdateRequest(null, null, null, false, null, null,
+                        null, null, null, null, null, null, null, null)))
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.contractBayHeld");
+        assertThat(jdbc.queryForObject("select active from parking_spots where id = ?", Boolean.class, b7.getId())).isTrue();
+        // A bay no contract rents deactivates as before.
+        ParkingSpot b8 = bay(fx.property(), "B-08");
+        facilities.deactivateParkingSpot(fx.tenantId(), b8.getId());
+        assertThat(jdbc.queryForObject("select active from parking_spots where id = ?", Boolean.class, b8.getId())).isFalse();
+    }
+
+    private List<Integer> parkingSeqs(UUID leaseId) {
+        return jdbc.queryForList("select l.parking_seq from lease_lines l join parking_spots s on s.id = l.parking_spot_id"
+                + " where l.lease_id = ? order by s.spot_number", Integer.class, leaseId);
+    }
+
+    /** M5: a bay's parking-contract number is its own: removing another never renumbers it, nor is a number reused. */
+    @Test
+    void aBaysParkingContractNumberSurvivesTheRemovalOfAnother() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        ParkingSpot b8 = bay(fx.property(), "B-08");
+        ParkingSpot b9 = bay(fx.property(), "B-09");
+        UUID leaseId = draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"),
+                bayLine("1500", b7.getId(), START, END), bayLine("1500", b8.getId(), START, END)));
+        assertThat(parkingSeqs(leaseId)).containsExactly(1, 2);
+
+        var without7 = fx.draftDto(START, END, List.of(line("RENT", "60000"),
+                bayLine("1500", b8.getId(), START, END), bayLine("1500", b9.getId(), START, END)));
+        without7.setContractDate(CONTRACT_DATE);
+        leaseService.updateDraftLease(leaseId, without7);
+        // B-08 keeps P2; B-09 is new and takes P3, not B-07's P1.
+        assertThat(parkingSeqs(leaseId)).containsExactly(2, 3);
+        List<String> numbers = inTx(leaseId, l -> contracts.renderParkingContracts(l, "40", false))
+                .stream().map(r -> r.number() + " " + r.bay()).toList();
+        assertThat(numbers).containsExactly("40-P2 B-08", "40-P3 B-09");
+    }
+
+    /** M5: an addendum that rents a bay on a signed contract stores that bay's parking contract. */
+    @Test
+    void anAddendumThatRentsABayStoresItsParkingContract() throws Exception {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        ParkingSpot b8 = bay(fx.property(), "B-08");
+        UUID leaseId = fx.postedLease(fx.unit(), fx.renter(), CONTRACT_DATE, START, END,
+                List.of(line("RENT", "60000"), bayLine("3660", b7.getId(), START, END)), 4, null).lease().getId();
+        Long number = inTx(leaseId, Lease::getContractNumber);
+        LocalDate from = LocalDate.of(2027, 9, 1);   // 182 days at 10.00 = 1,820 + 91 VAT
+        variations.addCharge(leaseId, new com.datagami.rentaxis.api.dto.lease.AddChargeRequest(from,
+                LocalDate.of(2027, 8, 20), null, "Second bay",
+                List.of(bayLine("1820", b8.getId(), from, END)),
+                List.of(LeaseTestFixtures.chequeRow("1911", from))));
+
+        assertThat(reservations(leaseId)).extracting(BookingRequest::getParkingSpotId)
+                .containsExactlyInAnyOrder(b7.getId(), b8.getId());
+        List<LeaseDocumentDTO> parking = contracts.getDocuments(leaseId).stream()
+                .filter(d -> d.getType() == DocumentType.PARKING_CONTRACT).toList();
+        assertThat(parking).singleElement()
+                .satisfies(d -> assertThat(d.getReference()).isEqualTo(number + "-P2 · B-08"));
+        assertThat(text(contracts.getDocumentContent(parking.get(0).getId())))
+                .contains("Parking Contract No. : " + number + "-P2").contains("B-08").doesNotContain("B-07");
+    }
+
+    /** An extension cannot rent a bay: refused with its own sentence, not "outside the term". */
+    @Test
+    void anExtensionThatNamesABayIsRefused() {
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        UUID leaseId = fx.postedLease(fx.unit(), fx.renter(), CONTRACT_DATE, START, END,
+                List.of(line("RENT", "60000")), 4, null).lease().getId();
+        LocalDate newEnd = LocalDate.of(2028, 5, 31);
+        assertThatThrownBy(() -> renewal.extend(leaseId, new com.datagami.rentaxis.api.dto.lease.ExtendLeaseRequest(
+                newEnd, LocalDate.of(2027, 12, 1),
+                List.of(line("RENT", "15000"), bayLine("920", b7.getId(), END.plusDays(1), newEnd)),
+                List.of(LeaseTestFixtures.chequeRow("15966", END.plusDays(1))))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessage("An extension cannot rent a parking bay. Add the bay with an addendum.")
+                .extracting(AdditionalParkingIT::code).isEqualTo("parking.extensionBay");
+        assertThat(reservations(leaseId)).isEmpty();
+    }
+
     // ---- changeset 219 -----------------------------------------------------
 
     @Test
@@ -608,17 +795,7 @@ class AdditionalParkingIT extends AbstractPostgresIT {
         jdbc.update("delete from accounts where tenant_id = ? and report_line = 'ADDITIONAL_PARKING_INCOME'", t);
         jdbc.update("delete from charge_types where tenant_id = ? and code = 'ADDITIONAL_PARKING_FEE'", t);
 
-        String yaml = new String(getClass().getResourceAsStream(
-                "/db/changelog/changesets/219-additional-parking.yaml").readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?s)comment: (ADDITIONAL_PARKING_FEE for|ADDITIONAL_PARKING_INCOME template|One leaf per)[^\\n]*\\n\\s+sql: \\|\\n(.*?)(?=\\n        - sql:|\\n      rollback:)")
-                .matcher(yaml);
-        int run = 0;
-        while (m.find()) {
-            for (String stmt : m.group(2).split(";\\s*\\n")) if (!stmt.isBlank()) jdbc.update(stmt);
-            run++;
-        }
-        assertThat(run).isEqualTo(3);
+        assertThat(runChangeset219Backfill()).isEqualTo(3);
 
         assertThat(jdbc.queryForObject("select count(*) from charge_types where tenant_id = ? and code = 'ADDITIONAL_PARKING_FEE'"
                 + " and role = 'ADDITIONAL_PARKING_INCOME' and vat_applicable_default and recognition = 'RENT_LIKE'",
@@ -632,5 +809,78 @@ class AdditionalParkingIT extends AbstractPostgresIT {
         Property later = fx.createProperty("LTR");
         assertThat(leaf(AccountRole.ADDITIONAL_PARKING_INCOME, later.getId()).getName())
                 .isEqualTo("Additional Parking Fee - " + later.getNameEn());
+    }
+
+    /** Re-runs changeset 219's three backfill steps (charge type, template row, leaves) as SQL; the count run. */
+    private int runChangeset219Backfill() throws Exception {
+        String yaml = new String(getClass().getResourceAsStream(
+                "/db/changelog/changesets/219-additional-parking.yaml").readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?s)comment: (ADDITIONAL_PARKING_FEE for|ADDITIONAL_PARKING_INCOME template|One leaf per)[^\\n]*\\n\\s+sql: \\|\\n(.*?)(?=\\n        - sql:|\\n      rollback:)")
+                .matcher(yaml);
+        int run = 0;
+        while (m.find()) {
+            for (String stmt : m.group(2).split(";\\s*\\n")) if (!stmt.isBlank()) jdbc.update(stmt);
+            run++;
+        }
+        return run;
+    }
+
+    /** As before changeset 219: no template row, no leaf, no mapping, no additional-parking charge type. */
+    private void unprovision(UUID t) {
+        jdbc.update("delete from property_account_mappings where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'", t);
+        jdbc.update("delete from property_account_template_rows where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'", t);
+        jdbc.update("delete from accounts where tenant_id = ? and report_line = 'ADDITIONAL_PARKING_INCOME'", t);
+        jdbc.update("delete from charge_types where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'", t);
+    }
+
+    /**
+     * Review M7b: an organisation whose own ADDITIONAL_PARKING_FEE code is on another role
+     * gets the type by role under ADDITIONAL_BAY_FEE — from the changeset and from the
+     * seeder — and its own row is left alone; a bay line on the new type works.
+     */
+    @Test
+    void changeset219MatchesTheTypeByRole_soAnOrganisationsOwnCodeOnAnotherRoleIsLeftAlone() throws Exception {
+        UUID t = fx.tenantId();
+        unprovision(t);
+        jdbc.update("insert into charge_types (id, tenant_id, code, name_en, role, behaviour, recognition,"
+                + " vat_applicable_default, active, display_order) values (gen_random_uuid(), ?, 'ADDITIONAL_PARKING_FEE',"
+                + " 'Our extra parking', 'PARKING_INCOME', 'FEE', 'RENT_LIKE', false, true, 61)", t);
+
+        runChangeset219Backfill();
+        assertThat(jdbc.queryForList("select code || ':' || role from charge_types where tenant_id = ?"
+                + " and code in ('ADDITIONAL_PARKING_FEE', 'ADDITIONAL_BAY_FEE') order by code", String.class, t))
+                .containsExactly("ADDITIONAL_BAY_FEE:ADDITIONAL_PARKING_INCOME", "ADDITIONAL_PARKING_FEE:PARKING_INCOME");
+        // Run again: nothing more.
+        runChangeset219Backfill();
+        assertThat(jdbc.queryForObject("select count(*) from charge_types where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'",
+                Long.class, t)).isEqualTo(1L);
+
+        // The seeder does the same for an organisation it finds that way.
+        jdbc.update("delete from charge_types where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'", t);
+        tx.executeWithoutResult(s -> chargeTypeService.seedDefaults());
+        assertThat(jdbc.queryForObject("select code from charge_types where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'",
+                String.class, t)).isEqualTo("ADDITIONAL_BAY_FEE");
+
+        // A bay is rented on the role's type, whatever its code.
+        ParkingSpot b7 = bay(fx.property(), "B-07");
+        UUID leaseId = draft(fx.unit(), fx.renter(), List.of(line("RENT", "60000"),
+                new LeaseLineInput(null, "ADDITIONAL_BAY_FEE", new BigDecimal("1500"), BigDecimal.ZERO,
+                        null, null, null, START, END, null, b7.getId())));
+        assertThat(reservations(leaseId)).hasSize(1);
+    }
+
+    /** Review M7a/c: an organisation whose C-01-01 group is missing or archived gets no type it could never post. */
+    @Test
+    void changeset219SkipsAnOrganisationWhoseIncomeGroupIsArchived() throws Exception {
+        UUID t = fx.tenantId();
+        unprovision(t);
+        jdbc.update("update accounts set is_active = false where tenant_id = ? and code = 'C-01-01'", t);
+        runChangeset219Backfill();
+        assertThat(jdbc.queryForObject("select count(*) from charge_types where tenant_id = ? and role = 'ADDITIONAL_PARKING_INCOME'",
+                Long.class, t)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from accounts where tenant_id = ? and report_line = 'ADDITIONAL_PARKING_INCOME'",
+                Long.class, t)).isZero();
+        jdbc.update("update accounts set is_active = true where tenant_id = ? and code = 'C-01-01'", t);
     }
 }

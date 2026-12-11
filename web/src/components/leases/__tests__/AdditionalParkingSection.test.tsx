@@ -6,7 +6,7 @@ import { useState } from "react";
 import en from "../../../../messages/en.json";
 import ar from "../../../../messages/ar.json";
 import AdditionalParkingSection, { bayRows, bayRowsAreValid } from "../AdditionalParkingSection";
-import { renewalRows, toInputs, type LineRow } from "../leaseMath";
+import { bayRenewalAmount, renewalRows, toInputs, type LineRow } from "../leaseMath";
 import type { ChargeType, LeaseLine } from "@/lib/api/leasing";
 
 /**
@@ -15,7 +15,7 @@ import type { ChargeType, LeaseLine } from "@/lib/api/leasing";
  */
 const types: ChargeType[] = [
     { id: "ct-rent", code: "RENT", nameEn: "Rent", nameAr: "إيجار", role: "RENT_INCOME" as ChargeType["role"], behaviour: "RENT", vatApplicableDefault: false, active: true, displayOrder: 10 },
-    { id: "ct-ap", code: "ADDITIONAL_PARKING_FEE", nameEn: "Additional Parking Fee", nameAr: "رسوم موقف إضافي", role: "ADDITIONAL_PARKING_INCOME" as ChargeType["role"], behaviour: "FEE", vatApplicableDefault: true, active: true, displayOrder: 65 },
+    { id: "ct-ap", code: "ADDITIONAL_PARKING_FEE", nameEn: "Additional Parking Fee", nameAr: "رسوم موقف إضافي", role: "ADDITIONAL_PARKING_INCOME", behaviour: "FEE", vatApplicableDefault: true, active: true, displayOrder: 65 },
 ];
 const rent: LineRow = { key: 0, chargeTypeId: "ct-rent", grossAmount: 60000, discountAmount: 0, narration: "", vatApplicable: false, creditAccountId: null };
 
@@ -119,6 +119,19 @@ describe("renewalRows with an additional bay", () => {
         const rows = renewalRows([line({ parkingSpotId: "bay-7", parkingSpotNumber: "B-07" })], "2027-03-01");
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ parkingSpotId: "bay-7", periodStart: null, periodEnd: null });
+    });
+
+    it("prices the bay at its day rate over the new term, as the server's bayProposal does (review M4)", () => {
+        // 1,830 for 182 days (1 Sep 2027 – 29 Feb 2028) → 365 days: 1,830 × 365 ÷ 182 = 3,670.0549… → 3,670.05.
+        const rows = renewalRows([line({ parkingSpotId: "bay-7" })], "2027-03-01",
+            { newStart: "2028-03-01", newEnd: "2029-02-28" });
+        expect(rows[0].grossAmount).toBe(3670.05);
+        expect(bayRenewalAmount(line({ parkingSpotId: "bay-7" }), "2028-03-01", "2029-02-28")).toBe(3670.05);
+        // A credit addendum's headline is the base, as on the server.
+        expect(bayRenewalAmount(line({ parkingSpotId: "bay-7", currentAmount: 1456, currentGrossAmount: 1456 }),
+            "2028-03-01", "2029-02-28")).toBe(2920);
+        // Same number of days: unchanged.
+        expect(bayRenewalAmount(line({ parkingSpotId: "bay-7" }), "2028-09-01", "2029-03-01")).toBe(1830);
     });
 
     it("still leaves out an extension's mid-term fee that names no bay", () => {

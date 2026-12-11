@@ -64,13 +64,16 @@ public class ContractParkingService {
     private final LeaseLineRepository lines;
     private final ParkingSpotRepository spots;
     private final FacilityService facilities;
+    private final LeaseEffectiveTerms effectiveTerms;
 
     public ContractParkingService(BookingRequestRepository bookings, LeaseLineRepository lines,
-                                  ParkingSpotRepository spots, FacilityService facilities) {
+                                  ParkingSpotRepository spots, FacilityService facilities,
+                                  LeaseEffectiveTerms effectiveTerms) {
         this.bookings = bookings;
         this.lines = lines;
         this.spots = spots;
         this.facilities = facilities;
+        this.effectiveTerms = effectiveTerms;
     }
 
     /** True when the charge type is the one a bay may be named on. */
@@ -79,12 +82,11 @@ public class ContractParkingService {
     }
 
     /**
-     * The bay a line input names, checked against the contract: the line must be an
-     * additional-parking line, and the bay this organisation's, in the contract's
-     * property, active, not a visitor bay and not attached to a unit (an attached bay
-     * is free with its unit and is never rented). An unknown or other organisation's
-     * bay is "not found". Not locked here: {@link #sync} locks the bays in id order
-     * and checks them again.
+     * The bay a line input names: the line must be an additional-parking line, and the
+     * bay this organisation's (an unknown or other organisation's bay is "not found").
+     * Whether the contract may rent it — its property, active, not a visitor bay, not
+     * attached to a unit, dates within the term — is {@link #sync}'s, under the bay's
+     * lock, which waives it for a bay the contract already holds (PR #533 review M3).
      */
     @Transactional
     public ParkingSpot bayFor(Lease lease, ChargeType type, UUID spotId, int seqNo) {
@@ -94,14 +96,15 @@ public class ContractParkingService {
                     "parking.contractLineType", Map.of("line", seqNo));
         }
         UUID tenantId = lease.getTenantId();
-        ParkingSpot spot = spots.findById(spotId)
+        return spots.findById(spotId)
                 .filter(s -> Objects.equals(s.getTenantId(), tenantId))
                 .orElseThrow(() -> new NotFoundException("Parking spot not found"));
-        requireRentable(lease, spot);
-        return spot;
     }
 
-    /** {@link #bayFor}'s checks on the bay itself; repeated under the bay's lock by {@link #sync}. */
+    /**
+     * Whether a contract may rent the bay: in the contract's property, active, not a
+     * visitor bay, and not attached to a unit (an attached bay is free with its unit).
+     */
     private static void requireRentable(Lease lease, ParkingSpot spot) {
         Unit unit = lease.getUnit();
         if (unit == null || unit.getProperty() == null
@@ -125,13 +128,20 @@ public class ContractParkingService {
     /**
      * Rewrites the contract's bay reservations from its lines: the old ones are
      * removed, and each additional-parking line with a bay reserves it for the line's
-     * period. Refused when a period falls outside the contract's term, when one bay is
-     * named twice over overlapping dates, or when another booking (another contract's
-     * or a renter's) holds the bay for any of those dates.
+     * period. A line a credit addendum took to zero holds its bay only up to the day
+     * before that addendum's effective date (PR #533 review M2). Refused when a bay
+     * may not be rented ({@link #requireRentable}), when a period falls outside the
+     * contract's term, when one bay is named twice over overlapping dates, or when
+     * another booking (another contract's or a renter's) holds the bay for any of
+     * those dates. PR #533 review M3: a bay the contract already holds for the same
+     * start and the same or fewer days is not checked for rentable or term again, so
+     * a bay deactivated since, or a term changed since, does not block every later
+     * amendment.
      */
     @Transactional
     public void sync(Lease lease) {
         UUID tenantId = lease.getTenantId();
+        List<BookingRequest> held = bookings.findContractParking(tenantId, lease.getId());
         bookings.deleteContractParking(tenantId, lease.getId());
         List<LeaseLine> bayLines = new ArrayList<>();
         for (LeaseLine l : lines.findByLease_IdOrderBySeqNoAsc(lease.getId())) {
@@ -141,15 +151,23 @@ public class ContractParkingService {
         // Lock order: by bay id, so two contracts naming the same bays cannot deadlock.
         bayLines.sort(Comparator.comparing((LeaseLine l) -> l.getParkingSpot().getId())
                 .thenComparing(LeaseLine::getPeriodStart, Comparator.nullsFirst(Comparator.naturalOrder())));
-        LeaseLine previous = null;
+        Map<UUID, LocalDate> removed = effectiveTerms.removedFrom(lease);
+        UUID previousBay = null;
+        LocalDate previousTo = null;
         for (LeaseLine l : bayLines) {
             ParkingSpot spot = facilities.lockParkingSpot(tenantId, l.getParkingSpot().getId());
-            requireRentable(lease, spot);
             LocalDate from = l.getPeriodStart();
             LocalDate to = l.getPeriodEnd();
-            requireWithinTerm(lease, spot, from, to);
-            if (previous != null && previous.getParkingSpot().getId().equals(spot.getId())
-                    && !previous.getPeriodEnd().isBefore(from)) {
+            LocalDate stop = removed.get(l.getId());
+            if (stop != null && to != null && stop.isBefore(to.plusDays(1))) {
+                to = stop.minusDays(1);
+                if (from != null && to.isBefore(from)) continue;   // removed before the bay's period began
+            }
+            if (!holds(held, spot.getId(), from, to)) {
+                requireRentable(lease, spot);
+                requireWithinTerm(lease, spot, from, to);
+            }
+            if (previousBay != null && previousBay.equals(spot.getId()) && !previousTo.isBefore(from)) {
                 throw new BusinessRuleViolationException("Bay " + spot.getSpotNumber()
                         + " is named twice on this contract for overlapping dates.",
                         "parking.contractBayTwice", Map.of("bay", spot.getSpotNumber()));
@@ -157,6 +175,8 @@ public class ContractParkingService {
             List<BookingRequest> clash = bookings.findApprovedSpotOverlaps(tenantId, List.of(spot.getId()), from, to,
                     lease.getId());
             if (!clash.isEmpty()) throw booked(spot, clash.get(0));
+            previousBay = spot.getId();
+            previousTo = to;
             BookingRequest b = new BookingRequest();
             b.setTenantId(tenantId);
             b.setPropertyId(spot.getPropertyId());
@@ -176,8 +196,14 @@ public class ContractParkingService {
                 throw new SlotConflictException("Bay " + spot.getSpotNumber() + " is already booked for those dates",
                         null, "parking.contractBayBooked");
             }
-            previous = l;
         }
+    }
+
+    /** Whether one of {@code held} reserved the bay from {@code from} through at least {@code to}. */
+    private static boolean holds(List<BookingRequest> held, UUID spotId, LocalDate from, LocalDate to) {
+        if (from == null || to == null) return false;
+        return held.stream().anyMatch(b -> spotId.equals(b.getParkingSpotId()) && from.equals(b.getPreferredDate())
+                && b.getPreferredEndDate() != null && !to.isAfter(b.getPreferredEndDate()));
     }
 
     /**

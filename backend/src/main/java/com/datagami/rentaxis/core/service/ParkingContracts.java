@@ -38,16 +38,27 @@ final class ParkingContracts {
         }
     }
 
-    /** The lines that rent an additional bay, in the order they were entered. */
+    /** The lines that rent an additional bay, by their parking-contract number. */
     static List<LeaseLine> bayLines(List<LeaseLine> lines) {
         List<LeaseLine> out = new ArrayList<>();
         for (LeaseLine l : lines) if (l.getParkingSpot() != null) out.add(l);
+        out.sort(java.util.Comparator.comparing(LeaseLine::getParkingSeq,
+                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
         return out;
     }
 
-    /** "12-P1": the tenancy contract's number, then P and the bay's position (format assumed, see the PR). */
-    static String number(String contractNumber, int position) {
-        return contractNumber + "-P" + position;
+    /**
+     * "12-P1": the tenancy contract's number, then P and the bay's own number on the
+     * contract (PR #533 review M5: stored on the line, so removing a bay never
+     * renumbers another; format assumed, see the PR).
+     */
+    static String number(String contractNumber, int parkingSeq) {
+        return contractNumber + "-P" + parkingSeq;
+    }
+
+    /** "5%": the VAT rate as the contract prints it, from {@link LeaseVat#RATE}. */
+    static String vatPercent() {
+        return LeaseVat.RATE.movePointRight(2).stripTrailingZeros().toPlainString() + "%";
     }
 
     /**
@@ -56,6 +67,12 @@ final class ParkingContracts {
      */
     static List<Rendered> render(ContractGenerationService cgs, String template, Lease lease, List<LeaseLine> lines,
                                  String contractNumber, Map<String, String> letterhead) {
+        return render(cgs, template, lease, lines, contractNumber, letterhead, null);
+    }
+
+    /** @param only the bay lines to render, by id; null renders every one */
+    static List<Rendered> render(ContractGenerationService cgs, String template, Lease lease, List<LeaseLine> lines,
+                                 String contractNumber, Map<String, String> letterhead, java.util.Set<java.util.UUID> only) {
         List<Rendered> out = new ArrayList<>();
         Unit unit = lease.getUnit();
         Property property = unit.getProperty();
@@ -63,8 +80,9 @@ final class ParkingContracts {
         int position = 0;
         for (LeaseLine line : bayLines(lines)) {
             position++;
+            if (only != null && !only.contains(line.getId())) continue;
             ParkingSpot bay = line.getParkingSpot();
-            String number = number(contractNumber, position);
+            String number = number(contractNumber, line.getParkingSeq() != null ? line.getParkingSeq() : position);
             BigDecimal fee = nz(line.getNetAmount());
             BigDecimal vat = LeaseVat.vatOf(line);
             BigDecimal total = fee.add(vat);
@@ -80,10 +98,13 @@ final class ParkingContracts {
             v.put("TENANT_NAME_AR", esc(blank(renter.getNameAr()) ? renter.getNameEn() : renter.getNameAr()));
             v.put("TENANT_PHONE", esc(renter.getPhone()));
             v.put("TENANT_EMAIL", esc(renter.getEmail()));
-            String building = unit.getBuilding() != null && !blank(unit.getBuilding().getNameEn())
-                    ? unit.getBuilding().getNameEn() : property.getNameEn();
+            boolean namedBuilding = unit.getBuilding() != null && !blank(unit.getBuilding().getNameEn());
+            String building = namedBuilding ? unit.getBuilding().getNameEn() : property.getNameEn();
             v.put("BUILDING_NAME", esc(building));
-            v.put("BUILDING_NAME_AR", esc(blank(property.getNameAr()) ? building : property.getNameAr()));
+            // The building's Arabic name when it has one, else the property's, else the English.
+            String buildingAr = namedBuilding && !blank(unit.getBuilding().getNameAr()) ? unit.getBuilding().getNameAr()
+                    : !blank(property.getNameAr()) ? property.getNameAr() : building;
+            v.put("BUILDING_NAME_AR", esc(buildingAr));
             v.put("FLAT_NUMBER", esc(unit.getUnitNumber()));
             v.put("BAY_NUMBER", esc(bay.getSpotNumber()));
             v.put("BAY_LEVEL", blank(bay.getLevel()) ? "&#160;" : esc(bay.getLevel()));
@@ -93,7 +114,7 @@ final class ParkingContracts {
             v.put("DAYS", String.valueOf(days));
             v.put("DAYS_AR", esc(ContractGenerationService.daysAr(days)));
             v.put("FEE", cgs.formatAmount(fee));
-            v.put("VAT_PCT", vat.signum() > 0 ? "5%" : "0%");
+            v.put("VAT_PCT", vat.signum() > 0 ? vatPercent() : "0%");
             v.put("VAT_AMOUNT", cgs.formatAmount(vat));
             v.put("TOTAL", cgs.formatAmount(total));
             v.put("AMOUNT_IN_WORDS", esc(AmountInWordsUtil.toEnglishWordsWithFils(total, "AED")));

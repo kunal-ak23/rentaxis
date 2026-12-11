@@ -1154,16 +1154,22 @@ public class LeaseService {
         // charge type; a re-sent addendum line with no earlier stamp takes the new-lease rule.
         java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps =
                 new java.util.HashMap<>();
+        // PR #533 review M5: a bay keeps its parking-contract number across the re-insert.
+        java.util.Map<UUID, java.util.ArrayDeque<Integer>> baySeqs = new java.util.HashMap<>();
         for (LeaseLine old : leaseLineRepository.findByLease_IdOrderBySeqNoAsc(lease.getId())) {
             if (old.getAddendumId() != null && old.getChargeType() != null && old.getPostedRecognition() != null) {
                 addendumStamps.putIfAbsent(old.getAddendumId() + "|" + old.getChargeType().getId(), old.getPostedRecognition());
+            }
+            if (old.getParkingSpot() != null && old.getParkingSeq() != null) {
+                baySeqs.computeIfAbsent(old.getParkingSpot().getId(), k -> new java.util.ArrayDeque<>())
+                        .add(old.getParkingSeq());
             }
         }
 
         leaseLineRepository.deleteByLease_Id(lease.getId());
         leaseLineRepository.flush();
 
-        insertLines(lease, inputs, 0, addendumStamps);
+        insertLines(lease, inputs, 0, addendumStamps, baySeqs);
         // Spec §4b: the lease's rent-free periods outlive a re-sent set of lines.
         applyRentFree(lease);
         // Changeset 219: the additional bays the lines rent are reserved from them.
@@ -1452,11 +1458,17 @@ public class LeaseService {
      *                    replacement, the last existing position for an append.
      */
     private List<LeaseLine> insertLines(Lease lease, List<LeaseLineInput> inputs, int startingSeq) {
-        return insertLines(lease, inputs, startingSeq, java.util.Map.of());
+        return insertLines(lease, inputs, startingSeq, java.util.Map.of(), new java.util.HashMap<>());
     }
 
+    /**
+     * @param baySeqs the parking-contract numbers the contract's bays had before a
+     *                re-insert, by bay, in line order; a bay not in it takes the
+     *                contract's next number. Consumed.
+     */
     private List<LeaseLine> insertLines(Lease lease, List<LeaseLineInput> inputs, int startingSeq,
-            java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps) {
+            java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps,
+            java.util.Map<UUID, java.util.ArrayDeque<Integer>> baySeqs) {
         UUID propertyId = lease.getUnit() != null && lease.getUnit().getProperty() != null
                 ? lease.getUnit().getProperty().getId() : null;
 
@@ -1516,6 +1528,19 @@ public class LeaseService {
                     throw new BusinessRuleViolationException("Parking bays cannot be named on this line.");
                 }
                 line.setParkingSpot(contractParking.bayFor(lease, type, in.parkingSpotId(), seqNo));
+                java.util.ArrayDeque<Integer> kept = baySeqs.get(in.parkingSpotId());
+                Integer parkingSeq = kept == null ? null : kept.poll();
+                if (parkingSeq == null) {
+                    parkingSeq = lease.getLastParkingSeq() + 1;
+                }
+                if (parkingSeq > lease.getLastParkingSeq()) lease.setLastParkingSeq(parkingSeq);
+                line.setParkingSeq(parkingSeq);
+            } else if (com.datagami.rentaxis.core.service.lease.ContractParkingService.isAdditionalParking(type)) {
+                // PR #533 review M1: the fee is the bay's; without one nothing is reserved
+                // and no parking contract is made for it.
+                throw new BusinessRuleViolationException("Line " + seqNo + " (" + type.getCode()
+                        + "): an additional parking line must name the bay it rents.",
+                        "parking.contractBayRequired", java.util.Map.of("line", seqNo));
             }
 
             // Rent covers the term unless the caller says otherwise — a stub

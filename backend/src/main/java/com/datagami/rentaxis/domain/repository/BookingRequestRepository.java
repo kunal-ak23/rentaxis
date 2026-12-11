@@ -179,6 +179,21 @@ public interface BookingRequestRepository extends JpaRepository<BookingRequest, 
     @Query("DELETE FROM BookingRequest b WHERE b.renterUserId = :userId")
     void deleteByRenterUserId(@Param("userId") UUID userId);
 
+    /**
+     * PR #533 review M3: the contracts renting the bay today or later as additional
+     * parking — each row the reservation's last day and the contract's number —
+     * earliest first.
+     */
+    @Query("""
+        SELECT b.preferredEndDate, l.contractNumber FROM BookingRequest b, Lease l
+        WHERE l.id = b.leaseId AND b.tenantId = :tenantId AND b.parkingSpotId = :spotId
+          AND b.status = com.datagami.rentaxis.domain.entity.enums.BookingRequestStatus.APPROVED
+          AND (b.preferredEndDate IS NULL OR b.preferredEndDate >= :day)
+        ORDER BY b.preferredDate ASC
+        """)
+    List<Object[]> findContractHoldsReaching(@Param("tenantId") UUID tenantId, @Param("spotId") UUID spotId,
+                                             @Param("day") LocalDate day);
+
     /** Changeset 219: a contract's own bay reservations, earliest first. */
     @Query("""
         SELECT b FROM BookingRequest b

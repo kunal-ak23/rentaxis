@@ -154,10 +154,32 @@ export function toRows(lines: LeaseLine[]): LineRow[] {
  * left out, because sending it too would charge the renter a second deposit
  * while the JV moves the first one across (I2).
  */
+/** Days from `from` to `to`, both counted (ISO dates). */
+function daysInclusive(from: string, to: string): number {
+    const [a, b] = [from, to].map(d => { const [y, m, dd] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd); });
+    return Math.round((b - a) / 86_400_000) + 1;
+}
+
+/**
+ * PR #533 review M4: an additional bay's fee proposed for a new term, as the server's
+ * `LeaseRenewalService.bayProposal` prices it — its headline (after any credit
+ * addendum) ÷ the days it was rented × the new term's days, half-up to fils. Unscaled
+ * when either period is unknown or the days are the same.
+ */
+export function bayRenewalAmount(line: LeaseLine, newStart?: string | null, newEnd?: string | null): number {
+    const amount = line.currentGrossAmount ?? line.currentAmount ?? line.grossAmount ?? 0;
+    if (!line.periodStart || !line.periodEnd || !newStart || !newEnd) return amount;
+    const oldDays = daysInclusive(line.periodStart, line.periodEnd);
+    const newDays = daysInclusive(newStart, newEnd);
+    if (oldDays <= 0 || newDays === oldDays) return amount;
+    // Half-up on the exact quotient in fils; toFixed(6) strips float noise first.
+    return Math.round(Number(((amount * newDays * 100) / oldDays).toFixed(6))) / 100;
+}
+
 export function renewalRows(
     lines: LeaseLine[],
     termStart: string,
-    opts: { carryDepositForward?: boolean } = {},
+    opts: { carryDepositForward?: boolean; newStart?: string | null; newEnd?: string | null } = {},
 ): LineRow[] {
     return lines
         .filter((l) => !l.addendumId
@@ -175,8 +197,12 @@ export function renewalRows(
             const row = l.currentAmount != null
                 ? { ...toRow(l, i), grossAmount: l.currentAmount, discountAmount: 0 }
                 : toRow(l, i);
-            // Changeset 219: an additional bay renews for the whole new term (no period = the term).
-            if (l.parkingSpotId) return { ...row, periodStart: null, periodEnd: null, discountAmount: 0 };
+            // Changeset 219: an additional bay renews for the whole new term (no period = the term),
+            // at its day rate over the new term's days (review M4: as the server proposes it).
+            if (l.parkingSpotId) {
+                return { ...row, grossAmount: bayRenewalAmount(l, opts.newStart, opts.newEnd),
+                    periodStart: null, periodEnd: null, discountAmount: 0 };
+            }
             // Concessions do not renew (spec §4a): discount and rent-free reset.
             return l.behaviour === "RENT" ? { ...row, narration: "", discountAmount: 0, rentFreeAmount: 0 } : row;
         });

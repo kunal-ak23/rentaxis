@@ -164,8 +164,9 @@ public class BookingController {
         Map<UUID, String> resourceNames = resourceNames(page.getContent());
         Map<UUID, Property> properties = properties(page.getContent());
         Map<UUID, Object[]> feeRows = feeRows(page.getContent());
+        Map<UUID, Long> contracts = contractNumbers(page.getContent());
         return ResponseEntity.ok(page.map(b -> toDTO(
-                b, unitNumbers, renters, resourceNames, properties, feeRows.get(b.getChargeId()))));
+                b, unitNumbers, renters, resourceNames, properties, feeRows.get(b.getChargeId()), contracts)));
     }
 
     @GetMapping("/bookings/{id}")
@@ -534,9 +535,21 @@ public class BookingController {
         Map<UUID, String> resourceNames = resourceNames(bookings);
         Map<UUID, Property> properties = properties(bookings);
         Map<UUID, Object[]> feeRows = feeRows(bookings);
+        Map<UUID, Long> contracts = contractNumbers(bookings);
         return bookings.stream()
-                .map(b -> toDTO(b, unitNumbers, renters, resourceNames, properties, feeRows.get(b.getChargeId())))
+                .map(b -> toDTO(b, unitNumbers, renters, resourceNames, properties, feeRows.get(b.getChargeId()),
+                        contracts))
                 .toList();
+    }
+
+    /** Changeset 219: the contract number of each contract reservation's contract, by lease id. */
+    private Map<UUID, Long> contractNumbers(List<BookingRequest> bookings) {
+        List<UUID> ids = bookings.stream().map(BookingRequest::getLeaseId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        Map<UUID, Long> out = new HashMap<>();
+        if (ids.isEmpty()) return out;
+        for (Lease lease : leaseRepository.findAllById(ids)) out.put(lease.getId(), lease.getContractNumber());
+        return out;
     }
 
     private BookingRequestDTO toDTO(BookingRequest b) {
@@ -557,7 +570,7 @@ public class BookingController {
 
     private BookingRequestDTO toDTO(BookingRequest b, Map<UUID, String> unitNumbers,
                                     Map<UUID, User> renters, Map<UUID, String> resourceNames,
-                                    Map<UUID, Property> properties, Object[] feeRow) {
+                                    Map<UUID, Property> properties, Object[] feeRow, Map<UUID, Long> contracts) {
         com.datagami.rentaxis.domain.entity.enums.ChequeStatus feeStatus = feeRow == null ? null
                 : (com.datagami.rentaxis.domain.entity.enums.ChequeStatus) feeRow[2];
         boolean paid = feeStatus == com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CLEARED;
@@ -576,7 +589,8 @@ public class BookingController {
                 b.getNote(), b.getPreferredDate(), b.getPreferredEndDate(), b.getPreferredStartTime(),
                 b.getPreferredEndTime(), b.getStatus(), b.getAdminNote(),
                 b.getDecidedByUserId(), b.getDecidedAt(), b.getCreatedAt(), b.getFeeAmount(), b.getChargeId(),
-                feeStatus, paid ? (UUID) feeRow[1] : null, paid ? (String) feeRow[3] : null);
+                feeStatus, paid ? (UUID) feeRow[1] : null, paid ? (String) feeRow[3] : null,
+                b.getLeaseId(), b.getLeaseId() == null ? null : contracts.get(b.getLeaseId()));
     }
 
     private Map<UUID, String> unitNumbers(List<BookingRequest> bookings) {

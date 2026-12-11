@@ -9,8 +9,12 @@ import type { ChargeType } from "@/lib/api/leasing";
 import type { ParkingSpotDTO } from "@/types/facility";
 import type { LineRow } from "./leaseMath";
 
-/** The charge type an additional bay is rented on (changeset 219). */
-export const ADDITIONAL_PARKING_CODE = "ADDITIONAL_PARKING_FEE";
+/**
+ * The role of the charge type an additional bay is rented on (changeset 219). Found by
+ * role, not code: an organisation whose own ADDITIONAL_PARKING_FEE code is on another
+ * role has the type under another code.
+ */
+export const ADDITIONAL_PARKING_ROLE = "ADDITIONAL_PARKING_INCOME";
 
 const field =
     "w-full bg-input border border-border rounded-lg px-2 py-1.5 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
@@ -49,7 +53,7 @@ export default function AdditionalParkingSection({
     onChange: (rows: LineRow[]) => void;
 }) {
     const t = useTranslations("Leasing");
-    const type = chargeTypes.find(c => c.code === ADDITIONAL_PARKING_CODE && c.active);
+    const type = chargeTypes.find(c => c.role === ADDITIONAL_PARKING_ROLE && c.active);
     const bays = bayRows(rows);
     const [on, setOn] = useState(bays.length > 0);
     const [options, setOptions] = useState<ParkingSpotDTO[] | null>(null);

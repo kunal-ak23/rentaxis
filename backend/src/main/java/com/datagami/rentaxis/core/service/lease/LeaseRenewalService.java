@@ -1070,6 +1070,12 @@ public class LeaseRenewalService {
         if (r == null || r.newEndDate() == null) {
             throw new BusinessRuleViolationException("The extension needs a new end date");
         }
+        // PR #533 review: an extension only carries the term on; a bay is rented by
+        // addendum, which reserves it and makes its parking contract.
+        if (r.lines() != null && r.lines().stream().anyMatch(l -> l != null && l.parkingSpotId() != null)) {
+            throw new BusinessRuleViolationException("An extension cannot rent a parking bay. Add the bay with an addendum.",
+                    "parking.extensionBay", java.util.Map.of());
+        }
         LocalDate previousEnd = lease.getEndDate();
         if (!r.newEndDate().isAfter(previousEnd)) {
             throw new BusinessRuleViolationException(
