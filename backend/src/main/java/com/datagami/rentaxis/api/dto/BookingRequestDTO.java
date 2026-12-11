@@ -66,7 +66,7 @@ public record BookingRequestDTO(
         UUID decidedByUserId,
         Instant decidedAt,
         Instant createdAt) {
-        this(id, resourceType, amenityId, parkingSpotId, resourceName, propertyId, propertyNameEn, propertyNameAr, unitId, unitNumber, renterUserId, renterName, renterEmail, renterPhone, note, preferredDate, preferredEndDate, preferredStartTime, preferredEndTime, status, adminNote, decidedByUserId, decidedAt, createdAt, java.math.BigDecimal.ZERO, null, null, null, null);
+        this(id, resourceType, amenityId, parkingSpotId, resourceName, propertyId, propertyNameEn, propertyNameAr, unitId, unitNumber, renterUserId, renterName, renterEmail, renterPhone, note, preferredDate, preferredEndDate, preferredStartTime, preferredEndTime, status, adminNote, decidedByUserId, decidedAt, createdAt, java.math.BigDecimal.ZERO, null, null, null, null, null, null);
     }
 
 }
