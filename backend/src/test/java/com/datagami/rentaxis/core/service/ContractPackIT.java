@@ -203,7 +203,7 @@ class ContractPackIT extends AbstractPostgresIT {
         assertThat(html).contains("NEW LEASE RENT APPROVAL FORM").doesNotContain("RENEWAL APPROVAL FORM")
                 .contains("Synthetic Newcomer")
                 .contains("15 Jan 2028").contains("14 Jan 2029").contains("20 Dec 2026")
-                .contains("1 Bedroom + Hall")
+                .contains("1 Bedroom + Hall (1BHK)")
                 .contains("75,331.49").contains("(2 active contracts)")
                 // last rent, offered rent, and the deviation between them
                 .contains("60,000.00").contains("66,000.00").contains("+6,000.00 (+10.00%)")
@@ -223,7 +223,7 @@ class ContractPackIT extends AbstractPostgresIT {
         assertThat(html).contains("LEASE CONTRACT PREPARATION CHECKLIST")
                 .contains("<span class=\"cb on\">X</span>New").contains("<span class=\"cb\">&#160;</span>Renewal")
                 .contains("<span class=\"cb on\">X</span>Residential")
-                .contains("Unit Type: <b>1 Bedroom + Hall</b>")
+                .contains("Unit Type: <b>1 Bedroom + Hall (1BHK)</b>")
                 .contains("Unit No.: <b>101</b>")
                 .contains("Annual Rent: AED <b>66,000.00</b>")
                 .contains("Security Deposit: AED <b>5,000.00</b>")
@@ -243,7 +243,7 @@ class ContractPackIT extends AbstractPostgresIT {
         String text = text(pdf);
 
         assertInOrder(text, "TENANCY CONTRACT", "ADDITIONAL TERMS AND CONDITIONS", "LEASE AGREEMENT",
-                "Contract Type : NEW", "Unit Type : 1 Bedroom + Hall",
+                "Contract Type : NEW", "Unit Type : 1 Bedroom + Hall (1BHK)",
                 "NEW LEASE RENT APPROVAL FORM", "LEASE CONTRACT PREPARATION CHECKLIST");
         assertThat(text).doesNotContain("RENEWAL APPROVAL FORM").doesNotContain("Contract Type : RENEWAL");
         assertEachFormIsOnePage(lease, pdf);
@@ -312,7 +312,7 @@ class ContractPackIT extends AbstractPostgresIT {
         String html = inTx(lease, l -> packs.approvalHtml(l, "78"));
 
         assertThat(html).contains("TENANT LEASE RENEWAL APPROVAL FORM").doesNotContain("NEW LEASE RENT APPROVAL FORM")
-                .contains("Test Renter").contains("1 Bedroom + Hall")
+                .contains("Test Renter").contains("1 Bedroom + Hall (1BHK)")
                 .contains("01 Jan 2028").contains("31 Dec 2028");
         assertThat(cell(html, "Current Annual Rent (AED)")).isEqualTo("60,000.00");
         assertThat(cell(html, "Current No. of Cheques")).isEqualTo("4");
@@ -502,7 +502,7 @@ class ContractPackIT extends AbstractPostgresIT {
         String text = text(pdf);
 
         assertInOrder(text, "TENANCY CONTRACT", "ADDITIONAL TERMS AND CONDITIONS", "LEASE AGREEMENT",
-                "Contract Type : RENEWAL", "Unit Type : 1 Bedroom + Hall",
+                "Contract Type : RENEWAL", "Unit Type : 1 Bedroom + Hall (1BHK)",
                 "TENANT LEASE RENEWAL APPROVAL FORM", "LEASE CONTRACT PREPARATION CHECKLIST");
         assertThat(text).doesNotContain("NEW LEASE RENT APPROVAL FORM");
         assertEachFormIsOnePage(lease, pdf);
@@ -515,7 +515,10 @@ class ContractPackIT extends AbstractPostgresIT {
         Lease renewed = renewalScene();
         String html = inTx(renewed, l -> contracts.renderContractHtml(l, "T-1"));
         assertThat(html).contains("Contract Type :</span>&#160;<b>RENEWAL</b>")
-                .contains("<td class=\"period-lbl\">Unit Type :</td>\n        <td>1 Bedroom + Hall</td>");
+                .contains("<td class=\"period-lbl\">Unit Type :</td>\n        <td>1 Bedroom + Hall (1BHK)</td>")
+                // the DLD form's Property Type box: English, then Arabic under it
+                .contains("<td class=\"k\">Property Type</td><td class=\"v\">1 Bedroom + Hall (1BHK)"
+                        + "<div style=\"direction:rtl; text-align:left;\">غرفة نوم وصالة (1BHK)</div></td>");
 
         Lease predecessor = leaseRepo.findById(renewed.getRenewedFromLeaseId()).orElseThrow();
         String first = inTx(predecessor, l -> contracts.renderContractHtml(l, "T-0"));

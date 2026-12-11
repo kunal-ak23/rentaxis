@@ -1729,6 +1729,19 @@ export type PenaltyListQuery = {
 
 // ---- API objects ----
 
+/**
+ * Client, 11 Dec 2026 (#3.1): what a new contract starts with — the security deposit
+ * as a percentage of the annual rent, and the admin fee (also a renewal's fee).
+ * Settings › Organisation; 5 and 1,500 until a Company Admin changes them. Zero
+ * means "no default": the form then adds no such line.
+ */
+export type ContractDefaults = { depositPercent: number; adminFee: number };
+
+export const contractDefaultsApi = {
+  get: () => get<ContractDefaults>("/settings/org/contract-defaults"),
+  update: (body: ContractDefaults) => send<ContractDefaults>("PUT", "/settings/org/contract-defaults", body),
+};
+
 export const chargeTypeApi = {
   list: (activeOnly?: boolean) => get<ChargeType[]>(`/finance/charge-types${qs({ activeOnly })}`),
   create: (body: ChargeType) => send<ChargeType>("POST", "/finance/charge-types", body),

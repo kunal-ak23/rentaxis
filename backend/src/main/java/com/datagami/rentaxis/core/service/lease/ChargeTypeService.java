@@ -49,10 +49,11 @@ public class ChargeTypeService {
                     AccountRole.SECURITY_DEPOSIT, ChargeBehaviour.DEPOSIT, false, true, 20),
             new ChargeTypeDTO(null, "ADMIN_FEE", "Admin Fee", "رسوم إدارية",
                     AccountRole.ADMIN_FEE, ChargeBehaviour.FEE, false, true, 30, ChargeRecognition.ONE_OFF),
-            // Spec §4c: added to a renewal, never copied by the next one. VAT off by
-            // default like the admin fee (spec Q8, pending the tax adviser).
+            // Spec §4c: added to a renewal, never copied by the next one. VAT on (client,
+            // 11 Dec 2026: the renewal / extension fee carries 5% VAT and gets a tax
+            // invoice); changeset 216 turns it on in catalogues still as seeded.
             new ChargeTypeDTO(null, "RENEWAL_FEE", "Renewal Fee", "رسوم التجديد",
-                    AccountRole.ADMIN_FEE, ChargeBehaviour.FEE, false, true, 35, ChargeRecognition.ONE_OFF),
+                    AccountRole.ADMIN_FEE, ChargeBehaviour.FEE, true, true, 35, ChargeRecognition.ONE_OFF),
             new ChargeTypeDTO(null, "PARKING_DEPOSIT", "Parking Security Deposit", "تأمين موقف السيارات",
                     AccountRole.PARKING_DEPOSIT, ChargeBehaviour.DEPOSIT, false, true, 40),
             new ChargeTypeDTO(null, "COOLING", "Cooling Charges", "رسوم التبريد",

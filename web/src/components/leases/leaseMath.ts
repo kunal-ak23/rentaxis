@@ -664,3 +664,99 @@ export function contractGraceError(
     if (!termStart || !termEnd || graceStart < termStart || graceEnd > termEnd) return "graceOutsideTerm";
     return null;
 }
+
+// ---- Client, 11 Dec 2026 (#3.1): a new contract's default deposit and admin fee ----
+
+/**
+ * The year's rent the contract's rent stands for, which the default deposit is a
+ * percentage of. A 12-month term's rent is its annual rent; another whole-month term
+ * scales by 12 ÷ months (6 months at 50,000 is 100,000 a year), and an odd-length
+ * term by 365 ÷ days. A free grace period that runs to the end of the term is not
+ * paid for, so it is left out: 13 months with the last month free is a 12-month rent.
+ * 0 when the rent or the dates are missing.
+ */
+export function annualRentOf(rent: number, start: string, end: string, graceStart = "", graceEnd = ""): number {
+    if (!(rent > 0) || !start || !end || end < start) return 0;
+    const graceToEnd = !!graceStart && graceEnd === end && graceStart > start;
+    const paidEnd = graceToEnd ? plusDays(graceStart, -1) : end;
+    const months = termMonths(start, paidEnd);
+    if (months) return months === 12 ? rent : round2((rent * 12) / months);
+    const days = termTotalDays(start, paidEnd);
+    return days ? round2((rent * 365) / days) : 0;
+}
+
+/** The default deposit: {@code percent}% of the annual rent, to the fils. 0 when either is 0. */
+export function defaultDepositOf(annualRent: number, percent: number): number {
+    if (!(annualRent > 0) || !(percent > 0)) return 0;
+    return round2((annualRent * percent) / 100);
+}
+
+/**
+ * What the new-contract form remembers about the lines it added itself: the deposit
+ * row (by key) and the amount it last wrote there, whether the user has since made
+ * the deposit their own, and whether the admin fee row has been added once.
+ */
+export type ContractDefaultsTrack = {
+    depositKey: number | null;
+    depositAmount: number | null;
+    depositManual: boolean;
+    feeAdded: boolean;
+};
+
+export const NO_DEFAULTS_TRACK: ContractDefaultsTrack = { depositKey: null, depositAmount: null, depositManual: false, feeAdded: false };
+
+/**
+ * The rows with the organisation's defaults applied (client, 11 Dec 2026, #3.1):
+ *
+ * <ul>
+ * <li>a Security Deposit line at {@code deposit}, VAT off (a deposit never carries
+ * VAT), re-priced every time this runs — when the rent or the term changes — until
+ * the user changes its amount, its charge type or removes it. From then on it is
+ * theirs and is left alone. A deposit line the user added before the rent was
+ * entered is theirs from the start.</li>
+ * <li>an Admin Fee line at {@code adminFee}, its VAT as the charge type's default,
+ * added once. Removed or edited, it stays as the user left it.</li>
+ * </ul>
+ *
+ * Returns the same array when nothing changes, so a caller's effect does not loop.
+ */
+export function withContractDefaults(
+    rows: LineRow[],
+    chargeTypes: ChargeType[],
+    deposit: number,
+    adminFee: number,
+    track: ContractDefaultsTrack,
+): { rows: LineRow[]; track: ContractDefaultsTrack } {
+    const active = (code: string) => chargeTypes.find(c => c.code === code && c.active !== false);
+    const depositType = active("SECURITY_DEPOSIT");
+    const feeType = active("ADMIN_FEE");
+    let next = rows;
+    let t = track;
+    let key = rows.reduce((k, r) => Math.max(k, r.key), -1) + 1;
+
+    if (!t.depositManual && depositType && deposit > 0) {
+        if (t.depositKey != null) {
+            const row = next.find(r => r.key === t.depositKey);
+            if (!row || row.chargeTypeId !== depositType.id || row.grossAmount !== t.depositAmount) {
+                t = { ...t, depositManual: true };
+            } else if (row.grossAmount !== deposit) {
+                next = next.map(r => (r.key === t.depositKey ? { ...r, grossAmount: deposit } : r));
+                t = { ...t, depositAmount: deposit };
+            }
+        } else if (next.some(r => r.chargeTypeId === depositType.id)) {
+            t = { ...t, depositManual: true };
+        } else {
+            const line: LineRow = { ...blankLine(key++), chargeTypeId: depositType.id, grossAmount: deposit, vatApplicable: false };
+            next = [...next, line];
+            t = { ...t, depositKey: line.key, depositAmount: deposit };
+        }
+    }
+
+    if (!t.feeAdded && feeType && adminFee > 0) {
+        if (!next.some(r => r.chargeTypeId === feeType.id)) {
+            next = [...next, { ...blankLine(key++), chargeTypeId: feeType.id, grossAmount: adminFee, vatApplicable: !!feeType.vatApplicableDefault }];
+        }
+        t = { ...t, feeAdded: true };
+    }
+    return { rows: next, track: t };
+}

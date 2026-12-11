@@ -1,7 +1,7 @@
 "use client";
 
 import { focusFirstInvalidMoney } from "@/components/ui/NumberInput";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "@/i18n/routing";
 import { useLocale, useTranslations } from "next-intl";
 import { useSession } from "next-auth/react";
@@ -23,10 +23,10 @@ import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
 import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
 import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkChequeUploadFlow";
-import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
+import { annualRentOf, blankLine, contractGraceError, defaultDepositOf, NO_DEFAULTS_TRACK, withContractDefaults, type ContractDefaultsTrack, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
-    ApiError, chargeTypeApi, leaseApi,
-    type ChargeType, type Cheque, type ChequeBookMicr, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
+    ApiError, chargeTypeApi, contractDefaultsApi, leaseApi,
+    type ChargeType, type ContractDefaults, type Cheque, type ChequeBookMicr, type ChequeWrite, type DraftLeaseInput, type DraftPaymentMethod,
     type GenerateChequesRequest, type InstallmentDistribution, type LeaseDetail,
     type PostLeaseDryRunResponse, type PostLeaseResponse,
 } from "@/lib/api/leasing";
@@ -193,6 +193,11 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     // Review of R4-B M11: whether the charge types have loaded — the rent field
     // writes a RENT line, so without them (or without an active RENT type) it cannot.
     const [chargeTypesState, setChargeTypesState] = useState<"loading" | "loaded" | "failed">("loading");
+    // Client, 11 Dec 2026 (#3.1): the organisation's default deposit % and admin fee, and
+    // what the form did with them (see withContractDefaults). Null while loading or
+    // when they could not be read: the form then adds nothing.
+    const [contractDefaults, setContractDefaults] = useState<ContractDefaults | null>(null);
+    const defaultsTrack = useRef<ContractDefaultsTrack>(NO_DEFAULTS_TRACK);
     // Review of R4-B M8: the "Separate cheque for one-time charges" choice of the last
     // Generate; null until the user generates (then the saved rows answer).
     const [foldChoice, setFoldChoice] = useState<boolean | null>(null);
@@ -235,6 +240,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         setAutoMonths(12);
         setAutoCount(initialTerms.paymentTerms);
         setRows([blankLine(0)]);
+        defaultsTrack.current = NO_DEFAULTS_TRACK;
         setLease(null);
         setCheques([]);
         setSavedCheques([]);
@@ -307,6 +313,18 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                 setChargeTypes([]);
                 setChargeTypesState("failed");
             });
+        return () => {
+            cancelled = true;
+        };
+    }, [open]);
+
+    useEffect(() => {
+        if (!open) return;
+        let cancelled = false;
+        setContractDefaults(null);
+        contractDefaultsApi.get()
+            .then(d => { if (!cancelled) setContractDefaults(d); })
+            .catch(() => { /* no defaults: the form adds no deposit or fee line */ });
         return () => {
             cancelled = true;
         };
@@ -655,6 +673,21 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         onClose();
     };
 
+    // Client, 11 Dec 2026 (#3.1): once there is a rent, the deposit (a % of the annual
+    // rent, following the rent and term until the user changes it) and the admin fee.
+    const rentForDefaults = rentAmountOf(rows, chargeTypes);
+    const defaultDeposit = defaultDepositOf(
+        annualRentOf(rentForDefaults, terms.startDate, terms.endDate, terms.graceStartDate, terms.graceEndDate),
+        contractDefaults?.depositPercent ?? 0);
+    const defaultAdminFee = contractDefaults?.adminFee ?? 0;
+    useEffect(() => {
+        if (!open || !contractDefaults || chargeTypesState !== "loaded" || !(rentForDefaults > 0)) return;
+        // Runs on every change to the rows too: an edit to the deposit makes it the user's.
+        const r = withContractDefaults(rows, chargeTypes, defaultDeposit, defaultAdminFee, defaultsTrack.current);
+        defaultsTrack.current = r.track;
+        if (r.rows !== rows) setRows(r.rows);
+    }, [open, contractDefaults, chargeTypesState, chargeTypes, rows, rentForDefaults, defaultDeposit, defaultAdminFee]);
+
     // Workspace tabs Phase 0: typing in the wizard makes a reload or a closed browser tab ask first.
     useUnsavedChangesWarning(open && edited);
 
@@ -966,6 +999,11 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                 errors={serverErrors}
                                 rentVat={terms.rentVatApplicable}
                             />
+                            {contractDefaults && (contractDefaults.depositPercent > 0 || contractDefaults.adminFee > 0) && (
+                                <p className="text-[11px] text-muted" data-testid="wizard-defaults-hint">
+                                    {t("contractDefaultsHint", { percent: contractDefaults.depositPercent, fee: fmtAmount(contractDefaults.adminFee) })}
+                                </p>
+                            )}
                             {bannerErrors.length > 0 && (
                                 <ul className="text-[11px] text-error space-y-1" data-testid="wizard-line-errors">
                                     {bannerErrors.map((e, i) => (

@@ -152,6 +152,64 @@ public class OrgSettingsService {
         return new OfficeHours(start, end);
     }
 
+    /**
+     * Settings › Organisation › Contract defaults (client, 11 Dec 2026, #3.1): the security
+     * deposit a new contract starts with, as a percentage of the annual rent, and the admin
+     * fee before VAT that a new contract and a renewal start with. Prefills only: every
+     * contract can change both.
+     */
+    public record ContractDefaults(java.math.BigDecimal depositPercent, java.math.BigDecimal adminFee) {}
+
+    /** What an organisation that never set them gets: 5% and AED 1,500 (changeset 216's column defaults). */
+    public static final ContractDefaults DEFAULT_CONTRACT_DEFAULTS =
+            new ContractDefaults(new java.math.BigDecimal("5.00"), new java.math.BigDecimal("1500.00"));
+
+    /** The most an admin fee default may be: the ledger's money ceiling (numeric(14,2)). */
+    static final java.math.BigDecimal MAX_ADMIN_FEE = new java.math.BigDecimal("999999999999.99");
+
+    /** This organisation's contract defaults, or {@link #DEFAULT_CONTRACT_DEFAULTS} with none set or none selected. */
+    @Transactional(readOnly = true)
+    public ContractDefaults getContractDefaults() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            return DEFAULT_CONTRACT_DEFAULTS;
+        }
+        return settingsOf(tenantId)
+                .map(s -> new ContractDefaults(s.getDefaultDepositPercent(), s.getDefaultAdminFee()))
+                .orElse(DEFAULT_CONTRACT_DEFAULTS);
+    }
+
+    /**
+     * Saves this organisation's contract defaults.
+     *
+     * @throws IllegalArgumentException (400) with no organisation selected, a value
+     *         missing, a percentage outside 0–100, a negative fee, or more than two decimals
+     */
+    @Transactional
+    public ContractDefaults updateContractDefaults(java.math.BigDecimal depositPercent, java.math.BigDecimal adminFee) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            throw new IllegalArgumentException("Select an organisation first.");
+        }
+        if (depositPercent == null || adminFee == null) {
+            throw new IllegalArgumentException("The deposit percentage and the admin fee are both required.");
+        }
+        if (depositPercent.signum() < 0 || depositPercent.compareTo(java.math.BigDecimal.valueOf(100)) > 0) {
+            throw new IllegalArgumentException("The deposit percentage must be from 0 to 100.");
+        }
+        if (adminFee.signum() < 0 || adminFee.compareTo(MAX_ADMIN_FEE) > 0) {
+            throw new IllegalArgumentException("The admin fee must be 0 or more.");
+        }
+        if (depositPercent.stripTrailingZeros().scale() > 2 || adminFee.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("Use at most two decimals.");
+        }
+        OrgSettings settings = settingsOf(tenantId).orElseGet(() -> newSettings(tenantId));
+        settings.setDefaultDepositPercent(depositPercent.setScale(2));
+        settings.setDefaultAdminFee(adminFee.setScale(2));
+        repo.save(settings);
+        return new ContractDefaults(settings.getDefaultDepositPercent(), settings.getDefaultAdminFee());
+    }
+
     /** Settings › Organisation: the payee check switch and this organisation's valid payee names. */
     public record PayeeCheckSettings(boolean enabled, List<String> validNames) {}
 

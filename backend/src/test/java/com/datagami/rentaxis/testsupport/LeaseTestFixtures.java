@@ -245,8 +245,8 @@ public class LeaseTestFixtures {
 
     /**
      * A VAT-applicable line. The flag is set explicitly rather than left to the
-     * charge type's default, because no seeded type defaults to VAT and a test
-     * about VAT should not depend on that staying true.
+     * charge type's default: only the Renewal Fee defaults to VAT (changeset 216),
+     * and a test about VAT should not depend on a catalogue default.
      */
     public static LeaseLineInput vatLine(String chargeTypeCode, String gross) {
         return new LeaseLineInput(null, chargeTypeCode, new BigDecimal(gross), BigDecimal.ZERO,

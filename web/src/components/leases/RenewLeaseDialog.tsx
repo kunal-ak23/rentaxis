@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import LeaseDialog from "./LeaseDialog";
@@ -9,7 +9,7 @@ import { serverText, codedOf } from "@/components/finance/bankrec/serverText";
 import LeaseLinesGrid from "./LeaseLinesGrid";
 import { defaultTermEnd, isOneOff, linesAreValid, renewalRows, sameTermEnd, splitLineErrors, toInputs, todayIso, withCarriedDeposit, type LineRow } from "./leaseMath";
 import {
-    ApiError, leaseApi, type ChargeType, type LeaseDetail, type LeaseLine, type LeaseLineInput,
+    ApiError, contractDefaultsApi, leaseApi, type ChargeType, type LeaseDetail, type LeaseLine, type LeaseLineInput,
     type RenewalPreview, type RentChangeMode,
 } from "@/lib/api/leasing";
 import { fmtAmount } from "@/lib/api/ledger";
@@ -128,6 +128,28 @@ export default function RenewLeaseDialog({ open, lease, chargeTypes, onClose, on
         [chargeTypes],
     );
     const renewalFee = extraTypes.find(c => c.code === "RENEWAL_FEE") ?? extraTypes[0];
+
+    // Client, 11 Dec 2026 (#3.1): a renewal charges the admin fee (with VAT, as the
+    // Renewal Fee charge type says), so the dialog opens with one Renewal Fee row at
+    // the organisation's admin fee. Removable like any added charge; once per opening.
+    const feePrefilled = useRef(false);
+    useEffect(() => {
+        if (!open) {
+            feePrefilled.current = false;
+            return;
+        }
+        const fee = extraTypes.find(c => c.code === "RENEWAL_FEE");
+        if (!fee || feePrefilled.current) return;
+        let live = true;
+        contractDefaultsApi.get().then(d => {
+            if (!live || feePrefilled.current || !(d.adminFee > 0)) return;
+            feePrefilled.current = true;
+            setExtras(prev => prev.length ? prev : [{
+                key: 1, chargeTypeId: fee.id, amount: String(d.adminFee), vat: !!fee.vatApplicableDefault,
+            }]);
+        }).catch(() => { /* no default: the operator adds the fee by hand */ });
+        return () => { live = false; };
+    }, [open, extraTypes]);
 
     // F15-05: as long as the current term (a year for a year), so "By percent" works as proposed.
     const proposeEnd = (start: string) =>
