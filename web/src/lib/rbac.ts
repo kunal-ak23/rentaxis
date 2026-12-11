@@ -148,6 +148,10 @@ export const PERMISSIONS = {
     // @PreAuthorize("hasAnyRole('SUPER_ADMIN','TENANT_ADMIN','ACCOUNTANT')")
     // on POST /leases/{id}/post (incl. dry-run) and POST /leases/{id}/amend-lines.
     canPostLeases: ['SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT'] as UserRole[],
+    // Client answer #2: leasing submits a contract to accounts (ContractAccountsReviewController
+    // LEASING: a manager for their own buildings, and the admins). Accounts approve with Post
+    // (canPostLeases) and return it with a reason.
+    canSubmitContractToAccounts: ['SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER'] as UserRole[],
     // Mirrors LeaseController#renewLease's
     // @PreAuthorize("hasAnyRole('SUPER_ADMIN','TENANT_ADMIN','ACCOUNTANT','PROPERTY_MANAGER')").
     // Drafting next year's contract is open to a property manager — it writes no

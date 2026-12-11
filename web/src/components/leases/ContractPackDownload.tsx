@@ -9,8 +9,9 @@ import { Files, Loader2 } from "lucide-react";
  * form, the addendum and the lease agreement, then the approval form (new lease or
  * renewal) and the lease checklist, filled from the system
  * (`GET /leases/{id}/contract-pack`). The approval form and checklist are internal
- * paper, so only the organisation's admins are offered it; the renter's contract
- * downloads are unchanged.
+ * paper, so only staff are offered it: admins on the contract header, and leasing
+ * and accounts on the accounts-review card (client answer #2; a property manager
+ * only for their buildings). The renter's contract downloads are unchanged.
  */
 /** The file name the server gives the pack (`contract-pack-<number>.pdf`), if any. */
 export function packFileName(disposition: string | null): string | null {

@@ -1,4 +1,32 @@
 {
+  "AccountsReview": {
+    "waiting": "Waiting for accounts",
+    "submittedBy": "Submitted by {name} on {date}",
+    "frozen": "Its figures and cheques are locked until accounts approve or return it.",
+    "returnedBy": "Returned to leasing by {name} on {date}",
+    "returnedNext": "Fix the contract, print the pack again and submit it to accounts.",
+    "approvedBy": "Approved by {name} on {date}",
+    "howTo": "Leasing submits this contract to accounts with the contract pack and the cheques. Accounts approve it, which posts it.",
+    "someone": "a user",
+    "submit": "Submit to accounts",
+    "submitTitle": "Submit the contract to accounts",
+    "submitIntro": "Accounts check the contract against the pack and the cheques, then approve it. Approving posts the contract: it becomes active and its entries go to the general ledger.",
+    "stepPrint": "Print the contract pack (the contract, the approval form, the checklist and the cheque list).",
+    "stepCheques": "{count, plural, =0 {Hand in the pack.} one {Hand in the pack with the # cheque.} other {Hand in the pack with the # cheques.}}",
+    "stepSubmit": "Submit the contract here. It is locked until accounts approve or return it.",
+    "notReady": "Fix these before you submit:",
+    "submitFailed": "The contract could not be submitted.",
+    "submittedBanner": "Submitted to accounts.",
+    "return": "Return to leasing",
+    "returnTitle": "Return the contract to leasing",
+    "returnIntro": "Leasing sees the reason on the contract, fixes it and submits it again.",
+    "reason": "Reason",
+    "reasonRequired": "Say why the contract is going back to leasing.",
+    "returnFailed": "The contract could not be returned.",
+    "returnedBanner": "Returned to leasing.",
+    "approve": "Approve and post",
+    "approveTitle": "Approve and post the contract"
+  },
   "Index": {
     "title": "Welcome to Miftah",
     "portal": "Landlord Portal",
@@ -2894,6 +2922,7 @@
     "methodCash": "Cash",
     "methodBankTransfer": "Bank Transfer",
     "leaseStatus": {
+      "WAITING_FOR_ACCOUNTS": "Waiting for accounts",
       "DRAFT": "Draft",
       "PENDING_SIGNATURE": "Pending Signature",
       "ACTIVE": "Active",
@@ -3400,6 +3429,13 @@
     "notOnStatement": "This entry is not on the imported statement",
     "postAnyway": "Post anyway",
     "errors": {
+      "CONTRACT_NOT_SUBMITTED": "This contract has not been submitted to accounts. Leasing submits it with the contract pack and the cheques; accounts then approve it, which posts it.",
+      "CONTRACT_REVIEW_NOT_UNPOSTED": "This contract is already posted, so it does not go to accounts for approval.",
+      "CONTRACT_ALREADY_SUBMITTED": "This contract is already waiting for accounts.",
+      "CONTRACT_NOT_READY_FOR_ACCOUNTS": "The contract is not ready for accounts. Open Submit to accounts to see what to fix.",
+      "CONTRACT_NOT_WAITING_FOR_ACCOUNTS": "This contract is not waiting for accounts.",
+      "CONTRACT_RETURN_REASON_REQUIRED": "Say why the contract is going back to leasing.",
+      "CONTRACT_WITH_ACCOUNTS": "This contract is waiting for accounts. Ask accounts to return it to leasing before you change it.",
       "creditNote": {"notPosted": "This contract is not posted yet; there is nothing it owes to credit.", "notCreditable": "This contract is {status}; credit it through its settlement.", "reasonRequired": "Say why the credit note is given.", "amount": "The credit must be more than zero.", "beforeContract": "A credit note cannot be dated before the contract ({contractDate}).", "vatOnNonVatLease": "This contract carries no VAT, so its credit note cannot either.", "settled": "This contract's settlement is finalised; nothing more can be credited on it.", "vatNotDeclared": "No VAT is declared on this contract yet, so none can be credited. VAT can be credited once an instalment's tax invoice exists; credit without VAT, or wait.", "vatCutOver": "This contract was brought in at cut-over, so VAT on it can't be credited here; post the credit note without VAT.", "vatOverDeclared": "Only {declared} of VAT is declared on this contract and not yet credited; this credit note's VAT is {vat}.", "overReceivable": "This credit ({amount} with VAT) is more than the contract has charged and not yet credited ({ceiling}).", "reverseClosed": "This credit note's contract is {status} or settled; the credit note can no longer be reversed."},
       "date": {
         "inFuture": "The date {date} is after today ({today}): this has not happened yet, so nothing was saved."
@@ -5649,6 +5685,12 @@
     "notAllowed": "Only finance can raise a debit note."
   },
   "SettingsPage": {
+    "contractApprovalHeading": "Accounts approval of contracts",
+    "contractApprovalHint": "When on, leasing submits each new contract to accounts with the contract pack and the cheques, and the contract posts only when accounts approve it. Imports and extensions are not held for approval.",
+    "contractApprovalToggle": "Contracts need accounts approval before posting",
+    "contractApprovalSaved": "Saved",
+    "contractApprovalSaveFailed": "Could not save the setting.",
+    "contractApprovalLoadFailed": "Could not load the contract approval setting.",
     "title": "Settings",
     "sectionsLabel": "Settings sections",
     "sectionOrganisation": "Organisation",
@@ -5881,6 +5923,7 @@
     "renewed": "Followed by a posted contract from {date}"
   },
   "ContractList": {
+    "pillAccounts": "Waiting for accounts",
     "pillAll": "All",
     "pillDraft": "Draft & to sign",
     "pillActive": "Active",

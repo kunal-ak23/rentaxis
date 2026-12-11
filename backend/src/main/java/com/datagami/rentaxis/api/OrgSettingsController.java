@@ -73,6 +73,25 @@ public class OrgSettingsController {
         return ResponseEntity.ok(orgSettings.updateOfficeHours(body.start(), body.end()));
     }
 
+    /** The contract approval switch (client answer #2). Body and answer: {@code {"enabled": boolean}}. */
+    public record ContractApproval(boolean enabled) {}
+
+    /**
+     * Settings › Organisation › "Contracts need accounts approval before posting". Read by the
+     * staff whose contract screens change with it (submit for leasing, approve for accounts).
+     */
+    @GetMapping("/contract-approval")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
+    public ResponseEntity<ContractApproval> getContractApproval() {
+        return ResponseEntity.ok(new ContractApproval(orgSettings.contractsNeedAccountsApproval()));
+    }
+
+    @PutMapping("/contract-approval")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<ContractApproval> updateContractApproval(@RequestBody ContractApproval body) {
+        return ResponseEntity.ok(new ContractApproval(orgSettings.updateContractsNeedAccountsApproval(body.enabled())));
+    }
+
     /** Body: {@code {"enabled": boolean, "validNames": [string]}}. */
     @PutMapping("/payee-check")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")

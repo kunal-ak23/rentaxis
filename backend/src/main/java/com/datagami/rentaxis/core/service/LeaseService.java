@@ -967,7 +967,49 @@ public class LeaseService {
      * change is enough, the number itself means nothing.</p>
      */
     public void bumpVersion(Lease lease) {
+        requireNotWithAccounts(lease);
         em.lock(lease, jakarta.persistence.LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+    }
+
+    /** 409-style refusal code: the contract is with accounts, so its money cannot change. */
+    public static final String CONTRACT_WITH_ACCOUNTS = "CONTRACT_WITH_ACCOUNTS";
+
+    /**
+     * Client answer #2: a contract waiting for accounts is the one accounts are checking
+     * against the printed pack, so its money stays as submitted until accounts return it.
+     * Every write to a draft's money passes {@link #bumpVersion}, which is why the guard is
+     * there; the cheque grid's own writes ask it too.
+     */
+    public static void requireNotWithAccounts(Lease lease) {
+        if (lease != null && lease.isWaitingForAccounts()) {
+            throw new BusinessRuleViolationException(
+                    "This contract is waiting for accounts. Ask accounts to return it to leasing before changing it.",
+                    CONTRACT_WITH_ACCOUNTS, java.util.Map.of());
+        }
+    }
+
+    /**
+     * Client answer #2: the "Waiting for accounts" queue, oldest submission first, narrowed to
+     * {@code propertyId} and, for a property manager, to their buildings.
+     */
+    @Transactional(readOnly = true)
+    public Page<LeaseDTO> accountsQueue(UUID propertyId, Pageable pageable) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null || leaseAccessPolicy.callerIsRenter()) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+        List<UUID> visible = leaseAccessPolicy.visiblePropertyIds();
+        boolean scoped = visible != null;
+        if (scoped && visible.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+        return mapPage(leaseRepository.accountsQueue(tenantId, propertyId, scoped,
+                scoped ? visible : List.of(new UUID(0L, 0L)), pageable));
+    }
+
+    /** A note on the lease's history for an accounts-review move; the status does not change. */
+    public void recordReviewEvent(Lease lease, String notes, UUID by) {
+        recordEvent(lease, lease.getStatus(), lease.getStatus(), notes, by);
     }
 
     /**
@@ -2702,7 +2744,9 @@ public class LeaseService {
                               java.util.Map<UUID, Object[]> marks,
                               /* PR #509: each renewal's predecessor and its lines, for the annual rent-revised note. */
                               java.util.Map<UUID, Lease> renewedFrom,
-                              java.util.Map<UUID, List<LeaseLine>> renewedFromLines) {
+                              java.util.Map<UUID, List<LeaseLine>> renewedFromLines,
+                              /* Client answer #2: the caller is staff, so the accounts review is mapped. */
+                              boolean staff) {
     }
 
     /** Scale PR C: the authors of the "not renewing" marks on a page of rows, by name. */
@@ -2806,7 +2850,7 @@ public class LeaseService {
             }
         }
         return new MapContext(ejari, docs, credited, successors, lines, rentFree, renewals, marks,
-                renewedFrom, renewedFromLines);
+                renewedFrom, renewedFromLines, staff);
     }
 
     /** A page (or list) of leases mapped with one batch of side queries, in the order given. */
@@ -2891,6 +2935,12 @@ public class LeaseService {
             dto.setNotRenewingAt((Instant) mark[1]);
             dto.setNotRenewingByName((String) mark[2]);
             dto.setNotRenewingNote((String) mark[3]);
+        }
+        if (ctx.staff()) {
+            dto.setWaitingForAccounts(lease.isWaitingForAccounts());
+            dto.setAccountsSubmittedAt(lease.getAccountsSubmittedAt());
+            dto.setAccountsReturnedAt(lease.getAccountsReturnedAt());
+            dto.setAccountsApprovedAt(lease.getAccountsApprovedAt());
         }
         Lease renewal = lease.getId() == null ? null : ctx.renewals().get(lease.getId());
         if (renewal != null) {

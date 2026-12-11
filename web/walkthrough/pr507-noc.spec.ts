@@ -259,6 +259,8 @@ async function postedLease(propertyId: string, renterId: string) {
         foldDepositsAndFeesIntoFirst: false,
     });
     await adminApi('POST', `/api/v1/leases/${draft.id}/cheques/numbers`, { startingNumber: String(100_000 + unitSeq * 100) });
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await adminApi('POST', `/api/v1/leases/${draft.id}/accounts/submit`, {});
     const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);
     expect(posted.lease.status).toBe('ACTIVE');
     return { id: draft.id, unitNumber };
@@ -384,6 +386,8 @@ test('00 provision an organisation, four staff and eight contracts with a story 
     });
     await adminApi('POST', `/api/v1/leases/${successor.id}/cheques/generate`, { installments: 4, foldDepositsAndFeesIntoFirst: false });
     await adminApi('POST', `/api/v1/leases/${successor.id}/cheques/numbers`, { startingNumber: '900000' });
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await adminApi('POST', `/api/v1/leases/${successor.id}/accounts/submit`, {});
     await adminApi('POST', `/api/v1/leases/${successor.id}/post`);
 
     fx = { tenantId: tenant.id, admin, admin2, accountant, manager, leases: { L1, L2, L3a, L3b, L4, L5, L6a, L6b } };

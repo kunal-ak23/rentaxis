@@ -261,6 +261,11 @@ def main():
     ensure_grid("activeLeaseId", lease_a, grid_a)
     if not out.get("activePosted"):
         if lease_a["status"] in ("DRAFT", "PENDING_SIGNATURE"):
+            # Accounts approval (client answer #2): submit to accounts, then the
+            # approval is the post. Already waiting on a re-run: approve only.
+            review = api.get(f"/api/v1/leases/{lease_a['id']}/accounts-review")
+            if not review.get("waitingForAccounts"):
+                api.post(f"/api/v1/leases/{lease_a['id']}/accounts/submit", json={})
             lease_a = api.post(f"/api/v1/leases/{lease_a['id']}/post")["lease"]
             log(f"{UNIT_ACTIVE}: contract posted")
         out["activePosted"] = True

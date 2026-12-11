@@ -327,6 +327,8 @@ test('00 provision a tenant, two buildings, four 2025 contracts, a termination a
             // Synthetic MICR fields: every cheque carries a routing and an account number since #526.
             routingNumber: '099000001', draweeAccountNo: '0000000000001',
         })));
+        // Accounts approval (client answer #2): submit, then the post is the approval.
+        await adminApi('POST', `/api/v1/leases/${draft.id}/accounts/submit`, {});
         const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);
         expect(posted.lease.status).toBe('ACTIVE');
         return draft.id;

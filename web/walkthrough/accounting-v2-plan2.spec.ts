@@ -239,6 +239,9 @@ test('provision a disposable tenant with an admin, an accountant, a manager and 
     // credit account.
     await api(scoped, 'POST', '/api/v1/finance/accounts/seed');
 
+    // These takes record the Post button as it was; the accounts-approval flow (client answer #2) has its own walkthrough.
+    await api(scoped, 'PUT', '/api/v1/settings/org/contract-approval', { enabled: false });
+
     const property = await api<{ id: string }>(scoped, 'POST', '/api/v1/properties', {
         nameEn: PROPERTY,
         nameAr: PROPERTY,

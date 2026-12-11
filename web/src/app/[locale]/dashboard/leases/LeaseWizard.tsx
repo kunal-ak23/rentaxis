@@ -22,6 +22,8 @@ import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
 import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
+import SubmitToAccountsDialog from "@/components/leases/SubmitToAccountsDialog";
+import { accountsReviewApi } from "@/lib/api/accountsReview";
 import BulkChequeUploadFlow, { isScannableRow } from "@/components/cheques/BulkChequeUploadFlow";
 import { blankLine, contractGraceError, defaultInstallmentsFor, defaultTermEnd, monthsTermEnd, rentChargeType, followRentVat, linesAreValid, rentAmountOf, splitLineErrors, chequeMonths, toInputs, toRows, todayIso, totalsOf, withRentAmount, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
@@ -156,11 +158,25 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
     const [edited, setEdited] = useState(false);
     const t = useTranslations("Leasing");
     const tCommon = useTranslations("Common");
+    const tReview = useTranslations("AccountsReview");
     const locale = useLocale();
     const router = useRouter();
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
     const canPost = hasPermission(userRole, "canPostLeases");
+    // Client answer #2: with the organisation's approval switch on, the wizard ends by
+    // submitting the draft to accounts (their approval posts it), not by posting it.
+    const canSubmitToAccounts = hasPermission(userRole, "canSubmitContractToAccounts");
+    const [approvalRequired, setApprovalRequired] = useState(false);
+    const [submitOpen, setSubmitOpen] = useState(false);
+    useEffect(() => {
+        if (!open) return;
+        let live = true;
+        accountsReviewApi.getSetting().then(s => { if (live) setApprovalRequired(!!s.enabled); }).catch(() => {});
+        return () => { live = false; };
+    }, [open]);
+    /** The review's validation: the post's own, without the "not submitted yet" the Post door adds. */
+    const reviewDryRun = (id: string) => approvalRequired ? accountsReviewApi.submitDryRun(id) : leaseApi.dryRunPost(id);
 
     const [stepIdx, setStepIdx] = useState(0);
     const [unitId, setUnitId] = useState("");
@@ -452,7 +468,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         const [fresh, grid, freshDry] = await Promise.all([
             leaseApi.get(id),
             leaseApi.cheques(id),
-            STEPS[stepIdx].key === "review" ? leaseApi.dryRunPost(id) : Promise.resolve(null),
+            STEPS[stepIdx].key === "review" ? reviewDryRun(id) : Promise.resolve(null),
         ]);
         setLease(fresh);
         // Review A M4: the header too — parties and terms — not only the lines.
@@ -599,7 +615,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         if (!lease) return;
         await runCheques(() => leaseApi.generateCheques(lease.id, req, lease.version), { cut: "generate" });
         try {
-            setDry(await leaseApi.dryRunPost(lease.id));
+            setDry(await reviewDryRun(lease.id));
         } catch {
             // The review keeps its previous answer; Post re-checks anyway.
         }
@@ -639,7 +655,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
         setBusy(true);
         setError(null);
         try {
-            setDry(await leaseApi.dryRunPost(lease.id));
+            setDry(await reviewDryRun(lease.id));
             setStepIdx(4);
         } catch (e) {
             setError(e instanceof ApiError ? e.message : t("postFailed"));
@@ -1108,7 +1124,7 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                             />
                             {chequeError && <p role="alert" className="text-xs text-error">{chequeError}</p>}
 
-                            {!canPost && (
+                            {!canPost && !(approvalRequired && canSubmitToAccounts) && (
                                 <p className="text-xs text-muted" data-testid="wizard-needs-accountant">
                                     {t("savedAsDraftNeedsAccountant")}
                                 </p>
@@ -1179,7 +1195,20 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                 >
                                     {t("openContract")}
                                 </button>
-                                {canPost && (
+                                {approvalRequired && canSubmitToAccounts && (
+                                    <button
+                                        onClick={() => { setError(null); setSubmitOpen(true); }}
+                                        disabled={busy || !dry?.ok}
+                                        data-testid="wizard-submit-to-accounts"
+                                        className="px-4 py-2 rounded-lg text-xs font-semibold bg-accent text-accent-foreground hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                    >
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <Check size={12} />
+                                            {tReview("submit")}
+                                        </span>
+                                    </button>
+                                )}
+                                {canPost && !approvalRequired && (
                                     <button
                                         onClick={() => { setError(null); setPostOpen(true); }}
                                         disabled={busy || !dry?.ok}
@@ -1197,6 +1226,21 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                     </div>
                 </div>
             </div>
+            {lease && (
+                <SubmitToAccountsDialog
+                    open={submitOpen}
+                    lease={lease}
+                    chequeCount={savedCheques.filter(c => c.mode === "PDC").length}
+                    onClose={() => setSubmitOpen(false)}
+                    onStale={() => { void reloadChanged(lease.id).catch(() => setSubmitOpen(false)); }}
+                    onSubmitted={() => {
+                        setSubmitOpen(false);
+                        onCreated();
+                        router.push(`/dashboard/leases/${lease.id}`);
+                        onClose();
+                    }}
+                />
+            )}
             {lease && (
                 <PostLeaseDialog
                     open={postOpen}

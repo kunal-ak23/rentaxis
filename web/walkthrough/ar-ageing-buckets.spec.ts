@@ -125,6 +125,8 @@ async function contract(name: string, slug: string, unitNumber: string, contract
         narration: `Rent - instalment ${i + 1}`, mode: 'PDC', chequeNumber: String(chq++),
         routingNumber: ROUTING, draweeAccountNo: ACCOUNT,
     })));
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await api('POST', `/api/v1/leases/${lease.id}/accounts/submit`, {});
     await api('POST', `/api/v1/leases/${lease.id}/post`);
     const rows = (await api<Cheque[]>('GET', `/api/v1/leases/${lease.id}/cheques`)).sort((a, b) => a.seqNo - b.seqNo);
     return { leaseId: lease.id, renterId: renter.id, unitId: unit.id, rows };

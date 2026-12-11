@@ -160,6 +160,8 @@ test.beforeAll(async () => {
             // MICR line (changeset 210): routing and account are required on every cheque row.
             routingNumber: '302620122', draweeAccountNo: p.drawee,
         }]);
+        // Accounts approval (client answer #2): submit, then the post is the approval.
+        await api('POST', `/api/v1/leases/${lease.id}/accounts/submit`, {});
         await api('POST', `/api/v1/leases/${lease.id}/post`);
         const cheques = await api<{ id: string; status: string; draweeAccountNo: string | null }[]>('GET', `/api/v1/leases/${lease.id}/cheques`);
         expect(cheques, `contract ${p.key} has its one cheque`).toHaveLength(1);

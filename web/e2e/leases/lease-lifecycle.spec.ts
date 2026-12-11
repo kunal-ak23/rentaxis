@@ -1,6 +1,6 @@
 import { test, expect } from '../fixtures/auth.fixture';
 import type { Page } from '@playwright/test';
-import { createUnit, createRenter } from '../helpers/api-client';
+import { createUnit, createRenter, setContractApproval } from '../helpers/api-client';
 
 /**
  * accounting-v2 plan 2 replaced the "Activate" button with a Post workflow:
@@ -81,11 +81,13 @@ async function draftLineAndPost(
 }
 
 test.describe('Lease Lifecycle', () => {
-  test.beforeEach(async ({ page }, testInfo) => {
+  test.beforeEach(async ({ page, testContext }, testInfo) => {
     if (!['super-admin', 'tenant-admin'].includes(testInfo.project.name)) {
       test.skip();
       return;
     }
+    // These takes record the Post button as it was; the accounts-approval flow (client answer #2) has its own walkthrough.
+    await setContractApproval(false, testContext.adminId, testContext.adminRole, testContext.testTenantId);
     // Not `networkidle` anywhere in this file: a fetch whose non-2xx body the
     // caller never reads stays in flight for ever in Chromium, so the idle
     // state never arrives. Wait for a control the page itself renders.

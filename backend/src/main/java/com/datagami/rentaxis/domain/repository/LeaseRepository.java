@@ -597,4 +597,34 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
             """)
     List<Object[]> findActiveLeasePlacesForRenterUser(@Param("tenantId") UUID tenantId,
                                                       @Param("userId") UUID userId);
+
+    /**
+     * Client answer #2: the "Waiting for accounts" queue — unposted contracts leasing has
+     * submitted, oldest submission first. {@code scoped}/{@code visible} are a property
+     * manager's buildings (a placeholder list when unscoped keeps the IN non-empty).
+     */
+    @Query(value = """
+        select l from Lease l
+        where l.tenantId = :tenantId
+          and l.accountsSubmittedAt is not null
+          and l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
+                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
+          and (cast(:propertyId as java.util.UUID) is null or l.unit.property.id = :propertyId)
+          and (:scoped = false or l.unit.property.id in :visible)
+        order by l.accountsSubmittedAt asc, l.id asc
+        """,
+        countQuery = """
+        select count(l) from Lease l
+        where l.tenantId = :tenantId
+          and l.accountsSubmittedAt is not null
+          and l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
+                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
+          and (cast(:propertyId as java.util.UUID) is null or l.unit.property.id = :propertyId)
+          and (:scoped = false or l.unit.property.id in :visible)
+        """)
+    Page<Lease> accountsQueue(@Param("tenantId") UUID tenantId,
+                              @Param("propertyId") UUID propertyId,
+                              @Param("scoped") boolean scoped,
+                              @Param("visible") java.util.Collection<UUID> visible,
+                              Pageable pageable);
 }

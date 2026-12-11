@@ -246,6 +246,38 @@ public class OrgSettingsService {
         return created;
     }
 
+    /**
+     * Settings › Organisation › "Contracts need accounts approval before posting" (client
+     * answer #2). ON unless this organisation switched it off: no organisation selected, or
+     * no settings row yet, reads as ON, so the safe answer is the default one.
+     */
+    @Transactional(readOnly = true)
+    public boolean contractsNeedAccountsApproval() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            return true;
+        }
+        return settingsOf(tenantId).map(OrgSettings::isContractsNeedAccountsApproval).orElse(true);
+    }
+
+    /** Saves the switch for the caller's organisation, creating its settings row if it has none. */
+    @Transactional
+    public boolean updateContractsNeedAccountsApproval(boolean enabled) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            throw new IllegalArgumentException("Select an organisation first.");
+        }
+        OrgSettings settings = settingsOf(tenantId).orElseGet(() -> {
+            OrgSettings created = new OrgSettings();
+            created.setLandlordOrgId(tenantId);
+            created.setTenantId(tenantId);
+            return created;
+        });
+        settings.setContractsNeedAccountsApproval(enabled);
+        repo.save(settings);
+        return enabled;
+    }
+
     private Optional<OrgSettings> settingsOf(UUID tenantId) {
         return repo.findByTenantIdOrderByIdAsc(tenantId).stream().findFirst();
     }

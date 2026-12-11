@@ -130,6 +130,8 @@ async function saveDownload(dl: Download, name: string) {
 test.beforeAll(async () => {
     fs.mkdirSync(TAKES, { recursive: true });
     await apiLogin(manifest.adminLogin);
+    // These takes record the Post button as it was; the accounts-approval flow (client answer #2) has its own walkthrough.
+    await api('PUT', '/api/v1/settings/org/contract-approval', { enabled: false });
 
     // Re-runs: the sample CSV carries DEWA premise 123456789, unique per
     // organisation; free it from an earlier run's sample project.

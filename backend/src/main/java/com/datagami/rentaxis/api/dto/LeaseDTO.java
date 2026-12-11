@@ -127,6 +127,20 @@ public class LeaseDTO {
     private String notRenewingNote;
     private UUID chainId;
 
+    /**
+     * Client answer #2: the accounts review, staff-only like the mark above (null, and so
+     * absent from the JSON, for anyone else). {@code waitingForAccounts}: unposted and
+     * submitted. Who did what, by name, is {@code GET /leases/{id}/accounts-review}.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean waitingForAccounts;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Instant accountsSubmittedAt;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Instant accountsReturnedAt;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Instant accountsApprovedAt;
+
     // ---- posting ----
     private UUID receivableAccountId;
     private UUID incomeAccountId;

@@ -339,6 +339,23 @@ export async function generateCheques(
   });
 }
 
+/**
+ * `PUT /settings/org/contract-approval` — "Contracts need accounts approval before posting" (ON by default).
+ * Needs SUPER_ADMIN or TENANT_ADMIN of the org.
+ */
+export async function setContractApproval(
+  enabled: boolean,
+  userId: string,
+  role: string,
+  tenantId: string,
+) {
+  return apiCall<{ enabled: boolean }>('/api/v1/settings/org/contract-approval', {
+    method: 'PUT',
+    headers: authHeaders(userId, role, tenantId),
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 /** `POST /leases/{id}/post` — writes the TCO (+ PDR per cheque) and moves the lease to ACTIVE. */
 export async function postLease(
   userId: string,
@@ -346,6 +363,13 @@ export async function postLease(
   tenantId: string,
   leaseId: string,
 ) {
+  // Accounts approval (client answer #2): submit, then the post is the approval.
+  // The submit needs SUPER_ADMIN / TENANT_ADMIN / PROPERTY_MANAGER, so callers pass an admin identity.
+  await apiCall<unknown>(`/api/v1/leases/${leaseId}/accounts/submit`, {
+    method: 'POST',
+    headers: authHeaders(userId, role, tenantId),
+    body: JSON.stringify({}),
+  });
   return apiCall<{ lease: { id: string; status: string }; tcoJournalId: string; tcoEntryNumber: string; cheques: any[] }>(
     `/api/v1/leases/${leaseId}/post`,
     {

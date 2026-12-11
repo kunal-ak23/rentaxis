@@ -59,6 +59,8 @@ async function gridAndPost(s: Session, id: string, installments: number, firstDu
     await api(s, 'POST', `/api/v1/leases/${id}/cheques/generate`,
         { installments, firstDueDate: firstDue, payeeBank: 'Emirates NBD', foldDepositsAndFeesIntoFirst: true });
     await api(s, 'POST', `/api/v1/leases/${id}/cheques/numbers`, { startingNumber: firstNumber });
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await api(s, 'POST', `/api/v1/leases/${id}/accounts/submit`, {});
     await api(s, 'POST', `/api/v1/leases/${id}/post`);
 }
 

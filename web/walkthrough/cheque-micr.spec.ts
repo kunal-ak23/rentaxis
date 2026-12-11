@@ -110,6 +110,8 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
     await signInApi();
+    // These takes record the Post button as it was; the accounts-approval flow (client answer #2) has its own walkthrough.
+    await api('PUT', '/api/v1/settings/org/contract-approval', { enabled: false });
     const name = `TEST-MICR House ${SUFFIX}`;
     const property = await api<{ id: string }>('POST', '/api/v1/properties', {
         nameEn: name, nameAr: name, address: '9 Clearing Street, Dubai', emirate: 'DUBAI', type: 'RESIDENTIAL',

@@ -328,6 +328,50 @@ public class Lease extends BaseTenantEntity {
     @Column(name = "posted_by")
     private UUID postedBy;
 
+    // ---- accounts approval (client answer #2, changeset 218) ----------------
+
+    /**
+     * When leasing submitted this unposted contract to accounts; null = not waiting. Set
+     * together with {@link #accountsSubmittedBy}; a return clears both. Staff-only, as are
+     * the other accounts-review columns: {@code LeaseDTO} carries them to staff callers only.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_submitted_at")
+    private Instant accountsSubmittedAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_submitted_by")
+    private UUID accountsSubmittedBy;
+
+    /** The last return to leasing, with its reason; cleared when the contract is submitted again. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_returned_at")
+    private Instant accountsReturnedAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_returned_by")
+    private UUID accountsReturnedBy;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_return_reason", length = 1000)
+    private String accountsReturnReason;
+
+    /** Who approved the submitted contract, which is the post; null for a contract posted without a submission. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_approved_at")
+    private Instant accountsApprovedAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "accounts_approved_by")
+    private UUID accountsApprovedBy;
+
+    /** Unposted and submitted to accounts: the "Waiting for accounts" state. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isWaitingForAccounts() {
+        return accountsSubmittedAt != null
+                && (status == LeaseStatus.DRAFT || status == LeaseStatus.PENDING_SIGNATURE);
+    }
+
     // ---- termination (spec §9.1) --------------------------------------------
 
     /**

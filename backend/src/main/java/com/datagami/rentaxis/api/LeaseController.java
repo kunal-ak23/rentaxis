@@ -75,6 +75,7 @@ public class LeaseController {
     private final ChequeGenerationService chequeGenerationService;
     private final ChequeDetailsService chequeDetailsService;
     private final LeasePostingService leasePostingService;
+    private final com.datagami.rentaxis.core.service.lease.ContractAccountsReviewService accountsReview;
     private final LeaseRenewalService leaseRenewalService;
     private final LeaseTerminationService leaseTerminationService;
     private final LeaseVariationService leaseVariationService;
@@ -354,9 +355,11 @@ public class LeaseController {
                                             @RequestHeader(value = "If-Match", required = false) String ifMatch) {
         // Break-it R2 F2: the version the Post dialog loaded; absent = an older client, not checked.
         Long expected = body != null && body.version() != null ? body.version() : LeaseService.versionFromIfMatch(ifMatch);
+        // Client answer #2: the post is accounts' approval. With the organisation's approval
+        // switch ON, a contract leasing has not submitted is refused (and the dry run says so).
         return ResponseEntity.ok(dryRun
-                ? leasePostingService.dryRun(id)
-                : guardedLeaseWrite(expected, () -> leasePostingService.post(id, expected,
+                ? accountsReview.dryRun(id)
+                : guardedLeaseWrite(expected, () -> accountsReview.post(id, expected,
                         body != null ? body.incomeFrom() : null)));
     }
 
@@ -908,10 +911,16 @@ public class LeaseController {
      * The contract pack (client, 5 Dec 2026): one PDF with the tenancy form, the
      * addendum, the lease agreement, the approval form (new lease or renewal) and the
      * lease checklist. The approval form and checklist are internal, so this is for
-     * the organisation's admins only; the renter's contract downloads are unchanged.
+     * staff only: admins, the building's property manager (leasing prints it to hand
+     * to accounts, client answer #2) and accountants (who check against it); a
+     * manager is held to their buildings by requireReadable. The renter's contract
+     * downloads are unchanged.
      */
     @GetMapping("/{id}/contract-pack")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    // Client answer #2: leasing prints it to submit the contract to accounts, and accounts
+    // check against it, so a property manager (their buildings, LeaseAccessPolicy) and an
+    // accountant print it too. Staff only; the renter's contract downloads are unchanged.
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT')")
     public ResponseEntity<byte[]> downloadContractPack(@PathVariable UUID id) {
         var pack = contractPackService.pack(id);
         return ResponseEntity.ok()

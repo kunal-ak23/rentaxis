@@ -1,0 +1,43 @@
+# Client answer #2 (11 Dec 2026): leasing enters the contract, prints the pack with the
+# cheques and submits it to accounts; accounts verify and approve in the system, and only
+# then is the contract active with its entries on the GL.
+#
+# The review is a sub-state of an unposted contract (DRAFT or PENDING_SIGNATURE), not a new
+# LeaseStatus: dozens of readers treat "anything but DRAFT and PENDING_SIGNATURE" as posted,
+# and a contract waiting for accounts is not posted. "Waiting for accounts" is an unposted
+# contract with accounts_submitted_at set. A return clears it (the status was never moved, so
+# the contract is back where it was) and keeps the reason; approving is the post itself, which
+# records who approved it. Every move is also a lease_events row.
+#
+# org_settings.contracts_need_accounts_approval: ON by default, so every organisation (with or
+# without a settings row; ContractAccountsReviewService reads a missing row as ON) needs the
+# approval before an interactive post. Imports and extensions are not gated (see the service).
+databaseChangeLog:
+  - changeSet:
+      id: 218-contract-accounts-approval
+      author: claude
+      changes:
+        - addColumn:
+            tableName: leases
+            columns:
+              - column: { name: accounts_submitted_at, type: timestamptz }
+              - column: { name: accounts_submitted_by, type: uuid }
+              - column: { name: accounts_returned_at, type: timestamptz }
+              - column: { name: accounts_returned_by, type: uuid }
+              - column: { name: accounts_return_reason, type: varchar(1000) }
+              - column: { name: accounts_approved_at, type: timestamptz }
+              - column: { name: accounts_approved_by, type: uuid }
+        - addColumn:
+            tableName: org_settings
+            columns:
+              - column:
+                  name: contracts_need_accounts_approval
+                  type: boolean
+                  defaultValueBoolean: true
+                  constraints: { nullable: false }
+        - createIndex:
+            tableName: leases
+            indexName: idx_leases_accounts_queue
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: accounts_submitted_at }

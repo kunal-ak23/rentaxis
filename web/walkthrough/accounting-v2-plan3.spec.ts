@@ -378,6 +378,8 @@ async function makePostedLease(o: MakeLeaseOpts) {
         installments: o.installments ?? 4,
         foldDepositsAndFeesIntoFirst: false,
     });
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await adminApi('POST', `/api/v1/leases/${draft.id}/accounts/submit`, {});
     const posted = await adminApi<{ lease: { id: string; status: string }; tcoEntryNumber: string }>(
         'POST',
         `/api/v1/leases/${draft.id}/post`,

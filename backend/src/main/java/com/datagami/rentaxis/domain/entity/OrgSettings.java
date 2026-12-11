@@ -81,6 +81,21 @@ public class OrgSettings extends BaseTenantEntity {
         this.officeHoursEnd = officeHoursEnd;
     }
 
+    /**
+     * Settings › Organisation: "Contracts need accounts approval before posting" (client
+     * answer #2, changeset 218). ON by default; an organisation with no settings row is ON too.
+     */
+    @Column(name = "contracts_need_accounts_approval", nullable = false)
+    private boolean contractsNeedAccountsApproval = true;
+
+    public boolean isContractsNeedAccountsApproval() {
+        return contractsNeedAccountsApproval;
+    }
+
+    public void setContractsNeedAccountsApproval(boolean contractsNeedAccountsApproval) {
+        this.contractsNeedAccountsApproval = contractsNeedAccountsApproval;
+    }
+
     public boolean isPayeeCheckEnabled() {
         return payeeCheckEnabled;
     }

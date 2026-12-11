@@ -672,6 +672,8 @@ test('00 provision a tenant, three roles, Sample Tower, two tenants, two posted 
     });
     await adminApi('PUT', `/api/v1/leases/${draftA.id}/cheques`, editedA);
 
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await adminApi('POST', `/api/v1/leases/${draftA.id}/accounts/submit`, {});
     const postedA = await adminApi<{ lease: { id: string; status: string } }>('POST', `/api/v1/leases/${draftA.id}/post`);
     expect(postedA.lease.status, 'lease 1 must be on the books').toBe('ACTIVE');
     let chequesA = await chequesOf(draftA.id);
@@ -721,6 +723,8 @@ test('00 provision a tenant, three roles, Sample Tower, two tenants, two posted 
         payeeBank: 'Sample Bank',
     });
     await adminApi('POST', `/api/v1/leases/${draftB.id}/cheques/numbers`, { startingNumber: String(CHQ_BASE + 50) });
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await adminApi('POST', `/api/v1/leases/${draftB.id}/accounts/submit`, {});
     const postedB = await adminApi<{ lease: { id: string; status: string } }>('POST', `/api/v1/leases/${draftB.id}/post`);
     expect(postedB.lease.status, 'lease 2 must be on the books').toBe('ACTIVE');
     const chequesB = await chequesOf(draftB.id);

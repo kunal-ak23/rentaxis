@@ -78,3 +78,18 @@ describe("segmentReads — several statuses listed back to back, one page at a t
         expect(reads.map(r => [r.status, r.page, r.skip, r.take])).toEqual([["EXPIRED", 0, 20, 5], ["EXPIRED", 1, 0, 15], ["CLOSED", 0, 0, 3]]);
     });
 });
+
+// Client answer #2: "Waiting for accounts" is a pill and a Filters entry, read from the queue.
+describe("waiting for accounts", () => {
+    const p = (q: string) => parseContractView(new URLSearchParams(q));
+    it("opens from ?view=accounts and from the Filters entry", () => {
+        expect(p("view=accounts").view).toBe("accounts");
+        expect(p("status=WAITING_FOR_ACCOUNTS").view).toBe("accounts");
+        expect(statusQuery("WAITING_FOR_ACCOUNTS")).toEqual({ status: null, view: "accounts" });
+        expect(viewQuery("accounts")).toEqual({ view: "accounts", status: null });
+    });
+    it("reads the accounts queue", () => {
+        expect(contractRead({ view: "accounts", subset: null, status: "" })).toEqual({ kind: "accounts" });
+        expect(CONTRACT_VIEWS).toContain("accounts");
+    });
+});
