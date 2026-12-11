@@ -100,7 +100,7 @@ function sql(statement: string) {
 
 const TODAY = new Date(); TODAY.setHours(12, 0, 0, 0);
 let propertyId = '';
-const leases = { overstay: '', terminated: '' };
+const leases = { overstay: '', terminated: '', pending: '' };
 
 type ChequeRow = { id: string; chequeDate: string; amount: number; status: string };
 
@@ -167,6 +167,19 @@ test.beforeAll(async () => {
     sql(`update lease_lines set period_start = null, period_end = null where lease_id = '${leases.overstay}';
          update leases set start_date = '${iso(holdStart)}', end_date = '${iso(holdEnd)}', original_end_date = '${iso(holdEnd)}',
                 status = 'ON_HOLD' where id = '${leases.overstay}'`);
+
+    // (03) Another contract on hold, moved out with a changed overstay by the admin: the
+    // charge waits for another approver (review #534 I1).
+    leases.pending = await postedLease('wait', addDays(TODAY, 4), 0);
+    await waitPosted(leases.pending);
+    sql(`update lease_lines set period_start = null, period_end = null where lease_id = '${leases.pending}';
+         update leases set start_date = '${iso(holdStart)}', end_date = '${iso(holdEnd)}', original_end_date = '${iso(holdEnd)}',
+                status = 'ON_HOLD' where id = '${leases.pending}'`);
+    const movedOut = iso(addDays(TODAY, -6));
+    const preview = await api<{ amount: number }>('GET', `/api/v1/leases/${leases.pending}/holdover/vacate-preview?movedOutOn=${movedOut}`);
+    await api('POST', `/api/v1/leases/${leases.pending}/holdover/vacate`, {
+        movedOutOn: movedOut, expectedAmount: preview.amount, amount: 4000, reason: 'Agreed with the tenant at the handover',
+    });
 
     // (02) A contract that started on the 1st of last month with a 5,000 deposit: the deposit
     // and the first quarter clear, recognition runs, and it is terminated yesterday, the
@@ -354,6 +367,9 @@ test('02 termination: the deposit left after the fee is forfeited, and the state
         // Finalise.
         await page.getByTestId('settlement-finalize').scrollIntoViewIfNeeded();
         await page.getByTestId('settlement-finalize').click();
+        // Review #534 m3: the confirm names the forfeit before the STL posts.
+        await expect(page.getByTestId('settlement-finalize-forfeited')).toContainText(kept);
+        await beat(page, 3000);
         await page.getByTestId('settlement-finalize-confirm').click();
         await expect(page.getByTestId('settlement-status')).toContainText(/final/i, { timeout: 30_000 });
         await expect(page.getByTestId('settlement-deposit-forfeited')).toContainText(kept);
@@ -368,6 +384,56 @@ test('02 termination: the deposit left after the fee is forfeited, and the state
         expect(text).toContain('Security deposit forfeited');
         expect(text).toContain(kept);
         await showPdf(page, file, 'settlement statement, finalised');
+    } finally {
+        await close();
+    }
+});
+
+test('03 settlement: an overstay waiting for approval holds up finalising until it is approved', async ({ browser }) => {
+    const { page, close } = await recorded(browser, '03-settlement-waits-for-overstay-approval');
+    try {
+        await signIn(page, manifest.adminLogin);
+        await page.goto(`/en/dashboard/leases/${leases.pending}/settlement`);
+        const notice = page.getByTestId('settlement-overstay-pending');
+        await expect(notice).toContainText('4,000.00', { timeout: 30_000 });
+        await notice.scrollIntoViewIfNeeded();
+        await expect(page.getByTestId('settlement-finalize')).toBeDisabled();
+        await page.getByTestId('settlement-finalize').hover();
+        await beat(page, 4000);
+
+        // The server refuses it too, in so many words.
+        const refused = await fetch(`${BACKEND}/api/v1/leases/${leases.pending}/settlement/finalize`, {
+            method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settlementDate: iso(TODAY), acknowledgeOutstanding: true }),
+        });
+        const body = await refused.json();
+        expect(refused.status).toBeGreaterThanOrEqual(400);
+        expect(body.code).toBe('settlement.overstayPending');
+
+        // An accountant approves the changed overstay; finalising is then allowed.
+        await page.context().clearCookies();
+        await signIn(page, accountant);
+        const queue = await chargesSection(page, leases.pending);
+        await expect(queue.getByTestId('penalty-row-0')).toContainText('4,000.00');
+        await queue.getByTestId('penalty-approve-0').click();
+        await beat(page);
+        await page.getByTestId('penalty-approve-confirm').click();
+        await expect(queue.getByTestId('penalty-row-0')).toHaveCount(0, { timeout: 20_000 });
+        await beat(page);
+
+        await page.goto(`/en/dashboard/leases/${leases.pending}/settlement`);
+        await expect(page.getByTestId('settlement-earned-rent')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId('settlement-overstay-pending')).toHaveCount(0);
+        await page.getByTestId('settlement-finalize').scrollIntoViewIfNeeded();
+        const finalize = page.getByTestId('settlement-finalize');
+        if (await page.getByTestId('settlement-acknowledge').count()) await page.getByTestId('settlement-acknowledge').check();
+        await expect(finalize).toBeEnabled();
+        await beat(page, 2000);
+        await finalize.click();
+        await beat(page, 2000);
+        await page.getByTestId('settlement-finalize-confirm').click();
+        await expect(page.getByTestId('settlement-status')).toContainText(/final/i, { timeout: 30_000 });
+        await beat(page, 3000);
     } finally {
         await close();
     }
