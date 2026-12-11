@@ -54,6 +54,40 @@ vi.mock("@/lib/api/cutover", async orig => {
     };
 });
 
+/**
+ * Ruling 10 Dec 2026: the upload is a preview first. The preview client is stubbed
+ * onto the same `api.upload` mock, so these tests keep saying what the upload answers;
+ * {@link uploadAndApprove} clicks Approve on the preview the way a user does.
+ */
+vi.mock("@/lib/api/importPreview", async orig => {
+    const m = await orig<typeof import("@/lib/api/importPreview")>();
+    let jobId = "job-1";
+    const ready = {
+        previewId: "pv-1", jobId: "job-1", kind: "CUTOVER", status: "READY", fileName: "cutover.xlsx",
+        createdAt: "2026-12-11T00:00:00Z", expiresAt: "2026-12-12T00:00:00Z", result: null,
+        plan: {
+            summary: { CONTRACT: { create: 1, reuse: 0, skip: 0, error: 0 } }, warningCount: 0, errorCount: 0,
+            rows: [], errors: [], warnings: [], canApprove: true,
+        },
+    };
+    return {
+        ...m,
+        importPreviewApi: {
+            ...m.importPreviewApi,
+            cutover: {
+                start: async (file: File) => {
+                    const r = (await api.upload(file)) as { jobId: string };
+                    jobId = r.jobId;
+                    return { previewId: "pv-1", jobId };
+                },
+                get: async () => ready,
+                approve: async () => ({ previewId: "pv-1", jobId, started: true }),
+                cancel: async () => ({ ...ready, status: "CANCELLED" }),
+            },
+        },
+    };
+});
+
 import ImportBatchesPage from "../page";
 import { ApiError } from "@/lib/api/facilities";
 import type { ContractImportResult } from "@/lib/api/cutover";
@@ -106,6 +140,13 @@ function pickWorkbook(name = "cutover.xlsx", size?: number) {
     // configurable: a test that picks twice redefines this.
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     fireEvent.change(input);
+    return file;
+}
+
+/** Pick a workbook, wait for its preview, and approve it. */
+async function uploadAndApprove(name = "cutover.xlsx") {
+    const file = pickWorkbook(name);
+    fireEvent.click(await screen.findByTestId("import-preview-approve"));
     return file;
 }
 
@@ -357,7 +398,7 @@ describe("cut-over contract import", () => {
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
 
-        const file = pickWorkbook();
+        const file = await uploadAndApprove();
         await waitFor(() => expect(api.upload).toHaveBeenCalledWith(file));
         expect(await screen.findByTestId("import-job-status")).toHaveAttribute("data-status", "VALIDATING");
         expect(screen.getByTestId("import-job-status")).toHaveTextContent(en.Cutover.importRunning);
@@ -368,7 +409,7 @@ describe("cut-over contract import", () => {
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
 
-        const file = pickWorkbook();
+        const file = await uploadAndApprove();
         await waitFor(() => expect(api.upload).toHaveBeenCalledWith(file));
         await waitFor(() =>
             expect(screen.getByTestId("import-job-status")).toHaveAttribute("data-status", "COMPLETED"),
@@ -379,7 +420,7 @@ describe("cut-over contract import", () => {
     it("shows the counts the DTO gives and links to the new batch", async () => {
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         const summary = await screen.findByTestId("import-counts");
         for (const n of ["3", "40", "38", "152"]) expect(summary).toHaveTextContent(n);
@@ -392,7 +433,7 @@ describe("cut-over contract import", () => {
         api.list.mockResolvedValue([...ROWS, batch({ id: "b-new", label: "Cut-over" })]);
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         await waitFor(() => expect(screen.getByTestId("batch-row-b-new")).toHaveAttribute("data-imported", "true"));
         expect(screen.getByTestId("batch-row-b-draft")).toHaveAttribute("data-imported", "false");
@@ -419,7 +460,7 @@ describe("cut-over contract import", () => {
         );
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         expect(await screen.findByTestId("import-validation-failed")).toHaveTextContent(
             en.Cutover.importValidationFailed,
@@ -443,7 +484,7 @@ describe("cut-over contract import", () => {
         );
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         await screen.findByTestId("import-errors-table");
         expect(screen.getByTestId("import-error-0")).toHaveTextContent("Problem 1");
@@ -455,7 +496,7 @@ describe("cut-over contract import", () => {
         api.status.mockResolvedValue(jobResult({ status: "FAILED", importBatchId: null, errors: [] }));
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
         expect(await screen.findByTestId("import-failed")).toHaveTextContent(en.Cutover.importFailed);
     });
 
@@ -470,7 +511,7 @@ describe("cut-over contract import", () => {
     it("can be dismissed once it is done", async () => {
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
         await screen.findByTestId("import-success");
         fireEvent.click(screen.getByTestId("import-dismiss"));
         await waitFor(() => expect(screen.queryByTestId("import-success")).not.toBeInTheDocument());
@@ -495,7 +536,7 @@ describe("cut-over contract import", () => {
         api.status.mockResolvedValue(jobResult({ warnings: BLANK_ROLE_WARNINGS, parkingBaysCreated: 2, parkingBaysUpdated: 0 }));
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         expect(await screen.findByTestId("import-success")).toHaveTextContent(en.Cutover.importCompleted);
         expect(screen.getByTestId("import-counts-parking")).toHaveTextContent("Parking bays: 2 created");
@@ -512,7 +553,7 @@ describe("cut-over contract import", () => {
     it("shows no warnings block when there are none", async () => {
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
         await screen.findByTestId("import-success");
         expect(screen.queryByTestId("import-warnings")).not.toBeInTheDocument();
     });
@@ -919,7 +960,7 @@ describe("carried review items", () => {
         api.list.mockResolvedValue([...ROWS, batch({ id: "b-new", label: "Cut-over" })]);
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         await waitFor(() => expect(screen.getByTestId("batch-row-b-new")).toHaveAttribute("data-imported", "true"));
         fireEvent.click(screen.getByTestId("import-dismiss"));
@@ -1010,7 +1051,7 @@ describe("bulk post: resume and contention", () => {
         api.status.mockResolvedValue(jobResult({ status: "VALIDATING", importBatchId: null }));
         renderPage();
         await screen.findByTestId("batch-row-b-draft");
-        pickWorkbook();
+        await uploadAndApprove();
 
         await waitFor(() => expect(screen.getByTestId("post-batch-b-draft")).toBeDisabled());
         expect(screen.getByTestId("post-blocked")).toHaveTextContent(en.Cutover.postBlockedByUpload);
@@ -1035,7 +1076,7 @@ describe("job errors never show raw internals (break-it R3 data3 F4)", () => {
         renderIn("ar");
         await screen.findByTestId("batch-row-b-draft");
         expect(api.list).toHaveBeenCalledTimes(1);
-        pickWorkbook();
+        await uploadAndApprove();
 
         const row = await screen.findByTestId("import-error-0");
         expect(row).toHaveTextContent(ar.ImportErrors.import_alreadyRunning);

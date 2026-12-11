@@ -163,20 +163,25 @@ public class ContractImportPersistService {
 
         ImportBatch batch = batches.create(job.getId(), batchLabel(job));
         Map<String, Account> accountsByName = chartByName();
+        // Ruling 10 Dec 2026: what the organisation already holds of the properties this
+        // workbook names — the same helper, and so the same answer, the validator acted on.
+        com.datagami.rentaxis.core.service.PortfolioExisting existing = com.datagami.rentaxis.core.service.PortfolioExisting
+                .load(TenantContextHolder.getTenantId(), propertyRepository, unitRepository, sheetPropertyNames(wb))
+                .withBuildings(buildingRepository);
 
-        Properties properties = writeProperties(wb, accountsByName, warnings, batch, chunks);
-        Units units = writeUnits(wb, properties.byName(), batch, chunks);
+        Properties properties = writeProperties(wb, accountsByName, warnings, batch, chunks, existing);
+        Units units = writeUnits(wb, properties.byName(), batch, chunks, existing);
         RentersWritten renters = writeRenters(wb, batch, chunks);
         Map<String, Renter> rentersByEmail = renters.byEmail();
         int rentersCreated = renters.created();
         Contracts contracts = writeContracts(wb, properties.byName(), units.byKey(), rentersByEmail,
-                accountsByName, batch, chunks);
+                accountsByName, batch, chunks, units.reusedIds());
         int chequesCreated = writeCheques(wb, contracts, accountsByName, chunks);
         // Changeset 175: the optional Parking sheet, after the units it may attach
         // bays to, in this same transaction.
         PortfolioImportPersistService.ParkingImportCounts parking = parkingImport == null
                 ? PortfolioImportPersistService.ParkingImportCounts.NONE
-                : parkingImport.persistParkingSheet(wb);
+                : parkingImport.persistParkingSheet(wb, true);
         for (UUID spotId : parking.createdIds()) {
             batches.linkEntity(batch.getId(), ImportedEntityType.PARKING_SPOT, spotId);
         }
@@ -187,9 +192,9 @@ public class ContractImportPersistService {
         // failures in the bulk post.
         reportUnmappedRoles(properties, contracts, warnings);
 
-        job.setPropertiesCreated(properties.byName().size());
+        job.setPropertiesCreated(properties.created());
         job.setBuildingsCreated(units.buildings());
-        job.setUnitsCreated(units.byKey().size());
+        job.setUnitsCreated(units.created());
         job.setRentersCreated(rentersCreated);
         job.setLeasesCreated(contracts.byNumber().size());
         // The column is still called schedules_created; what it counts is the cheque
@@ -210,8 +215,8 @@ public class ContractImportPersistService {
         }
         importJobRepository.save(job);
 
-        return new ContractImportSummary(batch.getId(), properties.byName().size(), units.buildings(),
-                units.byKey().size(), rentersCreated, contracts.byNumber().size(),
+        return new ContractImportSummary(batch.getId(), properties.created(), units.buildings(),
+                units.created(), rentersCreated, contracts.byNumber().size(),
                 chequesCreated, properties.mappingsCreated(), warnings);
     }
 
@@ -288,19 +293,50 @@ public class ContractImportPersistService {
     // 1. Properties, and the six account columns
     // ------------------------------------------------------------------
 
-    private record Properties(Map<String, Property> byName, int mappingsCreated) {}
+    /**
+     * @param byName  every property the sheet names, created or reused, by lower-cased name
+     * @param created how many of them this import made
+     */
+    private record Properties(Map<String, Property> byName, int mappingsCreated, int created) {}
+
+    /** The non-blank names in the Properties sheet's first column. */
+    private static Set<String> sheetPropertyNames(Workbook wb) {
+        Set<String> out = new java.util.LinkedHashSet<>();
+        Sheet sheet = wb.getSheet("Properties");
+        if (sheet == null) return out;
+        for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+            Row row = sheet.getRow(i);
+            if (row == null || SheetCells.isRowEmpty(row)) continue;
+            String name = SheetCells.getCellString(row, 0);
+            if (!name.isEmpty()) out.add(name);
+        }
+        return out;
+    }
 
     private Properties writeProperties(Workbook wb, Map<String, Account> accountsByName,
-                                       List<ImportErrorDTO> warnings, ImportBatch batch, Chunks chunks) {
+                                       List<ImportErrorDTO> warnings, ImportBatch batch, Chunks chunks,
+                                       com.datagami.rentaxis.core.service.PortfolioExisting existing) {
         Sheet sheet = wb.getSheet("Properties");
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
         Map<String, Property> byName = new LinkedHashMap<>();
         int mappingsCreated = 0;
+        int created = 0;
 
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || SheetCells.isRowEmpty(row)) continue;
             int rowNum = i + 1;
+
+            Property held = existing.property(SheetCells.getCellString(row, 0));
+            if (held != null) {
+                // Ruling 10 Dec 2026: the organisation's own property, used as it is. Not
+                // linked to the batch — so neither a discard nor a reverse can ever touch
+                // it — and its ledgers are neither remapped nor topped up from the
+                // template: the validator refused any account column that disagreed, and
+                // a role it has no account for is reported below, not filled in.
+                byName.put(SheetCells.getCellString(row, 0).toLowerCase(Locale.ROOT), held);
+                continue;
+            }
 
             Property p = new Property();
             p.setNameEn(SheetCells.getCellString(row, 0));
@@ -311,6 +347,7 @@ public class ContractImportPersistService {
             p.setMakaniNumber(blankToNull(SheetCells.getCellString(row, 5)));
             Property saved = propertyRepository.save(p);
             byName.put(saved.getNameEn().toLowerCase(Locale.ROOT), saved);
+            created++;
             // Written down now, because only this code knows it made this row. A
             // discard reconstructed later from timestamps would take somebody else's.
             batches.linkEntity(batch.getId(), ImportedEntityType.PROPERTY, saved.getId());
@@ -344,19 +381,29 @@ public class ContractImportPersistService {
             // re-read the property, so nothing is mutated through a detached copy.
             checkpoint(byName.size(), chunks);
         }
-        return new Properties(byName, mappingsCreated);
+        return new Properties(byName, mappingsCreated, created);
     }
 
     // ------------------------------------------------------------------
     // 2. Buildings and units — the v1 rules, unchanged
     // ------------------------------------------------------------------
 
-    private record Units(Map<String, Unit> byKey, int buildings) {}
+    /**
+     * @param byKey     every unit the sheet names, created or reused, by {@link ContractImportValidator#unitKey}
+     * @param buildings how many buildings this import made
+     * @param created   how many units this import made
+     * @param reusedIds the existing units the sheet named, used as they are
+     */
+    private record Units(Map<String, Unit> byKey, int buildings, int created, Set<UUID> reusedIds) {}
 
-    private Units writeUnits(Workbook wb, Map<String, Property> propertyByName, ImportBatch batch, Chunks chunks) {
+    private Units writeUnits(Workbook wb, Map<String, Property> propertyByName, ImportBatch batch, Chunks chunks,
+                             com.datagami.rentaxis.core.service.PortfolioExisting existing) {
         Sheet sheet = wb.getSheet("Units");
         Map<String, Building> buildingByKey = new LinkedHashMap<>();
         Map<String, Unit> byKey = new LinkedHashMap<>();
+        Set<UUID> reusedIds = new java.util.LinkedHashSet<>();
+        int buildingsCreated = 0;
+        int created = 0;
         // Changeset 209: columns by header (Size / SizeSqft, AreaUnit), old templates unchanged.
         com.datagami.rentaxis.core.service.UnitsSheetColumns cols =
                 com.datagami.rentaxis.core.service.UnitsSheetColumns.of(sheet);
@@ -379,21 +426,34 @@ public class ContractImportPersistService {
                 String bKey = (propertyName + "|" + buildingName).toLowerCase(Locale.ROOT);
                 building = buildingByKey.get(bKey);
                 if (building == null) {
+                    // Ruling 10 Dec 2026: an existing property's own building of this name.
+                    building = existing.building(propertyName, buildingName);
+                    if (building != null) buildingByKey.put(bKey, building);
+                }
+                if (building == null) {
                     Building b = new Building();
                     b.setProperty(property);
                     b.setNameEn(buildingName);
                     building = buildingRepository.save(b);
                     buildingByKey.put(bKey, building);
-                    // Recorded the moment it is created, and only then. Every building
-                    // this loop makes is one this import made — a cut-over property is
-                    // always new (the validator refuses a name the organisation already
-                    // has), so it can own no pre-existing towers — but the second flat
-                    // in the same tower reuses the row above and must not claim to have
-                    // made it a second time. `linkEntity` is idempotent, so the
-                    // distinction costs nothing; it is here so the code says which case
-                    // it is in rather than relying on the primary key to forgive it.
+                    // Recorded the moment it is created, and only then. An existing
+                    // property's own tower is found above and never reaches here (ruling
+                    // 10 Dec 2026), and the second flat in the same tower reuses the row
+                    // above and must not claim to have made it a second time. That is
+                    // what keeps a discard off a building this batch did not make.
                     batches.linkEntity(batch.getId(), ImportedEntityType.BUILDING, building.getId());
+                    buildingsCreated++;
                 }
+            }
+
+            // Ruling 10 Dec 2026: an existing unit is used as it is — type, size, rent and
+            // DEWA number unchanged (the preview listed any difference) — and is not linked
+            // to the batch, so a discard or a reverse never deletes it.
+            Unit held = existing.unit(propertyName, buildingName, unitNumber);
+            if (held != null) {
+                byKey.put(ContractImportValidator.unitKey(propertyName, buildingName, unitNumber), held);
+                reusedIds.add(held.getId());
+                continue;
             }
 
             Unit u = new Unit();
@@ -414,9 +474,9 @@ public class ContractImportPersistService {
             Unit savedUnit = unitRepository.save(u);
             batches.linkEntity(batch.getId(), ImportedEntityType.UNIT, savedUnit.getId());
             byKey.put(ContractImportValidator.unitKey(propertyName, buildingName, unitNumber), savedUnit);
-            checkpoint(byKey.size(), chunks);
+            checkpoint(++created, chunks);
         }
-        return new Units(byKey, buildingByKey.size());
+        return new Units(byKey, buildingsCreated, created, reusedIds);
     }
 
     // ------------------------------------------------------------------
@@ -494,9 +554,17 @@ public class ContractImportPersistService {
     private Contracts writeContracts(Workbook wb, Map<String, Property> propertyByName,
                                      Map<String, Unit> unitByKey, Map<String, Renter> renterByEmail,
                                      Map<String, Account> accountsByName, ImportBatch batch,
-                                     Chunks chunks) {
+                                     Chunks chunks, Set<UUID> reusedUnitIds) {
         Sheet sheet = wb.getSheet("Contracts");
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
+        // Ruling 10 Dec 2026: a contract already in the system on an existing unit — same
+        // renter, same dates — is skipped with its lines and its cheque rows (the validator
+        // said so in a warning). The open leases of the reused units, asked once.
+        Map<UUID, List<Lease>> openOnReused = reusedUnitIds.isEmpty() ? Map.of()
+                : groupByUnit(leaseRepository.findWithRenterByTenantIdAndUnitIdInAndStatusIn(
+                        TenantContextHolder.getTenantId(), reusedUnitIds,
+                        com.datagami.rentaxis.core.service.PortfolioExisting.OPEN));
+        Set<String> skipped = new java.util.HashSet<>();
 
         // Lines are gathered per contract first and applied in one call, because
         // LeaseService.applyLines replaces the whole set: calling it per row would
@@ -511,6 +579,12 @@ public class ContractImportPersistService {
             Row row = sheet.getRow(i);
             if (row == null || SheetCells.isRowEmpty(row)) continue;
             String number = SheetCells.cell(row, hi, "ContractNumber");
+            if (skipped.contains(number)) continue;
+
+            if (!leaseByNumber.containsKey(number) && alreadyInTheSystem(row, hi, unitByKey, openOnReused)) {
+                skipped.add(number);
+                continue;
+            }
 
             if (!leaseByNumber.containsKey(number)) {
                 Lease lease = newDraftLease(row, hi, number, propertyByName, unitByKey, renterByEmail);
@@ -558,6 +632,31 @@ public class ContractImportPersistService {
             if (seeded != null) rolesByLine.add(seeded.role());
         }
         return new Contracts(leaseByNumber, propertyIds, rolesByLine, anyVat);
+    }
+
+    private static Map<UUID, List<Lease>> groupByUnit(List<Lease> leases) {
+        Map<UUID, List<Lease>> out = new HashMap<>();
+        for (Lease l : leases) out.computeIfAbsent(l.getUnit().getId(), k -> new ArrayList<>()).add(l);
+        return out;
+    }
+
+    /** Whether this contract's first row is a lease the reused unit already holds — the validator's test. */
+    private static boolean alreadyInTheSystem(Row row, SheetCells.HeaderIndex hi, Map<String, Unit> unitByKey,
+                                              Map<UUID, List<Lease>> openOnReused) {
+        Unit unit = unitByKey.get(ContractImportValidator.unitKey(SheetCells.cell(row, hi, "PropertyName"),
+                SheetCells.cell(row, hi, "BuildingName"), SheetCells.cell(row, hi, "UnitNumber")));
+        if (unit == null || !openOnReused.containsKey(unit.getId())) return false;
+        LocalDate start = date(row, hi, "StartDate");
+        LocalDate end = date(row, hi, "EndDate");
+        if (start == null || end == null) return false;
+        String email = SheetCells.cell(row, hi, "RenterEmail");
+        for (Lease l : openOnReused.get(unit.getId())) {
+            if (com.datagami.rentaxis.core.service.PortfolioExisting.overlapping(List.of(l), start, end) != null
+                    && com.datagami.rentaxis.core.service.PortfolioExisting.sameContract(l, email, start, end)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

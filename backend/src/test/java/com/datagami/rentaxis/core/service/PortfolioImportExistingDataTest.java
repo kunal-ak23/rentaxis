@@ -292,7 +292,7 @@ class PortfolioImportExistingDataTest {
         assertThat(out.warnings()).anySatisfy(w -> {
             assertThat(w.getSheet()).isEqualTo("Renters");
             assertThat(w.getRow()).isEqualTo(2);
-            assertThat(w.getMessage()).contains("uses existing renter").contains("ahmed@email.com");
+            assertThat(w.getMessage()).contains("uses existing tenant").contains("ahmed@email.com");
         });
         assertThat(out.warnings()).noneSatisfy(w -> assertThat(w.getMessage()).contains("names '"));
     }
@@ -317,7 +317,7 @@ class PortfolioImportExistingDataTest {
         assertThat(service.validateAll(buildLegacyWorkbook()).errors()).anySatisfy(e -> {
             assertThat(e.getSheet()).isEqualTo("Renters");
             assertThat(e.getField()).isEqualTo("Email");
-            assertThat(e.getMessage()).contains("2 renters");
+            assertThat(e.getMessage()).contains("2 tenants");
         });
     }
 

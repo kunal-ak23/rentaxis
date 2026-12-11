@@ -45,7 +45,11 @@ class ContractImportValidatorTest {
     /** S16-10: renters an earlier, POSTED workbook created: email → name. */
     private final Map<String, String> reusableRenters = new LinkedHashMap<>();
     private boolean hasTrn = true;
-    private final Map<String, String> liveLeases = new LinkedHashMap<>();
+    /** Ruling 10 Dec 2026: the role → leaf an existing property maps today (the sample's six by default). */
+    private final Map<AccountRole, String> existingMappings = new LinkedHashMap<>();
+    /** Existing units, by "property|building|number" (lower-cased), and the open leases on them. */
+    private final Map<String, com.datagami.rentaxis.domain.entity.Unit> existingUnits = new LinkedHashMap<>();
+    private final Map<UUID, List<com.datagami.rentaxis.domain.entity.Lease>> openLeases = new LinkedHashMap<>();
     private final Map<String, String> existingContractRefs = new LinkedHashMap<>();
 
     ContractImportValidatorTest() {
@@ -56,6 +60,12 @@ class ContractImportValidatorTest {
         leaf("PDC Receivable ST1", AccountType.ASSET);
         leaf("Security Deposit ST1", AccountType.LIABILITY);
         leaf("Admin Fee - ST1", AccountType.INCOME);
+        existingMappings.put(AccountRole.RENTAL_INCOME, "Rental Income ST1");
+        existingMappings.put(AccountRole.RENT_RECEIVABLE, "Rent Receivable - ST1");
+        existingMappings.put(AccountRole.ADVANCE_RENT, "Advance Rent - ST1");
+        existingMappings.put(AccountRole.BANK, "Sample Bank - ST1");
+        existingMappings.put(AccountRole.PDC_RECEIVABLE, "PDC Receivable ST1");
+        existingMappings.put(AccountRole.SECURITY_DEPOSIT, "Security Deposit ST1");
     }
 
     private void leaf(String name, AccountType type) {
@@ -90,15 +100,21 @@ class ContractImportValidatorTest {
                 };
             }
 
-            @Override public String existingProperty(String nameEn) {
-                return existingProperties.stream().anyMatch(n -> n.equalsIgnoreCase(nameEn))
-                        ? "import batch 'September cut-over', REVERSED" : null;
+            @Override public ContractImportValidator.PropertyMatch propertyNamed(String nameEn) {
+                if (existingProperties.stream().noneMatch(n -> n.equalsIgnoreCase(nameEn))) return null;
+                Map<AccountRole, ContractImportValidator.AccountMatch> mapped = new java.util.EnumMap<>(AccountRole.class);
+                existingMappings.forEach((role, leaf) -> mapped.put(role, chart.get(leaf.toLowerCase(Locale.ROOT))));
+                return new ContractImportValidator.PropertyMatch(UUID.nameUUIDFromBytes(nameEn.toLowerCase(Locale.ROOT).getBytes()),
+                        nameEn, (int) existingProperties.stream().filter(n -> n.equalsIgnoreCase(nameEn)).count(), mapped);
             }
 
-            @Override public String existingRenter(String email) {
-                if (reusableRenters.containsKey(email.toLowerCase(Locale.ROOT))) return "import batch 'Workbook 1', POSTED";
-                return existingRenterEmails.stream().anyMatch(e -> e.equalsIgnoreCase(email))
-                        ? "import batch 'September cut-over', REVERSED" : null;
+            @Override public com.datagami.rentaxis.domain.entity.Unit unitAt(String propertyName, String buildingName,
+                                                                           String unitNumber) {
+                return existingUnits.get((propertyName + "|" + buildingName + "|" + unitNumber).toLowerCase(Locale.ROOT));
+            }
+
+            @Override public List<com.datagami.rentaxis.domain.entity.Lease> openLeasesOn(UUID unitId) {
+                return openLeases.getOrDefault(unitId, List.of());
             }
 
             @Override public boolean organisationHasTrn() {
@@ -110,21 +126,17 @@ class ContractImportValidatorTest {
                 String e = email.trim().toLowerCase(Locale.ROOT);
                 String held = reusableRenters.get(e);
                 if (held != null) {
-                    if (name == null || name.isBlank()) return new CutoverRenterMatcher.Match(null, held, "List them on the Renters sheet");
-                    return CutoverRenterMatcher.sameName(held, name)
+                    // Ruling 10 Dec 2026: used by email; another name is a warning.
+                    return name == null || name.isBlank() || CutoverRenterMatcher.sameName(held, name)
                             ? new CutoverRenterMatcher.Match(UUID.randomUUID(), held, null)
-                            : new CutoverRenterMatcher.Match(null, held, "belongs to the existing renter '" + held + "'", true);
+                            : new CutoverRenterMatcher.Match(UUID.randomUUID(), held, null, false,
+                            "belongs to the existing tenant '" + held + "'");
                 }
                 if (existingRenterEmails.stream().anyMatch(x -> x.equalsIgnoreCase(e))) {
-                    return new CutoverRenterMatcher.Match(null, null, "A renter with email '" + email
-                            + "' already exists in this organisation (import batch 'September cut-over', REVERSED).");
+                    return new CutoverRenterMatcher.Match(null, null, "2 tenants of this organisation share the email '"
+                            + email + "', so the contract cannot be attached to one of them.");
                 }
                 return null;
-            }
-
-            @Override public String liveLeaseOn(String propertyName, String buildingName, String unitNumber) {
-                return liveLeases.get((propertyName + "|" + buildingName + "|" + unitNumber)
-                        .toLowerCase(Locale.ROOT));
             }
 
             @Override public String externalRefUsedBy(String contractNumber) {
@@ -952,25 +964,64 @@ class ContractImportValidatorTest {
         }
     }
 
-    /** PropertyAccountService resolves leaves by NAME, so a merge would join two towers' ledgers. */
+    /** Ruling 10 Dec 2026: an existing property is used, not refused, when its columns agree with its ledgers. */
     @Test
-    void aPropertyThatAlreadyExistsInTheOrganisationIsAnError() throws Exception {
+    void aPropertyThatAlreadyExistsInTheOrganisationIsReused() throws Exception {
         try (Workbook wb = workbook(true)) {
             existingProperties.add("sample tower");
-            assertThat(errors(wb))
-                    .extracting(ImportErrorDTO::getField, ImportErrorDTO::getMessage)
-                    .anySatisfy(t -> {
-                        assertThat(t.toList().get(0)).isEqualTo("PropertyName");
-                        assertThat((String) t.toList().get(1)).contains("already exists");
-                        // The instruction, not just the diagnosis (review I4).
-                        assertThat((String) t.toList().get(1)).contains("September cut-over");
-                        assertThat((String) t.toList().get(1)).contains("Discard that batch");
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
+                    new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
+            assertThat(validator(LATER_TODAY).validate(wb, lookups(), plan).errors()).isEmpty();
+            assertThat(plan.rows()).filteredOn(r -> r.kind() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.PROPERTY)
+                    .singleElement().satisfies(r -> {
+                        assertThat(r.action()).isEqualTo(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.REUSE);
+                        assertThat(r.reason()).contains("not changed");
                     });
+            // Blank columns are fine: the property keeps its own ledgers.
+            for (int c = 6; c <= 11; c++) set(wb, "Properties", 1, c, "");
+            assertThat(errors(wb)).isEmpty();
+            // No "taken from the template" warnings for a property whose ledgers are its own.
+            assertThat(warnings(wb)).noneMatch(w -> "import.roleFromTemplate".equals(w.getCode()));
+        }
+    }
+
+    /** An import never remaps an existing property's ledgers: a column naming another leaf is a row error. */
+    @Test
+    void aColumnNamingAnotherLeafForAnExistingPropertyIsRefused() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            existingProperties.add("sample tower");
+            set(wb, "Properties", 1, 6, "Admin Fee - ST1");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getSheet()).isEqualTo("Properties");
+                assertThat(e.getField()).isEqualTo("RentalIncomeAccount");
+                assertThat(e.getMessage()).contains("already maps RENTAL_INCOME to 'Rental Income ST1'")
+                        .contains("never remaps");
+            });
+        }
+        try (Workbook wb = workbook(true)) {
+            // A role the property has no account for: naming one would still change its ledgers.
+            existingProperties.clear();
+            existingProperties.add("sample tower");
+            existingMappings.remove(AccountRole.BANK);
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getField()).isEqualTo("BankAccount");
+                assertThat(e.getMessage()).contains("has no account for BANK");
+            });
         }
     }
 
     @Test
-    void aRenterEmailThatAlreadyExistsInTheOrganisationIsAnError() throws Exception {
+    void aPropertyNameTheOrganisationUsesTwiceIsRefused() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            existingProperties.add("sample tower");
+            existingProperties.add("Sample Tower");
+            assertThat(errors(wb)).extracting(ImportErrorDTO::getField, ImportErrorDTO::getMessage)
+                    .anySatisfy(t -> assertThat((String) t.toList().get(1)).contains("2 properties of this organisation"));
+        }
+    }
+
+    @Test
+    void aRenterEmailTwoRentersShareIsAnError() throws Exception {
         try (Workbook wb = workbook(true)) {
             existingRenterEmails.add("sample.renter.one@example.com");
             assertThat(errors(wb))
@@ -988,37 +1039,33 @@ class ContractImportValidatorTest {
         }
     }
 
-    /** S16-10: …or does not list them at all and names them only on Contracts. */
+    /** S16-10: …or does not list them at all and names them only on Contracts — matched by email (ruling 10 Dec 2026). */
     @Test
-    void aContractMayNameARenterAnEarlierPostedWorkbookCreated() throws Exception {
+    void aContractMayNameAnExistingRenterByEmail() throws Exception {
         try (Workbook wb = workbook(true)) {
             set(wb, "Renters", 1, 2, "someone.else@example.com");
             assertThat(errors(wb)).extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
                     .contains(Tuple.tuple("Contracts", "RenterEmail"));
             reusableRenters.put("sample.renter.one@example.com", "Sample Renter One");
-            // R1 P2-2: not without naming them — the email alone never picks a renter.
-            assertThat(errors(wb)).extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
-                    .contains(Tuple.tuple("Contracts", "RenterEmail"));
-            set(wb, "Contracts", 0, 17, "RenterName");
-            set(wb, "Contracts", 1, 17, "Sample Renter One");
             assertThat(errors(wb)).extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
                     .doesNotContain(Tuple.tuple("Contracts", "RenterEmail"));
+            set(wb, "Contracts", 0, 17, "RenterName");
             set(wb, "Contracts", 1, 17, "Somebody Else");
             assertThat(errors(wb)).extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
-                    .contains(Tuple.tuple("Contracts", "RenterEmail"));
+                    .doesNotContain(Tuple.tuple("Contracts", "RenterEmail"));
+            assertThat(warnings(wb)).extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
+                    .contains(Tuple.tuple("Contracts", "RenterName"));
         }
     }
 
-    /** S16-10: the email of an existing renter under another person's name is a typo, not a match. */
+    /** As #524: an existing renter's email under another name is used, with a warning; the renter is not renamed. */
     @Test
-    void anExistingRentersEmailUnderAnotherNameIsAnError() throws Exception {
+    void anExistingRentersEmailUnderAnotherNameIsAWarning() throws Exception {
         try (Workbook wb = workbook(true)) {
             reusableRenters.put("sample.renter.one@example.com", "Somebody Else");
-            assertThat(errors(wb)).filteredOn(e -> "Renters".equals(e.getSheet()))
-                    .singleElement().satisfies(e -> {
-                        assertThat(e.getField()).isEqualTo("Name");
-                        assertThat(e.getMessage()).contains("Somebody Else");
-                    });
+            assertThat(errors(wb)).filteredOn(e -> "Renters".equals(e.getSheet())).isEmpty();
+            assertThat(warnings(wb)).filteredOn(e -> "Renters".equals(e.getSheet()))
+                    .singleElement().satisfies(e -> assertThat(e.getMessage()).contains("Somebody Else"));
         }
     }
 
@@ -1094,16 +1141,80 @@ class ContractImportValidatorTest {
         }
     }
 
+    private com.datagami.rentaxis.domain.entity.Lease openLease(String email, String start, String end) {
+        com.datagami.rentaxis.domain.entity.Renter r = new com.datagami.rentaxis.domain.entity.Renter();
+        r.setEmail(email);
+        r.setNameEn("Existing Renter");
+        com.datagami.rentaxis.domain.entity.Lease l = new com.datagami.rentaxis.domain.entity.Lease();
+        l.setId(UUID.randomUUID());
+        l.setRenter(r);
+        l.setStartDate(java.time.LocalDate.parse(start));
+        l.setEndDate(java.time.LocalDate.parse(end));
+        l.setStatus(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE);
+        return l;
+    }
+
+    private com.datagami.rentaxis.domain.entity.Unit existingUnit101() {
+        existingProperties.add("sample tower");
+        com.datagami.rentaxis.domain.entity.Unit u = new com.datagami.rentaxis.domain.entity.Unit();
+        u.setId(UUID.randomUUID());
+        u.setUnitNumber("101");
+        u.setType(com.datagami.rentaxis.domain.entity.enums.UnitType.BHK1);
+        u.setExpectedRent(new java.math.BigDecimal("60000"));
+        existingUnits.put("sample tower||101", u);
+        return u;
+    }
+
+    /** Ruling 10 Dec 2026, as #524: an overlapping different open contract on the existing unit is an error. */
     @Test
-    void aUnitAlreadyHeldByALiveLeaseIsAnError() throws Exception {
+    void anOverlappingContractOnAnExistingUnitIsAnError() throws Exception {
         try (Workbook wb = workbook(true)) {
-            liveLeases.put("sample tower||101", "already let to Someone Else until 2027-01-31");
+            com.datagami.rentaxis.domain.entity.Unit u = existingUnit101();
+            openLeases.put(u.getId(), List.of(openLease("someone.else@example.com", "2026-01-01", "2026-12-31")));
             assertThat(errors(wb))
                     .extracting(ImportErrorDTO::getField, ImportErrorDTO::getMessage)
                     .anySatisfy(t -> {
                         assertThat(t.toList().get(0)).isEqualTo("UnitNumber");
-                        assertThat((String) t.toList().get(1)).contains("Someone Else");
+                        assertThat((String) t.toList().get(1)).contains("Existing Renter").contains("overlaps it");
                     });
+        }
+    }
+
+    /** …and the same contract (renter and dates) is skipped, with its cheque rows, and says so. */
+    @Test
+    void theSameContractOnAnExistingUnitIsSkippedWithItsCheques() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            com.datagami.rentaxis.domain.entity.Unit u = existingUnit101();
+            openLeases.put(u.getId(), List.of(openLease("sample.renter.one@example.com", "2026-09-24", "2027-09-23")));
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
+                    new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
+            var outcome = validator(LATER_TODAY).validate(wb, lookups(), plan);
+            assertThat(outcome.errors()).isEmpty();
+            assertThat(outcome.warnings()).anySatisfy(w -> assertThat(w.getMessage()).contains("not imported again"));
+            var p = plan.finish(outcome.errors(), outcome.warnings());
+            assertThat(p.summary().get(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CONTRACT))
+                    .isEqualTo(new com.datagami.rentaxis.core.service.importpreview.ImportPlan.Counts(1, 0, 1, 0));
+            assertThat(p.summary().get(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CHEQUE))
+                    .isEqualTo(new com.datagami.rentaxis.core.service.importpreview.ImportPlan.Counts(1, 0, 2, 0));
+            assertThat(p.summary().get(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.UNIT))
+                    .isEqualTo(new com.datagami.rentaxis.core.service.importpreview.ImportPlan.Counts(1, 1, 0, 0));
+        }
+    }
+
+    /** The differences an existing unit's row carries are listed, not applied. */
+    @Test
+    void anExistingUnitsDifferencesAreListed() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            existingUnit101();
+            set(wb, "Units", 1, 5, "65000");
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
+                    new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
+            validator(LATER_TODAY).validate(wb, lookups(), plan);
+            assertThat(plan.rows()).filteredOn(r -> r.kind() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.UNIT
+                            && r.action() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.REUSE)
+                    .singleElement().satisfies(r -> assertThat(r.differences()).containsExactly(
+                            new com.datagami.rentaxis.core.service.importpreview.ImportPlan.Difference(
+                                    "ExpectedRent", "65,000.00", "60,000.00")));
         }
     }
 

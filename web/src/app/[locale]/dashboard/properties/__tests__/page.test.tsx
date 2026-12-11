@@ -73,10 +73,19 @@ function jsonStub(ok: boolean, body: unknown, status = ok ? 200 : 400): StubResp
     };
 }
 
+const READY_PREVIEW = {
+    previewId: "pv-1", jobId: "job-1", kind: "PORTFOLIO", status: "READY", fileName: "portfolio.xlsx",
+    createdAt: "2026-12-11T00:00:00Z", expiresAt: "2026-12-12T00:00:00Z", result: null,
+    plan: {
+        summary: { PROPERTY: { create: 1, reuse: 0, skip: 0, error: 0 } }, warningCount: 0, errorCount: 0,
+        rows: [], errors: [], warnings: [], canApprove: true,
+    },
+};
+
 beforeEach(() => {
     postImportResponse = jsonStub(true, {});
     postPropertiesResponse = jsonStub(true, {});
-    portfolioUploadResponse = jsonStub(true, { jobId: "job-1" });
+    portfolioUploadResponse = jsonStub(true, { previewId: "pv-1", jobId: "job-1" });
     portfolioStatusResponse = jsonStub(true, { status: "PROCESSING" });
     portfolioTemplateResponse = jsonStub(true, {});
     global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -87,6 +96,13 @@ beforeEach(() => {
         // The AI-format panel's availability probe is not a job poll.
         if (url.includes("/v1/import/portfolio/ai-format/status")) {
             return { ok: true, status: 200, json: async () => ({ available: false }) } as unknown as Response;
+        }
+        // Ruling 10 Dec 2026: the upload is previewed, then approved.
+        if (url.includes("/v1/import/portfolio/preview/pv-1/approve")) {
+            return jsonStub(true, { previewId: "pv-1", jobId: "job-1", started: true }) as unknown as Response;
+        }
+        if (url.includes("/v1/import/portfolio/preview/pv-1")) {
+            return jsonStub(true, READY_PREVIEW) as unknown as Response;
         }
         if (url.includes("/v1/import/portfolio") && url.includes("/status")) {
             return portfolioStatusResponse as unknown as Response;
@@ -213,8 +229,12 @@ describe("PropertiesPage portfolio import", () => {
             target: { files: [new File(["stub"], "portfolio.xlsx")] },
         });
         vi.useFakeTimers();
-        fireEvent.click(screen.getByRole("button", { name: "Upload & Import" }));
-        // Let the upload POST resolve and the poll interval start.
+        fireEvent.click(screen.getByRole("button", { name: "Upload & Preview" }));
+        // Let the preview POST and its first read resolve, then approve it.
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(statusCallCount()).toBe(0);
+        fireEvent.click(screen.getByTestId("import-preview-approve"));
+        // Let the approve POST resolve and the poll interval start.
         await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     }
 

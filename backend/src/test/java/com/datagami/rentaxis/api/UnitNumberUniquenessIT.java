@@ -196,7 +196,7 @@ class UnitNumberUniquenessIT extends AbstractPostgresIT {
 
     @Test
     @SuppressWarnings("unchecked")
-    void csvRowsRepeatingEachOtherOrAnExistingUnitAreRowErrorsAndNothingIsSaved() {
+    void csvRowsRepeatingEachOtherAreRowErrorsAndAnExistingUnitIsReused() {
         assertThat(add("OPS-B101", towerA).getStatusCode().value()).isEqualTo(200);
 
         var res = bulk("""
@@ -208,10 +208,20 @@ class UnitNumberUniquenessIT extends AbstractPostgresIT {
                 """, towerA);
 
         assertThat(res.getStatusCode().value()).isEqualTo(400);
+        // Ruling 10 Dec 2026: OPS-B101 is the existing unit, reused — only the repeat is an error.
         assertThat((List<String>) ((Map<String, Object>) res.getBody()).get("errors")).containsExactly(
-                "Row 3: Unit ops-dup-9 is listed twice in this file (also row 2)",
-                "Row 4: Unit OPS-B101 already exists in Tower A");
+                "Row 3: Unit ops-dup-9 is listed twice in this file (also row 2)");
         assertThat(units()).isEqualTo(1);
+
+        var reused = bulk("""
+                unitNumber,type,sizeSqft,expectedRent,status
+                ops-b101,STUDIO,999,99000,VACANT
+                """, towerA);
+        assertThat(reused.getStatusCode().value()).isEqualTo(200);
+        assertThat(units()).isEqualTo(1);
+        // …and unchanged: the file's other type, size and rent are not applied.
+        assertThat(jdbc.queryForObject("select type from units where tenant_id = ? and unit_number = 'OPS-B101'",
+                String.class, tenant)).isEqualTo("BHK1");
 
         // The same file into Tower B is fine apart from its own repeat.
         var towerBRes = bulk("""
