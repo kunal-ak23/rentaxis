@@ -119,6 +119,10 @@ class PropertyScopeCoverageTest {
             Map.entry("ChequeController#search", "SQL-scoped: ChequeQueryService.scope() -> visiblePropertyIds"),
             Map.entry("ChequeController#summary", "SQL-scoped: ChequeQueryService.scope() -> visiblePropertyIds"),
             Map.entry("ChequeController#toDeposit", "SQL-scoped: ChequeQueryService.scope() -> visiblePropertyIds"),
+            // Client answer #2: the "Waiting for accounts" queue. The caller's property set is a query
+            // parameter and propertyId only narrows it (ContractAccountsApprovalIT pins a manager's view).
+            Map.entry("ContractAccountsReviewController#queue",
+                    "SQL-scoped: LeaseRepository.accountsQueue(..., scoped, visiblePropertyIds)"),
             Map.entry("PenaltyAssessmentController#list", "SQL-scoped: repository.search(..., visiblePropertyIds)"),
             Map.entry("UnitListingController#list", "SQL-scoped: service.list(..., scopedPropertyIds)"),
             Map.entry("MaintenanceTicketController#listTickets",

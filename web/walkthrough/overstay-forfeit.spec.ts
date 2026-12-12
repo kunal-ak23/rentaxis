@@ -136,6 +136,8 @@ async function postedLease(key: string, start: Date, deposit: number) {
         });
     }
     await api('PUT', `/api/v1/leases/${lease.id}/cheques`, rows);
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await api('POST', `/api/v1/leases/${lease.id}/accounts/submit`, {});
     await api('POST', `/api/v1/leases/${lease.id}/post`);
     return lease.id;
 }

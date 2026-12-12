@@ -4,8 +4,14 @@ import { hasPermission, type UserRole } from "../rbac";
 export type LeaseActionId =
     | "edit" | "post" | "recordPayment" | "renew" | "settlement" | "extend" | "amend" | "addCharge" | "transfer"
     | "assignment" | "reduce" | "raisePenalty" | "journalVoucher" | "creditNote" | "giveNotice" | "terminate" | "writeOff" | "downloadContract" | "ledger" | "delete"
-    | "holdoverVacate" | "generateContract";
-export interface LeaseActionFacts { status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean }
+    | "holdoverVacate" | "generateContract" | "submitToAccounts" | "returnToLeasing";
+export interface LeaseActionFacts {
+    status: LeaseStatus; posted: boolean; hasContract: boolean; transferredOut: boolean;
+    /** Client answer #2: the contract is unposted and with accounts (submitted, not yet approved or returned). */
+    waitingForAccounts?: boolean;
+    /** The organisation's "Contracts need accounts approval before posting" switch (absent = off, the old page). */
+    approvalRequired?: boolean;
+}
 export interface LeasePerms {
     canDraft: boolean; canPost: boolean; canRenew: boolean; canExtend: boolean; canCheques: boolean;
     canRaisePenalty: boolean; canGiveNotice: boolean; canPreviewTermination: boolean; canViewSettlement: boolean; canSeeBadDebts: boolean;
@@ -14,6 +20,8 @@ export interface LeasePerms {
     canCreditNote: boolean;
     /** Generate contract (ContractGenerationService): the page's admin-only gate. */
     canGenerateContract: boolean;
+    /** Submit to accounts (ContractAccountsReviewController LEASING): a manager (their buildings) and the admins. */
+    canSubmitToAccounts: boolean;
 }
 
 const DRAFTING: LeaseStatus[] = ["DRAFT", "PENDING_SIGNATURE"];
@@ -73,6 +81,7 @@ export function leasePermsFor(role: UserRole | undefined): LeasePerms {
         canViewLeases: hasPermission(role, "canViewLeases"),
         canCreditNote: hasPermission(role, "canManageVouchers"),
         canGenerateContract: role === "SUPER_ADMIN" || role === "TENANT_ADMIN",
+        canSubmitToAccounts: hasPermission(role, "canSubmitContractToAccounts"),
     };
 }
 
@@ -87,9 +96,15 @@ export function leasePermsFor(role: UserRole | undefined): LeasePerms {
 export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): LeaseActionId[] {
     const drafting = DRAFTING.includes(f.status);
     const live = LIVE.includes(f.status);
+    // Client answer #2: with accounts, the contract is frozen (the server refuses edits) and
+    // posting is accounts' approval; with the switch on, a contract leasing has not submitted
+    // is not posted, it is submitted.
+    const withAccounts = drafting && !!f.waitingForAccounts;
     const on: Record<LeaseActionId, boolean> = {
-        edit: drafting && p.canDraft,
-        post: drafting && p.canPost,
+        edit: drafting && p.canDraft && !withAccounts,
+        post: drafting && p.canPost && (!f.approvalRequired || withAccounts),
+        submitToAccounts: drafting && !!f.approvalRequired && !withAccounts && p.canSubmitToAccounts,
+        returnToLeasing: withAccounts && p.canPost,
         recordPayment: live && f.posted && p.canCheques,
         renew: RENEWABLE.includes(f.status) && p.canRenew,
         settlement: hasSettlement(f.status) && p.canViewSettlement,
@@ -115,7 +130,7 @@ export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): Lease
         downloadContract: f.hasContract || (f.posted && p.canViewLeases),
         ledger: f.posted,
         // LeaseService: "Only DRAFT leases can be deleted" (break-it R4).
-        delete: f.status === "DRAFT" && p.canDraft,
+        delete: f.status === "DRAFT" && p.canDraft && !withAccounts,
         // Holdover: the renter left instead of renewing — a use-and-occupation charge, so finance.
         holdoverVacate: f.status === "ON_HOLD" && p.canRaisePenalty,
         // Draft -> Generate contract -> Pending Signature -> Post. Regenerate while pending.
@@ -125,7 +140,8 @@ export function availableLeaseActions(f: LeaseActionFacts, p: LeasePerms): Lease
 }
 
 export const PRIMARY_BY_STATUS: Record<LeaseStatus, LeaseActionId[]> = {
-    DRAFT: ["edit", "generateContract", "post"], PENDING_SIGNATURE: ["edit", "post"],
+    DRAFT: ["edit", "generateContract", "submitToAccounts", "post", "returnToLeasing"],
+    PENDING_SIGNATURE: ["edit", "submitToAccounts", "post", "returnToLeasing"],
     ACTIVE: ["recordPayment", "renew"], NOTICE_GIVEN: ["recordPayment", "renew"],
     ON_HOLD: ["renew", "holdoverVacate"],
     EXPIRED: ["renew", "settlement"], TERMINATED: ["settlement"], RENEWED: ["settlement"], CLOSED: ["settlement"],
@@ -134,7 +150,7 @@ export const PRIMARY_BY_STATUS: Record<LeaseStatus, LeaseActionId[]> = {
 /** Spec §5 order, then the actions that are primary in some other status — every LeaseActionId exactly once. */
 export const MENU_ORDER: LeaseActionId[] = [
     "extend", "amend", "addCharge", "transfer", "assignment", "reduce", "raisePenalty", "journalVoucher", "creditNote", "giveNotice", "terminate",
-    "writeOff", "generateContract", "downloadContract", "ledger", "post", "renew", "holdoverVacate", "settlement", "recordPayment", "edit", "delete",
+    "writeOff", "generateContract", "downloadContract", "ledger", "submitToAccounts", "post", "returnToLeasing", "renew", "holdoverVacate", "settlement", "recordPayment", "edit", "delete",
 ];
 
 /**

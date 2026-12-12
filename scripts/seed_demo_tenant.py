@@ -1034,6 +1034,13 @@ def main():
                 f"/api/v1/leases/{lease['id']}/cheques"):
             api.put(f"/api/v1/leases/{lease['id']}/cheques", json=cheques)
         if post and lease.get("status") in ("DRAFT", "PENDING_SIGNATURE"):
+            # Accounts approval (client answer #2): leasing submits the contract to
+            # accounts, and accounts' approval is the post. The demo walks the real
+            # flow rather than switching the organisation's setting off. A re-run
+            # finds it already waiting and goes straight to the approval.
+            review = api.get(f"/api/v1/leases/{lease['id']}/accounts-review")
+            if not review.get("waitingForAccounts"):
+                api.post(f"/api/v1/leases/{lease['id']}/accounts/submit", json={})
             # PostLeaseResponse — {lease, tcoJournalId, tcoEntryNumber, cheques}.
             posted = api.post(f"/api/v1/leases/{lease['id']}/post")
             lease = posted["lease"]

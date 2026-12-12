@@ -30,9 +30,10 @@ import { useNameLookup } from "@/components/finance/useNameLookup";
 import { businessTodayIso } from "@/lib/businessDate";
 import { expiringFrom, upcomingFrom } from "@/lib/dashboard/pipeline";
 import {
-    CONTRACT_VIEWS, ENDED, TO_POST, contractRead, parseContractView, segmentReads, statusQuery, viewQuery, viewStatuses,
+    CONTRACT_VIEWS, ENDED, TO_POST, WAITING_FOR_ACCOUNTS, contractRead, parseContractView, segmentReads, statusQuery, viewQuery, viewStatuses,
     type ContractRead, type ContractView,
 } from "@/lib/leases/contractListView";
+import { accountsReviewApi } from "@/lib/api/accountsReview";
 import { stripInvalidIdParams } from "@/lib/urlIds";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
@@ -111,7 +112,7 @@ function setUrlQuery(changes: Record<string, string | null>) {
     urlListeners.forEach(l => l());
 }
 const PILL_LABEL: Record<ContractView, string> = {
-    all: "pillAll", draft: "pillDraft", active: "pillActive", expiring: "pillExpiring", notice: "pillNotice", ended: "pillEnded",
+    all: "pillAll", draft: "pillDraft", accounts: "pillAccounts", active: "pillActive", expiring: "pillExpiring", notice: "pillNotice", ended: "pillEnded",
 };
 /**
  * `useSearchParams` makes Next re-render this page when a link (a pinned view in
@@ -176,7 +177,7 @@ function LeasesList() {
     const typing = draftSearch !== null && draftSearch.listKey === listKey && draftSearch.base === debouncedSearchQuery;
     const searchQuery = typing ? draftSearch.text : debouncedSearchQuery;
     const setSearchQuery = (v: string) => setDraftSearch({ listKey, base: debouncedSearchQuery, text: v });
-    const setStatusFilter = (status: LeaseStatus | "") => setUrlQuery(statusQuery(status));
+    const setStatusFilter = (status: LeaseStatus | "" | typeof WAITING_FOR_ACCOUNTS) => setUrlQuery(statusQuery(status));
     const selectView = (v: ContractView) => setUrlQuery(viewQuery(v));
     const setPropertyFilter = (id: string) => setUrlQuery({ propertyId: id || null, buildingId: null });
     const setBuildingFilter = (id: string) => setUrlQuery({ buildingId: id || null });
@@ -284,6 +285,7 @@ function LeasesList() {
         total().then(n => put("all", String(n))).catch(() => {});
         Promise.all(TO_POST.map(st => total(st))).then(ns => put("draft", String(ns.reduce((a, b) => a + b, 0)))).catch(() => {});
         total("ACTIVE").then(n => put("active", String(n))).catch(() => {});
+        accountsReviewApi.queue({ propertyId, buildingId, size: 1 }).then(p => put("accounts", String(p.totalElements ?? 0))).catch(() => {});
         total("NOTICE_GIVEN").then(n => put("notice", String(n))).catch(() => {});
         Promise.all(ENDED.map(st => total(st))).then(ns => put("ended", String(ns.reduce((a, b) => a + b, 0)))).catch(() => {});
         leaseApi.paged({ status: "ACTIVE", propertyId, buildingId, sort: "endDate,asc", size: 100 })
@@ -324,7 +326,15 @@ function LeasesList() {
         try {
             const read = contractRead(listState);
             const common = { search: debouncedSearchQuery || undefined, propertyId: propertyFilter || undefined, buildingId: buildingFilter || undefined };
-            if (read.kind === "bounded") {
+            if (read.kind === "accounts") {
+                // Client answer #2: the queue accounts work from, oldest submission first.
+                // The search box does not narrow it (the queue is short by nature).
+                const data = await accountsReviewApi.queue({ propertyId: propertyFilter || undefined,
+                    buildingId: buildingFilter || undefined, page: Math.max(currentPage - 1, 0), size: itemsPerPage });
+                if (!isCurrent()) return;
+                setLeases(data.content ?? []);
+                setTotalItems(data.totalElements ?? 0);
+            } else if (read.kind === "bounded") {
                 // One bounded page sorted by date, narrowed to the stage (Expiring / Upcoming).
                 const data = await leaseApi.paged({ ...common, status: read.status, sort: read.sort, page: 0, size: read.size });
                 if (!isCurrent()) return;
@@ -414,7 +424,8 @@ function LeasesList() {
                     // Common.errors.lease.changed, translated; listed, not retried (see PostResult.changed).
                     return { leaseId: lease.id, label, ok: false, changed: true, message: serverText(tCommon, e) || (e as ApiError).message };
                 }
-                return { leaseId: lease.id, label, ok: false, message: e instanceof ApiError ? e.message : tl("postFailed") };
+                // A coded refusal (e.g. "not submitted to accounts", client answer #2) in the user's language.
+                return { leaseId: lease.id, label, ok: false, message: e instanceof ApiError ? serverText(tCommon, e) || e.message : tl("postFailed") };
             }
         }, done => setPostProgress({ done, total: targets.length }));
         setPostProgress(null);
@@ -626,12 +637,19 @@ function LeasesList() {
 
     // #79: a PENDING_SIGNATURE lease the renter has already accepted is ready to
     // post; without this the list cannot tell it from one still waiting on them.
-    const acceptedBadge = (lease: Lease) =>
-        lease.status === "PENDING_SIGNATURE" && lease.renterAcceptedAt ? (
+    const acceptedBadge = (lease: Lease) => <>
+        {lease.waitingForAccounts && (lease.status === "DRAFT" || lease.status === "PENDING_SIGNATURE") && (
+            // Client answer #2: submitted by leasing, not yet approved or returned by accounts.
+            <span data-testid="lease-waiting-for-accounts" className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-semibold bg-warning/10 text-warning border border-warning/30">
+                {tl("leaseStatus.WAITING_FOR_ACCOUNTS")}
+            </span>
+        )}
+        {lease.status === "PENDING_SIGNATURE" && lease.renterAcceptedAt ? (
             <span data-testid="lease-renter-accepted" className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-semibold bg-success/10 text-success border border-success/20">
                 {tl("acceptedByRenter", { date: fmtIsoDate(lease.renterAcceptedAt, locale) })}
             </span>
-        ) : null;
+        ) : null}
+    </>;
 
     const getStatusColor = (status: string) => {
         switch (status) {
@@ -915,14 +933,15 @@ function LeasesList() {
                             <select
                                 aria-label={t("status")}
                                 data-testid="lease-status-filter"
-                                value={statusFilter}
-                                onChange={(e) => setStatusFilter(e.target.value as LeaseStatus | "")}
+                                value={view === "accounts" ? WAITING_FOR_ACCOUNTS : statusFilter}
+                                onChange={(e) => setStatusFilter(e.target.value as LeaseStatus | "" | typeof WAITING_FOR_ACCOUNTS)}
                                 className="mt-1 block w-full bg-surface border border-border rounded-lg px-3 py-2 text-xs text-foreground cursor-pointer focus:ring-2 focus:ring-primary/20 focus:outline-none"
                             >
                                 <option value="">{tl("allStatuses")}</option>
                                 {STATUSES.map((st) => (
                                     <option key={st} value={st}>{tl(`leaseStatus.${st}`)}</option>
                                 ))}
+                                <option value={WAITING_FOR_ACCOUNTS}>{tl("leaseStatus.WAITING_FOR_ACCOUNTS")}</option>
                             </select>
                         </label>
                     </FiltersButton>

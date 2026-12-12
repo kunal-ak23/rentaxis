@@ -54,6 +54,7 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
     @LocalServerPort int port;
 
     @Autowired LeaseService leaseService;
+    @Autowired com.datagami.rentaxis.core.service.OrgSettingsService orgSettings;
     @Autowired ChequeGenerationService chequeGenerationService;
     @Autowired LeasePostingService leasePostingService;
     @Autowired LandlordOrgRepository orgRepo;
@@ -90,6 +91,10 @@ class LeaseVersionGuardIT extends AbstractPostgresIT {
         u.setPasswordHash("x");
         u.setTenantId(fixtures.tenantId());
         admin = userRepo.save(u);
+        // These pin the post door as it was before client answer #2; the accounts approval
+        // in front of it has its own IT (ContractAccountsApprovalIT).
+        TenantContextHolder.setTenantId(fixtures.tenantId());
+        orgSettings.updateContractsNeedAccountsApproval(false);
     }
 
     @AfterEach

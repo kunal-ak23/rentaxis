@@ -1124,6 +1124,8 @@ public class ChequeGenerationService {
     private Lease draftLease(UUID leaseId) {
         Lease lease = lockLease(leaseId);
         leaseAccessPolicy.requireReadable(lease);
+        // Client answer #2: the grid accounts are checking stays as submitted.
+        com.datagami.rentaxis.core.service.LeaseService.requireNotWithAccounts(lease);
         return requireDraft(lease);
     }
 

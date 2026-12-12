@@ -41,10 +41,13 @@ type Props = {
      * dialog, so the user reviews the new figures before posting them.
      */
     onStale?: () => void;
+    /** Client answer #2: the contract is waiting for accounts, so this post is accounts' approval. */
+    approving?: boolean;
 };
 
-export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStale }: Props) {
+export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStale, approving }: Props) {
     const t = useTranslations("Leasing");
+    const tReview = useTranslations("AccountsReview");
     const tCommon = useTranslations("Common");
     const [dry, setDry] = useState<PostLeaseDryRunResponse | null>(null);
     const [loading, setLoading] = useState(false);
@@ -135,10 +138,10 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
     return (
         <LeaseDialog
             open={open}
-            title={t("dryRunTitle")}
+            title={approving ? tReview("approveTitle") : t("dryRunTitle")}
             onClose={onClose}
             onConfirm={handlePost}
-            confirmText={t("postLease")}
+            confirmText={approving ? tReview("approve") : t("postLease")}
             cancelText={t("cancel")}
             // QA-22: a back-dated contract posts only once its income choice has loaded.
             confirmDisabled={!ok || (backdated && !income)}

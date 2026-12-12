@@ -394,6 +394,8 @@ test('00 provision a tenant, three roles, two buildings, three contracts and a s
                 ...(mode === 'PDC' ? { routingNumber: '302620122', draweeAccountNo: '1012345678901' } : {}), // MICR line, required to post
             };
         }));
+        // Accounts approval (client answer #2): submit, then the post is the approval.
+        await adminApi('POST', `/api/v1/leases/${draft.id}/accounts/submit`, {});
         const posted = await adminApi<{ lease: { status: string } }>('POST', `/api/v1/leases/${draft.id}/post`);
         expect(posted.lease.status).toBe('ACTIVE');
         return { leaseId: draft.id, renterId: renter.id, unitId: unit.id, rows: await chequesOf(draft.id) };

@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../fixtures/auth.fixture';
+import { setContractApproval } from '../helpers/api-client';
 
 /**
  * Accounting v2, one contract end to end through the real UI: the seeded
@@ -113,11 +114,13 @@ let bankCode = '';
 test.describe('Accounting v2 — a contract from draft to a balanced trial balance', () => {
     test.describe.configure({ mode: 'serial' });
 
-    test.beforeEach(async ({ page }, testInfo) => {
+    test.beforeEach(async ({ page, testContext }, testInfo) => {
         test.skip(
             testInfo.project.name !== 'tenant-admin',
             'TENANT_ADMIN owns the finance pages, and only one project may post the shared draft lease',
         );
+        // These takes record the Post button as it was; the accounts-approval flow (client answer #2) has its own walkthrough.
+        await setContractApproval(false, testContext.adminId, testContext.adminRole, testContext.testTenantId);
         await suppressTour(page);
     });
 

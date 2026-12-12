@@ -439,10 +439,17 @@ class Seed:
                         "foldDepositsAndFeesIntoFirst": False, "mode": "PDC"})
                     self.api.post(f"/api/v1/leases/{lease['id']}/cheques/numbers", {"startingNumber": g["startingNumber"]})
             if c.get("post", True):
+                self.submit_to_accounts(lease["id"])
                 posted = self.api.post(f"/api/v1/leases/{lease['id']}/post")
                 lease = posted["lease"]
                 log(f"{key}: posted {posted.get('tcoEntryNumber')}")
         self.leases[key] = lease
+
+    def submit_to_accounts(self, lease_id):
+        """Accounts approval (client answer #2): leasing submits the contract, and accounts'
+        approval is the post. A re-run finds it already waiting and goes straight to the post."""
+        if not self.api.get(f"/api/v1/leases/{lease_id}/accounts-review").get("waitingForAccounts"):
+            self.api.post(f"/api/v1/leases/{lease_id}/accounts/submit", {})
 
     @staticmethod
     def row_body(r, posting_date):
@@ -641,6 +648,7 @@ class Seed:
                     "installments": r["installments"], "firstDueDate": iso(r["start"]), "payeeBank": r["payeeBank"],
                     "foldDepositsAndFeesIntoFirst": True, "mode": "PDC"})
                 self.api.post(f"/api/v1/leases/{new['id']}/cheques/numbers", {"startingNumber": r["startingNumber"]})
+            self.submit_to_accounts(new["id"])
             new = self.api.post(f"/api/v1/leases/{new['id']}/post")["lease"]
             log(f"{key}: renewed from {iso(r['start'])} (+{r['percent']} %)")
         self.leases[key + "-renewal"] = new

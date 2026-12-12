@@ -34,6 +34,8 @@ import java.util.UUID;
 @Service
 public class OrgSettingsService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrgSettingsService.class);
+
     private final OrgSettingsRepository repo;
 
     public OrgSettingsService(OrgSettingsRepository repo) {
@@ -244,6 +246,61 @@ public class OrgSettingsService {
         created.setLandlordOrgId(tenantId);
         created.setTenantId(tenantId);
         return created;
+    }
+
+    /**
+     * Settings › Organisation › "Contracts need accounts approval before posting" (client
+     * answer #2). ON unless this organisation switched it off: no organisation selected, or
+     * no settings row yet, reads as ON, so the safe answer is the default one.
+     */
+    @Transactional(readOnly = true)
+    public boolean contractsNeedAccountsApproval() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            return true;
+        }
+        return settingsOf(tenantId).map(OrgSettings::isContractsNeedAccountsApproval).orElse(true);
+    }
+
+    /** The switch with its audit: who last changed it and when (null until someone does). */
+    public record ContractApprovalState(boolean enabled, java.time.Instant changedAt, UUID changedBy) {
+    }
+
+    @Transactional(readOnly = true)
+    public ContractApprovalState contractApprovalState() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            return new ContractApprovalState(true, null, null);
+        }
+        return settingsOf(tenantId)
+                .map(s -> new ContractApprovalState(s.isContractsNeedAccountsApproval(),
+                        s.getContractsApprovalChangedAt(), s.getContractsApprovalChangedBy()))
+                .orElse(new ContractApprovalState(true, null, null));
+    }
+
+    /** Saves the switch for the caller's organisation, creating its settings row if it has none. */
+    @Transactional
+    public boolean updateContractsNeedAccountsApproval(boolean enabled) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            throw new IllegalArgumentException("Select an organisation first.");
+        }
+        OrgSettings settings = settingsOf(tenantId).orElseGet(() -> {
+            OrgSettings created = new OrgSettings();
+            created.setLandlordOrgId(tenantId);
+            created.setTenantId(tenantId);
+            return created;
+        });
+        boolean was = settings.isContractsNeedAccountsApproval();
+        settings.setContractsNeedAccountsApproval(enabled);
+        // Review #536 r1: the organisation's audit of the switch (who, when), kept on the row
+        // and logged, since it decides whether a contract may post without accounts.
+        UUID by = com.datagami.rentaxis.api.CallerIdentity.callerId();
+        settings.setContractsApprovalChangedAt(java.time.Instant.now());
+        settings.setContractsApprovalChangedBy(by);
+        repo.save(settings);
+        log.info("AUDIT org {}: contracts need accounts approval {} -> {} by user {}", tenantId, was, enabled, by);
+        return enabled;
     }
 
     private Optional<OrgSettings> settingsOf(UUID tenantId) {

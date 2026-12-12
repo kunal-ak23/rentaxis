@@ -126,6 +126,8 @@ async function postedLease(o: { unitId: string; renterId: string; start: string;
         chequeDate: c.date, payeeBank: 'Emirates NBD', amount: c.amount, narration: `Rent - instalment ${i + 1}`, mode: 'PDC',
         routingNumber: '302620122', draweeAccountNo: '1012345678901', // MICR line, required to post
     })));
+    // Accounts approval (client answer #2): submit, then the post is the approval.
+    await api('POST', `/api/v1/leases/${lease.id}/accounts/submit`, {});
     await api('POST', `/api/v1/leases/${lease.id}/post`);
     return lease.id;
 }

@@ -370,6 +370,11 @@ export type LeaseDetail = {
   notRenewingAt?: string | null;
   notRenewingByName?: string | null;
   notRenewingNote?: string | null;
+  /** Client answer #2 (staff only): unposted and submitted to accounts; when it was submitted, last returned, approved. */
+  waitingForAccounts?: boolean | null;
+  accountsSubmittedAt?: string | null;
+  accountsReturnedAt?: string | null;
+  accountsApprovedAt?: string | null;
   chainId: string | null;
   receivableAccountId: string | null;
   incomeAccountId: string | null;

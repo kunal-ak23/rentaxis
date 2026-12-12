@@ -1260,14 +1260,21 @@ export const api = {
     `/v1/leases/${leaseId}/cheques/generate`,
     req,
   ),
-  /** `POST /leases/{id}/post` — writes the TCO (+ PDR per cheque) and moves the lease to ACTIVE. */
-  postDraftLease: (pctx: ProdContext, leaseId: string) =>
-    postJson<{
+  /**
+   * `POST /leases/{id}/post` — writes the TCO (+ PDR per cheque) and moves the lease to ACTIVE.
+   * Accounts approval (client answer #2): the contract is submitted to accounts first (unless it
+   * already waits), and the post is the approval.
+   */
+  postDraftLease: async (pctx: ProdContext, leaseId: string) => {
+    const review = await getJson<{ waitingForAccounts?: boolean }>(pctx, `/v1/leases/${leaseId}/accounts-review`);
+    if (!review.waitingForAccounts) await postJson<unknown>(pctx, `/v1/leases/${leaseId}/accounts/submit`, {});
+    return postJson<{
       lease: { id: string; status: string };
       tcoJournalId: string;
       tcoEntryNumber: string;
       cheques: Array<{ id: string; seqNo: number; amount: number; status: string }>;
-    }>(pctx, `/v1/leases/${leaseId}/post`, undefined),
+    }>(pctx, `/v1/leases/${leaseId}/post`, undefined);
+  },
   /**
    * v2's replacement for the old `activateLease`: create the draft, cut the
    * cheque grid, post. `PUT /leases/{id}/activate` (no body, no Content-Type)

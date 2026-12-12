@@ -2,9 +2,15 @@ import type { LeaseStatus } from "../api/leasing";
 import { EXPIRING_DAYS, plusDays } from "../dashboard/pipeline";
 import { idParam } from "../urlIds";
 
-/** The contract list's status pills (spec §1a): All · Draft · Active · Expiring · Notice · Ended. */
-export type ContractView = "all" | "draft" | "active" | "expiring" | "notice" | "ended";
-export const CONTRACT_VIEWS: ContractView[] = ["all", "draft", "active", "expiring", "notice", "ended"];
+/**
+ * The contract list's status pills (spec §1a): All · Draft · Waiting for accounts · Active ·
+ * Expiring · Notice · Ended. "Waiting for accounts" (client answer #2) is not a status: it is
+ * the unposted contracts leasing submitted, read from GET /leases/accounts-queue, oldest first.
+ */
+export type ContractView = "all" | "draft" | "accounts" | "active" | "expiring" | "notice" | "ended";
+export const CONTRACT_VIEWS: ContractView[] = ["all", "draft", "accounts", "active", "expiring", "notice", "ended"];
+/** The Filters select's entry for the accounts queue (`?status=WAITING_FOR_ACCOUNTS` opens that pill). */
+export const WAITING_FOR_ACCOUNTS = "WAITING_FOR_ACCOUNTS";
 /** Narrower views Home's pipeline opens, shown as a chip on their pill: Settlement due (Ended), Upcoming (Active). */
 export type ContractSubset = "settlement" | "upcoming";
 export const ENDED: LeaseStatus[] = ["TERMINATED", "EXPIRED", "RENEWED", "CLOSED"];
@@ -40,6 +46,7 @@ export function parseContractView(sp: URLSearchParams): ContractListState {
     // it must never reach the API as a 400.
     const base = { propertyId: idParam(sp.get("propertyId")), buildingId: idParam(sp.get("buildingId")), search: sp.get("search") ?? "" };
     const v = sp.get("view");
+    if (v === "accounts" || raw === WAITING_FOR_ACCOUNTS) return { ...base, view: "accounts", subset: null, status: "" };
     if (v === "expiring") return { ...base, view: "expiring", subset: null, status: "" };
     if (v === "upcoming") return { ...base, view: "active", subset: "upcoming", status: "" };
     if (v === "settlement") return { ...base, view: "ended", subset: "settlement", status: SETTLEMENT_DUE.includes(status as LeaseStatus) ? status : "" };
@@ -52,12 +59,13 @@ export function parseContractView(sp: URLSearchParams): ContractListState {
 
 /** The query-string changes that select a pill (property and search are kept). */
 export function viewQuery(view: ContractView): Record<string, string | null> {
-    if (view === "expiring" || view === "ended" || view === "draft") return { view, status: null };
+    if (view === "expiring" || view === "ended" || view === "draft" || view === "accounts") return { view, status: null };
     return { view: null, status: view === "active" ? "ACTIVE" : view === "notice" ? "NOTICE_GIVEN" : null };
 }
 
 /** The query-string changes for the Filters select: the pill that holds the status, narrowed to it. */
-export function statusQuery(status: LeaseStatus | ""): Record<string, string | null> {
+export function statusQuery(status: LeaseStatus | "" | typeof WAITING_FOR_ACCOUNTS): Record<string, string | null> {
+    if (status === WAITING_FOR_ACCOUNTS) return { status: null, view: "accounts" };
     return { status: status || null, view: null };
 }
 
@@ -66,12 +74,14 @@ export function expiringHorizon(today: string): string {
 }
 
 export type ContractRead =
+    | { kind: "accounts" }
     | { kind: "single"; status?: LeaseStatus }
     | { kind: "multi"; statuses: LeaseStatus[] }
     | { kind: "bounded"; which: "expiring" | "upcoming"; status: LeaseStatus; sort: string; size: number };
 
 /** How GET /leases/paged is asked for a view: one status, several statuses read back to back, or one bounded sorted page. */
 export function contractRead(s: Pick<ContractListState, "view" | "subset" | "status">): ContractRead {
+    if (s.view === "accounts") return { kind: "accounts" };
     if (s.view === "expiring") return { kind: "bounded", which: "expiring", status: "ACTIVE", sort: "endDate,asc", size: 100 };
     if (s.subset === "upcoming") return { kind: "bounded", which: "upcoming", status: "ACTIVE", sort: "startDate,desc", size: 100 };
     if (s.status) return { kind: "single", status: s.status };

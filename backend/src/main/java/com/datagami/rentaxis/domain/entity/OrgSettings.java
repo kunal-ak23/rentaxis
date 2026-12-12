@@ -81,6 +81,44 @@ public class OrgSettings extends BaseTenantEntity {
         this.officeHoursEnd = officeHoursEnd;
     }
 
+    /**
+     * Settings › Organisation: "Contracts need accounts approval before posting" (client
+     * answer #2, changeset 218). ON by default; an organisation with no settings row is ON too.
+     */
+    @Column(name = "contracts_need_accounts_approval", nullable = false)
+    private boolean contractsNeedAccountsApproval = true;
+
+    public boolean isContractsNeedAccountsApproval() {
+        return contractsNeedAccountsApproval;
+    }
+
+    public void setContractsNeedAccountsApproval(boolean contractsNeedAccountsApproval) {
+        this.contractsNeedAccountsApproval = contractsNeedAccountsApproval;
+    }
+
+    /** Review #536 r1: who last switched the approval on or off, and when (changeset 218). */
+    @Column(name = "contracts_approval_changed_at")
+    private java.time.Instant contractsApprovalChangedAt;
+
+    @Column(name = "contracts_approval_changed_by")
+    private UUID contractsApprovalChangedBy;
+
+    public java.time.Instant getContractsApprovalChangedAt() {
+        return contractsApprovalChangedAt;
+    }
+
+    public void setContractsApprovalChangedAt(java.time.Instant contractsApprovalChangedAt) {
+        this.contractsApprovalChangedAt = contractsApprovalChangedAt;
+    }
+
+    public UUID getContractsApprovalChangedBy() {
+        return contractsApprovalChangedBy;
+    }
+
+    public void setContractsApprovalChangedBy(UUID contractsApprovalChangedBy) {
+        this.contractsApprovalChangedBy = contractsApprovalChangedBy;
+    }
+
     public boolean isPayeeCheckEnabled() {
         return payeeCheckEnabled;
     }

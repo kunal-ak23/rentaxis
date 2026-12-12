@@ -123,7 +123,8 @@ class _ChequeScanFlowScreenState extends ConsumerState<ChequeScanFlowScreen> {
           .map((r) => attachRefusalMessage(r, ar))
           .join('\n');
     }
-    return errorMessage(e, networkErrorMessage(ar));
+    return contractWithAccountsMessage(e, ar) ??
+        errorMessage(e, networkErrorMessage(ar));
   }
 
   Future<void> _onConfirm({

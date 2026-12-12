@@ -15,8 +15,12 @@ import { Link, useRouter } from "@/i18n/routing";
 import {
     ArrowLeft, Ban, Banknote, BellRing, BookOpen, CalendarClock, Camera, CheckCircle, Download,
     DoorOpen,
-    ArrowRightLeft, CircleSlash, FileMinus2, FileText, Gavel, Loader2, Mail, MinusCircle, Pencil, Phone, PlusCircle, RefreshCw, Save, Sparkles, Trash2, Upload, User, UserCog, Wrench, X,
+    ArrowRightLeft, CircleSlash, FileMinus2, FileText, Gavel, Loader2, Mail, MinusCircle, Pencil, Phone, PlusCircle, RefreshCw, Save, Send, Sparkles, Trash2, Undo2, Upload, User, UserCog, Wrench, X,
 } from "lucide-react";
+import { accountsReviewApi, type AccountsReview } from "@/lib/api/accountsReview";
+import AccountsReviewCard from "@/components/leases/AccountsReviewCard";
+import SubmitToAccountsDialog from "@/components/leases/SubmitToAccountsDialog";
+import ReturnToLeasingDialog from "@/components/leases/ReturnToLeasingDialog";
 import { cn } from "@/lib/utils";
 import { hasPermission, hasRole, type UserRole } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/format";
@@ -177,6 +181,7 @@ export default function LeaseDetailPage() {
     const tSettlement = useTranslations("Settlement");
     const tRenewal = useTranslations("Renewal");
     const tA = useTranslations("LeaseActions");
+    const tReview = useTranslations("AccountsReview");
     const tNoc = useTranslations("Noc");
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
@@ -234,6 +239,10 @@ export default function LeaseDetailPage() {
     const [focus, setFocus] = useState<{ section: LeaseSectionId | null; seq: number }>(
         () => ({ section: resolveLeaseTab(searchParams?.get("tab"), searchParams?.get("section")).section, seq: 0 }));
     const [postOpen, setPostOpen] = useState(false);
+    // Client answer #2: the contract's place in accounts' approval, and its two moves.
+    const [review, setReview] = useState<AccountsReview | null>(null);
+    const [submitOpen, setSubmitOpen] = useState(false);
+    const [returnOpen, setReturnOpen] = useState(false);
     const [amendOpen, setAmendOpen] = useState(false);
     const [renewOpen, setRenewOpen] = useState(false);
     const [extendOpen, setExtendOpen] = useState(false);
@@ -411,6 +420,33 @@ export default function LeaseDetailPage() {
         }
         setPostOpen(true);
     };
+
+    /** Submit to accounts: as Post, the grid on screen is saved first, so accounts get what is shown. */
+    const openSubmit = async () => {
+        if (lease && JSON.stringify(toChequeRows(cheques)) !== JSON.stringify(toChequeRows(savedCheques))) {
+            if (focusFirstInvalidMoney(document)) return;
+            if (!(await runCheques(() => leaseApi.saveCheques(leaseId, toChequeRows(cheques), lease.version)))) {
+                selectTab("payments", "cheques");
+                return;
+            }
+        }
+        setSubmitOpen(true);
+    };
+
+    // Client answer #2: where the contract is in accounts' approval (staff only), read again
+    // whenever the contract moves. A failure leaves the page as it was before the feature.
+    const reviewKey = lease ? `${lease.id}:${lease.status}:${lease.version ?? ""}` : null;
+    useEffect(() => {
+        if (!reviewKey || !canView) {
+            setReview(null);
+            return;
+        }
+        let cancelled = false;
+        accountsReviewApi.get(leaseId)
+            .then(r => { if (!cancelled) setReview(r); })
+            .catch(() => { if (!cancelled) setReview(null); });
+        return () => { cancelled = true; };
+    }, [reviewKey, leaseId, canView]);
 
     const handleChequeAction = async () => {
         setChequeAction(null);
@@ -626,7 +662,12 @@ export default function LeaseDetailPage() {
     const lineRows = toRows(lease.lines);
     const totals = totalsOf(lineRows, chargeTypes);
 
-    const facts = { status: lease.status, posted, hasContract: !!lease.hasContract, transferredOut: !!lease.transferredToLeaseId };
+    // Client answer #2: absent review (still loading, or not staff) = the switch off, the old page.
+    const waitingForAccounts = drafting && (review ? review.waitingForAccounts : !!lease.waitingForAccounts);
+    const facts = {
+        status: lease.status, posted, hasContract: !!lease.hasContract, transferredOut: !!lease.transferredToLeaseId,
+        waitingForAccounts, approvalRequired: !!review?.approvalRequired,
+    };
     const notStarted = !!lease.startDate && lease.startDate > businessTodayIso();
     const { primary, menu } = splitLeaseActions(availableLeaseActions(facts, leasePermsFor(userRole)), lease.status, { notStarted });
     // Each label is the expression the old header button rendered.
@@ -639,7 +680,10 @@ export default function LeaseDetailPage() {
                 requestAnimationFrame(() => document.getElementById("lease-metadata-editor")?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
             },
         },
-        post: { label: t("postLease"), testId: "lease-post", icon: CheckCircle, onSelect: () => { void openPost(); } },
+        // With accounts, Post is accounts' approval: same dialog, same post.
+        post: { label: waitingForAccounts ? tReview("approve") : t("postLease"), testId: "lease-post", icon: CheckCircle, onSelect: () => { void openPost(); } },
+        submitToAccounts: { label: tReview("submit"), testId: "lease-submit-to-accounts", icon: Send, onSelect: () => { void openSubmit(); } },
+        returnToLeasing: { label: tReview("return"), testId: "lease-return-to-leasing", icon: Undo2, onSelect: () => setReturnOpen(true), destructive: true },
         recordPayment: {
             label: tA("recordPayment"), testId: "lease-record-payment", icon: Banknote,
             onSelect: () => setCashReceiptOpen(true),
@@ -696,6 +740,11 @@ export default function LeaseDetailPage() {
                             >
                                 {t(`leaseStatus.${lease.status}`)}
                             </span>
+                            {waitingForAccounts && (
+                                <span data-testid="lease-waiting-for-accounts" className="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-warning/10 text-warning border border-warning/30">
+                                    {t("leaseStatus.WAITING_FOR_ACCOUNTS")}
+                                </span>
+                            )}
                             {lease.status === "PENDING_SIGNATURE" && lease.renterAcceptedAt && (
                                 // #79: an accountant has to see the renter has signed
                                 // before posting; the status alone does not say so.
@@ -814,7 +863,7 @@ export default function LeaseDetailPage() {
                                     : <button key={id} type="button" data-testid={s.testId} onClick={s.onSelect} className={cls}>{body}</button>;
                             })}
                         </div>
-                        {drafting && !canPost && (
+                        {drafting && !canPost && !primary.concat(menu).includes("submitToAccounts") && !waitingForAccounts && (
                             <span className="text-[11px] text-muted" data-testid="lease-needs-accountant">
                                 {t("savedAsDraftNeedsAccountant")}
                             </span>
@@ -828,6 +877,10 @@ export default function LeaseDetailPage() {
                     </div>
                 </div>
 
+                {review && (
+                    <AccountsReviewCard review={review} drafting={drafting}
+                        canPrintPack={canView} />
+                )}
                 {banner && (
                     <p className="rounded-xl bg-success/10 border border-success/30 px-4 py-2.5 text-xs text-success" data-testid="lease-banner">
                         {banner}
@@ -907,7 +960,8 @@ export default function LeaseDetailPage() {
 
                 {tab === "overview" && (
                     <div className="space-y-6">
-                        {drafting && canDraft && !readOnly && (
+                        {/* Review #536 r1 M2: not while accounts hold the contract (its money is locked server-side). */}
+                        {drafting && canDraft && !readOnly && !waitingForAccounts && (
                             <div id="lease-metadata-editor" className="scroll-mt-4">
                                 <LeaseMetadataEditor
                                     lease={lease}
@@ -1022,7 +1076,7 @@ export default function LeaseDetailPage() {
                                 {/* Spec §4b: rent-free windows — editable on a DRAFT. */}
                                 <RentFreePeriodsCard
                                     lease={lease}
-                                    editable={lease.status === "DRAFT" && canDraft}
+                                    editable={lease.status === "DRAFT" && canDraft && !waitingForAccounts}
                                     onSaved={async () => { await loadLease(); }}
                                     onStale={() => { void loadLease(); }}
                                 />
@@ -1041,7 +1095,7 @@ export default function LeaseDetailPage() {
                                 {posted && canCheques && <ContractReceiptButton leaseId={leaseId} />}
                                 <ChequeGrid
                                     cheques={cheques}
-                                    editable={drafting && canCheques && !readOnly}
+                                    editable={drafting && canCheques && !readOnly && !waitingForAccounts}
                                     onChange={setCheques}
                                     onGenerate={req => runCheques(() => leaseApi.generateCheques(leaseId, req, lease.version))}
                                     onGenerateNumbers={(n, micr) => runCheques(() => leaseApi.generateChequeNumbers(leaseId, n, micr))}
@@ -1057,7 +1111,7 @@ export default function LeaseDetailPage() {
                                     error={chequeError}
                                     onRowAction={canCheques ? openChequeAction : undefined}
                                     onCombinedReceipt={canCheques ? downloadCombinedReceipt : undefined}
-                                    onScanRow={canCheques ? c => { setScanRowId(c.id); setBulkUploadOpen(true); } : undefined}
+                                    onScanRow={canCheques && !waitingForAccounts ? c => { setScanRowId(c.id); setBulkUploadOpen(true); } : undefined}
                                     canCancelCheques={canCancelCheques}
                                     // Every row action is a transition, and
                                     // `requireCollectable` gates all of them
@@ -1066,7 +1120,7 @@ export default function LeaseDetailPage() {
                                     leaseStatus={lease.status}
                                     settlementFinalized={settlement?.status === "FINALIZED"}
                                 />
-                                {drafting && canCheques && !readOnly && cheques.length > 0 && (
+                                {drafting && canCheques && !readOnly && !waitingForAccounts && cheques.length > 0 && (
                                     <button
                                         type="button"
                                         data-testid="lease-save-cheques"
@@ -1081,7 +1135,7 @@ export default function LeaseDetailPage() {
                                         <Save size={12} /> {t("saveCheques")}
                                     </button>
                                 )}
-                                {drafting && canCheques && !readOnly && cheques.some(isScannableRow) && (
+                                {drafting && canCheques && !readOnly && !waitingForAccounts && cheques.some(isScannableRow) && (
                                     // Restored (lost in the v2 rebuild): scan the paper cheques onto a draft's grid.
                                     // Saved first — a scan attaches to a saved row — and the contract is read back after.
                                     <button
@@ -1400,6 +1454,33 @@ export default function LeaseDetailPage() {
                     setPostOpen(false);
                     setBanner(t("postedBanner", { tco: res.tcoEntryNumber }));
                     setNotices(res.notices ?? []);
+                    await loadLease();
+                }}
+                approving={waitingForAccounts}
+            />
+
+            <SubmitToAccountsDialog
+                open={submitOpen}
+                lease={lease}
+                chequeCount={savedCheques.filter(c => c.mode === "PDC" && !c.replacedById && c.status !== "CANCELLED").length}
+                onClose={() => setSubmitOpen(false)}
+                onStale={() => { void loadLease(); }}
+                onSubmitted={async next => {
+                    setSubmitOpen(false);
+                    setReview(next);
+                    setBanner(tReview("submittedBanner"));
+                    await loadLease();
+                }}
+            />
+
+            <ReturnToLeasingDialog
+                open={returnOpen}
+                lease={lease}
+                onClose={() => setReturnOpen(false)}
+                onReturned={async next => {
+                    setReturnOpen(false);
+                    setReview(next);
+                    setBanner(tReview("returnedBanner"));
                     await loadLease();
                 }}
             />

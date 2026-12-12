@@ -108,7 +108,7 @@ describe("lease actions", () => {
 
     it("never lists an action twice, and the menu order names every action once", () => {
         expect(new Set(MENU_ORDER).size).toBe(MENU_ORDER.length);
-        expect(MENU_ORDER).toHaveLength(22);
+        expect(MENU_ORDER).toHaveLength(24);
         for (const { role, f } of matrix()) {
             const { primary, menu } = splitLeaseActions(availableLeaseActions(f, leasePermsFor(role)), f.status);
             expect(new Set([...primary, ...menu]).size).toBe(primary.length + menu.length);
@@ -216,5 +216,57 @@ describe("lease actions", () => {
         expect(splitLeaseActions(availableLeaseActions(f("PENDING_SIGNATURE"), admin), "PENDING_SIGNATURE").menu).toContain("generateContract");
         expect(availableLeaseActions({ ...f("ACTIVE"), posted: true }, admin)).not.toContain("generateContract");
         expect(availableLeaseActions(f("DRAFT"), leasePermsFor("PROPERTY_MANAGER"))).not.toContain("generateContract");
+    });
+
+    // Client answer #2: accounts approve a contract before it posts.
+    describe("accounts approval", () => {
+        const draft = (over: Partial<LeaseActionFacts> = {}): LeaseActionFacts =>
+            ({ status: "DRAFT", posted: false, hasContract: false, transferredOut: false, approvalRequired: true, ...over });
+        const all = (role: UserRole, f: LeaseActionFacts) => {
+            const { primary, menu } = splitLeaseActions(availableLeaseActions(f, leasePermsFor(role)), f.status);
+            return { primary, all: [...primary, ...menu] };
+        };
+
+        it("with the switch on, leasing submits and nobody posts a contract not submitted", () => {
+            for (const status of ["DRAFT", "PENDING_SIGNATURE"] as LeaseStatus[]) {
+                const f = draft({ status });
+                expect(all("TENANT_ADMIN", f).all).toContain("submitToAccounts");
+                expect(all("PROPERTY_MANAGER", f).all).toContain("submitToAccounts");
+                for (const role of ["TENANT_ADMIN", "SUPER_ADMIN", "ACCOUNTANT"] as UserRole[]) {
+                    expect(all(role, f).all, role).not.toContain("post");
+                }
+                expect(all("ACCOUNTANT", f).all).not.toContain("submitToAccounts");
+                expect(all("TENANT_USER", f).all).not.toContain("submitToAccounts");
+            }
+        });
+
+        it("waiting for accounts: accounts approve (post) or return; nobody edits, deletes or submits again", () => {
+            const f = draft({ waitingForAccounts: true });
+            for (const role of ["TENANT_ADMIN", "ACCOUNTANT"] as UserRole[]) {
+                const a = all(role, f);
+                expect(a.all, role).toContain("post");
+                expect(a.all, role).toContain("returnToLeasing");
+                expect(a.all, role).not.toContain("edit");
+                expect(a.all, role).not.toContain("delete");
+                expect(a.all, role).not.toContain("submitToAccounts");
+            }
+            expect(all("ACCOUNTANT", f).primary.slice(0, 2)).toEqual(["post", "returnToLeasing"]);
+            const pm = all("PROPERTY_MANAGER", f).all;
+            expect(pm).not.toContain("post");
+            expect(pm).not.toContain("returnToLeasing");
+            expect(pm).not.toContain("submitToAccounts");
+        });
+
+        it("with the switch off the page is as before: Post, no submit", () => {
+            const f = draft({ approvalRequired: false });
+            expect(all("TENANT_ADMIN", f).primary).toEqual(["edit", "generateContract", "post"]);
+            expect(all("TENANT_ADMIN", f).all).not.toContain("submitToAccounts");
+        });
+
+        it("a posted contract offers neither move", () => {
+            const f = draft({ status: "ACTIVE", posted: true, waitingForAccounts: false });
+            expect(all("TENANT_ADMIN", f).all).not.toContain("submitToAccounts");
+            expect(all("TENANT_ADMIN", f).all).not.toContain("returnToLeasing");
+        });
     });
 });
