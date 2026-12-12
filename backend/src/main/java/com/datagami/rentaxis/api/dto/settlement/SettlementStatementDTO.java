@@ -108,5 +108,15 @@ public record SettlementStatementDTO(
         /* Plan A7: the deposit refunded on its own (depositsHeld when it is not applied, else 0). */
         BigDecimal depositRefundable,
         /* Plan A7: what finalise books to refunds payable: max(netRefund, 0) + depositRefundable. */
-        BigDecimal refundPayable) {
+        BigDecimal refundPayable,
+        /* Client answer #15: whether this contract's deposit may be forfeited (a TERMINATED contract). */
+        boolean forfeitAllowed,
+        /* #15: whether the draft forfeits the deposit (needs depositApplied). */
+        boolean forfeitDeposit,
+        /* #15: the deposit left after the deductions — the most that can be forfeited (0 unless allowed). */
+        BigDecimal depositForfeitable,
+        /* #15: what finalise credits to FORFEITED_INCOME; already taken off netRefund and refundPayable. */
+        BigDecimal depositForfeited,
+        /* Review #534 I1: overstay charges still PROPOSED on this contract; finalise waits for them. */
+        BigDecimal overstayPending) {
 }

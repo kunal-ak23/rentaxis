@@ -22,6 +22,16 @@ public class SaveSettlementDTO {
      * and refunded on its own).
      */
     private Boolean applyDeposit;
+    /**
+     * Client answer #15: on a termination, keep the deposit left after the deductions
+     * (credited to forfeited income) instead of refunding it. Needs the deposit applied.
+     * Absent keeps the draft's current choice.
+     */
+    private Boolean forfeitDeposit;
+    /** #15: how much of that remainder to keep; null = all of it. Read only with {@code forfeitDeposit}. */
+    @DecimalMin(value = "0.00", inclusive = false)
+    @com.datagami.rentaxis.api.validation.Money
+    private BigDecimal forfeitAmount;
 
     @Getter
     @Setter

@@ -2675,7 +2675,16 @@
       "days": "{days} يوماً بسعر {rate} لليوم",
       "monthDays": "{days} يوماً",
       "total": "انتفاع وإشغال",
-      "failed": "تعذّر إغلاق فترة التعليق. حاول مرة أخرى."
+      "failed": "تعذّر إغلاق فترة التعليق. حاول مرة أخرى.",
+      "vacateConfirmForApproval": "إرسال للاعتماد وإغلاق",
+      "basisRent": "الإيجار المعتمد (المدة السابقة)",
+      "basisDayRate": "السعر اليومي",
+      "basisDays": "أيام البقاء بعد الانتهاء",
+      "computed": "رسوم الانتفاع والإشغال المحتسبة",
+      "amountToCharge": "المبلغ المطلوب احتسابه",
+      "amountInvalid": "أدخل مبلغاً أكبر من صفر.",
+      "reason": "سبب التعديل",
+      "needsApproval": "المبلغ يختلف عن المبلغ المحتسب {computed}. ستنتظر الرسوم اعتماد مسؤول أو محاسب آخر، ولن يُحتسب شيء قبل ذلك."
     },
     "scanReloadFailed": "تم إرفاق صور الشيكات، لكن تعذّرت إعادة قراءة العقد. أعد فتح العقد قبل تعديل الشيكات.",
     "belowExpectedRent": "تطلب هذه الوحدة {expected} سنويًا. يعادل هذا العقد {annual} سنويًا — أقل بمقدار {gap}.",
@@ -3284,6 +3293,10 @@
     "reduce": "تخفيض",
     "reverse": "عكس القيد",
     "reducedFrom": "خُفِّضت من {amount}",
+    "overstayBasis": "أساس الاحتساب",
+    "overstayBasisRent": "الإيجار {rent} ({from} – {to})",
+    "overstayBasisCalc": "{rate} لليوم × {days} يوماً = {computed}",
+    "overstayChanged": "عُدِّل من {computed}: {reason}",
     "newAmount": "المبلغ الجديد",
     "reduceAmountInvalid": "يجب أن يكون أكبر من 0 وأقل من المبلغ الحالي ({amount}).",
     "decisionNoteRequired": "السبب مطلوب.",
@@ -3298,7 +3311,7 @@
       "BOOKING_FEE": "رسوم حجز",
       "JOURNAL_VOUCHER": "قيد يومية",
       "CHEQUE_RETURN": "ارتداد شيك",
-      "LATE_PAYMENT": "تأخر السداد",
+      "USE_AND_OCCUPATION": "البقاء بعد انتهاء العقد (انتفاع وإشغال)", "LATE_PAYMENT": "تأخر السداد",
       "OTHER": "أخرى"
     },
     "penaltyDescription": {
@@ -3411,7 +3424,12 @@
       },
       "recognition": { "leaseNotEnded": "لا يمكن تشغيل إثبات الإيراد مبكراً إلا لعقد منتهٍ أو مُلغى." },
       "settlement": { "dateBeforeSettlement": "هذا مؤرخ في {date}، قبل التسوية ({settled}). أرّخه في تاريخ التسوية أو بعده.", "nothingToApply": "لا يوجد تأمين متبقٍ للخصم، أو لا يوجد رصيد مستحق.", "paymentBeforeFinalise": "اعتمد التسوية قبل تسجيل دفعة.", "nothingOutstanding": "لا يوجد رصيد مستحق على المستأجر في هذا العقد.", "paymentTooMuch": "الدفعة أكبر من المستحق البالغ {max}.", "unearnedFeeTooMuch": "الجزء غير المكتسب من هذا الرسم هو {max}؛ لا يمكن أن يزيد الاسترداد عليه.", "unearnedFeeNotOffered": "لا يُسترد عن الأيام غير المكتسبة إلا رسم دوري بلا ضريبة سجّله هذا العقد (المرحَّل من النظام السابق) إيراداً عند الترحيل، وما دام العقد لم يُنقل إلى وحدة أخرى. هذا الحساب لا يحمل أياً منها.",
-        "changed": "تغيّرت هذه التسوية منذ فتحتها. راجعها مجدداً؛ لم يُرحَّل شيء."
+        "changed": "تغيّرت هذه التسوية منذ فتحتها. راجعها مجدداً؛ لم يُرحَّل شيء.",
+        "forfeitNotTerminated": "لا يمكن مصادرة التأمين إلا لعقد تم إنهاؤه.",
+        "forfeitNeedsApply": "لمصادرة التأمين، اخصمه من الرصيد أولاً: تُخصم الخصومات من التأمين ويُصادَر ما يتبقى.",
+        "nothingToForfeit": "لم يتبقَّ من التأمين شيء للمصادرة بعد الخصومات.",
+        "forfeitTooMuch": "يجب أن يكون التأمين المصادَر أكبر من صفر وألا يتجاوز {max}، وهو ما تبقى من التأمين بعد الخصومات.",
+        "overstayPending": "رسوم بقاء بعد انتهاء العقد بقيمة {amount} بانتظار الاعتماد. اعتمدها أو أعفِ منها في غرامات العقد قبل اعتماد التسوية."
       },
       "fiscal": {
         "recognitionPendingForLock": "شغّل إثبات الإيراد لنهاية الشهر حتى {through} أولاً: لم تُرحَّل بعد {count} فترة (فترات) إثبات تنتهي في هذا التاريخ أو قبله ({months}). إقفال الدفاتر الآن سيترك ذلك الإيجار دون إثبات.",
@@ -3469,8 +3487,10 @@
         "collected": "تم تحصيل هذه الرسوم بالفعل؛ أصدر استردادًا أو إشعارًا دائنًا بدلًا من ذلك.",
         "writtenOff": "تم شطب هذه الرسوم كدين معدوم؛ اعكس الشطب أولًا.",
         "vatOnNonVatLease": "هذا العقد غير خاضع للضريبة، لذا لا يمكن احتساب الضريبة على الرسوم.",
-        "reverseBeforeCharge": "لا يمكن أن يسبق تاريخ العكس تاريخ فرض الغرامة ({charged})."
+        "reverseBeforeCharge": "لا يمكن أن يسبق تاريخ العكس تاريخ فرض الغرامة ({charged}).",
+        "approverIsProposer": "لقد عدّلت مبلغ رسوم البقاء بعد انتهاء العقد، لذا يجب أن يعتمدها مسؤول أو محاسب آخر."
       },
+      "holdover": {"reasonRequired": "اذكر سبب تعديل مبلغ البقاء بعد انتهاء العقد عن المبلغ المحتسب {computed}.", "nothingToCharge": "لم يبقَ المستأجر بعد تاريخ انتهاء العقد السابق، فلا توجد رسوم بقاء لتحصيلها.", "amountTooHigh": "لا يتجاوز مبلغ البقاء بعد انتهاء العقد {max}، أي عشرة أضعاف المبلغ المحتسب."},
       "openingBalances": {
         "locked": "الدفاتر مقفلة حتى {locked}. الأرصدة الافتتاحية مؤرخة بـ {date} ولا يمكن تغييرها أثناء إقفال تلك الفترة.",
         "reasonRequired": "السبب مطلوب."
@@ -3708,7 +3728,7 @@
     "accessDenied": "إنهاء العقد مقصور على الأدوار المالية.",
     "previewOnly": "يمكنك تسعير الإنهاء على هذا العقد، لكن تنفيذه يُنشئ قيودًا وهو مقصور على الأدوار المالية."
   },
-  "Settlement": { "applyDepositAfter": "خصم التأمين من الرصيد ({amount})", "applyDepositFailed": "تعذّر خصم التأمين.", "depositAppliedNote": "تم خصم تأمين بقيمة {amount} من الرصيد.", "refundWhileOwed": "لا يزال على المستأجر {amount} في هذا العقد. ضع علامة لرد التأمين رغم ذلك، أو اخصم التأمين من الرصيد بدلاً من ذلك.", "printStatement": "تنزيل كشف التسوية (PDF)", "printSaveFirst": "احفظ المسودة لطباعتها", "runRecognitionNow": "تشغيل إثبات الإيراد الآن", "recognitionRunDone": "تم إثبات {count, plural, =0 {لا شيء جديد} one {فترة واحدة} other {# فترات}} ({amount}) حتى {date}.{waiting, plural, =0 {} other { # بانتظار انتهاء العقد.}}{locked, plural, =0 {} other { # في أشهر مقفلة تُترك للاستدراك.}}", "recognitionRunFailed": "تعذّر تشغيل إثبات الإيراد.", "payableBeforeDeposit": "مستحق على المستأجر (قبل التأمين)", "owedBeforeDeposit": "مستحق للمستأجر (قبل التأمين)", "depositApplied": "التأمين المخصوم", "depositHeldSeparately": "التأمين المحتفظ به (غير مخصوم)", "depositRefundableSeparately": "التأمين المستحق رده للمستأجر", "applyDeposit": "خصم التأمين من الرصيد", "applyDepositHint": "عند الإيقاف: يُعرض التأمين ويُرد بشكل منفصل، ويبقى الرصيد على حساب المستأجر.", "confirmDepositRefundable": "يصبح التأمين البالغ {amount} مستحق الرد للمستأجر.", "confirmNoPayment": "الاعتماد يرحّل الرسوم فقط. سجّل دفعة المستأجر بعد ذلك.", "receivableOutstanding": "الرصيد المستحق على المستأجر", "receivableOutstandingHint": "تم الاعتماد. سجّل الدفعة عند السداد: نقداً أو تحويلاً أو بشيك.", "recordPayment": "تسجيل دفعة التسوية", "paymentRecorded": "تم تسجيل دفعة بقيمة {amount} ({status}).", "paymentFailed": "تعذّر تسجيل الدفعة.", "paymentOutstanding": "المستحق: {amount}", "paymentTooMuch": "لا يزيد عن {amount}.", "paymentDate": "تاريخ الدفع", "paymentAccountDefault": "الحساب البنكي الافتراضي", "chequeNumber": "رقم الشيك", "chequeDate": "تاريخ الشيك", "drawerBank": "البنك", "paymentChequeHint": "يُضاف الشيك إلى السجل؛ أودعه وصرّفه من هناك.", "paymentMode": {"CASH": "نقداً", "TRANSFER": "تحويل بنكي", "PDC": "شيك"}, "unearnedFeeDescription": "{fee}: استرداد الأيام غير المكتسبة", "unearnedFeeOffer": "{fee}: {days} من {total} يوماً غير مكتسبة، <n>{amount}</n>", "unearnedFeesHint": "سجّل هذا العقد المرحَّل من النظام السابق هذه الرسوم الدورية إيراداً عن كامل المدة عند ترحيله. يمكنك استرداد الأيام التي تلي تاريخ الإنهاء (محسوبة باليوم). لا تُعرض الرسوم الخاضعة للضريبة حتى تتأكد المعالجة الضريبية لإشعارها الدائن. لا يُسترد شيء ما لم تحدده.",
+  "Settlement": { "forfeitDeposit": "مصادرة التأمين", "confirmForfeited": "التأمين المصادَر: {amount}. يُحتفظ به إيراداً، ولا يمكن التراجع عن تسوية معتمدة.", "overstayPending": "رسوم بقاء بعد انتهاء العقد بقيمة {amount} بانتظار الاعتماد. اعتمدها أو أعفِ منها في غرامات العقد قبل الاعتماد النهائي.", "acknowledgeForfeit": "أصادر هذا التأمين رغم أن {amount} ما زال مستحقاً في السجل.", "acknowledgeForfeitUnknown": "أصادر هذا التأمين رغم أن السجل ما زال يحتفظ بأدوات لم تُحصَّل، وفق الرفض الموضّح أعلاه.", "forfeitDepositHint": "عند إنهاء العقد فقط. تُخصم الخصومات من التأمين أولاً، ويُحتفظ بما يتبقى إيراداً مصادَراً بدلاً من رده. دون ضريبة القيمة المضافة.", "forfeitAmount": "المبلغ المصادَر", "forfeitAmountHint": "اتركه فارغاً لمصادرة كامل المبلغ المتبقي بعد الخصومات ({max}).", "forfeitAmountTooMuch": "بحد أقصى {max}.", "depositForfeited": "التأمين المصادَر", "forfeitNothingLeft": "تستغرق الخصومات كامل التأمين؛ لم يتبقَّ شيء للمصادرة.", "applyDepositAfter": "خصم التأمين من الرصيد ({amount})", "applyDepositFailed": "تعذّر خصم التأمين.", "depositAppliedNote": "تم خصم تأمين بقيمة {amount} من الرصيد.", "refundWhileOwed": "لا يزال على المستأجر {amount} في هذا العقد. ضع علامة لرد التأمين رغم ذلك، أو اخصم التأمين من الرصيد بدلاً من ذلك.", "printStatement": "تنزيل كشف التسوية (PDF)", "printSaveFirst": "احفظ المسودة لطباعتها", "runRecognitionNow": "تشغيل إثبات الإيراد الآن", "recognitionRunDone": "تم إثبات {count, plural, =0 {لا شيء جديد} one {فترة واحدة} other {# فترات}} ({amount}) حتى {date}.{waiting, plural, =0 {} other { # بانتظار انتهاء العقد.}}{locked, plural, =0 {} other { # في أشهر مقفلة تُترك للاستدراك.}}", "recognitionRunFailed": "تعذّر تشغيل إثبات الإيراد.", "payableBeforeDeposit": "مستحق على المستأجر (قبل التأمين)", "owedBeforeDeposit": "مستحق للمستأجر (قبل التأمين)", "depositApplied": "التأمين المخصوم", "depositHeldSeparately": "التأمين المحتفظ به (غير مخصوم)", "depositRefundableSeparately": "التأمين المستحق رده للمستأجر", "applyDeposit": "خصم التأمين من الرصيد", "applyDepositHint": "عند الإيقاف: يُعرض التأمين ويُرد بشكل منفصل، ويبقى الرصيد على حساب المستأجر.", "confirmDepositRefundable": "يصبح التأمين البالغ {amount} مستحق الرد للمستأجر.", "confirmNoPayment": "الاعتماد يرحّل الرسوم فقط. سجّل دفعة المستأجر بعد ذلك.", "receivableOutstanding": "الرصيد المستحق على المستأجر", "receivableOutstandingHint": "تم الاعتماد. سجّل الدفعة عند السداد: نقداً أو تحويلاً أو بشيك.", "recordPayment": "تسجيل دفعة التسوية", "paymentRecorded": "تم تسجيل دفعة بقيمة {amount} ({status}).", "paymentFailed": "تعذّر تسجيل الدفعة.", "paymentOutstanding": "المستحق: {amount}", "paymentTooMuch": "لا يزيد عن {amount}.", "paymentDate": "تاريخ الدفع", "paymentAccountDefault": "الحساب البنكي الافتراضي", "chequeNumber": "رقم الشيك", "chequeDate": "تاريخ الشيك", "drawerBank": "البنك", "paymentChequeHint": "يُضاف الشيك إلى السجل؛ أودعه وصرّفه من هناك.", "paymentMode": {"CASH": "نقداً", "TRANSFER": "تحويل بنكي", "PDC": "شيك"}, "unearnedFeeDescription": "{fee}: استرداد الأيام غير المكتسبة", "unearnedFeeOffer": "{fee}: {days} من {total} يوماً غير مكتسبة، <n>{amount}</n>", "unearnedFeesHint": "سجّل هذا العقد المرحَّل من النظام السابق هذه الرسوم الدورية إيراداً عن كامل المدة عند ترحيله. يمكنك استرداد الأيام التي تلي تاريخ الإنهاء (محسوبة باليوم). لا تُعرض الرسوم الخاضعة للضريبة حتى تتأكد المعالجة الضريبية لإشعارها الدائن. لا يُسترد شيء ما لم تحدده.",
     "changedReloaded": "تغيّرت هذه التسوية في نافذة أخرى. أُعيد تحميل الأرقام؛ راجعها ثم أكمل التسوية مجدداً.",
     "confirmRefund": "المبلغ المستحق للمستأجر: {amount}",
     "confirmBalanceDue": "الرصيد المستحق على المستأجر: {amount}",
