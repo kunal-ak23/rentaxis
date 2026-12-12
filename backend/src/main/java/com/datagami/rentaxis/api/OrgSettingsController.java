@@ -14,6 +14,7 @@ import java.util.Map;
 public class OrgSettingsController {
 
     private final OrgSettingsService orgSettings;
+    private final com.datagami.rentaxis.domain.repository.UserRepository users;
 
     /** Accessible to all roles — renter portal reads penalty_payment_instructions. */
     @GetMapping
@@ -82,14 +83,23 @@ public class OrgSettingsController {
      */
     @GetMapping("/contract-approval")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
-    public ResponseEntity<ContractApproval> getContractApproval() {
-        return ResponseEntity.ok(new ContractApproval(orgSettings.contractsNeedAccountsApproval()));
+    public ResponseEntity<ContractApprovalView> getContractApproval() {
+        return ResponseEntity.ok(viewOf(orgSettings.contractApprovalState()));
+    }
+
+    /** The switch, and who last changed it and when (review #536 r1: the setting's audit). */
+    public record ContractApprovalView(boolean enabled, java.time.Instant changedAt, String changedByName) {}
+
+    private ContractApprovalView viewOf(OrgSettingsService.ContractApprovalState s) {
+        String name = s.changedBy() == null ? null : users.findDisplayNameById(s.changedBy()).orElse(null);
+        return new ContractApprovalView(s.enabled(), s.changedAt(), name);
     }
 
     @PutMapping("/contract-approval")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
-    public ResponseEntity<ContractApproval> updateContractApproval(@RequestBody ContractApproval body) {
-        return ResponseEntity.ok(new ContractApproval(orgSettings.updateContractsNeedAccountsApproval(body.enabled())));
+    public ResponseEntity<ContractApprovalView> updateContractApproval(@RequestBody ContractApproval body) {
+        orgSettings.updateContractsNeedAccountsApproval(body.enabled());
+        return ResponseEntity.ok(viewOf(orgSettings.contractApprovalState()));
     }
 
     /** Body: {@code {"enabled": boolean, "validNames": [string]}}. */

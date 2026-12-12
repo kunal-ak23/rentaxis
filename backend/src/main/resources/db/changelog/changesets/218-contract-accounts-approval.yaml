@@ -41,3 +41,14 @@ databaseChangeLog:
             columns:
               - column: { name: tenant_id }
               - column: { name: accounts_submitted_at }
+  # Review #536 r1: who last switched the approval on or off, and when (an organisation-level
+  # audit of the one setting that decides whether a contract can post without accounts).
+  - changeSet:
+      id: 218-contract-accounts-approval-audit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: org_settings
+            columns:
+              - column: { name: contracts_approval_changed_at, type: timestamptz }
+              - column: { name: contracts_approval_changed_by, type: uuid }

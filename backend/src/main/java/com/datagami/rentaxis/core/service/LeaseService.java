@@ -993,7 +993,7 @@ public class LeaseService {
      * {@code propertyId} and, for a property manager, to their buildings.
      */
     @Transactional(readOnly = true)
-    public Page<LeaseDTO> accountsQueue(UUID propertyId, Pageable pageable) {
+    public Page<LeaseDTO> accountsQueue(UUID propertyId, UUID buildingId, Pageable pageable) {
         UUID tenantId = TenantContextHolder.getTenantId();
         if (tenantId == null || leaseAccessPolicy.callerIsRenter()) {
             return new PageImpl<>(List.of(), pageable, 0);
@@ -1003,7 +1003,7 @@ public class LeaseService {
         if (scoped && visible.isEmpty()) {
             return new PageImpl<>(List.of(), pageable, 0);
         }
-        return mapPage(leaseRepository.accountsQueue(tenantId, propertyId, scoped,
+        return mapPage(leaseRepository.accountsQueue(tenantId, propertyId, buildingId, scoped,
                 scoped ? visible : List.of(new UUID(0L, 0L)), pageable));
     }
 
@@ -2064,6 +2064,8 @@ public class LeaseService {
         if (lease.getStatus() != LeaseStatus.DRAFT) {
             throw new BusinessRuleViolationException("Only DRAFT leases can be deleted");
         }
+        // Review #536 r1 M1: not while accounts hold it; they return it first.
+        requireNotWithAccounts(lease);
         removeUnposted(lease);
     }
 
@@ -2680,8 +2682,21 @@ public class LeaseService {
 
         LeaseStatus previousStatus = lease.getStatus();
         lease.setStatus(LeaseStatus.DRAFT);
+        // Review #536 r1 M3: a contract waiting for accounts that the tenant rejects goes back to
+        // leasing, as if accounts had returned it: it is to be changed, so it is no longer theirs to
+        // approve. Who submitted stays; the return is the tenant's (the card says so).
+        boolean wasWithAccounts = lease.isWaitingForAccounts();
+        if (wasWithAccounts) {
+            lease.setAccountsSubmittedAt(null);
+            lease.setAccountsReturnedAt(java.time.Instant.now());
+            lease.setAccountsReturnedBy(userId);
+            lease.setAccountsReturnReason(null);
+        }
         Lease savedLease = leaseRepository.save(lease);
         recordEvent(savedLease, previousStatus, LeaseStatus.DRAFT, "Lease rejected by renter");
+        if (wasWithAccounts) {
+            recordReviewEvent(savedLease, "Returned: rejected by tenant", userId);
+        }
 
         return mapToDTO(savedLease);
     }

@@ -5,7 +5,7 @@ import { CheckCircle2, Clock, Undo2, Info } from "lucide-react";
 import type { AccountsReview } from "@/lib/api/accountsReview";
 import { ContractPackDownload } from "@/components/leases/ContractPackDownload";
 
-function fmtDateTime(iso: string | null | undefined, locale: string): string {
+export function fmtDateTime(iso: string | null | undefined, locale: string): string {
     if (!iso) return "—";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
@@ -50,10 +50,19 @@ export default function AccountsReviewCard({ review, drafting, canPrintPack }: {
                 <p className="flex items-center gap-2">
                     <Undo2 size={14} className="shrink-0 text-error" aria-hidden />
                     <span className="font-semibold">
-                        {t("returnedBy", { name: who(review.returnedByName), date: fmtDateTime(review.returnedAt, locale) })}
+                        {review.returnedByTenant
+                            ? t("returnedByTenant", { date: fmtDateTime(review.returnedAt, locale) })
+                            : t("returnedBy", { name: who(review.returnedByName), date: fmtDateTime(review.returnedAt, locale) })}
                     </span>
                 </p>
-                <p className="ps-6 whitespace-pre-wrap" data-testid="accounts-review-return-reason">{review.returnReason}</p>
+                {review.submittedByName && (
+                    <p className="ps-6 text-muted" data-testid="accounts-review-returned-submitter">
+                        {t("submittedByOnly", { name: review.submittedByName })}
+                    </p>
+                )}
+                {review.returnReason && (
+                    <p className="ps-6 whitespace-pre-wrap" data-testid="accounts-review-return-reason">{review.returnReason}</p>
+                )}
                 <p className="ps-6 text-muted">{t("returnedNext")}</p>
             </div>
         );

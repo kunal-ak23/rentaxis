@@ -43,9 +43,10 @@ public class ContractAccountsReviewController {
     @GetMapping("/accounts-queue")
     @PreAuthorize(STAFF)
     public ResponseEntity<Page<LeaseDTO>> queue(@RequestParam(required = false) UUID propertyId,
+                                                @RequestParam(required = false) UUID buildingId,
                                                 @RequestParam(defaultValue = "0") int page,
                                                 @RequestParam(defaultValue = "25") int size) {
-        return ResponseEntity.ok(service.queue(propertyId, page, size));
+        return ResponseEntity.ok(service.queue(propertyId, buildingId, page, size));
     }
 
     @GetMapping("/{id}/accounts-review")

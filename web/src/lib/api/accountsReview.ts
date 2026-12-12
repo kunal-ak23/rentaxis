@@ -18,10 +18,15 @@ export type AccountsReview = {
     returnedAt: string | null;
     returnedByName: string | null;
     returnReason: string | null;
+    /** The last return was the tenant rejecting the contract, not accounts (review #536 r1). */
+    returnedByTenant: boolean;
     approvedAt: string | null;
     approvedByName: string | null;
     version: number | null;
 };
+
+/** The organisation's switch, with who last changed it and when (null until someone does). */
+export type ContractApprovalSetting = { enabled: boolean; changedAt?: string | null; changedByName?: string | null };
 
 export const ACCOUNTS_REVIEW_CODES = [
     "CONTRACT_NOT_SUBMITTED", "CONTRACT_REVIEW_NOT_UNPOSTED", "CONTRACT_ALREADY_SUBMITTED",
@@ -40,10 +45,10 @@ export const accountsReviewApi = {
     returnToLeasing: (leaseId: string, reason: string, version?: number | null) =>
         apiSend<AccountsReview>("POST", `/leases/${leaseId}/accounts/return`, { reason, version: version ?? null }),
     /** "Waiting for accounts": oldest submission first; a manager's buildings only. */
-    queue: (params: { propertyId?: string; page?: number; size?: number } = {}) =>
+    queue: (params: { propertyId?: string; buildingId?: string; page?: number; size?: number } = {}) =>
         apiGet<Page<LeaseDetail>>(`/leases/accounts-queue${qs(params)}`),
-    getSetting: () => apiGet<{ enabled: boolean }>(`/settings/org/contract-approval`),
-    setSetting: (enabled: boolean) => apiSend<{ enabled: boolean }>("PUT", `/settings/org/contract-approval`, { enabled }),
+    getSetting: () => apiGet<ContractApprovalSetting>(`/settings/org/contract-approval`),
+    setSetting: (enabled: boolean) => apiSend<ContractApprovalSetting>("PUT", `/settings/org/contract-approval`, { enabled }),
 };
 
 /** The refusal code of an accounts-review error, when it is one of ours. */

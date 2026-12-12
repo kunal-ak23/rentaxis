@@ -338,6 +338,10 @@ class Seeder:
                 self.api.post(f"/api/v1/leases/{lid}/cheques/numbers", {"startingNumber": cheque_no(),
                                # Changeset 210: the post requires the MICR line's numbers (fictitious).
                                "routingNumber": "033020010", "accountNo": "0190000000001"})
+                # Accounts approval (client answer #2): leasing submits, accounts' approval is the
+                # post. A resumed run finds it already waiting and goes straight to the approval.
+                if not self.api.get(f"/api/v1/leases/{lid}/accounts-review").get("waitingForAccounts"):
+                    self.api.post(f"/api/v1/leases/{lid}/accounts/submit", {})
                 self.api.post(f"/api/v1/leases/{lid}/post")
                 rec["status"] = "POSTED"
             pool_map(one, plan, self.a.threads, f"year {k + 1} contracts")

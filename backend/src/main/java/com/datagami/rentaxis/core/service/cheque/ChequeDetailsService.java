@@ -392,6 +392,9 @@ public class ChequeDetailsService {
         // LeaseService#bumpVersion), so a Post dialog or tab that saw the old grid is
         // refused with 409 lease.changed.
         if (targets.stream().anyMatch(c -> c.getStatus() == ChequeStatus.DRAFT)) {
+            // Review #536 r1 I1: and like them it is refused while the contract waits for accounts
+            // (client answer #2: accounts approve the cheques leasing handed in, not a later scan's).
+            com.datagami.rentaxis.core.service.LeaseService.requireNotWithAccounts(lease);
             em.lock(lease, jakarta.persistence.LockModeType.PESSIMISTIC_FORCE_INCREMENT);
         }
         targets.forEach(c -> c.setChequeNumber(null));

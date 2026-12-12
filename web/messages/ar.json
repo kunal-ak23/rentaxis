@@ -25,7 +25,9 @@
     "returnFailed": "تعذّرت إعادة العقد.",
     "returnedBanner": "أُعيد إلى قسم التأجير.",
     "approve": "اعتماد وترحيل",
-    "approveTitle": "اعتماد العقد وترحيله"
+    "approveTitle": "اعتماد العقد وترحيله",
+    "returnedByTenant": "أُعيد إلى قسم التأجير في {date}: رفض المستأجر العقد",
+    "submittedByOnly": "أرسله {name}"
   },
   "Index": {
     "title": "مرحباً بك في مفتاح",
@@ -5690,6 +5692,7 @@
     "contractApprovalToggle": "العقود تحتاج إلى اعتماد الحسابات قبل الترحيل",
     "contractApprovalSaved": "تم الحفظ",
     "contractApprovalSaveFailed": "تعذّر حفظ الإعداد.",
+    "contractApprovalChanged": "آخر تغيير بواسطة {name} في {date}",
     "contractApprovalLoadFailed": "تعذّر تحميل إعداد اعتماد العقود.",
     "title": "الإعدادات",
     "sectionsLabel": "أقسام الإعدادات",

@@ -960,7 +960,8 @@ export default function LeaseDetailPage() {
 
                 {tab === "overview" && (
                     <div className="space-y-6">
-                        {drafting && canDraft && !readOnly && (
+                        {/* Review #536 r1 M2: not while accounts hold the contract (its money is locked server-side). */}
+                        {drafting && canDraft && !readOnly && !waitingForAccounts && (
                             <div id="lease-metadata-editor" className="scroll-mt-4">
                                 <LeaseMetadataEditor
                                     lease={lease}
@@ -1075,7 +1076,7 @@ export default function LeaseDetailPage() {
                                 {/* Spec §4b: rent-free windows — editable on a DRAFT. */}
                                 <RentFreePeriodsCard
                                     lease={lease}
-                                    editable={lease.status === "DRAFT" && canDraft}
+                                    editable={lease.status === "DRAFT" && canDraft && !waitingForAccounts}
                                     onSaved={async () => { await loadLease(); }}
                                     onStale={() => { void loadLease(); }}
                                 />
@@ -1094,7 +1095,7 @@ export default function LeaseDetailPage() {
                                 {posted && canCheques && <ContractReceiptButton leaseId={leaseId} />}
                                 <ChequeGrid
                                     cheques={cheques}
-                                    editable={drafting && canCheques && !readOnly}
+                                    editable={drafting && canCheques && !readOnly && !waitingForAccounts}
                                     onChange={setCheques}
                                     onGenerate={req => runCheques(() => leaseApi.generateCheques(leaseId, req, lease.version))}
                                     onGenerateNumbers={(n, micr) => runCheques(() => leaseApi.generateChequeNumbers(leaseId, n, micr))}
@@ -1110,7 +1111,7 @@ export default function LeaseDetailPage() {
                                     error={chequeError}
                                     onRowAction={canCheques ? openChequeAction : undefined}
                                     onCombinedReceipt={canCheques ? downloadCombinedReceipt : undefined}
-                                    onScanRow={canCheques ? c => { setScanRowId(c.id); setBulkUploadOpen(true); } : undefined}
+                                    onScanRow={canCheques && !waitingForAccounts ? c => { setScanRowId(c.id); setBulkUploadOpen(true); } : undefined}
                                     canCancelCheques={canCancelCheques}
                                     // Every row action is a transition, and
                                     // `requireCollectable` gates all of them
@@ -1119,7 +1120,7 @@ export default function LeaseDetailPage() {
                                     leaseStatus={lease.status}
                                     settlementFinalized={settlement?.status === "FINALIZED"}
                                 />
-                                {drafting && canCheques && !readOnly && cheques.length > 0 && (
+                                {drafting && canCheques && !readOnly && !waitingForAccounts && cheques.length > 0 && (
                                     <button
                                         type="button"
                                         data-testid="lease-save-cheques"
@@ -1134,7 +1135,7 @@ export default function LeaseDetailPage() {
                                         <Save size={12} /> {t("saveCheques")}
                                     </button>
                                 )}
-                                {drafting && canCheques && !readOnly && cheques.some(isScannableRow) && (
+                                {drafting && canCheques && !readOnly && !waitingForAccounts && cheques.some(isScannableRow) && (
                                     // Restored (lost in the v2 rebuild): scan the paper cheques onto a draft's grid.
                                     // Saved first — a scan attaches to a saved row — and the contract is read back after.
                                     <button

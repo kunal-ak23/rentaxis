@@ -70,4 +70,22 @@ void main() {
       expect(errorMessage(StateError('bad state'), 'fallback'), 'fallback');
     });
   });
+
+  // Review #536 r1 M5: a contract waiting for accounts is locked; the app says so plainly.
+  group('contractWithAccountsMessage', () {
+    final locked = _dioError({
+      'message': 'This contract is waiting for accounts. Ask accounts to return it to leasing before changing it.',
+      'code': 'CONTRACT_WITH_ACCOUNTS',
+    });
+
+    test('says why in English and Arabic', () {
+      expect(contractWithAccountsMessage(locked, false), contains('waiting for accounts'));
+      expect(contractWithAccountsMessage(locked, true), contains('الحسابات'));
+    });
+
+    test('is null for any other refusal or error', () {
+      expect(contractWithAccountsMessage(_dioError({'message': 'x', 'code': 'OTHER'}), false), isNull);
+      expect(contractWithAccountsMessage(StateError('bad'), false), isNull);
+    });
+  });
 }

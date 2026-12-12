@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
-import { accountsReviewApi } from "@/lib/api/accountsReview";
+import { useLocale, useTranslations } from "next-intl";
+import { accountsReviewApi, type ContractApprovalSetting } from "@/lib/api/accountsReview";
+import { fmtDateTime } from "@/components/leases/AccountsReviewCard";
 
 /**
  * Settings › Organisation: "Contracts need accounts approval before posting" (client answer
@@ -16,11 +17,13 @@ export default function ContractApprovalSettings() {
     const [loadFailed, setLoadFailed] = useState(false);
     const [saving, setSaving] = useState(false);
     const [status, setStatus] = useState<"saved" | "failed" | null>(null);
+    const [changed, setChanged] = useState<ContractApprovalSetting | null>(null);
+    const locale = useLocale();
 
     useEffect(() => {
         let live = true;
         accountsReviewApi.getSetting()
-            .then(s => { if (live) { setEnabled(!!s.enabled); setLoaded(true); } })
+            .then(s => { if (live) { setEnabled(!!s.enabled); setChanged(s); setLoaded(true); } })
             .catch(() => { if (live) setLoadFailed(true); });
         return () => { live = false; };
     }, []);
@@ -32,6 +35,7 @@ export default function ContractApprovalSettings() {
         try {
             const s = await accountsReviewApi.setSetting(next);
             setEnabled(!!s.enabled);
+            setChanged(s);
             setStatus("saved");
         } catch {
             setStatus("failed");
@@ -70,6 +74,12 @@ export default function ContractApprovalSettings() {
                 {status === "saved" && <span className="text-xs text-success" role="status">{t("contractApprovalSaved")}</span>}
                 {status === "failed" && <span className="text-xs text-error" role="alert">{t("contractApprovalSaveFailed")}</span>}
             </div>
+            {/* Review #536 r1: the switch's audit, who last changed it and when. */}
+            {changed?.changedAt && (
+                <p className="text-[11px] text-muted" data-testid="contract-approval-changed">
+                    {t("contractApprovalChanged", { name: changed.changedByName ?? "—", date: fmtDateTime(changed.changedAt, locale) })}
+                </p>
+            )}
         </section>
     );
 }

@@ -64,6 +64,7 @@ class ContractAccountsApprovalIT extends AbstractPostgresIT {
     @Autowired LandlordOrgRepository orgRepo;
     @Autowired UserRepository userRepo;
     @Autowired RenterRepository renterRepo;
+    @Autowired com.datagami.rentaxis.domain.repository.LeaseRepository leaseRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired PropertyService propertyService;
     @Autowired AccountService accountService;
@@ -204,7 +205,15 @@ class ContractAccountsApprovalIT extends AbstractPostgresIT {
         assertThat(got.getBody().get("enabled")).isEqualTo(true);
         assertThat(call(accountant, UserRole.ACCOUNTANT, HttpMethod.PUT, "/api/v1/settings/org/contract-approval",
                 Map.of("enabled", false)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(got.getBody().get("changedAt")).isNull();
         setApproval(false);
+        // Review #536 r1: the switch's audit, who and when.
+        Map<?, ?> after = call(accountant, UserRole.ACCOUNTANT, HttpMethod.GET, "/api/v1/settings/org/contract-approval", null).getBody();
+        assertThat(after.get("enabled")).isEqualTo(false);
+        assertThat(after.get("changedAt")).isNotNull();
+        assertThat(after.get("changedByName")).isNotNull();
+        assertThat(jdbc.queryForObject("select contracts_approval_changed_by from org_settings where tenant_id = ?", UUID.class, tenantId))
+                .isEqualTo(admin);
         // Another organisation's switch is its own.
         assertThat(call(otherAdmin, UserRole.TENANT_ADMIN, otherTenantId, HttpMethod.GET,
                 "/api/v1/settings/org/contract-approval", null).getBody().get("enabled")).isEqualTo(true);
@@ -268,6 +277,26 @@ class ContractAccountsApprovalIT extends AbstractPostgresIT {
         assertThat(code(numbers)).isEqualTo("CONTRACT_WITH_ACCOUNTS");
         ResponseEntity<Map> rentFree = call(admin, UserRole.TENANT_ADMIN, HttpMethod.PUT, "/api/v1/leases/" + ready + "/rent-free-periods", List.of());
         assertThat(code(rentFree)).isEqualTo("CONTRACT_WITH_ACCOUNTS");
+        // Review #536 r1 I1: a scan's bulk-attach rewriting a draft row (number, date, bank) is a grid write too.
+        UUID row1 = jdbc.queryForObject("select id from cheques where lease_id = ? order by seq_no limit 1", UUID.class, ready);
+        jdbc.update("update cheques set image_blob_path = 'it/scan-1.jpg', image_url = 'https://x/it/scan-1.jpg' where id = ?", row1);
+        Map<String, Object> item = new HashMap<>();
+        item.put("chequeId", row1.toString());
+        item.put("chequeNumber", "999123");
+        item.put("chequeDate", "2026-12-25");
+        item.put("bankName", "Other Bank");
+        item.put("imageUrl", "https://x/it/scan-1.jpg");
+        item.put("imageBlobPath", "it/scan-1.jpg");
+        item.put("imageUploadedAt", "2026-12-12T10:00:00Z");
+        String numberBefore = jdbc.queryForObject("select cheque_number from cheques where id = ?", String.class, row1);
+        ResponseEntity<Map> attach = call(manager, UserRole.PROPERTY_MANAGER, HttpMethod.POST,
+                "/api/v1/leases/" + ready + "/cheques/bulk-attach", Map.of("items", List.of(item)));
+        assertThat(code(attach)).as(String.valueOf(attach.getBody())).isEqualTo("CONTRACT_WITH_ACCOUNTS");
+        assertThat(jdbc.queryForObject("select cheque_number from cheques where id = ?", String.class, row1)).isEqualTo(numberBefore);
+        // Review #536 r1 M1: nor is a waiting draft deleted; accounts return it first.
+        ResponseEntity<Map> deleted = call(admin, UserRole.TENANT_ADMIN, HttpMethod.DELETE, "/api/v1/leases/" + ready, null);
+        assertThat(code(deleted)).isEqualTo("CONTRACT_WITH_ACCOUNTS");
+        assertThat(status(ready)).isEqualTo("DRAFT");
 
         // Accounts return it: a reason is required; leasing is not accounts.
         assertThat(returnIt(manager, UserRole.PROPERTY_MANAGER, ready, "no").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -277,6 +306,10 @@ class ContractAccountsApprovalIT extends AbstractPostgresIT {
         assertThat(returned.getBody().get("waitingForAccounts")).isEqualTo(false);
         assertThat(returned.getBody().get("returnReason")).isEqualTo("Cheque 3 is dated a Sunday");
         assertThat(returned.getBody().get("returnedByName")).isNotNull();
+        assertThat(returned.getBody().get("returnedByTenant")).isEqualTo(false);
+        // Review #536 r1: whose submission came back stays on the card.
+        assertThat(returned.getBody().get("submittedByName")).isNotNull();
+        assertThat(returned.getBody().get("submittedAt")).isNull();
         assertThat(status(ready)).isEqualTo("DRAFT");
         assertThat(code(returnIt(accountant, UserRole.ACCOUNTANT, ready, "again"))).isEqualTo("CONTRACT_NOT_WAITING_FOR_ACCOUNTS");
         // Back with leasing, so editable and not postable.
@@ -372,10 +405,52 @@ class ContractAccountsApprovalIT extends AbstractPostgresIT {
                 .containsExactly(ready2.toString(), otherBuilding.toString(), ready.toString());
         assertThat(ids(call(manager, UserRole.PROPERTY_MANAGER, HttpMethod.GET, "/api/v1/leases/accounts-queue", null)))
                 .containsExactly(ready2.toString(), ready.toString());
+        // Review #536 r1: a building (tower) filter narrows it, so the pill counts what the list shows.
+        assertThat(ids(call(accountant, UserRole.ACCOUNTANT, HttpMethod.GET,
+                "/api/v1/leases/accounts-queue?buildingId=" + UUID.randomUUID(), null))).isEmpty();
         // A posted contract leaves the queue.
         assertThat(post(accountant, UserRole.ACCOUNTANT, ready2).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(ids(call(accountant, UserRole.ACCOUNTANT, HttpMethod.GET, "/api/v1/leases/accounts-queue", null)))
                 .containsExactly(otherBuilding.toString(), ready.toString());
+    }
+
+    /** Review #536 r1 M3: the tenant rejecting a waiting contract sends it back to leasing. */
+    @Test
+    void aTenantRejectingAWaitingContractSendsItBackToLeasing() {
+        jdbc.update("update leases set status = 'PENDING_SIGNATURE' where id = ?", ready);
+        assertThat(submit(admin, UserRole.TENANT_ADMIN, ready).getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID renterUser = jdbc.queryForObject(
+                "select r.user_id from leases l join renters r on r.id = l.renter_id where l.id = ?", UUID.class, ready);
+        ResponseEntity<Map> rejected = call(renterUser, UserRole.RENTER, HttpMethod.PUT, "/api/v1/leases/" + ready + "/reject", null);
+        assertThat(rejected.getStatusCode()).as(String.valueOf(rejected.getBody())).isEqualTo(HttpStatus.OK);
+        assertThat(status(ready)).isEqualTo("DRAFT");
+
+        Map<?, ?> after = review(ready);
+        assertThat(after.get("waitingForAccounts")).isEqualTo(false);
+        assertThat(after.get("returnedByTenant")).isEqualTo(true);
+        assertThat(after.get("returnedAt")).isNotNull();
+        assertThat(after.get("submittedByName")).isNotNull();
+        assertThat(jdbc.queryForObject("select count(*) from lease_events where lease_id = ? and notes = 'Returned: rejected by tenant'",
+                Long.class, ready)).isEqualTo(1L);
+        // No longer accounts' to approve, and editable again.
+        assertThat(code(post(accountant, UserRole.ACCOUNTANT, ready))).isEqualTo("CONTRACT_NOT_SUBMITTED");
+        assertThat(code(returnIt(accountant, UserRole.ACCOUNTANT, ready, "late"))).isEqualTo("CONTRACT_NOT_WAITING_FOR_ACCOUNTS");
+        assertThat(ids(call(accountant, UserRole.ACCOUNTANT, HttpMethod.GET, "/api/v1/leases/accounts-queue", null)))
+                .doesNotContain(ready.toString());
+    }
+
+    /**
+     * Review #536 r1: the queue's own tenant clause, with no tenant filter in play (no tenant in
+     * context, so Hibernate's filter is not enabled): another organisation's waiting contract is
+     * not in this organisation's queue.
+     */
+    @Test
+    void theQueueQueryItselfKeepsToTheOrganisation() {
+        jdbc.update("update leases set accounts_submitted_at = now() where id in (?, ?)", ready, foreign);
+        TenantContextHolder.clear();
+        List<UUID> got = leaseRepo.accountsQueue(tenantId, null, null, false, List.of(new UUID(0L, 0L)),
+                org.springframework.data.domain.PageRequest.of(0, 50)).map(l -> l.getId()).getContent();
+        assertThat(got).contains(ready).doesNotContain(foreign);
     }
 
     private static List<String> ids(ResponseEntity<Map> page) {

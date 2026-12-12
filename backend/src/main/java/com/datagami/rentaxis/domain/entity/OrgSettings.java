@@ -96,6 +96,29 @@ public class OrgSettings extends BaseTenantEntity {
         this.contractsNeedAccountsApproval = contractsNeedAccountsApproval;
     }
 
+    /** Review #536 r1: who last switched the approval on or off, and when (changeset 218). */
+    @Column(name = "contracts_approval_changed_at")
+    private java.time.Instant contractsApprovalChangedAt;
+
+    @Column(name = "contracts_approval_changed_by")
+    private UUID contractsApprovalChangedBy;
+
+    public java.time.Instant getContractsApprovalChangedAt() {
+        return contractsApprovalChangedAt;
+    }
+
+    public void setContractsApprovalChangedAt(java.time.Instant contractsApprovalChangedAt) {
+        this.contractsApprovalChangedAt = contractsApprovalChangedAt;
+    }
+
+    public UUID getContractsApprovalChangedBy() {
+        return contractsApprovalChangedBy;
+    }
+
+    public void setContractsApprovalChangedBy(UUID contractsApprovalChangedBy) {
+        this.contractsApprovalChangedBy = contractsApprovalChangedBy;
+    }
+
     public boolean isPayeeCheckEnabled() {
         return payeeCheckEnabled;
     }

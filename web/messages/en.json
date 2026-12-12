@@ -25,7 +25,9 @@
     "returnFailed": "The contract could not be returned.",
     "returnedBanner": "Returned to leasing.",
     "approve": "Approve and post",
-    "approveTitle": "Approve and post the contract"
+    "approveTitle": "Approve and post the contract",
+    "returnedByTenant": "Returned to leasing on {date}: the tenant rejected the contract",
+    "submittedByOnly": "Submitted by {name}"
   },
   "Index": {
     "title": "Welcome to Miftah",
@@ -5690,6 +5692,7 @@
     "contractApprovalToggle": "Contracts need accounts approval before posting",
     "contractApprovalSaved": "Saved",
     "contractApprovalSaveFailed": "Could not save the setting.",
+    "contractApprovalChanged": "Last changed by {name} on {date}",
     "contractApprovalLoadFailed": "Could not load the contract approval setting.",
     "title": "Settings",
     "sectionsLabel": "Settings sections",

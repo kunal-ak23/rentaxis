@@ -97,6 +97,8 @@ public class ContractAccountsReviewService {
                                      boolean waitingForAccounts,
                                      Instant submittedAt, String submittedByName,
                                      Instant returnedAt, String returnedByName, String returnReason,
+                                     /* Review r1 M3: returned because the tenant rejected the contract. */
+                                     boolean returnedByTenant,
                                      Instant approvedAt, String approvedByName,
                                      Long version) {
     }
@@ -106,10 +108,13 @@ public class ContractAccountsReviewService {
         return view(readable(leaseId));
     }
 
-    /** The queue accounts work from: oldest submission first, a property manager's buildings only. */
+    /**
+     * The queue accounts work from: oldest submission first, a property manager's buildings only,
+     * narrowed to one building (tower) when the list is (review r1: the pill counts what the list shows).
+     */
     @Transactional(readOnly = true)
-    public Page<LeaseDTO> queue(UUID propertyId, int page, int size) {
-        return leaseService.accountsQueue(propertyId,
+    public Page<LeaseDTO> queue(UUID propertyId, UUID buildingId, int page, int size) {
+        return leaseService.accountsQueue(propertyId, buildingId,
                 PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100)));
     }
 
@@ -189,8 +194,8 @@ public class ContractAccountsReviewService {
         }
         LeaseService.requireVersion(lease, expectedVersion);
         UUID by = CallerIdentity.callerId();
+        // Review r1: who submitted stays, so the returned card can say whose submission came back.
         lease.setAccountsSubmittedAt(null);
-        lease.setAccountsSubmittedBy(null);
         lease.setAccountsReturnedAt(Instant.now());
         lease.setAccountsReturnedBy(by);
         lease.setAccountsReturnReason(why);
@@ -298,8 +303,16 @@ public class ContractAccountsReviewService {
                 lease.isWaitingForAccounts(),
                 lease.getAccountsSubmittedAt(), name(lease.getAccountsSubmittedBy()),
                 lease.getAccountsReturnedAt(), name(lease.getAccountsReturnedBy()), lease.getAccountsReturnReason(),
+                returnedByTenant(lease),
                 lease.getAccountsApprovedAt(), name(lease.getAccountsApprovedBy()),
                 lease.getVersion());
+    }
+
+    /** The last return was the tenant rejecting the contract ({@link LeaseService#rejectLease}), not accounts. */
+    private static boolean returnedByTenant(Lease lease) {
+        return lease.getAccountsReturnedAt() != null && lease.getAccountsReturnedBy() != null
+                && lease.getRenter() != null
+                && lease.getAccountsReturnedBy().equals(lease.getRenter().getUserId());
     }
 
     private String name(UUID userId) {

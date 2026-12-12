@@ -610,6 +610,7 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
           and l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
                            com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
           and (cast(:propertyId as java.util.UUID) is null or l.unit.property.id = :propertyId)
+          and (cast(:buildingId as java.util.UUID) is null or l.unit.building.id = :buildingId)
           and (:scoped = false or l.unit.property.id in :visible)
         order by l.accountsSubmittedAt asc, l.id asc
         """,
@@ -620,10 +621,12 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
           and l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
                            com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
           and (cast(:propertyId as java.util.UUID) is null or l.unit.property.id = :propertyId)
+          and (cast(:buildingId as java.util.UUID) is null or l.unit.building.id = :buildingId)
           and (:scoped = false or l.unit.property.id in :visible)
         """)
     Page<Lease> accountsQueue(@Param("tenantId") UUID tenantId,
                               @Param("propertyId") UUID propertyId,
+                              @Param("buildingId") UUID buildingId,
                               @Param("scoped") boolean scoped,
                               @Param("visible") java.util.Collection<UUID> visible,
                               Pageable pageable);

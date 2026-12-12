@@ -28,6 +28,22 @@ String errorMessage(Object error, String fallback) {
   return fallback;
 }
 
+/// A contract waiting for accounts (web: "Submit to accounts", client answer #2)
+/// has its figures and cheques locked: the server refuses a change with
+/// `code: CONTRACT_WITH_ACCOUNTS`. The app does not submit or approve, so it
+/// only says why, in the operator's language; null for any other error.
+String? contractWithAccountsMessage(Object error, bool ar) {
+  if (error is DioException) {
+    final body = _asErrorBody(error.response?.data);
+    if (body != null && body['code'] == 'CONTRACT_WITH_ACCOUNTS') {
+      return ar
+          ? 'هذا العقد بانتظار اعتماد الحسابات، لذا لا يمكن تغيير شيكاته الآن. اطلب من الحسابات إعادته إلى قسم التأجير أولًا.'
+          : 'This contract is waiting for accounts, so its cheques cannot be changed now. Ask accounts to return it to leasing first.';
+    }
+  }
+  return null;
+}
+
 Map<String, dynamic>? _asErrorBody(Object? data) {
   if (data is Map) return Map<String, dynamic>.from(data);
   if (data is String && data.trim().isNotEmpty) {

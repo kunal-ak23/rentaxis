@@ -285,7 +285,7 @@ function LeasesList() {
         total().then(n => put("all", String(n))).catch(() => {});
         Promise.all(TO_POST.map(st => total(st))).then(ns => put("draft", String(ns.reduce((a, b) => a + b, 0)))).catch(() => {});
         total("ACTIVE").then(n => put("active", String(n))).catch(() => {});
-        accountsReviewApi.queue({ propertyId, size: 1 }).then(p => put("accounts", String(p.totalElements ?? 0))).catch(() => {});
+        accountsReviewApi.queue({ propertyId, buildingId, size: 1 }).then(p => put("accounts", String(p.totalElements ?? 0))).catch(() => {});
         total("NOTICE_GIVEN").then(n => put("notice", String(n))).catch(() => {});
         Promise.all(ENDED.map(st => total(st))).then(ns => put("ended", String(ns.reduce((a, b) => a + b, 0)))).catch(() => {});
         leaseApi.paged({ status: "ACTIVE", propertyId, buildingId, sort: "endDate,asc", size: 100 })
@@ -330,7 +330,7 @@ function LeasesList() {
                 // Client answer #2: the queue accounts work from, oldest submission first.
                 // The search box does not narrow it (the queue is short by nature).
                 const data = await accountsReviewApi.queue({ propertyId: propertyFilter || undefined,
-                    page: Math.max(currentPage - 1, 0), size: itemsPerPage });
+                    buildingId: buildingFilter || undefined, page: Math.max(currentPage - 1, 0), size: itemsPerPage });
                 if (!isCurrent()) return;
                 setLeases(data.content ?? []);
                 setTotalItems(data.totalElements ?? 0);
