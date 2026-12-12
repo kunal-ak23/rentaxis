@@ -12,7 +12,8 @@ import {
 import { cn } from "@/lib/utils";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { fmtAmount, ledgerApi } from "@/lib/api/ledger";
-import { NumberInput, focusFirstInvalidMoney } from "@/components/ui/NumberInput";
+import { MoneyTextInput, NumberInput, focusFirstInvalidMoney, moneyTextInvalid } from "@/components/ui/NumberInput";
+import { moneyValueOrNull } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import AccountPicker from "@/components/finance/AccountPicker";
@@ -23,8 +24,8 @@ import { codedOf, serverText } from "@/components/finance/bankrec/serverText";
 import { clampIso, fmtIsoDate, isoDayAfter, maxIso, todayIso } from "@/components/leases/leaseMath";
 import { businessTodayIso, isAfterBusinessToday } from "@/lib/businessDate";
 import {
-    balanceBeforeDepositOf, groupFeeRefunds, netRefundOf, refundPayableOf, round2, toSaveLines, totalOf, totalVatOf,
-    withLineVat, type SettlementRow,
+    balanceBeforeDepositOf, forfeitableOf, forfeitedOf, groupFeeRefunds, netRefundOf, refundPayableOf, round2,
+    toSaveLines, totalOf, totalVatOf, withLineVat, type SettlementRow,
 } from "@/components/leases/settlementMath";
 import RecordSettlementPaymentDialog from "@/components/leases/RecordSettlementPaymentDialog";
 import {
@@ -236,6 +237,10 @@ export default function SettlementPage() {
     const [notes, setNotes] = useState("");
     /** Plan A7: apply the deposit against the balance (default off: held and refunded separately). */
     const [applyDeposit, setApplyDeposit] = useState(false);
+    /** Client answer #15: forfeit the deposit left after the deductions (termination only). */
+    const [forfeit, setForfeit] = useState(false);
+    /** #15: the part to forfeit, as typed; "" = all of the remainder. */
+    const [forfeitText, setForfeitText] = useState("");
     const [dirty, setDirty] = useState(false);
     /** Plan A7: "Run recognition now" for an ended contract, and what it did. */
     const [recognising, setRecognising] = useState(false);
@@ -310,6 +315,8 @@ export default function SettlementPage() {
             setRows(rowsOf(saved));
             setNotes(saved?.notes ?? "");
             setApplyDeposit(saved?.applyDeposit ?? live.depositApplied ?? false);
+            setForfeit(saved?.forfeitDeposit ?? live.forfeitDeposit ?? false);
+            setForfeitText(saved?.forfeitAmount != null ? saved.forfeitAmount.toFixed(2) : "");
             setLockedThrough(fiscal?.booksLockedThrough ?? null);
             setDirty(false);
         } catch (e) {
@@ -409,11 +416,18 @@ export default function SettlementPage() {
                 netRefund: round2((storedRow.refundAmount ?? 0) - (storedRow.balanceDue ?? 0) - (applied ? 0 : deposits)),
                 // F14-61: what the STL booked, from the stored row.
                 totalDeductionVat: vat,
+                depositForfeited: storedRow.depositForfeited ?? 0,
+                depositForfeitable: 0,
             };
         }
         if (!statement) return null;
-        const net = netRefundOf(statement, rows, applyDeposit);
+        // #15: deductions first, then the forfeit of what is left of the deposit.
+        const forfeitable = forfeitableOf(statement, rows);
+        const forfeited = forfeitedOf(forfeitable, forfeit, applyDeposit, forfeitText.trim() === "" ? null : moneyValueOrNull(forfeitText));
+        const net = round2(netRefundOf(statement, rows, applyDeposit) - forfeited);
         return {
+            depositForfeited: forfeited,
+            depositForfeitable: forfeitable,
             depositApplied: applyDeposit,
             balanceBeforeDeposit: balanceBeforeDepositOf(statement, rows),
             refundPayable: refundPayableOf(net, statement.depositsHeld, applyDeposit),
@@ -427,7 +441,11 @@ export default function SettlementPage() {
             netRefund: net,
             totalDeductionVat: totalVatOf(pricedRows),
         };
-    }, [finalized, storedRow, statement, rows, pricedRows, applyDeposit]);
+    }, [finalized, storedRow, statement, rows, pricedRows, applyDeposit, forfeit, forfeitText]);
+    /** #15: a typed forfeit beyond what is left, or not a money amount. */
+    const forfeitTyped = forfeitText.trim() === "" ? null : moneyValueOrNull(forfeitText);
+    const forfeitInvalid = forfeit && forfeitText.trim() !== "" && (moneyTextInvalid(forfeitText) || forfeitTyped == null
+        || forfeitTyped <= 0 || forfeitTyped > (shown?.depositForfeitable ?? 0) + 0.001);
 
     const netRefund = shown?.netRefund ?? 0;
     // Plan A7: finalise makes the deposit refundable when it is not applied, so the
@@ -436,7 +454,11 @@ export default function SettlementPage() {
     // Absent means 0 — the same thing the screen shows when the register really
     // is empty, and finalise re-checks it either way.
     const instrumentsOutstanding = statement?.instrumentsOutstanding ?? 0;
-    const needsAcknowledgement = refunds && (instrumentsOutstanding > 0 || ackDemanded);
+    // Review #534 m4: forfeiting hands the deposit over for good too, so it asks as a refund does.
+    const forfeits = (shown?.depositForfeited ?? 0) > 0;
+    const needsAcknowledgement = (refunds || forfeits) && (instrumentsOutstanding > 0 || ackDemanded);
+    // Review #534 I1: a changed overstay still waiting for approval would lapse on finalise.
+    const overstayPending = statement?.overstayPending ?? 0;
 
     // Break-it R3 money3 N5: a settlement records a move-out that has happened and
     // cannot be undone, so it is not dated after today (Dubai) — the server refuses it too.
@@ -448,6 +470,7 @@ export default function SettlementPage() {
         && !dirty
         && !!settlementDate
         && !settlementAfterToday
+        && overstayPending <= 0
         && (!needsAcknowledgement || acknowledged);
 
     /**
@@ -461,6 +484,7 @@ export default function SettlementPage() {
      */
     const finalizeReasons = [
         needsAcknowledgement && !acknowledged ? "settlement-acknowledge-required" : null,
+        overstayPending > 0 ? "settlement-overstay-pending" : null,
         dirty ? "settlement-unsaved" : null,
     ].filter(Boolean) as string[];
 
@@ -526,6 +550,8 @@ export default function SettlementPage() {
                 notes: notes.trim() || null,
                 deductions: toSaveLines(rows),
                 applyDeposit,
+                forfeitDeposit: forfeit,
+                forfeitAmount: forfeit && forfeitTyped != null ? forfeitTyped : null,
             });
             setStoredRow(saved);
             setRows(rowsOf(saved));
@@ -533,7 +559,8 @@ export default function SettlementPage() {
             // The lines moved, so the ledger's answer did too.
             setStatement(await settlementApi.statement(leaseId));
         } catch (e) {
-            setSaveError(e instanceof ApiError ? e.message : t("saveFailed"));
+            // Review #534 N11: a coded refusal in the user's language; English is the fallback.
+            setSaveError(e instanceof ApiError ? serverText(tCommon, e) || e.message : t("saveFailed"));
         } finally {
             setSaving(false);
         }
@@ -550,6 +577,8 @@ export default function SettlementPage() {
                 // Break-it R2 money2 F5: the net refund this page showed; a settlement
                 // changed since (another tab saved a deduction) is refused, not posted.
                 expectedNetRefund: statement?.netRefund,
+                // Review #534 m2: and the forfeit it showed, which "forfeit all" lets float.
+                expectedDepositForfeited: statement?.depositForfeited,
             });
             setStoredRow(saved);
             setRows(rowsOf(saved));
@@ -1063,12 +1092,17 @@ export default function SettlementPage() {
                     ) : (
                         <Row label={t("depositHeldSeparately")} value={fmtAmount(shown.depositsHeld)} testId="settlement-deposit-separate" />
                     )}
+                    {shown.depositForfeited > 0 && (
+                        <Row label={t("depositForfeited")} value={`+ ${fmtAmount(shown.depositForfeited)}`} tone="error" testId="settlement-deposit-forfeited" />
+                    )}
                     {editable && shown.depositsHeld > 0 && (
                         <label className="flex items-start gap-2 text-xs text-foreground">
                             <input
                                 type="checkbox"
                                 data-testid="settlement-apply-deposit"
                                 checked={applyDeposit}
+                                // #15: a forfeit takes the deductions off the deposit first, so it keeps it applied.
+                                disabled={forfeit}
                                 onChange={e => { setApplyDeposit(e.target.checked); setDirty(true); }}
                                 className="mt-0.5"
                             />
@@ -1077,6 +1111,47 @@ export default function SettlementPage() {
                                 <span className="block text-[11px] text-muted">{t("applyDepositHint")}</span>
                             </span>
                         </label>
+                    )}
+                    {editable && statement?.forfeitAllowed && shown.depositsHeld > 0 && (
+                        <div className="space-y-2" data-testid="settlement-forfeit">
+                            <label className="flex items-start gap-2 text-xs text-foreground">
+                                <input
+                                    type="checkbox"
+                                    data-testid="settlement-forfeit-deposit"
+                                    checked={forfeit}
+                                    onChange={e => {
+                                        setForfeit(e.target.checked);
+                                        if (e.target.checked) setApplyDeposit(true);
+                                        else setForfeitText("");
+                                        setDirty(true);
+                                    }}
+                                    className="mt-0.5"
+                                />
+                                <span>
+                                    {t("forfeitDeposit")}
+                                    <span className="block text-[11px] text-muted">{t("forfeitDepositHint")}</span>
+                                </span>
+                            </label>
+                            {forfeit && (shown.depositForfeitable > 0 ? (
+                                <label className="flex flex-col gap-1 ps-6 text-xs">
+                                    <span className="text-muted">{t("forfeitAmount")}</span>
+                                    <MoneyTextInput
+                                        data-testid="settlement-forfeit-amount"
+                                        className="w-48 rounded-lg border border-border bg-input px-2 py-1"
+                                        value={forfeitText}
+                                        placeholder={shown.depositForfeitable.toFixed(2)}
+                                        onChange={v => { setForfeitText(v); setDirty(true); }}
+                                    />
+                                    <span className={cn("text-[11px]", forfeitInvalid ? "text-error" : "text-muted")} data-testid="settlement-forfeit-hint">
+                                        {forfeitInvalid
+                                            ? t("forfeitAmountTooMuch", { max: fmtAmount(shown.depositForfeitable) })
+                                            : t("forfeitAmountHint", { max: fmtAmount(shown.depositForfeitable) })}
+                                    </span>
+                                </label>
+                            ) : (
+                                <p className="ps-6 text-[11px] text-error" data-testid="settlement-forfeit-nothing">{t("forfeitNothingLeft")}</p>
+                            ))}
+                        </div>
                     )}
                     <div className="border-t-2 border-border pt-3 flex justify-between items-center">
                         <span className="text-sm font-bold text-foreground">
@@ -1262,8 +1337,8 @@ export default function SettlementPage() {
                                   asks without inventing an amount.
                                 */}
                                 {instrumentsOutstanding > 0
-                                    ? t("acknowledgeOutstanding", { amount: fmtAmount(instrumentsOutstanding) })
-                                    : t("acknowledgeOutstandingUnknown")}
+                                    ? t(refunds ? "acknowledgeOutstanding" : "acknowledgeForfeit", { amount: fmtAmount(instrumentsOutstanding) })
+                                    : t(refunds ? "acknowledgeOutstandingUnknown" : "acknowledgeForfeitUnknown")}
                                 {!acknowledged && (
                                     <span id="settlement-acknowledge-required" className="block mt-0.5">
                                         {t("acknowledgeRequired")}
@@ -1275,6 +1350,11 @@ export default function SettlementPage() {
 
                     {saveError && <p className="text-xs text-error" data-testid="settlement-save-error">{saveError}</p>}
                     {finalizeError && <p className="text-xs text-error" data-testid="settlement-finalize-error">{finalizeError}</p>}
+                    {editable && overstayPending > 0 && (
+                        <p id="settlement-overstay-pending" className="text-xs text-warning" data-testid="settlement-overstay-pending">
+                            {t("overstayPending", { amount: fmtAmount(overstayPending) })}
+                        </p>
+                    )}
                     {dirty && (
                         <p id="settlement-unsaved" className="text-[11px] text-warning" data-testid="settlement-unsaved">
                             {t("unsavedChanges")}
@@ -1286,7 +1366,7 @@ export default function SettlementPage() {
                             type="button"
                             data-testid="settlement-save-draft"
                             onClick={saveDraft}
-                            disabled={saving}
+                            disabled={saving || forfeitInvalid}
                             className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold border border-primary text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {saving ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
@@ -1327,6 +1407,12 @@ export default function SettlementPage() {
                         {statement.netRefund >= 0
                             ? t("confirmRefund", { amount: fmtAmount(statement.netRefund) })
                             : t("confirmBalanceDue", { amount: fmtAmount(-statement.netRefund) })}
+                    </p>
+                )}
+                {/* Review #534 m3: an STL is never reversed, so the forfeit is named before it posts. */}
+                {statement && (statement.depositForfeited ?? 0) > 0 && (
+                    <p className="text-xs font-semibold tabular-nums text-error" data-testid="settlement-finalize-forfeited">
+                        {t("confirmForfeited", { amount: fmtAmount(statement.depositForfeited ?? 0) })}
                     </p>
                 )}
                 {statement && !statement.depositApplied && (statement.depositRefundable ?? 0) > 0 && (

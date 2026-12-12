@@ -857,3 +857,99 @@ describe("Plan A7: termination settlement", () => {
         expect(api.recordPayment.mock.calls[1][1]).toMatchObject({ notOnStatement: true });
     });
 });
+
+/** Client answer #15: forfeit the deposit on a termination — deductions first, then the rest is kept. */
+describe("Forfeit the security deposit", () => {
+    it("forfeits what the deductions leave, applies the deposit, and saves the choice", async () => {
+        // −164.38 owed to the tenant, 10,000 deposit: all 10,000 can be forfeited; the credit is still refunded.
+        api.statement.mockResolvedValue(statement({ depositApplied: false, forfeitAllowed: true }));
+        api.get.mockResolvedValue(stored({ applyDeposit: false }));
+        renderPage();
+        const box = await screen.findByTestId("settlement-forfeit-deposit");
+        fireEvent.click(box);
+        expect(screen.getByTestId("settlement-apply-deposit")).toBeChecked();
+        expect(screen.getByTestId("settlement-apply-deposit")).toBeDisabled();
+        expect(screen.getByTestId("settlement-deposit-forfeited")).toHaveTextContent("10,000.00");
+        expect(screen.getByTestId("settlement-net-refund")).toHaveTextContent("164.38");
+        expect(screen.getByTestId("settlement-forfeit-hint")).toHaveTextContent("10,000.00");
+
+        fireEvent.change(screen.getByTestId("settlement-forfeit-amount"), { target: { value: "4000" } });
+        expect(screen.getByTestId("settlement-deposit-forfeited")).toHaveTextContent("4,000.00");
+        expect(screen.getByTestId("settlement-net-refund")).toHaveTextContent("6,164.38");
+
+        fireEvent.change(screen.getByTestId("settlement-forfeit-amount"), { target: { value: "10000.01" } });
+        expect(screen.getByTestId("settlement-save-draft")).toBeDisabled();
+        fireEvent.change(screen.getByTestId("settlement-forfeit-amount"), { target: { value: "4000" } });
+        fireEvent.click(screen.getByTestId("settlement-save-draft"));
+        await waitFor(() => expect(api.saveDraft).toHaveBeenCalled());
+        expect(api.saveDraft.mock.calls[0][1]).toMatchObject({ applyDeposit: true, forfeitDeposit: true, forfeitAmount: 4000 });
+    });
+
+    it("is not offered on a contract that was not terminated", async () => {
+        api.statement.mockResolvedValue(statement({ forfeitAllowed: false }));
+        renderPage();
+        await screen.findByTestId("settlement-earned-rent");
+        expect(screen.queryByTestId("settlement-forfeit-deposit")).not.toBeInTheDocument();
+    });
+
+    /** A saved "forfeit all" draft: 10,000 forfeited, the 164.38 credit still refunded. */
+    const forfeitDraft = (over: Partial<SettlementStatement> = {}) => {
+        api.statement.mockResolvedValue(statement({ forfeitAllowed: true, forfeitDeposit: true,
+            depositForfeitable: 10000, depositForfeited: 10000, netRefund: 164.38, ...over }));
+        api.get.mockResolvedValue(stored({ forfeitDeposit: true, forfeitAmount: null }));
+    };
+
+    it("names the forfeit in the finalise confirm and sends the forfeit it showed (review #534 m2, m3)", async () => {
+        forfeitDraft();
+        renderPage();
+        await waitFor(() => expect(screen.getByTestId("settlement-finalize")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("settlement-finalize"));
+        expect(await screen.findByTestId("settlement-finalize-forfeited")).toHaveTextContent("10,000.00");
+        fireEvent.click(screen.getByTestId("settlement-finalize-confirm"));
+        await waitFor(() => expect(api.finalize).toHaveBeenCalledWith("lease-1",
+            expect.objectContaining({ expectedNetRefund: 164.38, expectedDepositForfeited: 10000 })));
+    });
+
+    it("asks the acknowledgement for a forfeit over an outstanding register, refund or not (review #534 m4)", async () => {
+        // Nothing owed either way: the whole deposit is forfeited and nothing is refunded.
+        forfeitDraft({ receivableBalance: 0, netRefund: 0, instrumentsOutstanding: 600 });
+        renderPage();
+        const ack = await screen.findByTestId("settlement-acknowledge");
+        expect(ack.closest("label")).toHaveTextContent(/forfeiting this deposit although 600\.00/);
+        expect(screen.getByTestId("settlement-finalize")).toBeDisabled();
+        fireEvent.click(ack);
+        await waitFor(() => expect(screen.getByTestId("settlement-finalize")).toBeEnabled());
+    });
+
+    it("reads a refused save in the user's language, not the server's English (review #534 N11)", async () => {
+        api.statement.mockResolvedValue(statement({ depositApplied: false, forfeitAllowed: true }));
+        api.get.mockResolvedValue(stored({ applyDeposit: false }));
+        api.saveDraft.mockRejectedValueOnce(new ApiError(422, "server words",
+            JSON.stringify({ code: "settlement.forfeitNeedsApply", message: "server words" })));
+        renderPage();
+        fireEvent.click(await screen.findByTestId("settlement-forfeit-deposit"));
+        fireEvent.click(screen.getByTestId("settlement-save-draft"));
+        const error = await screen.findByTestId("settlement-save-error");
+        expect(error).toHaveTextContent(en.Common.errors.settlement.forfeitNeedsApply);
+        expect(error).not.toHaveTextContent("server words");
+    });
+
+    it("shows a finalised forfeit from the stored row", async () => {
+        api.get.mockResolvedValue(stored({ status: "FINALIZED", journalId: "j9", journalNumber: "STL/2026/0004",
+            settlementDate: "2026-07-05", refundAmount: 164.38, depositForfeited: 10000, forfeitDeposit: true }));
+        renderPage();
+        expect(await screen.findByTestId("settlement-deposit-forfeited")).toHaveTextContent("10,000.00");
+        expect(screen.queryByTestId("settlement-forfeit-deposit")).not.toBeInTheDocument();
+    });
+});
+
+/** Review #534 I1: finalising would lapse a changed overstay still waiting for approval. */
+describe("An overstay waiting for approval", () => {
+    it("says so and keeps Finalize disabled until it is decided", async () => {
+        api.statement.mockResolvedValue(statement({ overstayPending: 5000 }));
+        renderPage();
+        expect(await screen.findByTestId("settlement-overstay-pending")).toHaveTextContent("5,000.00");
+        expect(screen.getByTestId("settlement-finalize")).toBeDisabled();
+        expect(screen.getByTestId("settlement-finalize")).toHaveAccessibleDescription(/waiting for approval/);
+    });
+});

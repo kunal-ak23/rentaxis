@@ -82,6 +82,13 @@ public class SettlementResponseDTO {
     /** Plan A7 review (M3): deposit applied against the balance after finalise. */
     private BigDecimal depositAppliedAfter;
 
+    /** Client answer #15: the draft keeps (forfeits) the deposit left after the deductions. */
+    private boolean forfeitDeposit;
+    /** #15: the part of that remainder asked for; null = all of it. */
+    private BigDecimal forfeitAmount;
+    /** #15: what the settlement credits (credited, once FINALIZED) to forfeited income. */
+    private BigDecimal depositForfeited;
+
     private List<DeductionDTO> deductions;
 
     @Getter

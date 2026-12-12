@@ -195,13 +195,14 @@ export default function PenaltyQueue({ userRole, leaseId, propertyId, status }: 
             ) : (
                 <div className="bg-surface border border-border rounded-xl overflow-hidden shadow-sm">
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[880px]">
+                        <table className="w-full min-w-[1040px]">
                             <thead>
                                 <tr className="bg-input/50">
                                     <th className={th}>{t("tenant")}</th>
                                     <th className={th}>{tLedger("propertyFilter")}</th>
                                     <th className={th}>{tl("chequeNo")}</th>
                                     <th className={th}>{t("failureReason")}</th>
+                                    <th className={th}>{t("overstayBasis")}</th>
                                     <th className={`${th} text-end`}>{tl("amount")}</th>
                                     <th className={th}>{t("proposedAt")}</th>
                                     <th className={th}>{tl("actions")}</th>
@@ -256,6 +257,37 @@ export default function PenaltyQueue({ userRole, leaseId, propertyId, status }: 
                                                     {tl("penaltyIncidentDate")}: {fmtIsoDate(p.incidentDate, locale)}
                                                 </span>
                                             )}
+                                        </td>
+                                        <td className={`${td} text-[11px]`} data-testid={`penalty-basis-${i}`}>
+                                            {/* Client answer #14: which rent an overstay was priced from, and any change. */}
+                                            {p.overstayBasis ? (
+                                                <>
+                                                    {p.overstayBasis.rent != null && (
+                                                        <span className="block">
+                                                            {t("overstayBasisRent", {
+                                                                rent: fmtAmount(p.overstayBasis.rent),
+                                                                from: p.overstayBasis.rentFrom ? fmtIsoDate(p.overstayBasis.rentFrom, locale) : "—",
+                                                                to: p.overstayBasis.rentTo ? fmtIsoDate(p.overstayBasis.rentTo, locale) : "—",
+                                                            })}
+                                                        </span>
+                                                    )}
+                                                    <span className="block text-muted">
+                                                        {t("overstayBasisCalc", {
+                                                            rate: fmtAmount(p.overstayBasis.dayRate ?? 0),
+                                                            days: p.overstayBasis.days ?? 0,
+                                                            computed: fmtAmount(p.overstayBasis.computedAmount),
+                                                        })}
+                                                    </span>
+                                                    {p.overstayBasis.overrideReason && (
+                                                        <span className="block text-warning" data-testid={`penalty-basis-changed-${i}`}>
+                                                            {t("overstayChanged", {
+                                                                computed: fmtAmount(p.overstayBasis.computedAmount),
+                                                                reason: p.overstayBasis.overrideReason,
+                                                            })}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            ) : <span className="text-muted">—</span>}
                                         </td>
                                         <td className={`${td} text-end tabular-nums font-semibold`}>
                                             {fmtAmount(p.amount)}
@@ -323,7 +355,7 @@ export default function PenaltyQueue({ userRole, leaseId, propertyId, status }: 
                                 ))}
                                 {rows.length === 0 && (
                                     <tr>
-                                        <td className={`${td} text-muted text-center py-6`} colSpan={7}>
+                                        <td className={`${td} text-muted text-center py-6`} colSpan={8}>
                                             {t("noPenaltiesQueue")}
                                         </td>
                                     </tr>
@@ -364,6 +396,10 @@ export default function PenaltyQueue({ userRole, leaseId, propertyId, status }: 
                 confirmTestId={decision ? `penalty-${decision.action}-confirm` : "penalty-decision-confirm"}
             >
                 <div className="space-y-3">
+                    {/* A refusal reads inside the dialog that caused it, not behind it. */}
+                    {actionError && (
+                        <p role="alert" className="text-[11px] text-error" data-testid="penalty-dialog-error">{actionError}</p>
+                    )}
                     {decision?.action === "approve" && (
                         // F15-18: what approval charges the renter, VAT included, before it is approved.
                         <dl className="grid grid-cols-3 gap-2 text-xs bg-input/60 rounded-lg px-3 py-2" data-testid="penalty-approve-breakdown">

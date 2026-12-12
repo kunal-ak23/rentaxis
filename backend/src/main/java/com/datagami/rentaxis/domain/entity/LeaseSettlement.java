@@ -96,6 +96,21 @@ public class LeaseSettlement extends BaseTenantEntity {
     @Column(name = "apply_deposit", nullable = false)
     private boolean applyDeposit;
 
+    /**
+     * Client answer #15 (11 Dec 2026): on a termination, keep the security deposit left after
+     * the deductions instead of refunding it — credited to FORFEITED_INCOME by the STL.
+     */
+    @Column(name = "forfeit_deposit", nullable = false)
+    private boolean forfeitDeposit;
+
+    /** #15: the part of that remainder to keep; null = all of it. */
+    @Column(name = "forfeit_amount", precision = 14, scale = 2)
+    private BigDecimal forfeitAmount;
+
+    /** #15: what the finalised STL credited to FORFEITED_INCOME (0 when nothing was forfeited). */
+    @Column(name = "deposit_forfeited", nullable = false, precision = 14, scale = 2)
+    private BigDecimal depositForfeited = BigDecimal.ZERO;
+
     /** The last settlement-payment row on the register (plan A7); before A7, the CASH row finalise raised. */
     @Column(name = "collection_cheque_id")
     private UUID collectionChequeId;
