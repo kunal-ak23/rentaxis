@@ -1,0 +1,50 @@
+# Client answers of 11 Dec 2026, #14 and #15.
+#
+# #14 Overstay: a use-and-occupation charge keeps the figures it was priced from (the RENT
+# line(s) covering the old end date: their rent and window, the day rate, the days held
+# over) and the amount the system computed. When the user charged a different amount at
+# move-out, amount_override_reason says why; such a charge stays PROPOSED for approval.
+#
+# #15 Termination settlement: forfeit_deposit turns on "forfeit the security deposit";
+# forfeit_amount is the part of the deposit left after the deductions that is kept (null =
+# all of it); deposit_forfeited is what the finalised STL credited to FORFEITED_INCOME.
+databaseChangeLog:
+  - changeSet:
+      id: 217-overstay-basis-and-deposit-forfeit
+      author: claude
+      changes:
+        - addColumn:
+            tableName: penalty_assessments
+            columns:
+              - column: { name: basis_rent, type: "numeric(14,2)" }
+              - column: { name: basis_rent_from, type: date }
+              - column: { name: basis_rent_to, type: date }
+              - column: { name: basis_day_rate, type: "numeric(18,6)" }
+              - column: { name: basis_days, type: int }
+              - column: { name: computed_amount, type: "numeric(14,2)" }
+              - column: { name: amount_override_reason, type: text }
+        - addColumn:
+            tableName: lease_settlements
+            columns:
+              - column:
+                  name: forfeit_deposit
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints: { nullable: false }
+              - column: { name: forfeit_amount, type: "numeric(14,2)" }
+              - column:
+                  name: deposit_forfeited
+                  type: "numeric(14,2)"
+                  defaultValueNumeric: 0
+                  constraints: { nullable: false }
+      rollback:
+        - dropColumn: { tableName: lease_settlements, columnName: deposit_forfeited }
+        - dropColumn: { tableName: lease_settlements, columnName: forfeit_amount }
+        - dropColumn: { tableName: lease_settlements, columnName: forfeit_deposit }
+        - dropColumn: { tableName: penalty_assessments, columnName: amount_override_reason }
+        - dropColumn: { tableName: penalty_assessments, columnName: computed_amount }
+        - dropColumn: { tableName: penalty_assessments, columnName: basis_days }
+        - dropColumn: { tableName: penalty_assessments, columnName: basis_day_rate }
+        - dropColumn: { tableName: penalty_assessments, columnName: basis_rent_to }
+        - dropColumn: { tableName: penalty_assessments, columnName: basis_rent_from }
+        - dropColumn: { tableName: penalty_assessments, columnName: basis_rent }

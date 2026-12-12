@@ -2705,7 +2705,16 @@
       "days": "{days} days at {rate} a day",
       "monthDays": "{days} days",
       "total": "Use and occupation",
-      "failed": "Could not close the hold. Try again."
+      "failed": "Could not close the hold. Try again.",
+      "vacateConfirmForApproval": "Send for approval and close",
+      "basisRent": "Rent used (old term)",
+      "basisDayRate": "Day rate",
+      "basisDays": "Days held over",
+      "computed": "Computed use and occupation",
+      "amountToCharge": "Amount to charge",
+      "amountInvalid": "Enter an amount above zero.",
+      "reason": "Reason for the change",
+      "needsApproval": "The amount differs from the computed {computed}. The charge will wait for approval by another admin or accountant; nothing is charged until then."
     },
     "scanReloadFailed": "The cheque scans were attached, but the contract could not be read back. Reopen the contract before changing the cheques.",
     "belowExpectedRent": "This unit asks {expected} a year. This contract works out at {annual} a year — {gap} below.",
@@ -3315,6 +3324,10 @@
     "reduce": "Reduce",
     "reverse": "Reverse",
     "reducedFrom": "reduced from {amount}",
+    "overstayBasis": "Basis",
+    "overstayBasisRent": "Rent {rent} ({from} – {to})",
+    "overstayBasisCalc": "{rate} a day × {days} days = {computed}",
+    "overstayChanged": "Changed from {computed}: {reason}",
     "newAmount": "New amount",
     "reduceAmountInvalid": "Must be more than 0 and less than the current amount ({amount}).",
     "decisionNoteRequired": "A reason is required.",
@@ -3329,7 +3342,7 @@
       "BOOKING_FEE": "Booking Fee",
       "JOURNAL_VOUCHER": "Journal Voucher",
       "CHEQUE_RETURN": "Cheque Return",
-      "LATE_PAYMENT": "Late Payment",
+      "USE_AND_OCCUPATION": "Overstay (use and occupation)", "LATE_PAYMENT": "Late Payment",
       "OTHER": "Other"
     },
     "penaltyDescription": {
@@ -3449,7 +3462,12 @@
       },
       "recognition": { "leaseNotEnded": "Recognition can be run early only for a contract that has been terminated or has expired." },
       "settlement": { "dateBeforeSettlement": "This is dated {date}, before the settlement ({settled}). Date it on or after the settlement.", "nothingToApply": "There is no deposit left to apply, or nothing is outstanding on the balance.", "paymentBeforeFinalise": "Finalise the settlement before recording a payment.", "nothingOutstanding": "Nothing is outstanding from the tenant on this contract.", "paymentTooMuch": "The payment is more than the {max} outstanding.", "unearnedFeeTooMuch": "The unearned part of this fee is {max}; the refund cannot be more.", "unearnedFeeNotOffered": "Only a periodic fee without VAT that this contract (brought over from the previous system) took to income at posting can be refunded for its unearned days, and only while the contract was not transferred to another unit. This account carries none.",
-        "changed": "This settlement changed since you opened it. Review it again; nothing was posted."
+        "changed": "This settlement changed since you opened it. Review it again; nothing was posted.",
+        "forfeitNotTerminated": "Only a terminated contract's security deposit can be forfeited.",
+        "forfeitNeedsApply": "To forfeit the deposit, apply it against the balance first: the deductions come off the deposit, and what is left is forfeited.",
+        "nothingToForfeit": "Nothing is left of the deposit to forfeit after the deductions.",
+        "forfeitTooMuch": "The deposit forfeited must be more than zero and at most {max}, what is left of the deposit after the deductions.",
+        "overstayPending": "An overstay charge of {amount} is waiting for approval. Approve or waive it in the contract's penalties before finalising the settlement."
       },
       "fiscal": {
         "recognitionPendingForLock": "Run month-end recognition through {through} first: {count} recognition period(s) ending on or before it are not posted yet ({months}). Locking the books now would leave that rent unrecognised.",
@@ -3507,8 +3525,10 @@
         "collected": "This charge was already collected; issue a refund or credit instead.",
         "writtenOff": "This charge was written off as a bad debt; reverse the write-off first.",
         "vatOnNonVatLease": "This lease carries no VAT, so the charge cannot either.",
-        "reverseBeforeCharge": "A reversal cannot be dated before the penalty was charged ({charged})."
+        "reverseBeforeCharge": "A reversal cannot be dated before the penalty was charged ({charged}).",
+        "approverIsProposer": "You changed this overstay charge's amount, so another admin or accountant must approve it."
       },
+      "holdover": {"reasonRequired": "Say why the overstay amount was changed from the computed {computed}.", "nothingToCharge": "The tenant did not stay past the old end date, so there is no overstay to charge.", "amountTooHigh": "An overstay amount can be at most {max}, ten times the computed amount."},
       "openingBalances": {
         "locked": "The books are locked through {locked}. The opening balances are dated {date} and cannot change while that period is locked.",
         "reasonRequired": "A reason is required."
@@ -3746,7 +3766,7 @@
     "accessDenied": "Ending a contract is limited to finance roles.",
     "previewOnly": "You can price a termination on this contract, but ending it posts journals and is limited to finance roles."
   },
-  "Settlement": { "applyDepositAfter": "Apply deposit against balance ({amount})", "applyDepositFailed": "The deposit could not be applied.", "depositAppliedNote": "Deposit of {amount} applied against the balance.", "refundWhileOwed": "The tenant still owes {amount} on this contract. Tick to pay the deposit refund anyway, or apply the deposit against the balance instead.", "printStatement": "Download statement (PDF)", "printSaveFirst": "Save the draft to print it", "runRecognitionNow": "Run recognition now", "recognitionRunDone": "Recognised {count, plural, =0 {nothing new} one {# period} other {# periods}} ({amount}) up to {date}.{waiting, plural, =0 {} other { # still waiting for the contract to end.}}{locked, plural, =0 {} other { # in locked months left to the catch-up.}}", "recognitionRunFailed": "Recognition could not be run.", "payableBeforeDeposit": "Payable by the tenant (before deposit)", "owedBeforeDeposit": "Owed to the tenant (before deposit)", "depositApplied": "Security deposit applied", "depositHeldSeparately": "Security deposit held (not netted)", "depositRefundableSeparately": "Deposit refundable to the tenant", "applyDeposit": "Apply the deposit against the balance", "applyDepositHint": "Off: the deposit is shown and refunded separately, and the balance stays on the tenant's account.", "confirmDepositRefundable": "The security deposit of {amount} becomes refundable to the tenant.", "confirmNoPayment": "Finalising posts the charges only. Record the tenant's payment afterwards.", "receivableOutstanding": "Balance outstanding from the tenant", "receivableOutstandingHint": "Finalised. Record the payment when the tenant pays: cash, transfer or cheque.", "recordPayment": "Record settlement payment", "paymentRecorded": "Payment of {amount} recorded ({status}).", "paymentFailed": "The payment could not be recorded.", "paymentOutstanding": "Outstanding: {amount}", "paymentTooMuch": "No more than {amount}.", "paymentDate": "Payment date", "paymentAccountDefault": "Default bank account", "chequeNumber": "Cheque number", "chequeDate": "Cheque date", "drawerBank": "Bank", "paymentChequeHint": "The cheque goes on the register; deposit and clear it there.", "paymentMode": {"CASH": "Cash", "TRANSFER": "Bank transfer", "PDC": "Cheque"}, "unearnedFeeDescription": "{fee}: unearned days refunded", "unearnedFeeOffer": "{fee}: {days} of {total} days unearned, <n>{amount}</n>", "unearnedFeesHint": "This contract, brought over from the previous system, took these periodic fees to income for the whole term when it was posted. You may refund the days after the termination date (worked out per day). Fees that carry VAT are not offered until the tax treatment of their credit note is confirmed. Nothing is refunded unless you tick it.",
+  "Settlement": { "forfeitDeposit": "Forfeit the security deposit", "confirmForfeited": "Security deposit forfeited: {amount}. It is kept as income; a finalised settlement cannot be undone.", "overstayPending": "An overstay charge of {amount} is waiting for approval. Approve or waive it in the contract's penalties before finalising.", "acknowledgeForfeit": "I am forfeiting this deposit although {amount} is still outstanding on the register.", "acknowledgeForfeitUnknown": "I am forfeiting this deposit although the register still holds uncleared instruments, as the refusal above states.", "forfeitDepositHint": "Termination only. The deductions come off the deposit first; what is left is kept as forfeited income instead of being refunded. No VAT.", "forfeitAmount": "Amount to forfeit", "forfeitAmountHint": "Leave empty to forfeit all of the {max} left after the deductions.", "forfeitAmountTooMuch": "At most {max}.", "depositForfeited": "Security deposit forfeited", "forfeitNothingLeft": "The deductions take the whole deposit; nothing is left to forfeit.", "applyDepositAfter": "Apply deposit against balance ({amount})", "applyDepositFailed": "The deposit could not be applied.", "depositAppliedNote": "Deposit of {amount} applied against the balance.", "refundWhileOwed": "The tenant still owes {amount} on this contract. Tick to pay the deposit refund anyway, or apply the deposit against the balance instead.", "printStatement": "Download statement (PDF)", "printSaveFirst": "Save the draft to print it", "runRecognitionNow": "Run recognition now", "recognitionRunDone": "Recognised {count, plural, =0 {nothing new} one {# period} other {# periods}} ({amount}) up to {date}.{waiting, plural, =0 {} other { # still waiting for the contract to end.}}{locked, plural, =0 {} other { # in locked months left to the catch-up.}}", "recognitionRunFailed": "Recognition could not be run.", "payableBeforeDeposit": "Payable by the tenant (before deposit)", "owedBeforeDeposit": "Owed to the tenant (before deposit)", "depositApplied": "Security deposit applied", "depositHeldSeparately": "Security deposit held (not netted)", "depositRefundableSeparately": "Deposit refundable to the tenant", "applyDeposit": "Apply the deposit against the balance", "applyDepositHint": "Off: the deposit is shown and refunded separately, and the balance stays on the tenant's account.", "confirmDepositRefundable": "The security deposit of {amount} becomes refundable to the tenant.", "confirmNoPayment": "Finalising posts the charges only. Record the tenant's payment afterwards.", "receivableOutstanding": "Balance outstanding from the tenant", "receivableOutstandingHint": "Finalised. Record the payment when the tenant pays: cash, transfer or cheque.", "recordPayment": "Record settlement payment", "paymentRecorded": "Payment of {amount} recorded ({status}).", "paymentFailed": "The payment could not be recorded.", "paymentOutstanding": "Outstanding: {amount}", "paymentTooMuch": "No more than {amount}.", "paymentDate": "Payment date", "paymentAccountDefault": "Default bank account", "chequeNumber": "Cheque number", "chequeDate": "Cheque date", "drawerBank": "Bank", "paymentChequeHint": "The cheque goes on the register; deposit and clear it there.", "paymentMode": {"CASH": "Cash", "TRANSFER": "Bank transfer", "PDC": "Cheque"}, "unearnedFeeDescription": "{fee}: unearned days refunded", "unearnedFeeOffer": "{fee}: {days} of {total} days unearned, <n>{amount}</n>", "unearnedFeesHint": "This contract, brought over from the previous system, took these periodic fees to income for the whole term when it was posted. You may refund the days after the termination date (worked out per day). Fees that carry VAT are not offered until the tax treatment of their credit note is confirmed. Nothing is refunded unless you tick it.",
     "changedReloaded": "This settlement changed in another window. The figures have been reloaded; review them and finalize again.",
     "confirmRefund": "Refund owed to the tenant: {amount}",
     "confirmBalanceDue": "Balance the tenant owes: {amount}",

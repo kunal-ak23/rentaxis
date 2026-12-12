@@ -152,4 +152,33 @@ public class PenaltyAssessment extends BaseTenantEntity {
      */
     @Column(name = "credited_amount", precision = 14, scale = 2)
     private BigDecimal creditedAmount;
+
+    /**
+     * Client answer #14 (11 Dec 2026): what an overstay (USE_AND_OCCUPATION from a holdover
+     * move-out) was priced from — the rent of the RENT line(s) covering the old end date and
+     * their window, the day rate (rent ÷ the window's days), and the days held over. Null on
+     * every other charge and on overstays raised before changeset 217.
+     */
+    @Column(name = "basis_rent", precision = 14, scale = 2)
+    private BigDecimal basisRent;
+
+    @Column(name = "basis_rent_from")
+    private java.time.LocalDate basisRentFrom;
+
+    @Column(name = "basis_rent_to")
+    private java.time.LocalDate basisRentTo;
+
+    @Column(name = "basis_day_rate", precision = 18, scale = 6)
+    private BigDecimal basisDayRate;
+
+    @Column(name = "basis_days")
+    private Integer basisDays;
+
+    /** #14: days × day rate, as the system computed it; {@code amount} differs when the user changed it. */
+    @Column(name = "computed_amount", precision = 14, scale = 2)
+    private BigDecimal computedAmount;
+
+    /** #14: why the user charged an amount other than {@code computedAmount}; null when it was not changed. */
+    @Column(name = "amount_override_reason", columnDefinition = "text")
+    private String amountOverrideReason;
 }

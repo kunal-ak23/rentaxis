@@ -121,6 +121,23 @@ export function netRefundOf(
     return round2((applyDeposit ? statement.depositsHeld : 0) - balanceBeforeDepositOf(statement, rows));
 }
 
+/**
+ * Client answer #15: the deposit a termination may forfeit — what is left of it after the
+ * balance (deductions first), never a credit beyond the deposit (rent paid ahead stays the
+ * tenant's). `SettlementService.buildStatement`'s `forfeitable`. 0 unless the contract was terminated.
+ */
+export function forfeitableOf(statement: SettlementStatement, rows: SettlementRow[]): number {
+    if (!statement.forfeitAllowed) return 0;
+    const deposit = statement.depositsHeld;
+    return round2(Math.min(Math.max(deposit - balanceBeforeDepositOf(statement, rows), 0), deposit));
+}
+
+/** #15: what is forfeited — only with the deposit applied; `amount` null means all of the remainder. */
+export function forfeitedOf(forfeitable: number, forfeit: boolean, applyDeposit: boolean, amount: number | null): number {
+    if (!forfeit || !applyDeposit) return 0;
+    return round2(amount == null ? forfeitable : Math.min(amount, forfeitable));
+}
+
 /** Plan A7: what finalise makes refundable — a positive net plus a deposit that was not applied. */
 export function refundPayableOf(netRefund: number, depositsHeld: number, applyDeposit: boolean): number {
     return round2(Math.max(netRefund, 0) + (applyDeposit ? 0 : depositsHeld));

@@ -69,13 +69,46 @@ public class HoldoverService {
 
     public record Month(String month, int days, BigDecimal amount) { }
 
-    /** The hold from the day after the old end to the move-out date, priced at the old day rate. */
+    /**
+     * The hold from the day after the old end to the move-out date, priced at the old day rate.
+     * Client answer #14: {@code basisRent} over {@code basisRentFrom}–{@code basisRentTo} is the
+     * rent that day rate comes from (the RENT line(s) covering the old end date), so a renewal at
+     * a higher rent is visibly not what the overstay was priced at.
+     */
     public record VacatePreview(LocalDate holdFrom, LocalDate movedOutOn, int days, BigDecimal dayRate,
-                                List<Month> months, BigDecimal amount) { }
+                                List<Month> months, BigDecimal amount,
+                                BigDecimal basisRent, LocalDate basisRentFrom, LocalDate basisRentTo) { }
 
-    public record VacateRequest(LocalDate movedOutOn, BigDecimal expectedAmount) { }
+    /**
+     * {@code expectedAmount}: the computed amount the screen showed (stale-figure guard).
+     * {@code amount}: what to charge, null = the computed amount. Client answer #14: when it
+     * differs, {@code reason} is required and the charge waits for approval.
+     */
+    public record VacateRequest(LocalDate movedOutOn, BigDecimal expectedAmount, BigDecimal amount, String reason) {
+        public VacateRequest(LocalDate movedOutOn, BigDecimal expectedAmount) {
+            this(movedOutOn, expectedAmount, null, null);
+        }
+    }
 
-    public record VacateResult(UUID leaseId, BigDecimal amount, UUID chargeId) { }
+    /** {@code approved} false: the amount was changed and the charge is PROPOSED, waiting for approval. */
+    public record VacateResult(UUID leaseId, BigDecimal amount, UUID chargeId, BigDecimal computedAmount,
+                               boolean approved) { }
+
+    /** The RENT line(s) covering the old end date: their rent, their window, and the day rate. */
+    record RentBasis(BigDecimal rent, LocalDate from, LocalDate to, BigDecimal dayRate) { }
+
+    public static final String REASON_REQUIRED = "holdover.reasonRequired";
+    public static final String NOTHING_TO_CHARGE = "holdover.nothingToCharge";
+    public static final String AMOUNT_TOO_HIGH = "holdover.amountTooHigh";
+
+    /** Review #534 N9: a changed overstay amount is at most ten times the computed one. */
+    static BigDecimal maxCharge(BigDecimal computed) {
+        return computed.multiply(BigDecimal.TEN).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static String money(BigDecimal value) {
+        return String.format(java.util.Locale.ENGLISH, "%,.2f", value);
+    }
 
     @Transactional(readOnly = true)
     public VacatePreview previewVacate(UUID leaseId, LocalDate movedOutOn) {
@@ -97,18 +130,52 @@ public class HoldoverService {
                     + p.amount().toPlainString() + ", not " + request.expectedAmount().toPlainString()
                     + ". Review it again; nothing was charged.");
         }
+        BigDecimal charged = request.amount() == null ? p.amount() : request.amount();
+        boolean changed = charged.compareTo(p.amount()) != 0;
+        String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().trim();
+        if (changed) {
+            if (p.amount().signum() <= 0) {
+                // Review #534 N8: no days held over, so there is no overstay to re-price.
+                throw new BusinessRuleViolationException("The tenant did not stay past the old end date, so there"
+                        + " is no overstay to charge.", NOTHING_TO_CHARGE, Map.of());
+            }
+            if (charged.signum() <= 0 || charged.stripTrailingZeros().scale() > 2) {
+                throw new BusinessRuleViolationException("Enter an overstay amount above zero, in dirhams and fils.");
+            }
+            BigDecimal max = maxCharge(p.amount());
+            if (charged.compareTo(max) > 0) {
+                // Review #534 N9: a changed amount is a negotiated figure near the computed one,
+                // never a typo ten times over (and never past what the column holds).
+                throw new BusinessRuleViolationException("An overstay amount can be at most " + max.toPlainString()
+                        + " (ten times the computed " + p.amount().toPlainString() + ").",
+                        AMOUNT_TOO_HIGH, Map.of("max", max.toPlainString()));
+            }
+            if (reason == null) {
+                throw new BusinessRuleViolationException("Say why the overstay amount was changed from "
+                        + p.amount().toPlainString() + ".", REASON_REQUIRED, Map.of("computed", p.amount().toPlainString()));
+            }
+            charged = charged.setScale(2, RoundingMode.HALF_UP);
+        }
         UUID chargeId = null;
-        if (p.amount().signum() > 0) {
+        boolean approved = false;
+        if (charged.signum() > 0) {
             String description = "Use and occupation " + p.holdFrom().format(DMY) + " – " + p.movedOutOn().format(DMY)
                     + " (" + p.days() + " days at " + p.dayRate().setScale(2, RoundingMode.HALF_UP).toPlainString()
-                    + "/day)";
+                    + "/day" + (changed ? " = " + money(p.amount()) + "; changed to " + money(charged) : "") + ")";
             PenaltyAssessmentDTO proposed = charges.proposeFromSource(new ProposePenaltyRequest(leaseId, null,
-                            PenaltyReason.USE_AND_OCCUPATION, p.amount(), description, p.movedOutOn(), null),
+                            PenaltyReason.USE_AND_OCCUPATION, charged, description, p.movedOutOn(), null),
                     currentUserId(), SOURCE, leaseId, false);
-            chargeId = charges.approve(proposed.id(), today()).id();
+            charges.recordOverstayBasis(proposed.id(), p.basisRent(), p.basisRentFrom(), p.basisRentTo(),
+                    p.dayRate(), p.days(), p.amount(), changed ? reason : null);
+            chargeId = proposed.id();
+            // #14: the computed amount is approved as before; a changed one waits for approval.
+            if (!changed) {
+                charges.approve(proposed.id(), today());
+                approved = true;
+            }
         }
         leaseService.markHoldoverVacated(leaseId, p.movedOutOn());
-        return new VacateResult(leaseId, p.amount(), chargeId);
+        return new VacateResult(leaseId, charged, chargeId, p.amount(), approved);
     }
 
     VacatePreview price(Lease lease, LocalDate movedOutOn) {
@@ -121,38 +188,48 @@ public class HoldoverService {
             throw new BusinessRuleViolationException("The move-out date cannot be before the old term ended on "
                     + lease.getEndDate().format(DMY) + ".");
         }
-        BigDecimal rate = oldDayRate(lease);
+        RentBasis basis = oldRent(lease);
+        BigDecimal rate = basis.dayRate();
         if (movedOutOn.isBefore(holdFrom)) {
-            return new VacatePreview(holdFrom, movedOutOn, 0, rate, List.of(), BigDecimal.ZERO.setScale(2));
+            return new VacatePreview(holdFrom, movedOutOn, 0, rate, List.of(), BigDecimal.ZERO.setScale(2),
+                    basis.rent(), basis.from(), basis.to());
         }
         int days = ProrationEngine.daysInclusive(holdFrom, movedOutOn);
         BigDecimal amount = rate.multiply(BigDecimal.valueOf(days)).setScale(2, RoundingMode.HALF_UP);
         List<Month> months = ProrationEngine.slice(amount, holdFrom, movedOutOn).stream()
                 .map(s -> new Month(s.periodStart().format(MMYYYY), s.days(), s.amount())).toList();
-        return new VacatePreview(holdFrom, movedOutOn, days, rate, months, amount);
+        return new VacatePreview(holdFrom, movedOutOn, days, rate, months, amount,
+                basis.rent(), basis.from(), basis.to());
     }
 
     /**
      * The rent's day rate on the day the term ended: each RENT line covering it,
-     * net ÷ the days of its own window (the per-day rule recognition uses).
+     * net ÷ the days of its own window (the per-day rule recognition uses). Client answer #14:
+     * with the rent and window those lines cover, for the charge's basis column.
      */
-    BigDecimal oldDayRate(Lease lease) {
+    RentBasis oldRent(Lease lease) {
         BigDecimal rate = BigDecimal.ZERO;
+        BigDecimal rent = BigDecimal.ZERO;
+        LocalDate basisFrom = null;
+        LocalDate basisTo = null;
         LocalDate last = lease.getEndDate();
         for (LeaseLine line : lines.findByLease_IdOrderBySeqNoAsc(lease.getId())) {
-            boolean rent = line.getChargeType() != null && line.getChargeType().getBehaviour() == ChargeBehaviour.RENT;
+            boolean isRent = line.getChargeType() != null && line.getChargeType().getBehaviour() == ChargeBehaviour.RENT;
             BigDecimal net = line.getNetAmount() == null ? BigDecimal.ZERO : line.getNetAmount();
-            if (!rent || net.signum() <= 0) continue;
+            if (!isRent || net.signum() <= 0) continue;
             LocalDate from = line.getPeriodStart() != null ? line.getPeriodStart() : lease.getStartDate();
             LocalDate to = line.getPeriodEnd() != null ? line.getPeriodEnd() : LeaseService.originalTermEnd(lease);
             if (from == null || to == null || to.isBefore(from) || last.isBefore(from) || last.isAfter(to)) continue;
             rate = rate.add(ProrationEngine.dayRate(net, from, to));
+            rent = rent.add(net);
+            basisFrom = basisFrom == null || from.isBefore(basisFrom) ? from : basisFrom;
+            basisTo = basisTo == null || to.isAfter(basisTo) ? to : basisTo;
         }
         if (rate.signum() == 0) {
             throw new BusinessRuleViolationException("This lease has no rent running on its last day ("
                     + last.format(DMY) + "), so there is no day rate to charge the held-over days at.");
         }
-        return rate;
+        return new RentBasis(rent.setScale(2, RoundingMode.HALF_UP), basisFrom, basisTo, rate);
     }
 
     private Lease onHold(UUID leaseId) {

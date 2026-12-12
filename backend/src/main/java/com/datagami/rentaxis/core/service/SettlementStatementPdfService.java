@@ -92,7 +92,9 @@ public class SettlementStatementPdfService {
                    BigDecimal totalDeductionsGross, BigDecimal totalAdditions,
                    BigDecimal balanceBeforeDeposit, BigDecimal depositsHeld, boolean depositApplied,
                    BigDecimal netRefund, BigDecimal depositRefundable,
-                   List<OutstandingInstrumentDTO> outstanding) { }
+                   List<OutstandingInstrumentDTO> outstanding,
+                   /* Client answer #15: the deposit kept on a termination (0 when none). */
+                   BigDecimal depositForfeited) { }
 
     @Transactional(readOnly = true)
     public RentReceiptService.Receipt pdf(UUID leaseId) {
@@ -139,7 +141,7 @@ public class SettlementStatementPdfService {
             if (!s.isApplyDeposit()) net = net.subtract(refundable);
             return new Figures(true, s.getSettlementDate(), s.getSettlementDate(), money(s.getReceivableBalance()),
                     deductions, additions, gross, money(additionsTotal), money(before), deposits,
-                    s.isApplyDeposit(), money(net), refundable, List.of());
+                    s.isApplyDeposit(), money(net), refundable, List.of(), money(s.getDepositForfeited()));
         }
         SettlementStatementDTO st = settlementService.statement(lease.getId());
         List<Line> deductions = new ArrayList<>();
@@ -155,7 +157,8 @@ public class SettlementStatementPdfService {
         return new Figures(false, st.asOf(), null, st.receivableBalance(), deductions, additions,
                 st.totalDeductionsGross(), st.totalAdditions(), st.balanceBeforeDeposit(), st.depositsHeld(),
                 st.depositApplied(), st.netRefund(), st.depositRefundable(),
-                st.outstandingInstruments() == null ? List.of() : st.outstandingInstruments());
+                st.outstandingInstruments() == null ? List.of() : st.outstandingInstruments(),
+                money(st.depositForfeited()));
     }
 
     /** The filled template — package-visible so a test can read what goes into the PDF. */
@@ -200,8 +203,24 @@ public class SettlementStatementPdfService {
         deposit.append("<tr><td>Security deposit held / التأمين المحتفظ به</td><td class=\"num\">")
                 .append(fmt(f.depositsHeld())).append("</td></tr>");
         String depositNote;
+        boolean forfeited = f.depositForfeited() != null && f.depositForfeited().signum() > 0;
+        if (forfeited) {
+            deposit.append("<tr class=\"minus\" data-line=\"forfeited\"><td>Security deposit forfeited"
+                            + " (kept by the landlord) / التأمين المصادَر</td><td class=\"num\">")
+                    .append(fmt(f.depositForfeited())).append("</td></tr>");
+        }
         if (f.depositApplied()) {
             depositNote = "The deposit is applied against the balance above. / تم خصم التأمين من الرصيد أعلاه.";
+            if (forfeited) {
+                // Review #534 m7: a partial forfeit refunds the rest, so say only what is kept.
+                depositNote += f.netRefund().signum() > 0
+                        ? " " + fmt(f.depositForfeited()) + " of the deposit is forfeited on termination; the rest, "
+                                + fmt(f.netRefund()) + ", is refunded. / يُصادَر " + fmt(f.depositForfeited())
+                                + " من التأمين عند إنهاء العقد، ويُسترد الباقي وقدره " + fmt(f.netRefund()) + "."
+                        : " " + fmt(f.depositForfeited()) + " of the deposit is forfeited on termination and is not"
+                                + " refunded. / يُصادَر " + fmt(f.depositForfeited())
+                                + " من التأمين عند إنهاء العقد ولا يُسترد.";
+            }
             deposit.append("<tr class=\"total\"><td>")
                     .append(f.netRefund().signum() < 0 ? "Net payable by the tenant / صافي المستحق على المستأجر"
                             : "Net refund to the tenant / صافي المبلغ المسترد للمستأجر")

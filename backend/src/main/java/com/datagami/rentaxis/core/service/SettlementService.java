@@ -297,13 +297,22 @@ public class SettlementService {
         // deposit and deduction detail of a building they were never assigned.
         leaseAccessPolicy.requireReadable(leaseRepository.findById(leaseId).orElse(null));
         Lease lease = findLeaseWithTenantCheck(leaseId);
-        return buildStatement(lease, storedLines(leaseId), applyDepositOf(leaseId));
+        LeaseSettlement draft = leaseSettlementRepository.findByLeaseId(leaseId).orElse(null);
+        return buildStatement(lease, storedLines(leaseId), draft != null && draft.isApplyDeposit(), Forfeit.of(draft));
     }
 
-    /** Plan A7: the draft's deposit choice; no draft yet means the default, not applied. */
-    private boolean applyDepositOf(UUID leaseId) {
-        return leaseSettlementRepository.findByLeaseId(leaseId).map(LeaseSettlement::isApplyDeposit).orElse(false);
+    /** Client answer #15: the draft's forfeit choice — off, all of the remainder (amount null), or part of it. */
+    record Forfeit(boolean on, BigDecimal amount) {
+        static final Forfeit NONE = new Forfeit(false, null);
+
+        static Forfeit of(LeaseSettlement settlement) {
+            return settlement == null || !settlement.isForfeitDeposit() ? NONE
+                    : new Forfeit(true, settlement.getForfeitAmount());
+        }
     }
+
+    /** #15: the narration of the STL's forfeited-income credit. */
+    public static final String FORFEIT_NARRATION = "Security deposit forfeited";
 
     /**
      * Every figure, from the ledger.
@@ -313,7 +322,7 @@ public class SettlementService {
      * literally the same computation over the same rows.</p>
      */
     private SettlementStatementDTO buildStatement(Lease lease, List<LeaseSettlementDeduction> lines,
-                                                  boolean applyDeposit) {
+                                                  boolean applyDeposit, Forfeit forfeit) {
         UUID leaseId = lease.getId();
         UUID propertyId = propertyIdOf(lease);
 
@@ -400,7 +409,18 @@ public class SettlementService {
                 .subtract(totalAdditions);
         BigDecimal applied = applyDeposit ? money(depositsHeld) : BigDecimal.ZERO;
         BigDecimal depositRefundable = money(depositsHeld).subtract(applied);
-        BigDecimal netRefund = applied.subtract(balanceBeforeDeposit);
+        // Client answer #15: deductions first, then the forfeit. What can be forfeited is the
+        // deposit the balance leaves over (never a credit beyond the deposit, e.g. rent paid
+        // ahead); it is kept only with the deposit applied, and comes off the refund.
+        boolean forfeitAllowed = lease.getStatus() == LeaseStatus.TERMINATED;
+        BigDecimal forfeitable = forfeitAllowed
+                ? money(money(depositsHeld).subtract(balanceBeforeDeposit).max(BigDecimal.ZERO).min(money(depositsHeld)))
+                : BigDecimal.ZERO;
+        BigDecimal forfeited = BigDecimal.ZERO;
+        if (forfeit.on() && applyDeposit) {
+            forfeited = forfeit.amount() == null ? forfeitable : money(forfeit.amount()).min(forfeitable);
+        }
+        BigDecimal netRefund = applied.subtract(balanceBeforeDeposit).subtract(forfeited);
 
         return new SettlementStatementDTO(
                 LocalDate.now(clock),
@@ -418,7 +438,57 @@ public class SettlementService {
                 applyDeposit,
                 money(balanceBeforeDeposit),
                 money(depositRefundable),
-                money(netRefund.max(BigDecimal.ZERO).add(depositRefundable)));
+                money(netRefund.max(BigDecimal.ZERO).add(depositRefundable)),
+                forfeitAllowed,
+                forfeit.on(),
+                forfeitable,
+                money(forfeited),
+                money(penaltyAssessmentService.proposedOverstay(lease.getId())));
+    }
+
+    /** Review #534 I1: the 422 code for a finalise while an overstay charge waits for approval. */
+    public static final String OVERSTAY_PENDING = "settlement.overstayPending";
+
+    /**
+     * Review #534 I1: a changed overstay stays PROPOSED until another user approves it, and
+     * finalising lapses every proposal (WAIVED, never charged). Finalising first would drop
+     * the overstay and refund the deposit it should have come out of, so it is refused.
+     */
+    static void requireNoPendingOverstay(SettlementStatementDTO statement) {
+        if (statement.overstayPending() == null || statement.overstayPending().signum() <= 0) return;
+        String amount = money(statement.overstayPending()).toPlainString();
+        throw new BusinessRuleViolationException("An overstay charge of " + amount + " is waiting for approval."
+                + " Approve or waive it in the contract's penalties before finalising the settlement.",
+                OVERSTAY_PENDING, Map.of("amount", amount));
+    }
+
+    /**
+     * Client answer #15: a forfeit is a termination's, needs the deposit applied (deductions
+     * come off it first), and keeps at most what the deductions leave of it. Asked on save and
+     * again on finalise, where the ledger may have moved since.
+     */
+    static void requireForfeitable(LeaseSettlement settlement, SettlementStatementDTO statement) {
+        if (!settlement.isForfeitDeposit()) return;
+        if (!statement.forfeitAllowed()) {
+            throw new BusinessRuleViolationException("Only a terminated contract's security deposit can be forfeited.",
+                    "settlement.forfeitNotTerminated", Map.of());
+        }
+        if (!settlement.isApplyDeposit()) {
+            throw new BusinessRuleViolationException("To forfeit the deposit, apply it against the balance first:"
+                    + " the deductions come off the deposit, and what is left is forfeited.",
+                    "settlement.forfeitNeedsApply", Map.of());
+        }
+        BigDecimal max = statement.depositForfeitable();
+        if (max.signum() <= 0) {
+            throw new BusinessRuleViolationException("Nothing is left of the deposit to forfeit after the deductions.",
+                    "settlement.nothingToForfeit", Map.of());
+        }
+        BigDecimal asked = settlement.getForfeitAmount();
+        if (asked != null && (asked.signum() <= 0 || money(asked).compareTo(max) > 0)) {
+            throw new BusinessRuleViolationException("The deposit forfeited must be more than zero and at most "
+                    + formatMoney(max) + ", what is left of the deposit after the deductions.",
+                    "settlement.forfeitTooMuch", Map.of("max", formatMoney(max)));
+        }
     }
 
     /**
@@ -622,6 +692,11 @@ public class SettlementService {
         if (dto.getApplyDeposit() != null) {
             settlement.setApplyDeposit(dto.getApplyDeposit());
         }
+        if (dto.getForfeitDeposit() != null) {
+            settlement.setForfeitDeposit(dto.getForfeitDeposit());
+            settlement.setForfeitAmount(dto.getForfeitDeposit() && dto.getForfeitAmount() != null
+                    ? money(dto.getForfeitAmount()) : null);
+        }
         LeaseSettlement saved = leaseSettlementRepository.save(settlement);
 
         // Every line is validated before any is written: a payload whose third row
@@ -635,7 +710,10 @@ public class SettlementService {
         reconcileLines(saved.getId(), items);
         leaseSettlementDeductionRepository.flush();
 
-        snapshot(saved, buildStatement(lease, storedLines(leaseId), saved.isApplyDeposit()));
+        SettlementStatementDTO statement = buildStatement(lease, storedLines(leaseId), saved.isApplyDeposit(),
+                Forfeit.of(saved));
+        requireForfeitable(saved, statement);
+        snapshot(saved, statement);
         return leaseSettlementRepository.save(saved);
     }
 
@@ -704,12 +782,28 @@ public class SettlementService {
      * is what is compared, under the lease row lock that serialises save and finalise.
      */
     static void requireFiguresSeen(SettlementStatementDTO statement, BigDecimal expectedNetRefund) {
-        if (expectedNetRefund == null) return;
-        if (money(expectedNetRefund).compareTo(money(statement.netRefund())) != 0) {
+        requireFiguresSeen(statement, expectedNetRefund, null);
+    }
+
+    /**
+     * Review #534 m2: the forfeited deposit too. "Forfeit all" floats with the ledger, so a
+     * credit posted after the page was drawn moves the forfeit and leaves the net refund (0)
+     * where it was; the forfeit the page showed is compared on its own.
+     */
+    static void requireFiguresSeen(SettlementStatementDTO statement, BigDecimal expectedNetRefund,
+                                   BigDecimal expectedDepositForfeited) {
+        if (expectedNetRefund != null && money(expectedNetRefund).compareTo(money(statement.netRefund())) != 0) {
             throw new com.datagami.rentaxis.api.exception.FiguresChangedException(SETTLEMENT_CHANGED,
                     "This settlement changed since you opened it: the net refund is now "
                             + money(statement.netRefund()).toPlainString() + ", not "
                             + money(expectedNetRefund).toPlainString() + ". Review it again; nothing was posted.");
+        }
+        if (expectedDepositForfeited != null
+                && money(expectedDepositForfeited).compareTo(money(statement.depositForfeited())) != 0) {
+            throw new com.datagami.rentaxis.api.exception.FiguresChangedException(SETTLEMENT_CHANGED,
+                    "This settlement changed since you opened it: the forfeited deposit is now "
+                            + money(statement.depositForfeited()).toPlainString() + ", not "
+                            + money(expectedDepositForfeited).toPlainString() + ". Review it again; nothing was posted.");
         }
     }
 
@@ -775,8 +869,11 @@ public class SettlementService {
         }
         requireUnearnedFeeRefunds(lease, asItems(lines));
 
-        SettlementStatementDTO statement = buildStatement(lease, lines, settlement.isApplyDeposit());
-        requireFiguresSeen(statement, request.expectedNetRefund());
+        SettlementStatementDTO statement = buildStatement(lease, lines, settlement.isApplyDeposit(),
+                Forfeit.of(settlement));
+        requireForfeitable(settlement, statement);
+        requireNoPendingOverstay(statement);
+        requireFiguresSeen(statement, request.expectedNetRefund(), request.expectedDepositForfeited());
         // F14-36: the refund is not paid here. It is owed to the renter (Cr
         // RENTER_REFUND_PAYABLE) and paid by a payment voucher that names this
         // settlement, by cheque (possibly post-dated) or transfer, so the bank moves
@@ -893,6 +990,14 @@ public class SettlementService {
         if (refundPayable.signum() > 0) {
             lines.add(PostingRequest.cr(AccountRole.RENTER_REFUND_PAYABLE, refundPayable)
                     .withNarration(REFUND_PAYABLE_NARRATION));
+        }
+
+        // Client answer #15: the deposit kept on a termination is the building's income
+        // (FORFEITED_INCOME on the property's dimension), not a refund. No VAT: a residential
+        // deposit is exempt, and a forfeited one is treated the same (assumed; see the PR).
+        BigDecimal forfeited = statement.depositForfeited();
+        if (forfeited != null && forfeited.signum() > 0) {
+            lines.add(PostingRequest.cr(AccountRole.FORFEITED_INCOME, forfeited).withNarration(FORFEIT_NARRATION));
         }
 
         if (lines.isEmpty()) {
@@ -1197,6 +1302,9 @@ public class SettlementService {
             response.setReceivableOutstanding(open == null ? BigDecimal.ZERO : money(open.getAmount()));
         }
         response.setDepositAppliedAfter(settlement.getDepositAppliedAfter());
+        response.setForfeitDeposit(settlement.isForfeitDeposit());
+        response.setForfeitAmount(settlement.getForfeitAmount());
+        response.setDepositForfeited(settlement.getDepositForfeited());
 
         // F14-61: the VAT on the recharges, by the statement's own rule. On a FINALIZED
         // row it is what the STL booked (a settlement finalized before VAT existed
@@ -1323,13 +1431,17 @@ public class SettlementService {
      */
     private static boolean requireOutstandingAcknowledged(SettlementStatementDTO statement,
                                                           FinalizeSettlementRequest request) {
-        if (statement.refundPayable().signum() <= 0 || statement.instrumentsOutstanding().signum() <= 0) {
+        // Review #534 m4: forfeiting the deposit hands it over for good too, so it asks as a refund does.
+        boolean forfeits = statement.depositForfeited() != null && statement.depositForfeited().signum() > 0;
+        if ((statement.refundPayable().signum() <= 0 && !forfeits) || statement.instrumentsOutstanding().signum() <= 0) {
             return false;
         }
         if (!request.acknowledged()) {
             throw new BusinessRuleViolationException("AED " + formatMoney(statement.instrumentsOutstanding())
                     + " is still outstanding on the cheque register;"
-                    + " acknowledge it to refund the deposit anyway");
+                    + (statement.refundPayable().signum() > 0
+                        ? " acknowledge it to refund the deposit anyway"
+                        : " acknowledge it to forfeit the deposit anyway"));
         }
         return true;
     }
@@ -1594,6 +1706,7 @@ public class SettlementService {
         // due is what the tenant owes after the deposit only if it was applied.
         settlement.setRefundAmount(statement.refundPayable());
         settlement.setBalanceDue(net.signum() < 0 ? net.negate() : BigDecimal.ZERO);
+        settlement.setDepositForfeited(statement.depositForfeited());
     }
 
     private static String narration(DeductionLineDTO line) {

@@ -428,4 +428,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/215-import-previews.yaml
   - include:
+      file: db/changelog/changesets/217-overstay-basis-and-deposit-forfeit.yaml
+  - include:
       file: db/changelog/changesets/218-contract-accounts-approval.yaml

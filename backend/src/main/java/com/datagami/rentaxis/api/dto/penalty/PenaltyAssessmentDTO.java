@@ -49,5 +49,16 @@ public record PenaltyAssessmentDTO(UUID id,
                                    UUID sourceId,
                                    /* F15-18: the VAT this charge carries — posted, or the 5 % approval will add
                                       while it is proposed — so the approver sees net / VAT / gross first. */
-                                   BigDecimal expectedVat) {
+                                   BigDecimal expectedVat,
+                                   /* Client answer #14: an overstay's pricing (null on every other charge). */
+                                   OverstayBasis overstayBasis) {
+
+    /**
+     * #14: the rent an overstay was priced from (the RENT line(s) covering the old end date,
+     * {@code rent} over {@code rentFrom}–{@code rentTo}), the day rate, the days held over,
+     * the amount that computes to, and why a different amount was charged (null when not).
+     */
+    public record OverstayBasis(BigDecimal rent, java.time.LocalDate rentFrom, java.time.LocalDate rentTo,
+                                BigDecimal dayRate, Integer days, BigDecimal computedAmount,
+                                String overrideReason) { }
 }
