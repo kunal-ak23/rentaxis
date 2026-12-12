@@ -217,6 +217,9 @@ export type LeaseLine = {
   currentAmount?: number | null;
   /** Follow-up ruling R7: the headline (gross) after credit addenda; null when never credited. */
   currentGrossAmount?: number | null;
+  /** Changeset 219: the additional bay an ADDITIONAL_PARKING_FEE line rents, and its number. */
+  parkingSpotId?: string | null;
+  parkingSpotNumber?: string | null;
 };
 
 /** Spec §4b: a rent-free window, as read back (concession, days) and as sent. */
@@ -246,6 +249,8 @@ export type LeaseLineInput = {
   periodEnd?: string | null;
   /** Honoured on an amend only; must name an addendum of the same lease. */
   addendumId?: string | null;
+  /** Changeset 219: the bay an ADDITIONAL_PARKING_FEE line rents; its period is the bay's. */
+  parkingSpotId?: string | null;
 };
 
 /** CreateLeaseDTO — create/update body for a draft lease. */
@@ -436,6 +441,8 @@ export type RenewalPreview = {
     chargeTypeId: string | null; chargeTypeCode: string | null; chargeTypeName: string | null;
     chargeTypeNameAr: string | null; behaviour: ChargeBehaviour | null;
     grossAmount: number; discountAmount: number | null; vatApplicable: boolean;
+    /** Changeset 219: an additional bay the renewal proposes for the new term. */
+    parkingSpotNumber?: string | null; periodStart?: string | null; periodEnd?: string | null;
   }[];
   skippedOneOffLines: LeaseLine[];
   warnPercent: number | null;

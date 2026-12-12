@@ -84,6 +84,33 @@ public class ParkingSpotController {
                 attached)));
     }
 
+    private com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setContractParking(com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking) {
+        this.contractParking = contractParking;
+    }
+
+    /**
+     * Changeset 219: the bays a contract may rent as additional parking for
+     * {@code [from, to]} — active, not for visitors, not attached to a unit, and not
+     * booked over any of those dates (the contract {@code leaseId}'s own reservations
+     * aside, so a draft being edited still sees the bays it holds). Oldest first.
+     */
+    @GetMapping("/available-for-contract")
+    public ResponseEntity<List<ParkingSpotDTO>> availableForContract(
+            @RequestParam UUID propertyId,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @RequestParam(required = false) UUID leaseId) {
+        checkPropertyManagerAccess(propertyId);
+        List<ParkingSpot> bays = contractParking.availableBays(propertyId, from, to, leaseId);
+        List<UUID> ids = bays.stream().map(ParkingSpot::getId).toList();
+        Map<UUID, List<UUID>> buildingIdsBySpot = batchBuildingIds(ids);
+        return ResponseEntity.ok(bays.stream().map(s -> toDTO(s,
+                buildingIdsBySpot.getOrDefault(s.getId(), List.of()), false, 0L, Map.of())).toList());
+    }
+
     /**
      * Demo feedback 2026-09-29: the property Overview's counts — active spots,
      * assigned (held by an approved booking) and free — in one call. The list is

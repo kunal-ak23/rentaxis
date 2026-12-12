@@ -1,0 +1,116 @@
+# Additional parking on a contract (client answers #4, #6, #8, 11 Dec 2026).
+#
+#   - lease_lines.parking_spot_id: the bay an ADDITIONAL_PARKING_FEE line rents. The
+#     line's period is the bay's period; its amount is the fee for that period.
+#   - booking_requests.lease_id: the bay is reserved for that period by an APPROVED
+#     booking that belongs to the contract, so ex_booking_spot_no_overlap refuses a
+#     second contract or a renter booking over the same dates. Such a booking has no
+#     renter user (the tenant may have no portal login), hence renter_user_id becomes
+#     nullable, with a check that a row names a renter user or a contract.
+#   - lease_documents.reference: the parking contract's number and bay ("12-P1 · B-07").
+#   - lease_lines.parking_seq / leases.last_parking_seq: the bay's parking-contract
+#     number ("12-P2" → 2), fixed when the bay is first put on the contract, so removing
+#     a bay never renumbers the others or hands its number to a new one.
+#   - The ADDITIONAL_PARKING_FEE charge type (VAT on, earned over the bay's period) and
+#     the ADDITIONAL_PARKING_INCOME role: a template row under C-01-01 ("Additional
+#     Parking Fee - {property}"), and one leaf per existing property with its mapping,
+#     for every tenant that already has template rows and an active C-01-01 group. A
+#     tenant without one gets neither the charge type nor an account (a fee it could
+#     never post). The charge type is matched by role as well as by code: a tenant with
+#     an ADDITIONAL_PARKING_INCOME type keeps its own, and a tenant whose own
+#     ADDITIONAL_PARKING_FEE code is on another role gets ADDITIONAL_BAY_FEE instead.
+#     Properties carry no active or archived flag; every property is provisioned.
+databaseChangeLog:
+  - changeSet:
+      id: 219-additional-parking
+      author: claude
+      changes:
+        - sql:
+            comment: Bay on a lease line, contract on a booking, reference on a document
+            sql: |
+              ALTER TABLE lease_lines ADD COLUMN parking_spot_id UUID REFERENCES parking_spots(id);
+              CREATE INDEX idx_lease_lines_parking_spot ON lease_lines (parking_spot_id) WHERE parking_spot_id IS NOT NULL;
+              ALTER TABLE booking_requests ADD COLUMN lease_id UUID REFERENCES leases(id) ON DELETE CASCADE;
+              CREATE INDEX idx_booking_requests_lease ON booking_requests (lease_id) WHERE lease_id IS NOT NULL;
+              ALTER TABLE booking_requests ALTER COLUMN renter_user_id DROP NOT NULL;
+              ALTER TABLE booking_requests ADD CONSTRAINT ck_booking_requests_renter_or_lease
+                CHECK (renter_user_id IS NOT NULL OR lease_id IS NOT NULL);
+              ALTER TABLE lease_documents ADD COLUMN reference VARCHAR(64);
+              ALTER TABLE lease_lines ADD COLUMN parking_seq INT;
+              ALTER TABLE lease_lines ADD CONSTRAINT ck_lease_lines_parking_seq
+                CHECK (parking_seq IS NULL OR (parking_spot_id IS NOT NULL AND parking_seq > 0));
+              ALTER TABLE leases ADD COLUMN last_parking_seq INT NOT NULL DEFAULT 0;
+        - sql:
+            comment: ADDITIONAL_PARKING_FEE for every tenant with a catalogue and a chart that can carry it
+            sql: |
+              INSERT INTO charge_types (id, tenant_id, code, name_en, name_ar, role, behaviour, recognition,
+                                        vat_applicable_default, active, display_order)
+              SELECT gen_random_uuid(), t.tenant_id,
+                     CASE WHEN EXISTS (SELECT 1 FROM charge_types c
+                                        WHERE c.tenant_id = t.tenant_id AND c.code = 'ADDITIONAL_PARKING_FEE')
+                          THEN 'ADDITIONAL_BAY_FEE' ELSE 'ADDITIONAL_PARKING_FEE' END,
+                     'Additional Parking Fee', 'رسوم موقف إضافي', 'ADDITIONAL_PARKING_INCOME', 'FEE', 'RENT_LIKE',
+                     TRUE, TRUE, 65
+                FROM (SELECT DISTINCT tenant_id FROM charge_types) t
+               WHERE NOT EXISTS (SELECT 1 FROM charge_types c
+                                  WHERE c.tenant_id = t.tenant_id AND c.role = 'ADDITIONAL_PARKING_INCOME')
+                 AND NOT EXISTS (SELECT 1 FROM charge_types c
+                                  WHERE c.tenant_id = t.tenant_id AND c.code = 'ADDITIONAL_BAY_FEE')
+                 AND EXISTS (SELECT 1 FROM accounts g
+                              WHERE g.tenant_id = t.tenant_id AND g.code = 'C-01-01' AND g.is_group AND g.is_active)
+                 AND EXISTS (SELECT 1 FROM property_account_template_rows r WHERE r.tenant_id = t.tenant_id);
+        - sql:
+            comment: ADDITIONAL_PARKING_INCOME template row
+            sql: |
+              INSERT INTO property_account_template_rows (id, tenant_id, role, name_pattern, parent_account_id, enabled)
+              SELECT gen_random_uuid(), g.tenant_id, 'ADDITIONAL_PARKING_INCOME', 'Additional Parking Fee - {property}', g.id, TRUE
+                FROM accounts g
+               WHERE g.code = 'C-01-01' AND g.is_group AND g.is_active
+                 AND EXISTS (SELECT 1 FROM property_account_template_rows t WHERE t.tenant_id = g.tenant_id)
+                 AND NOT EXISTS (SELECT 1 FROM property_account_template_rows t
+                                  WHERE t.tenant_id = g.tenant_id AND t.role = 'ADDITIONAL_PARKING_INCOME');
+        - sql:
+            comment: One leaf per existing property, with its mapping
+            sql: |
+              INSERT INTO accounts (id, tenant_id, code, name, name_en, name_ar, account_type, account_sub_type,
+                                    parent_id, property_id, report_line, is_system, is_group, is_active, display_order,
+                                    created_at, updated_at)
+              SELECT gen_random_uuid(), p.tenant_id,
+                     'C-01-01-AP' || lpad(CAST(row_number() OVER (PARTITION BY p.tenant_id ORDER BY p.created_at, p.id) AS text), 3, '0'),
+                     'Additional Parking Fee - ' || p.name_en, 'Additional Parking Fee - ' || p.name_en,
+                     'رسوم المواقف الإضافية - ' || coalesce(nullif(p.name_ar, ''), p.name_en),
+                     g.account_type, g.account_sub_type, g.id, p.id, 'ADDITIONAL_PARKING_INCOME', FALSE, FALSE, TRUE, 0,
+                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                FROM properties p
+                JOIN accounts g ON g.tenant_id = p.tenant_id AND g.code = 'C-01-01' AND g.is_group AND g.is_active
+               WHERE EXISTS (SELECT 1 FROM property_account_template_rows t
+                              WHERE t.tenant_id = p.tenant_id AND t.role = 'ADDITIONAL_PARKING_INCOME')
+                 AND NOT EXISTS (SELECT 1 FROM property_account_mappings m
+                                  WHERE m.property_id = p.id AND m.role = 'ADDITIONAL_PARKING_INCOME')
+                 AND NOT EXISTS (SELECT 1 FROM accounts a
+                                  WHERE a.tenant_id = p.tenant_id AND a.parent_id = g.id
+                                    AND a.name = 'Additional Parking Fee - ' || p.name_en);
+              INSERT INTO property_account_mappings (id, tenant_id, property_id, role, account_id)
+              SELECT gen_random_uuid(), a.tenant_id, a.property_id, 'ADDITIONAL_PARKING_INCOME', a.id
+                FROM accounts a
+               WHERE a.report_line = 'ADDITIONAL_PARKING_INCOME' AND a.property_id IS NOT NULL AND NOT a.is_group
+                 AND NOT EXISTS (SELECT 1 FROM property_account_mappings m
+                                  WHERE m.property_id = a.property_id AND m.role = 'ADDITIONAL_PARKING_INCOME');
+      rollback:
+        - sql:
+            sql: |
+              DELETE FROM property_account_mappings WHERE role = 'ADDITIONAL_PARKING_INCOME';
+              DELETE FROM tenant_default_account_mappings WHERE role = 'ADDITIONAL_PARKING_INCOME';
+              DELETE FROM property_account_template_rows WHERE role = 'ADDITIONAL_PARKING_INCOME';
+              DELETE FROM accounts a WHERE a.report_line = 'ADDITIONAL_PARKING_INCOME' AND NOT a.is_group
+                AND NOT EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = a.id);
+              DELETE FROM charge_types c WHERE c.role = 'ADDITIONAL_PARKING_INCOME'
+                AND NOT EXISTS (SELECT 1 FROM lease_lines l WHERE l.charge_type_id = c.id);
+              DELETE FROM booking_requests WHERE renter_user_id IS NULL;
+              ALTER TABLE booking_requests DROP CONSTRAINT ck_booking_requests_renter_or_lease;
+              ALTER TABLE booking_requests ALTER COLUMN renter_user_id SET NOT NULL;
+              ALTER TABLE booking_requests DROP COLUMN lease_id;
+              ALTER TABLE lease_documents DROP COLUMN reference;
+              ALTER TABLE leases DROP COLUMN last_parking_seq;
+              ALTER TABLE lease_lines DROP COLUMN parking_seq;
+              ALTER TABLE lease_lines DROP COLUMN parking_spot_id;

@@ -155,10 +155,12 @@ class AccountSeedNonPactChartIT extends AbstractPostgresIT {
         // PenaltyReason.OTHER credits and which had no mapping of any kind before;
         // 15 with F15-11's INTERPROPERTY_CLEARING (one clearing leaf per property).
         // 16 with the booking journal vouchers feature's AMENITY_INCOME (C-01-02, changeset 192).
+        // 17 with additional parking's ADDITIONAL_PARKING_INCOME (C-01-01, changeset 219).
         assertThat(templateRoles(tenantId))
-                .hasSize(16)
+                .hasSize(17)
                 .contains(AccountRole.OTHER_INCOME.name(), AccountRole.RENT_PENALTY.name(),
-                        AccountRole.CHEQUE_RETURN_PENALTY.name(), AccountRole.INTERPROPERTY_CLEARING.name(), AccountRole.AMENITY_INCOME.name());
+                        AccountRole.CHEQUE_RETURN_PENALTY.name(), AccountRole.INTERPROPERTY_CLEARING.name(), AccountRole.AMENITY_INCOME.name(),
+                        AccountRole.ADDITIONAL_PARKING_INCOME.name());
         assertThat(defaultRoles(tenantId)).contains(AccountRole.CASH.name(), AccountRole.OUTPUT_VAT.name(),
                 AccountRole.INPUT_VAT.name(), AccountRole.ROUNDING_OFF.name(), AccountRole.DISCOUNT_ALLOWED.name(),
                 AccountRole.FORFEITED_INCOME.name(), AccountRole.OPENING_BALANCE_DIFFERENCE.name());

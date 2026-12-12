@@ -42,6 +42,12 @@ public class ChargeTypeService {
      * {@code ADVANCE_RENT} and not {@code RENTAL_INCOME}: rent is unearned when the
      * lease posts and is recognised day by day afterwards (spec §6.1).
      */
+    /**
+     * The additional-parking type's code for a tenant whose own ADDITIONAL_PARKING_FEE
+     * code is on another role (changeset 219, PR #533 review M7b).
+     */
+    public static final String ADDITIONAL_BAY_FEE = "ADDITIONAL_BAY_FEE";
+
     static final List<ChargeTypeDTO> DEFAULTS = List.of(
             new ChargeTypeDTO(null, "RENT", "Rent", "الإيجار",
                     AccountRole.ADVANCE_RENT, ChargeBehaviour.RENT, false, true, 10),
@@ -59,6 +65,11 @@ public class ChargeTypeService {
                     AccountRole.COOLING_CHARGES, ChargeBehaviour.FEE, false, true, 50),
             new ChargeTypeDTO(null, "PARKING_FEE", "Parking Fee", "رسوم موقف السيارات",
                     AccountRole.PARKING_INCOME, ChargeBehaviour.FEE, false, true, 60),
+            // Client answers #4/#6/#8: a bay rented on the contract beyond the unit's free
+            // bays, earned over the bay's period. VAT on: parking is a standard-rated supply
+            // even beside a residential (exempt) tenancy.
+            new ChargeTypeDTO(null, "ADDITIONAL_PARKING_FEE", "Additional Parking Fee", "رسوم موقف إضافي",
+                    AccountRole.ADDITIONAL_PARKING_INCOME, ChargeBehaviour.FEE, true, true, 65),
             new ChargeTypeDTO(null, "MAINTENANCE", "Maintenance Charges", "رسوم الصيانة",
                     AccountRole.MAINTENANCE_CHARGES, ChargeBehaviour.FEE, false, true, 70),
             // F14-18: a utility recovered at cost. The role is nominal — a pass-through
@@ -77,7 +88,7 @@ public class ChargeTypeService {
     public static ChargeRecognition defaultRecognition(AccountRole role, ChargeBehaviour behaviour) {
         if (behaviour != ChargeBehaviour.FEE) return ChargeRecognition.RENT_LIKE;
         return switch (role == null ? AccountRole.OTHER_INCOME : role) {
-            case PARKING_INCOME, COOLING_CHARGES, MAINTENANCE_CHARGES -> ChargeRecognition.RENT_LIKE;
+            case PARKING_INCOME, ADDITIONAL_PARKING_INCOME, COOLING_CHARGES, MAINTENANCE_CHARGES -> ChargeRecognition.RENT_LIKE;
             default -> ChargeRecognition.ONE_OFF;
         };
     }
@@ -154,6 +165,7 @@ public class ChargeTypeService {
         m.put(AccountRole.RENTAL_INCOME, AccountType.INCOME);
         m.put(AccountRole.ADMIN_FEE, AccountType.INCOME);
         m.put(AccountRole.PARKING_INCOME, AccountType.INCOME);
+        m.put(AccountRole.ADDITIONAL_PARKING_INCOME, AccountType.INCOME);
         m.put(AccountRole.COOLING_CHARGES, AccountType.INCOME);
         m.put(AccountRole.MAINTENANCE_CHARGES, AccountType.INCOME);
         m.put(AccountRole.RENT_PENALTY, AccountType.INCOME);
@@ -300,10 +312,18 @@ public class ChargeTypeService {
     public void seedDefaults() {
         int created = 0;
         for (ChargeTypeDTO dto : DEFAULTS) {
-            if (repo.findByCode(dto.code()).isPresent()) continue;
-            validate(dto.code(), dto.nameEn(), dto.role(), dto.behaviour());
+            String code = dto.code();
+            if (dto.role() == AccountRole.ADDITIONAL_PARKING_INCOME) {
+                // PR #533 review M7b: the bay's type is found by its role. A tenant that has
+                // one keeps it; one whose own ADDITIONAL_PARKING_FEE code is on another role
+                // gets the type under ADDITIONAL_BAY_FEE (as changeset 219 does).
+                if (repo.existsByRole(AccountRole.ADDITIONAL_PARKING_INCOME)) continue;
+                if (repo.findByCode(code).isPresent()) code = ADDITIONAL_BAY_FEE;
+            }
+            if (repo.findByCode(code).isPresent()) continue;
+            validate(code, dto.nameEn(), dto.role(), dto.behaviour());
             ChargeType e = new ChargeType();
-            e.setCode(dto.code());
+            e.setCode(code);
             apply(e, dto);
             repo.save(e);
             created++;

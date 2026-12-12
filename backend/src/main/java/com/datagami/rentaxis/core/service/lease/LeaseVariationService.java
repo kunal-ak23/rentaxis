@@ -97,6 +97,11 @@ public class LeaseVariationService {
         this.manualDates = manualDates;
     }
 
+    /** Changeset 219: an addendum's new bay gets its parking contract. Lazy: generation reads leases. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.datagami.rentaxis.core.service.ContractGenerationService contractDocuments;
+
     public LeaseVariationService(LeaseRepository leaseRepository,
                                  LeaseLineRepository leaseLineRepository,
                                  ChequeRepository chequeRepository,
@@ -258,6 +263,8 @@ public class LeaseVariationService {
             line.setAddendumId(addendum.getId());
         }
         leaseLineRepository.saveAll(newLines);
+        // PR #533 review M5: a bay rented by this addendum gets its own parking contract.
+        if (contractDocuments != null) contractDocuments.storeParkingContractsFor(lease, newLines);
 
         // The end date does not move; only the contract value does.
         leaseService.syncDerivedTotals(lease);

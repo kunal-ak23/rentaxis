@@ -213,6 +213,9 @@ public class LeaseTransferService {
             if (eff != null && eff.removed()) continue;
             ChargeType type = l.getChargeType();
             if (type == null || l.getAddendumId() != null) continue;
+            // PR #533 review I1: the bay is not carried (the move ends A's reservation), so
+            // its fee is not carried either; the office adds a bay on B if one is wanted.
+            if (ContractParkingService.isAdditionalParking(type)) continue;
             ChargeBehaviour b = type.getBehaviour();
             if (b == ChargeBehaviour.DEPOSIT) continue;
             if (b == ChargeBehaviour.FEE && (type.getRecognition() == null || !type.getRecognition().recurs())) continue;

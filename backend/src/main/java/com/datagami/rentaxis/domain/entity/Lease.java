@@ -98,6 +98,14 @@ public class Lease extends BaseTenantEntity {
     private Long contractNumber;
 
     /**
+     * Changeset 219: the last parking-contract number this contract has given a bay
+     * ("12-P3" → 3). Only grows, so a bay removed from the contract never hands its
+     * number to another.
+     */
+    @Column(name = "last_parking_seq", nullable = false)
+    private int lastParkingSeq;
+
+    /**
      * The contract number the tenancy carried in the system this tenant migrated
      * from — PACT's "SAMPLE-25/001" (changeset 88, spec §10.3).
      *

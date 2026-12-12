@@ -63,6 +63,9 @@ export interface BookingRequestDTO {
   feeStatus?: string | null
   receiptChequeId?: string | null
   receiptNumber?: string | null
+  /** Changeset 219: a contract's additional-parking reservation names its contract (and has no renter). */
+  leaseId?: string | null
+  contractNumber?: number | null
   id: string
   resourceType: BookingResourceType
   amenityId: string | null

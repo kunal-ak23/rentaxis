@@ -98,7 +98,7 @@ class AdditionalCharges {
             }
             out.add(new LeaseLineInput(in.chargeTypeId(), in.chargeTypeCode(), in.grossAmount(),
                     in.discountAmount(), in.narration(), in.vatApplicable(), in.creditAccountId(), from, to,
-                    in.addendumId()));
+                    in.addendumId(), in.parkingSpotId()));
         }
         return out;
     }

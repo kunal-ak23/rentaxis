@@ -434,6 +434,7 @@ public class FacilityService {
         }
         if (req.level() != null) spot.setLevel(req.level());
         if (req.covered() != null) spot.setCovered(req.covered());
+        if (Boolean.FALSE.equals(req.active()) && spot.isActive()) requireNotRentedOnAContract(tenantId, spot);
         if (req.active() != null) spot.setActive(req.active());
         if (req.handicap() != null) spot.setHandicap(req.handicap());
         if (req.evCharging() != null) spot.setEvCharging(req.evCharging());
@@ -705,9 +706,13 @@ public class FacilityService {
         return spotRepository.findActiveAttachedTo(tenantId, unitIds);
     }
 
-    /** Soft-deactivate: hides from renters, leaves existing requests untouched. */
+    /**
+     * Soft-deactivate: hides from renters, leaves existing requests untouched. Refused
+     * while a contract rents the bay today or later (PR #533 review M3).
+     */
     public void deactivateParkingSpot(UUID tenantId, UUID id) {
         ParkingSpot spot = getParkingSpot(tenantId, id);
+        if (spot.isActive()) requireNotRentedOnAContract(tenantId, spot);
         spot.setActive(false);
         spotRepository.save(spot);
     }
@@ -872,6 +877,20 @@ public class FacilityService {
      * promised (a PENDING or APPROVED booking reaching today or later) cannot become one
      * — the same rule as attaching it to a unit.
      */
+    /** A bay a contract rents as additional parking stays active until that contract lets it go. */
+    private void requireNotRentedOnAContract(UUID tenantId, ParkingSpot spot) {
+        if (bookingRepository == null) return;
+        List<Object[]> holds = bookingRepository.findContractHoldsReaching(tenantId, spot.getId(), LocalDate.now(clock));
+        if (holds.isEmpty()) return;
+        Object[] hold = holds.get(0);
+        String to = hold[0] == null ? "—"
+                : java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format((LocalDate) hold[0]);
+        String contract = hold[1] == null ? "—" : String.valueOf(hold[1]);
+        throw new BusinessRuleViolationException("Bay " + spot.getSpotNumber() + " is rented on contract " + contract
+                + " until " + to + ", so it cannot be deactivated. End or change that contract's additional parking first.",
+                "parking.contractBayHeld", Map.of("bay", spot.getSpotNumber(), "contract", contract, "to", to));
+    }
+
     private void requireNoOpenBookingsForVisitor(UUID tenantId, ParkingSpot spot) {
         if (bookingRepository != null
                 && bookingRepository.existsOpenSpotBookingReaching(tenantId, spot.getId(), LocalDate.now(clock))) {

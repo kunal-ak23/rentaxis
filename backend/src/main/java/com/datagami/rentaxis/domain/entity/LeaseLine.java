@@ -105,6 +105,23 @@ public class LeaseLine extends BaseTenantEntity {
     @Column(name = "posted_recognition", length = 16)
     private com.datagami.rentaxis.domain.entity.enums.ChargeRecognition postedRecognition;
 
+    /**
+     * The bay an additional-parking line rents (changeset 219); null on every other
+     * line. The line's period is the bay's period. EAGER for the same reason as the
+     * charge type: the DTO, the contract PDFs and the reservation sync all read it.
+     */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "parking_spot_id")
+    private ParkingSpot parkingSpot;
+
+    /**
+     * The bay's parking-contract number on this contract ("12-P2" → 2), fixed when the
+     * bay is first put on the contract and kept across re-saves (PR #533 review M5);
+     * null on every other line.
+     */
+    @Column(name = "parking_seq")
+    private Integer parkingSeq;
+
     /** What posting this line on {@code lease} does with it (F15-06); null without a charge type. */
     public static com.datagami.rentaxis.domain.entity.enums.ChargeRecognition postingRecognition(
             Lease lease, ChargeType type) {

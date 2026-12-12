@@ -46,11 +46,12 @@ class ChargeTypeServiceIT extends AbstractPostgresIT {
     @Test
     void seedingTwiceLeavesTheSevenPactParticulars() {
         service.seedDefaults();
-        // The seven PACT particulars plus RENEWAL_FEE (§4c) and UTILITIES (F14-18).
-        assertThat(service.list(false)).hasSize(9)
+        // The seven PACT particulars plus RENEWAL_FEE (§4c), UTILITIES (F14-18) and
+        // ADDITIONAL_PARKING_FEE (changeset 219).
+        assertThat(service.list(false)).hasSize(10)
                 .extracting(ChargeTypeDTO::code)
                 .containsExactly("RENT", "SECURITY_DEPOSIT", "ADMIN_FEE", "RENEWAL_FEE", "PARKING_DEPOSIT",
-                        "COOLING", "PARKING_FEE", "MAINTENANCE", "UTILITIES");
+                        "COOLING", "PARKING_FEE", "ADDITIONAL_PARKING_FEE", "MAINTENANCE", "UTILITIES");
         // F14-18: periodic fees are earned over the term; admin and renewal fees are one-off.
         assertThat(service.list(false)).extracting(ChargeTypeDTO::code, ChargeTypeDTO::recognition)
                 .contains(org.assertj.core.groups.Tuple.tuple("ADMIN_FEE", ChargeRecognition.ONE_OFF),
@@ -118,7 +119,7 @@ class ChargeTypeServiceIT extends AbstractPostgresIT {
         TenantContextHolder.setTenantId(newTenant());
         assertThat(service.list(false)).isEmpty();
         service.seedDefaults();
-        assertThat(service.list(false)).hasSize(9);
+        assertThat(service.list(false)).hasSize(10);
         assertThat(service.getByCode("RENT").getRole()).isEqualTo(AccountRole.ADVANCE_RENT);
     }
 
@@ -191,7 +192,8 @@ class ChargeTypeServiceIT extends AbstractPostgresIT {
                 AccountRole.ADVANCE_RENT, AccountRole.SECURITY_DEPOSIT, AccountRole.PARKING_DEPOSIT,
                 AccountRole.RENTAL_INCOME, AccountRole.ADMIN_FEE, AccountRole.PARKING_INCOME,
                 AccountRole.COOLING_CHARGES, AccountRole.MAINTENANCE_CHARGES, AccountRole.RENT_PENALTY,
-                AccountRole.CHEQUE_RETURN_PENALTY, AccountRole.OTHER_INCOME, AccountRole.FORFEITED_INCOME);
+                AccountRole.CHEQUE_RETURN_PENALTY, AccountRole.OTHER_INCOME, AccountRole.FORFEITED_INCOME,
+                AccountRole.ADDITIONAL_PARKING_INCOME);
         assertThat(Arrays.stream(AccountRole.values()).filter(r -> !creditable.contains(r)).toList())
                 .containsExactlyInAnyOrder(
                         AccountRole.RENT_RECEIVABLE, AccountRole.PDC_RECEIVABLE, AccountRole.BANK,
@@ -226,6 +228,6 @@ class ChargeTypeServiceIT extends AbstractPostgresIT {
 
         // seeding after an edit does not resurrect the original row
         service.seedDefaults();
-        assertThat(service.list(false)).hasSize(9);
+        assertThat(service.list(false)).hasSize(10);
     }
 }

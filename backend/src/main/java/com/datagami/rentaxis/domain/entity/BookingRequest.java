@@ -42,8 +42,17 @@ public class BookingRequest extends BaseTenantEntity {
     @Column(name = "unit_id", nullable = false)
     private UUID unitId;
 
-    @Column(name = "renter_user_id", nullable = false)
+    /** Null only on a contract's own reservation ({@link #leaseId}): the tenant may have no portal login. */
+    @Column(name = "renter_user_id")
     private UUID renterUserId;
+
+    /**
+     * Changeset 219: the contract this APPROVED booking reserves an additional bay for.
+     * It is written and removed only by {@code ContractParkingService} from the
+     * contract's lines; the booking screens may not cancel or release it.
+     */
+    @Column(name = "lease_id")
+    private UUID leaseId;
 
     @Column(columnDefinition = "text")
     private String note;

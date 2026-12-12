@@ -9,6 +9,7 @@ import { NumberInput } from "@/components/ui/NumberInput";
 import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
 import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
+import AdditionalParkingSection, { bayRowsAreValid } from "@/components/leases/AdditionalParkingSection";
 import { contractGraceError, linesAreValid, splitLineErrors, toInputs, toRows, withRentVat, type LineRow } from "@/components/leases/leaseMath";
 import {
     ApiError, leaseApi,
@@ -169,6 +170,11 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
             setErrors([t("errDiscountOverAmount")]);
             return;
         }
+        // Changeset 219: every additional-parking row names its bay, inside the term.
+        if (!bayRowsAreValid(rows, header.startDate, header.endDate)) {
+            setErrors([t("additionalParking.bayRequired")]);
+            return;
+        }
         const graceError = contractGraceError(header.startDate, header.endDate, header.graceStartDate, header.graceEndDate);
         if (graceError) {
             setErrors([t(graceError)]);
@@ -303,6 +309,15 @@ export default function LeaseMetadataEditor({ lease, chargeTypes, onSaved, onSta
                         onChange={setRows}
                         errors={errors}
                         rentVat={header.rentVatApplicable}
+                    />
+                    <AdditionalParkingSection
+                        rows={rows}
+                        chargeTypes={chargeTypes}
+                        propertyId={lease.propertyId}
+                        leaseId={lease.id}
+                        startDate={header.startDate}
+                        endDate={header.endDate}
+                        onChange={setRows}
                     />
 
                     {/*

@@ -38,7 +38,10 @@ public record BookingRequestDTO(
         /* The fee's collection row: its status (CLEARED = paid), and the row to fetch the receipt by once paid */
         com.datagami.rentaxis.domain.entity.enums.ChequeStatus feeStatus,
         UUID receiptChequeId,
-        String receiptNumber) {
+        String receiptNumber,
+        /* Changeset 219: a contract's additional-parking reservation names the contract (no renter user) */
+        UUID leaseId,
+        Long contractNumber) {
     public BookingRequestDTO(UUID id,
         BookingResourceType resourceType,
         UUID amenityId,
@@ -63,7 +66,7 @@ public record BookingRequestDTO(
         UUID decidedByUserId,
         Instant decidedAt,
         Instant createdAt) {
-        this(id, resourceType, amenityId, parkingSpotId, resourceName, propertyId, propertyNameEn, propertyNameAr, unitId, unitNumber, renterUserId, renterName, renterEmail, renterPhone, note, preferredDate, preferredEndDate, preferredStartTime, preferredEndTime, status, adminNote, decidedByUserId, decidedAt, createdAt, java.math.BigDecimal.ZERO, null, null, null, null);
+        this(id, resourceType, amenityId, parkingSpotId, resourceName, propertyId, propertyNameEn, propertyNameAr, unitId, unitNumber, renterUserId, renterName, renterEmail, renterPhone, note, preferredDate, preferredEndDate, preferredStartTime, preferredEndTime, status, adminNote, decidedByUserId, decidedAt, createdAt, java.math.BigDecimal.ZERO, null, null, null, null, null, null);
     }
 
 }

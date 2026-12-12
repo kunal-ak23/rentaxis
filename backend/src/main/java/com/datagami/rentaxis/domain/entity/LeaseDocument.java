@@ -28,6 +28,10 @@ public class LeaseDocument extends BaseTenantEntity {
     @Column(nullable = false, length = 30)
     private DocumentType type;
 
+    /** Changeset 219: a parking contract's number and bay, e.g. "12-P1 · B-07"; null on other documents. */
+    @Column(name = "reference", length = 64)
+    private String reference;
+
     /** PR #359 R1: when the document was made — a renter sees their side of an assignment only. */
     @Column(name = "created_at", nullable = false, updatable = false)
     private java.time.Instant createdAt = java.time.Instant.now();

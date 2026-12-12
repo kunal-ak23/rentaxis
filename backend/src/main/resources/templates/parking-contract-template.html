@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <title>Parking Contract {{PARKING_CONTRACT_NUMBER}}</title>
+<!--
+    The separate parking contract for one additional bay rented on a tenancy contract
+    (changeset 219; client answers #4, #6, #8). Rendered by ParkingContracts, in the
+    tenancy contract's style. All wording, English and Arabic, is in this file. The
+    {{PLACEHOLDERS}} are filled by the service; every value is already escaped.
+
+    LANDLORD_LOGO_CELL LANDLORD_NAME LANDLORD_ADDRESS LANDLORD_PHONE LANDLORD_TRN LANDLORD_STAMP
+    PARKING_CONTRACT_NUMBER   the tenancy contract's number + "-P1", "-P2" … (one per bay)
+    CONTRACT_NUMBER AGREEMENT_DATE TENANCY_START TENANCY_END
+    TENANT_NAME TENANT_NAME_AR TENANT_PHONE TENANT_EMAIL
+    BUILDING_NAME BUILDING_NAME_AR FLAT_NUMBER
+    BAY_NUMBER BAY_LEVEL VEHICLE_PLATE START_DATE END_DATE DAYS DAYS_AR
+    FEE VAT_PCT VAT_AMOUNT TOTAL AMOUNT_IN_WORDS PRINT_DATETIME
+-->
+    <style>
+        @page {
+            size: A4;
+            margin: 1.4cm 1.2cm 3.0cm 1.2cm;
+            @bottom-center {
+                content: element(page-footer);
+                vertical-align: bottom;
+            }
+        }
+        .page-footer { position: running(page-footer); width: 100%; }
+        .page-footer .sig-row { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .page-footer .sig-row td { width: 33.33%; text-align: center; vertical-align: bottom; font-size: 7.5pt; padding: 0; }
+        .page-footer .sig-line { border-top: 1px solid #333; margin: 0 auto 2pt auto; width: 130pt; height: 22pt; }
+        .page-footer .footer-divider { border: none; border-top: 1px solid #333; margin: 4pt 0 3pt 0; }
+        .page-footer .print-stamp { font-size: 7.5pt; text-align: left; padding: 0; }
+
+        body {
+            font-family: 'Noto Sans', 'Noto Sans Arabic', sans-serif;
+            font-size: 8.5pt;
+            line-height: 1.362;
+            color: #111;
+            margin: 0;
+            padding: 0;
+        }
+        .ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+        .hline { border: none; border-top: 1px solid #333; margin: 4pt 0; }
+        .doc-title { text-align: center; font-size: 13pt; font-weight: bold; margin: 6pt 0 0 0; text-transform: uppercase; letter-spacing: 1pt; }
+        .doc-title-ar { text-align: center; font-size: 13pt; font-weight: bold; margin: 0 0 6pt 0; }
+        .meta-line { width: 100%; border-collapse: collapse; margin-bottom: 6pt; }
+        .meta-line td { border: none; padding: 1pt 3pt; font-size: 8.5pt; }
+        .meta-line td.meta-label { font-weight: bold; }
+        .section-heading { font-style: italic; font-weight: bold; font-size: 9pt; margin: 8pt 0 3pt 0; }
+        .info-table { width: 100%; border-collapse: collapse; margin-bottom: 4pt; table-layout: fixed; }
+        .info-table td { border: 1px solid #333; padding: 2.5pt 6pt; font-size: 8.5pt; }
+        .info-table td.lbl { font-weight: bold; width: 22%; }
+        .info-table td.lbl-ar { font-weight: bold; width: 22%; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+        .info-table td.val { width: 28%; }
+        .info-table td.val-ar { width: 28%; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+        /* Numbers, dates and references in the Arabic column: right-aligned, read left to right. */
+        .info-table td.val-ltr { width: 28%; text-align: right; }
+        .charge-table { width: 100%; border-collapse: collapse; margin-bottom: 4pt; }
+        .charge-table th { border: 1px solid #333; padding: 2.5pt 4pt; font-size: 8pt; font-weight: bold; background-color: #f0f0f0; text-align: center; }
+        .charge-table td { border: 1px solid #333; padding: 2.5pt 4pt; font-size: 8pt; }
+        .charge-table td.num { text-align: right; }
+        .charge-table td.center { text-align: center; }
+        .amount-line { width: 100%; border-collapse: collapse; margin-top: 3pt; margin-bottom: 8pt; }
+        .amount-line td { border: none; padding: 2pt 3pt; font-size: 8.5pt; }
+        .amount-line td.grand { text-align: right; font-weight: bold; font-size: 9.5pt; white-space: nowrap; }
+        .terms-rows { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .terms-rows td { border: 1px solid #333; padding: 3pt 5pt; vertical-align: top; font-size: 7.5pt; line-height: 1.3; width: 50%; }
+        .terms-rows td.ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
+        .terms-rows td .num { font-weight: bold; margin-right: 4pt; }
+        .terms-rows td.ar .num { margin-right: 0; margin-left: 4pt; }
+    </style>
+</head>
+<body>
+
+<div class="page-footer">
+    <table class="sig-row">
+        <tr>
+            <td><div class="sig-line"></div>Tenant Signature / توقيع المستأجر</td>
+            <td>{{LANDLORD_STAMP}}</td>
+            <td><div class="sig-line"></div>Landlord Signature / توقيع المؤجر</td>
+        </tr>
+    </table>
+    <hr class="footer-divider"/>
+    <div class="print-stamp">Print Date &amp; Time : {{PRINT_DATETIME}}</div>
+</div>
+
+<table style="width:100%; border-collapse:collapse; margin-bottom:2pt;">
+    <tr>
+        {{LANDLORD_LOGO_CELL}}
+        <td style="text-align:center;">
+            <div style="font-size:14pt; font-weight:bold; text-transform:uppercase;">{{LANDLORD_NAME}}</div>
+            <div style="font-size:9pt; margin-top:2pt;">{{LANDLORD_ADDRESS}}</div>
+            <div style="font-size:9pt; margin-top:1pt;">{{LANDLORD_PHONE}}{{LANDLORD_TRN}}</div>
+        </td>
+        <td style="width:70pt;">&#160;</td>
+    </tr>
+</table>
+
+<hr class="hline"/>
+
+<div class="doc-title">Parking Contract</div>
+<div class="doc-title-ar ar" style="text-align:center;">عقد موقف سيارات</div>
+
+<table class="meta-line">
+    <tr>
+        <td class="meta-label">Parking Contract No. :</td>
+        <td>{{PARKING_CONTRACT_NUMBER}}</td>
+        <td class="meta-label">Tenancy Contract No. :</td>
+        <td>{{CONTRACT_NUMBER}}</td>
+        <td style="text-align:right;"><span class="meta-label">Date :</span>&#160;{{AGREEMENT_DATE}}</td>
+    </tr>
+</table>
+
+<div class="section-heading">1. Parties / الأطراف</div>
+<table class="info-table">
+    <tr>
+        <td class="lbl">Landlord</td><td class="val">{{LANDLORD_NAME}}</td>
+        <td class="val-ar">{{LANDLORD_NAME}}</td><td class="lbl-ar">المؤجر</td>
+    </tr>
+    <tr>
+        <td class="lbl">Tenant</td><td class="val">{{TENANT_NAME}}</td>
+        <td class="val-ar">{{TENANT_NAME_AR}}</td><td class="lbl-ar">المستأجر</td>
+    </tr>
+    <tr>
+        <td class="lbl">Contact No.</td><td class="val">{{TENANT_PHONE}}</td>
+        <td class="val-ltr">{{TENANT_PHONE}}</td><td class="lbl-ar">رقم الهاتف</td>
+    </tr>
+    <tr>
+        <td class="lbl">Email</td><td class="val">{{TENANT_EMAIL}}</td>
+        <td class="val-ltr">{{TENANT_EMAIL}}</td><td class="lbl-ar">البريد الإلكتروني</td>
+    </tr>
+</table>
+
+<div class="section-heading">2. Parking Bay / الموقف</div>
+<table class="info-table">
+    <tr>
+        <td class="lbl">Building</td><td class="val">{{BUILDING_NAME}}</td>
+        <td class="val-ar">{{BUILDING_NAME_AR}}</td><td class="lbl-ar">المبنى</td>
+    </tr>
+    <tr>
+        <td class="lbl">Unit</td><td class="val">{{FLAT_NUMBER}}</td>
+        <td class="val-ltr">{{FLAT_NUMBER}}</td><td class="lbl-ar">الوحدة</td>
+    </tr>
+    <tr>
+        <td class="lbl">Slot No.</td><td class="val"><b>{{BAY_NUMBER}}</b></td>
+        <td class="val-ltr"><b>{{BAY_NUMBER}}</b></td><td class="lbl-ar">رقم الموقف</td>
+    </tr>
+    <tr>
+        <td class="lbl">Level</td><td class="val">{{BAY_LEVEL}}</td>
+        <td class="val-ltr">{{BAY_LEVEL}}</td><td class="lbl-ar">الطابق</td>
+    </tr>
+    <tr>
+        <td class="lbl">Vehicle Plate</td><td class="val">{{VEHICLE_PLATE}}</td>
+        <td class="val-ltr">{{VEHICLE_PLATE}}</td><td class="lbl-ar">رقم لوحة المركبة</td>
+    </tr>
+    <tr>
+        <td class="lbl">Start Date</td><td class="val">{{START_DATE}}</td>
+        <td class="val-ltr">{{START_DATE}}</td><td class="lbl-ar">تاريخ البداية</td>
+    </tr>
+    <tr>
+        <td class="lbl">End Date</td><td class="val">{{END_DATE}}</td>
+        <td class="val-ltr">{{END_DATE}}</td><td class="lbl-ar">تاريخ النهاية</td>
+    </tr>
+    <tr>
+        <td class="lbl">Period</td><td class="val">{{DAYS}} days</td>
+        <td class="val-ar">{{DAYS_AR}}</td><td class="lbl-ar">المدة</td>
+    </tr>
+    <tr>
+        <td class="lbl">Tenancy Contract Period</td><td class="val">{{TENANCY_START}} – {{TENANCY_END}}</td>
+        <td class="val-ltr">{{TENANCY_START}} – {{TENANCY_END}}</td><td class="lbl-ar">مدة عقد الإيجار</td>
+    </tr>
+</table>
+
+<div class="section-heading">3. Parking Fee / رسوم الموقف</div>
+<table class="charge-table">
+    <thead>
+        <tr>
+            <th style="width:5%;">S No</th>
+            <th style="width:33%;">Particulars / البيان</th>
+            <th style="width:16%;">Amount</th>
+            <th style="width:10%;">VAT %</th>
+            <th style="width:16%;">VAT Amount</th>
+            <th style="width:20%;">Amount With VAT</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td class="center">1</td>
+            <td>Additional Parking Fee – Slot {{BAY_NUMBER}}<div class="ar">رسوم موقف إضافي – الموقف {{BAY_NUMBER}}</div></td>
+            <td class="num">{{FEE}}</td>
+            <td class="center">{{VAT_PCT}}</td>
+            <td class="num">{{VAT_AMOUNT}}</td>
+            <td class="num">{{TOTAL}}</td>
+        </tr>
+    </tbody>
+</table>
+<table class="amount-line">
+    <tr>
+        <td style="font-weight:bold;">Amount In Words :</td>
+        <td>{{AMOUNT_IN_WORDS}}</td>
+        <td class="grand">AED&#160;{{TOTAL}}</td>
+    </tr>
+</table>
+
+<div class="section-heading">4. Terms / الشروط</div>
+<table class="terms-rows">
+    <tr>
+        <td><span class="num">1.</span>The Landlord allots parking slot {{BAY_NUMBER}} to the Tenant for the period above. It is in addition to any parking that comes with the unit under tenancy contract {{CONTRACT_NUMBER}}.</td>
+        <td class="ar"><span class="num">1.</span>يخصص المؤجر الموقف رقم {{BAY_NUMBER}} للمستأجر خلال المدة المبينة أعلاه، وذلك إضافة إلى أي موقف مخصص للوحدة بموجب عقد الإيجار رقم {{CONTRACT_NUMBER}}.</td>
+    </tr>
+    <tr>
+        <td><span class="num">2.</span>The slot is for the Tenant's vehicle registered with the building management. The Tenant may not sublet or assign it.</td>
+        <td class="ar"><span class="num">2.</span>يُستخدم الموقف لمركبة المستأجر المسجلة لدى إدارة المبنى فقط، ولا يجوز للمستأجر تأجيره من الباطن أو التنازل عنه.</td>
+    </tr>
+    <tr>
+        <td><span class="num">3.</span>The fee is paid with the payments of the tenancy contract. It is not refunded for days the slot is not used.</td>
+        <td class="ar"><span class="num">3.</span>تُسدد الرسوم مع دفعات عقد الإيجار، ولا تُسترد عن الأيام التي لا يُستخدم فيها الموقف.</td>
+    </tr>
+    <tr>
+        <td><span class="num">4.</span>This contract ends on the end date above, or earlier if the tenancy contract ends. The Tenant then returns any parking card or remote.</td>
+        <td class="ar"><span class="num">4.</span>ينتهي هذا العقد في تاريخ النهاية المبين أعلاه، أو قبل ذلك عند انتهاء عقد الإيجار، وعلى المستأجر عندئذ إعادة بطاقة أو جهاز التحكم الخاص بالموقف.</td>
+    </tr>
+    <tr>
+        <td><span class="num">5.</span>The parking terms of the tenancy contract also apply to this slot.</td>
+        <td class="ar"><span class="num">5.</span>تسري شروط المواقف الواردة في عقد الإيجار على هذا الموقف أيضاً.</td>
+    </tr>
+</table>
+
+</body>
+</html>

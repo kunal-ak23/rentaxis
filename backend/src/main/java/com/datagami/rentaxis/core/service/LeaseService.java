@@ -925,6 +925,7 @@ public class LeaseService {
         LeaseStatus previous = lease.getStatus();
         lease.setStatus(LeaseStatus.TERMINATED);
         lease.setTerminatedOn(t);
+        if (contractParking != null) contractParking.endOn(lease, t);
         lease.clearNotRenewing();
         lease.setTerminationNotes("Transferred to " + unitLabel(successor));
         lease.setTerminationJournalId(tcrId);
@@ -1153,18 +1154,34 @@ public class LeaseService {
         // charge type; a re-sent addendum line with no earlier stamp takes the new-lease rule.
         java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps =
                 new java.util.HashMap<>();
+        // PR #533 review M5: a bay keeps its parking-contract number across the re-insert.
+        java.util.Map<UUID, java.util.ArrayDeque<Integer>> baySeqs = new java.util.HashMap<>();
         for (LeaseLine old : leaseLineRepository.findByLease_IdOrderBySeqNoAsc(lease.getId())) {
             if (old.getAddendumId() != null && old.getChargeType() != null && old.getPostedRecognition() != null) {
                 addendumStamps.putIfAbsent(old.getAddendumId() + "|" + old.getChargeType().getId(), old.getPostedRecognition());
+            }
+            if (old.getParkingSpot() != null && old.getParkingSeq() != null) {
+                baySeqs.computeIfAbsent(old.getParkingSpot().getId(), k -> new java.util.ArrayDeque<>())
+                        .add(old.getParkingSeq());
             }
         }
 
         leaseLineRepository.deleteByLease_Id(lease.getId());
         leaseLineRepository.flush();
 
-        insertLines(lease, inputs, 0, addendumStamps);
+        insertLines(lease, inputs, 0, addendumStamps, baySeqs);
         // Spec §4b: the lease's rent-free periods outlive a re-sent set of lines.
         applyRentFree(lease);
+        // Changeset 219: the additional bays the lines rent are reserved from them.
+        if (contractParking != null) contractParking.sync(lease);
+    }
+
+    private com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking;
+
+    /** Setter-injected so the unit tests' hand-built service needs no new argument. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setContractParking(com.datagami.rentaxis.core.service.lease.ContractParkingService contractParking) {
+        this.contractParking = contractParking;
     }
 
     // ---- rent-free periods (spec 2026-09-24 §4b) -------------------------------
@@ -1426,7 +1443,11 @@ public class LeaseService {
         int lastSeq = leaseLineRepository.findByLease_IdOrderBySeqNoAsc(lease.getId()).stream()
                 .mapToInt(LeaseLine::getSeqNo).max().orElse(0);
         requireAddendaAllowed(lease, inputs, false, lastSeq);
-        return insertLines(lease, inputs, lastSeq);
+        List<LeaseLine> written = insertLines(lease, inputs, lastSeq);
+        if (contractParking != null && written.stream().anyMatch(l -> l.getParkingSpot() != null)) {
+            contractParking.sync(lease);
+        }
+        return written;
     }
 
     /**
@@ -1437,11 +1458,17 @@ public class LeaseService {
      *                    replacement, the last existing position for an append.
      */
     private List<LeaseLine> insertLines(Lease lease, List<LeaseLineInput> inputs, int startingSeq) {
-        return insertLines(lease, inputs, startingSeq, java.util.Map.of());
+        return insertLines(lease, inputs, startingSeq, java.util.Map.of(), new java.util.HashMap<>());
     }
 
+    /**
+     * @param baySeqs the parking-contract numbers the contract's bays had before a
+     *                re-insert, by bay, in line order; a bay not in it takes the
+     *                contract's next number. Consumed.
+     */
     private List<LeaseLine> insertLines(Lease lease, List<LeaseLineInput> inputs, int startingSeq,
-            java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps) {
+            java.util.Map<String, com.datagami.rentaxis.domain.entity.enums.ChargeRecognition> addendumStamps,
+            java.util.Map<UUID, java.util.ArrayDeque<Integer>> baySeqs) {
         UUID propertyId = lease.getUnit() != null && lease.getUnit().getProperty() != null
                 ? lease.getUnit().getProperty().getId() : null;
 
@@ -1494,9 +1521,31 @@ public class LeaseService {
             line.setVatApplicable(vatApplicableFor(in, type, lease.isRentVatApplicable()));
             line.setCreditAccount(resolveCreditAccount(in, type, propertyId, seqNo));
 
+            // Changeset 219: an additional-parking line may name the bay it rents; its
+            // period is the bay's, the contract's term unless the caller says otherwise.
+            if (in.parkingSpotId() != null) {
+                if (contractParking == null) {
+                    throw new BusinessRuleViolationException("Parking bays cannot be named on this line.");
+                }
+                line.setParkingSpot(contractParking.bayFor(lease, type, in.parkingSpotId(), seqNo));
+                java.util.ArrayDeque<Integer> kept = baySeqs.get(in.parkingSpotId());
+                Integer parkingSeq = kept == null ? null : kept.poll();
+                if (parkingSeq == null) {
+                    parkingSeq = lease.getLastParkingSeq() + 1;
+                }
+                if (parkingSeq > lease.getLastParkingSeq()) lease.setLastParkingSeq(parkingSeq);
+                line.setParkingSeq(parkingSeq);
+            } else if (com.datagami.rentaxis.core.service.lease.ContractParkingService.isAdditionalParking(type)) {
+                // PR #533 review M1: the fee is the bay's; without one nothing is reserved
+                // and no parking contract is made for it.
+                throw new BusinessRuleViolationException("Line " + seqNo + " (" + type.getCode()
+                        + "): an additional parking line must name the bay it rents.",
+                        "parking.contractBayRequired", java.util.Map.of("line", seqNo));
+            }
+
             // Rent covers the term unless the caller says otherwise — a stub
             // period on a rent line is what breaks per-day recognition later.
-            if (type.getBehaviour() == ChargeBehaviour.RENT) {
+            if (type.getBehaviour() == ChargeBehaviour.RENT || line.getParkingSpot() != null) {
                 line.setPeriodStart(in.periodStart() != null ? in.periodStart() : lease.getStartDate());
                 line.setPeriodEnd(in.periodEnd() != null ? in.periodEnd() : lease.getEndDate());
             } else {
@@ -2436,6 +2485,7 @@ public class LeaseService {
         LeaseStatus previousStatus = lease.getStatus();
         lease.setStatus(LeaseStatus.TERMINATED);
         lease.setTerminatedOn(terminatedOn);
+        if (contractParking != null) contractParking.endOn(lease, terminatedOn);
         // Scale PR C (re-review P3-4): the season's "not renewing" mark says nothing once it has ended.
         lease.clearNotRenewing();
         lease.setTerminationNotes(notes);
@@ -2987,7 +3037,10 @@ public class LeaseService {
                 type != null && type.getRecognition() != null ? type.getRecognition().name() : null,
                 l.getRentFreeAmount(),
                 l.getPostedRecognition() != null ? l.getPostedRecognition().name() : null,
-                null);
+                null,
+                null,
+                l.getParkingSpot() != null ? l.getParkingSpot().getId() : null,
+                l.getParkingSpot() != null ? l.getParkingSpot().getSpotNumber() : null);
     }
 
     private LeaseEventDTO mapEventToDTO(LeaseEvent event) {

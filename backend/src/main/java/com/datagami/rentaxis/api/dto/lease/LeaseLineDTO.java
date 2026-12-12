@@ -46,7 +46,24 @@ public record LeaseLineDTO(UUID id,
                            /* PR #359 R1: what the line charges now after credit addenda; null when never credited. */
                            BigDecimal currentAmount,
                            /* Ruling R7: the headline (gross) after credit addenda; null when never credited. */
-                           BigDecimal currentGrossAmount) {
+                           BigDecimal currentGrossAmount,
+                           /* Changeset 219: the bay an additional-parking line rents, and its number. */
+                           UUID parkingSpotId,
+                           String parkingSpotNumber) {
+
+    /** The DTO without a bay. */
+    public LeaseLineDTO(UUID id, int seqNo, UUID chargeTypeId, String chargeTypeCode, String chargeTypeName,
+                        String behaviour, UUID creditAccountId, String creditAccountCode, String creditAccountName,
+                        BigDecimal grossAmount, BigDecimal discountAmount, BigDecimal netAmount, String narration,
+                        boolean vatApplicable, LocalDate periodStart, LocalDate periodEnd, UUID addendumId,
+                        String chargeTypeNameAr, String creditAccountNameAr, String recognition,
+                        BigDecimal rentFreeAmount, String postedRecognition, BigDecimal currentAmount,
+                        BigDecimal currentGrossAmount) {
+        this(id, seqNo, chargeTypeId, chargeTypeCode, chargeTypeName, behaviour, creditAccountId, creditAccountCode,
+                creditAccountName, grossAmount, discountAmount, netAmount, narration, vatApplicable, periodStart,
+                periodEnd, addendumId, chargeTypeNameAr, creditAccountNameAr, recognition, rentFreeAmount,
+                postedRecognition, currentAmount, currentGrossAmount, null, null);
+    }
 
     /** The DTO without the credit-addendum figures. */
     public LeaseLineDTO(UUID id, int seqNo, UUID chargeTypeId, String chargeTypeCode, String chargeTypeName,
@@ -69,6 +86,6 @@ public record LeaseLineDTO(UUID id,
         return new LeaseLineDTO(id, seqNo, chargeTypeId, chargeTypeCode, chargeTypeName, behaviour, creditAccountId,
                 creditAccountCode, creditAccountName, grossAmount, discountAmount, netAmount, narration, vatApplicable,
                 periodStart, periodEnd, addendumId, chargeTypeNameAr, creditAccountNameAr, recognition, rentFreeAmount,
-                postedRecognition, amount, gross);
+                postedRecognition, amount, gross, parkingSpotId, parkingSpotNumber);
     }
 }

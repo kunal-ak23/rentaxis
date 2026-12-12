@@ -101,6 +101,31 @@ public class LeaseEffectiveTerms {
         }).toList();
     }
 
+    /**
+     * Changeset 219 (PR #533 review M2): the lines a credit addendum took to zero, each
+     * with that addendum's effective date — the day the charge, and a bay it rents,
+     * stops. The latest credit on a line decides, as in {@link #effectiveLines}.
+     */
+    public Map<UUID, LocalDate> removedFrom(Lease lease) {
+        Map<UUID, LocalDate> out = new HashMap<>();
+        List<LeaseLine> lines = leaseLines.findByLease_IdOrderBySeqNoAsc(lease.getId());
+        if (lines.isEmpty()) return out;
+        Map<UUID, LeaseAddendum> byId = new HashMap<>();
+        for (LeaseAddendum a : addenda.findByLease_IdOrderByCreatedAtAsc(lease.getId())) byId.put(a.getId(), a);
+        Map<UUID, LeaseAddendumCredit> latest = new HashMap<>();
+        credits.findByLeaseLineIdIn(lines.stream().map(LeaseLine::getId).toList()).stream()
+                .filter(c -> byId.containsKey(c.getAddendumId()))
+                .sorted(Comparator.comparing((LeaseAddendumCredit c) -> byId.get(c.getAddendumId()).getEffectiveFrom())
+                        .thenComparing(c -> byId.get(c.getAddendumId()).getCreatedAt()))
+                .forEach(c -> latest.put(c.getLeaseLineId(), c));
+        latest.forEach((lineId, c) -> {
+            if (c.getNewLineAmount() != null && c.getNewLineAmount().signum() == 0) {
+                out.put(lineId, byId.get(c.getAddendumId()).getEffectiveFrom());
+            }
+        });
+        return out;
+    }
+
     /** The one line's effective entry, or null. */
     public EffectiveLine of(List<EffectiveLine> lines, LeaseLine line) {
         return line == null ? null : lines.stream().filter(e -> e.line().getId().equals(line.getId())).findFirst().orElse(null);

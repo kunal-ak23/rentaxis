@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -179,6 +180,8 @@ public class ContractGenerationService {
         doc.setDocumentUrl(documentUrl);
         doc.setType(DocumentType.CONTRACT);
         LeaseDocument savedDoc = leaseDocumentRepository.save(doc);
+        // Changeset 219: each additional bay's separate parking contract, beside it.
+        storeParkingContracts(lease, contractNumberDisplay, true);
 
         // Transition lease to PENDING_SIGNATURE. A new contract document is a new
         // thing to agree to, so any earlier acceptance was of a different document
@@ -262,6 +265,9 @@ public class ContractGenerationService {
         doc.setDocumentUrl(documentUrl);
         doc.setType(DocumentType.CONTRACT);
         LeaseDocument saved = leaseDocumentRepository.saveAndFlush(doc);
+        if (docs.stream().noneMatch(d -> d.getType() == DocumentType.PARKING_CONTRACT)) {
+            storeParkingContracts(lease, number, false);
+        }
         log.info("Signed contract saved for lease {} at {}", lease.getId(), documentUrl);
         return Optional.of(saved);
     }
@@ -580,6 +586,79 @@ public class ContractGenerationService {
         }
     }
 
+    /**
+     * Changeset 219: the separate parking contract of each additional bay the lease
+     * rents, in line order ("12-P1", "12-P2"), rendered but not stored. Empty when the
+     * lease rents none. {@code withStamp} as for the contract itself.
+     */
+    List<ParkingContracts.Rendered> renderParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp) {
+        return renderParkingContracts(lease, contractNumberDisplay, withStamp, null);
+    }
+
+    /** @param only the bay lines to render, by id; null renders every one */
+    private List<ParkingContracts.Rendered> renderParkingContracts(Lease lease, String contractNumberDisplay,
+                                                                  boolean withStamp, Set<UUID> only) {
+        List<LeaseLine> lines = chargeLines(lease);
+        if (ParkingContracts.bayLines(lines).isEmpty()) return List.of();
+        LandlordOrg org = landlordOrgRepository.findById(lease.getTenantId())
+                .orElseThrow(() -> new NotFoundException("Landlord organization not found for tenant"));
+        Map<String, String> letterhead = new HashMap<>();
+        letterhead.put("LANDLORD_NAME", escapeUserText(org.getName()));
+        letterhead.put("LANDLORD_ADDRESS", escapeUserText(org.getAddress()));
+        letterhead.put("LANDLORD_PHONE", escapeUserText(org.getPhone()));
+        letterhead.put("LANDLORD_TRN", trnSuffix(org));
+        letterhead.put("LANDLORD_LOGO_CELL", landlordLogoCell(lease.getTenantId(), org));
+        letterhead.put("LANDLORD_STAMP", (withStamp && stampPrints(lease)
+                ? brandImage(lease.getTenantId(), org.getStampImageUrl()) : java.util.Optional.<String>empty())
+                .map(src -> "<div style=\"text-align:center;\"><img src=\"" + escapeUserText(src)
+                        + "\" alt=\"\" style=\"max-width:110pt; max-height:34pt;\"/></div>")
+                .orElse("&#160;"));
+        LocalDate agreementDate = lease.getAgreementDate() != null ? lease.getAgreementDate()
+                : lease.getContractDate() != null ? lease.getContractDate() : LocalDate.now();
+        letterhead.put("AGREEMENT_DATE", formatDate(agreementDate));
+        letterhead.put("PRINT_DATETIME", formatPrintDateTime(java.time.LocalDateTime.now()));
+        return ParkingContracts.render(this, loadResource("templates/parking-contract-template.html"), lease, lines,
+                contractNumberDisplay, letterhead, only);
+    }
+
+    /** The parking contracts as PDFs, for the contract pack. */
+    List<byte[]> parkingContractPdfs(Lease lease, String contractNumberDisplay) {
+        List<byte[]> out = new ArrayList<>();
+        for (ParkingContracts.Rendered r : renderParkingContracts(lease, contractNumberDisplay, true)) {
+            out.add(renderPdf(r.html()));
+        }
+        return out;
+    }
+
+    /** Renders and stores each parking contract as a PARKING_CONTRACT lease document. */
+    private void storeParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp) {
+        storeParkingContracts(lease, contractNumberDisplay, withStamp, null);
+    }
+
+    /**
+     * PR #533 review M5: an addendum that rents a bay on a contract already signed
+     * stores that bay's parking contract beside the others (the contract's own were
+     * stored when it was generated). Nothing when the lines rent no bay or the
+     * contract has no number yet.
+     */
+    @Transactional
+    public void storeParkingContractsFor(Lease lease, List<LeaseLine> lines) {
+        if (lease.getContractNumber() == null) return;
+        Set<UUID> ids = new java.util.HashSet<>();
+        for (LeaseLine l : lines) if (l.getParkingSpot() != null && l.getId() != null) ids.add(l.getId());
+        if (ids.isEmpty()) return;
+        storeParkingContracts(lease, String.valueOf(lease.getContractNumber()), true, ids);
+    }
+
+    private void storeParkingContracts(Lease lease, String contractNumberDisplay, boolean withStamp, Set<UUID> only) {
+        for (ParkingContracts.Rendered r : renderParkingContracts(lease, contractNumberDisplay, withStamp, only)) {
+            LeaseDocument doc = storeLeaseDocument(lease, DocumentType.PARKING_CONTRACT, "PC-" + r.number() + ".pdf",
+                    renderPdf(r.html()));
+            doc.setReference(r.reference());
+            leaseDocumentRepository.save(doc);
+        }
+    }
+
     @Transactional
     public byte[] previewContract(UUID leaseId) {
         Lease lease = leaseRepository.findById(leaseId)
@@ -671,6 +750,8 @@ public class ContractGenerationService {
             termsTable = buildTermsTable(termsEn, termsAr);
             lastClause = lastTermNumber(termsEn, termsAr);
         }
+        List<ParkingSpot> bays = attachedBays(lease, unit);
+        termsTable = freeParkingClause(termsTable, bays.size());
         if (lease.isGraceClauseInAddendum() && lease.getGraceStartDate() != null && lease.getGraceEndDate() != null) {
             termsTable = appendTermsRow(termsTable, termsRow(lastClause + 1,
                     graceClause(addendum.graceClauseEn(), formatDate(lease.getGraceStartDate()), formatDate(lease.getGraceEndDate())),
@@ -716,7 +797,6 @@ public class ContractGenerationService {
         values.put("TERMS_TABLE", termsTable);
         values.put("FORM_GRACE_ROW", graceFormRow(lease));
         values.put("SCHEDULE_GRACE_ROW", graceScheduleRow(lease));
-        List<ParkingSpot> bays = attachedBays(lease, unit);
         String parking = parkingText(bays);
         // The form is bilingual: the Arabic on its own line under the English, as the
         // mode of payment does (review of #527). Bay numbers and plates stay as typed.
@@ -1122,6 +1202,27 @@ public class ContractGenerationService {
             return List.of();
         }
         return parkingSpots.findActiveAttachedTo(lease.getTenantId(), List.of(unit.getId()));
+    }
+
+    /** Clause 17's opening sentence as shipped (contract-terms-en/-ar.html, and every addendum seeded from them). */
+    static final String CLAUSE_17_EN = "One Parking Space will be allotted for each Flat.";
+    static final String CLAUSE_17_AR = "يتم تخصيص موقف سيارة واحد لكل شقة";
+
+    /**
+     * Client answers #4/#6/#8: clause 17 states the free bays the unit actually comes
+     * with. Only from two bays up: with one it already says so, and with none recorded
+     * the shipped sentence stays — an organisation that does not record its bays in the
+     * system would otherwise print "no parking" on a flat that has one. An organisation
+     * that has reworded the sentence keeps its own wording.
+     */
+    static String freeParkingClause(String terms, int freeBays) {
+        if (freeBays < 2 || terms == null) return terms;
+        String ar;
+        if (freeBays == 2) ar = "يتم تخصيص موقفين للسيارات لهذه الشقة";
+        else if (freeBays <= 10) ar = "يتم تخصيص " + freeBays + " مواقف سيارات لهذه الشقة";
+        else ar = "يتم تخصيص " + freeBays + " موقفاً للسيارات لهذه الشقة";
+        return terms.replace(CLAUSE_17_EN, freeBays + " Parking Spaces will be allotted with this Flat.")
+                .replace(CLAUSE_17_AR, ar);
     }
 
     /** "Bay P-12 (Vehicle: Dubai A 12345), Bay P-13", escaped; "" with no bay. */
@@ -2131,6 +2232,7 @@ public class ContractGenerationService {
         dto.setDocumentUrl(doc.getDocumentUrl());
         dto.setType(doc.getType());
         dto.setCreatedAt(doc.getCreatedAt());
+        dto.setReference(doc.getReference());
         dto.setLabel(switch (doc.getType()) {
             // Not "signed" while nobody has signed it yet (R3 minor 4).
             case CONTRACT -> doc.getLease() != null && (doc.getLease().getStatus() == LeaseStatus.DRAFT
@@ -2138,6 +2240,7 @@ public class ContractGenerationService {
             case EXECUTED_COPY -> "Executed copy";
             case NOC -> "No objection certificate";
             case NOC_REVOKED -> "No objection certificate (revoked)";
+            case PARKING_CONTRACT -> doc.getReference() == null ? "Parking contract" : "Parking contract " + doc.getReference();
             default -> doc.getType().name();
         });
         return dto;

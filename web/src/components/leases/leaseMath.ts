@@ -86,6 +86,12 @@ export type LineRow = {
      * Client-only: never sent.
      */
     saved?: Pick<LineRow, "chargeTypeId" | "creditAccountId" | "creditAccountCode" | "creditAccountName" | "creditAccountNameAr">;
+    /**
+     * Changeset 219: the additional bay this line rents (an ADDITIONAL_PARKING_FEE
+     * line); its period is the bay's period and is always sent.
+     */
+    parkingSpotId?: string | null;
+    parkingSpotNumber?: string | null;
 };
 
 export function blankLine(key: number): LineRow {
@@ -122,6 +128,8 @@ export function toRow(line: LeaseLine, key: number): LineRow {
         rentFreeAmount: line.rentFreeAmount ?? 0,
         recognition: line.recognition ?? null,
         postedRecognition: line.postedRecognition ?? null,
+        parkingSpotId: line.parkingSpotId ?? null,
+        parkingSpotNumber: line.parkingSpotNumber ?? null,
         saved: {
             chargeTypeId: line.chargeTypeId,
             creditAccountId: line.creditAccountId,
@@ -146,15 +154,38 @@ export function toRows(lines: LeaseLine[]): LineRow[] {
  * left out, because sending it too would charge the renter a second deposit
  * while the JV moves the first one across (I2).
  */
+/** Days from `from` to `to`, both counted (ISO dates). */
+function daysInclusive(from: string, to: string): number {
+    const [a, b] = [from, to].map(d => { const [y, m, dd] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd); });
+    return Math.round((b - a) / 86_400_000) + 1;
+}
+
+/**
+ * PR #533 review M4: an additional bay's fee proposed for a new term, as the server's
+ * `LeaseRenewalService.bayProposal` prices it — its headline (after any credit
+ * addendum) ÷ the days it was rented × the new term's days, half-up to fils. Unscaled
+ * when either period is unknown or the days are the same.
+ */
+export function bayRenewalAmount(line: LeaseLine, newStart?: string | null, newEnd?: string | null): number {
+    const amount = line.currentGrossAmount ?? line.currentAmount ?? line.grossAmount ?? 0;
+    if (!line.periodStart || !line.periodEnd || !newStart || !newEnd) return amount;
+    const oldDays = daysInclusive(line.periodStart, line.periodEnd);
+    const newDays = daysInclusive(newStart, newEnd);
+    if (oldDays <= 0 || newDays === oldDays) return amount;
+    // Half-up on the exact quotient in fils; toFixed(6) strips float noise first.
+    return Math.round(Number(((amount * newDays * 100) / oldDays).toFixed(6))) / 100;
+}
+
 export function renewalRows(
     lines: LeaseLine[],
     termStart: string,
-    opts: { carryDepositForward?: boolean } = {},
+    opts: { carryDepositForward?: boolean; newStart?: string | null; newEnd?: string | null } = {},
 ): LineRow[] {
     return lines
         .filter((l) => !l.addendumId
             // An extension's rent — and (F14-18) an extension's periodic fee — covered its window only.
-            && !((l.behaviour === "RENT" || (l.behaviour === "FEE" && (l.recognition ?? "RENT_LIKE") !== "ONE_OFF"))
+            // An additional bay (changeset 219) may start mid-term; it is the contract's own and renews.
+            && !(!l.parkingSpotId && (l.behaviour === "RENT" || (l.behaviour === "FEE" && (l.recognition ?? "RENT_LIKE") !== "ONE_OFF"))
                 && l.periodStart != null && l.periodStart > termStart)
             // Spec §4c: a one-off fee is not renewed.
             && !isOneOff(l)
@@ -166,6 +197,12 @@ export function renewalRows(
             const row = l.currentAmount != null
                 ? { ...toRow(l, i), grossAmount: l.currentAmount, discountAmount: 0 }
                 : toRow(l, i);
+            // Changeset 219: an additional bay renews for the whole new term (no period = the term),
+            // at its day rate over the new term's days (review M4: as the server proposes it).
+            if (l.parkingSpotId) {
+                return { ...row, grossAmount: bayRenewalAmount(l, opts.newStart, opts.newEnd),
+                    periodStart: null, periodEnd: null, discountAmount: 0 };
+            }
             // Concessions do not renew (spec §4a): discount and rent-free reset.
             return l.behaviour === "RENT" ? { ...row, narration: "", discountAmount: 0, rentFreeAmount: 0 } : row;
         });
@@ -256,6 +293,7 @@ export function toInput(row: LineRow): LeaseLineInput {
         periodStart: row.periodStart ?? null,
         periodEnd: row.periodEnd ?? null,
         addendumId: row.addendumId ?? null,
+        parkingSpotId: row.parkingSpotId || null,
     };
 }
 
@@ -272,7 +310,11 @@ export function toInputs(rows: LineRow[], opts: { keepPeriods?: boolean } = {}):
     const keepPeriods = opts.keepPeriods ?? true;
     return rows.map(r => {
         const input = toInput(r);
-        return keepPeriods ? input : { ...input, periodStart: null, periodEnd: null, addendumId: null };
+        if (keepPeriods) return input;
+        // An additional bay's period is the bay's own (changeset 219), not the term's: it stays.
+        return r.parkingSpotId
+            ? { ...input, addendumId: null }
+            : { ...input, periodStart: null, periodEnd: null, addendumId: null };
     });
 }
 

@@ -78,6 +78,15 @@ public record RenewalPreviewDTO(BigDecimal baseRent,
 
     /** One copied line as the successor will carry it. */
     public record Line(UUID chargeTypeId, String chargeTypeCode, String chargeTypeName, String chargeTypeNameAr,
-                       String behaviour, BigDecimal grossAmount, BigDecimal discountAmount, boolean vatApplicable) {
+                       String behaviour, BigDecimal grossAmount, BigDecimal discountAmount, boolean vatApplicable,
+                       /* Changeset 219: an additional bay the renewal proposes, its number and new period. */
+                       String parkingSpotNumber, LocalDate periodStart, LocalDate periodEnd) {
+
+        /** A line with no bay. */
+        public Line(UUID chargeTypeId, String chargeTypeCode, String chargeTypeName, String chargeTypeNameAr,
+                    String behaviour, BigDecimal grossAmount, BigDecimal discountAmount, boolean vatApplicable) {
+            this(chargeTypeId, chargeTypeCode, chargeTypeName, chargeTypeNameAr, behaviour, grossAmount,
+                    discountAmount, vatApplicable, null, null, null);
+        }
     }
 }

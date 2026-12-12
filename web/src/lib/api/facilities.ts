@@ -149,6 +149,22 @@ export async function fetchParkingSpots(
   return handle(await fetch(`${SPOTS}?${q}`))
 }
 
+/**
+ * Changeset 219: the bays a contract may rent as additional parking over [from, to] —
+ * not attached to a unit, not for visitors, not booked over those dates. `leaseId`
+ * keeps the bays a draft being edited already holds in the list.
+ */
+export async function fetchContractBays(
+  propertyId: string,
+  from: string,
+  to: string,
+  leaseId?: string | null
+): Promise<ParkingSpotDTO[]> {
+  const q = new URLSearchParams({ propertyId, from, to })
+  if (leaseId) q.set('leaseId', leaseId)
+  return handle(await fetch(`${SPOTS}/available-for-contract?${q}`))
+}
+
 export async function createParkingSpot(body: ParkingSpotCreateRequest): Promise<ParkingSpotDTO> {
   return handle(
     await fetch(SPOTS, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) })

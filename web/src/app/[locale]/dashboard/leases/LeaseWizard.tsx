@@ -19,6 +19,7 @@ import { NumberInput } from "@/components/ui/NumberInput";
 import { ContractGraceFields } from "@/components/leases/ContractGraceFields";
 import { TermMonthsField } from "@/components/leases/TermMonthsField";
 import LeaseLinesGrid from "@/components/leases/LeaseLinesGrid";
+import AdditionalParkingSection, { bayRowsAreValid } from "@/components/leases/AdditionalParkingSection";
 import ChequeGrid, { draftRowsAreValid, toChequeRows } from "@/components/leases/ChequeGrid";
 import WizardReviewSchedules from "@/components/leases/WizardReviewSchedules";
 import PostLeaseDialog from "@/components/leases/PostLeaseDialog";
@@ -413,6 +414,8 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                 // that also refuses a non-positive amount or a negative
                 // discount, which this step let through before.
                 if (!linesAreValid(rows)) return t("errDiscountOverAmount");
+                // Changeset 219: every additional-parking row names its bay, inside the term.
+                if (!bayRowsAreValid(rows, terms.startDate, terms.endDate)) return t("additionalParking.bayRequired");
                 return null;
             default:
                 return null;
@@ -965,6 +968,15 @@ export default function LeaseWizard({ open, onClose, onCreated }: Props) {
                                 onChange={onLinesChange}
                                 errors={serverErrors}
                                 rentVat={terms.rentVatApplicable}
+                            />
+                            <AdditionalParkingSection
+                                rows={rows}
+                                chargeTypes={chargeTypes}
+                                propertyId={selectedUnit?.propertyId ?? lease?.propertyId ?? null}
+                                leaseId={lease?.id ?? null}
+                                startDate={terms.startDate}
+                                endDate={terms.endDate}
+                                onChange={onLinesChange}
                             />
                             {bannerErrors.length > 0 && (
                                 <ul className="text-[11px] text-error space-y-1" data-testid="wizard-line-errors">
