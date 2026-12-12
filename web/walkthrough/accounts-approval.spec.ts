@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -17,6 +18,9 @@ import { randomBytes } from 'node:crypto';
  *   04 accounts approve: the Post dialog, titled "Approve and post"; the contract is
  *      Active, the card says who submitted and who approved, and the contract
  *      journal (TCO) and the cheque journals (PDR) are on the books
+ *   05 (review #536 r1) a contract waiting for accounts cannot have its cheques changed
+ *      by a scan: the page offers no Scan, Save or editable grid, and the scan's
+ *      bulk-attach is refused by the server (CONTRACT_WITH_ACCOUNTS), the row unchanged
  *
  * Runs against the local recording stack seeded by tutorials/recording-stack.sh. The
  * seed manifest (WT_SEED_MANIFEST, gitignored) holds the tenant admin's local test
@@ -29,6 +33,7 @@ const BACKEND = process.env.WT_BACKEND_URL || 'http://localhost:8089';
 const BASE_URL = process.env.WT_BASE_URL || 'http://localhost:3009';
 const MANIFEST_PATH = process.env.WT_SEED_MANIFEST || '';
 const TAKES_DIR = path.join(__dirname, 'takes', 'accounts-approval');
+const DB = process.env.WT_DB || 'rentaxis_wt_handover';
 const SUFFIX = randomBytes(3).toString('hex').toUpperCase();
 const RUN_PASSWORD = `${randomBytes(12).toString('base64url')}Aa9!`;
 
@@ -112,6 +117,7 @@ async function openContract(page: Page) {
 // ── fixture ─────────────────────────────────────────────────────────────────
 
 let leaseId = '';
+let propertyId = '';
 let unitNumber = '';
 let manager: Cred;
 let accountant: Cred;
@@ -127,6 +133,7 @@ test('00 fixture: a building, its manager, an accountant and a draft with its ch
     const property = await api<{ id: string }>('POST', '/api/v1/properties', {
         nameEn: name, nameAr: name, address: '3 Ledger Lane, Dubai', emirate: 'DUBAI', type: 'RESIDENTIAL',
     });
+    propertyId = property.id;
     const make = async (role: string, slug: string, display: string, propertyIds?: string[]): Promise<Cred> => {
         const email = `wt-approval-${slug}-${SUFFIX.toLowerCase()}@example.invalid`;
         const u = await api<{ id: string }>('POST', '/api/admin/users', {
@@ -260,3 +267,54 @@ test('04 accounts approve: the contract is active and on the books', async ({ br
     expect(lease.status).toBe('ACTIVE');
     expect(lease.postingJournalId).toBeTruthy();
 });
+
+test('05 a waiting contract refuses a cheque scan', async ({ browser }) => {
+    // A second draft with its cheques, submitted by leasing (the API builds the fixture).
+    const unit = await api<{ id: string }>('POST', '/api/v1/units', {
+        property: { id: propertyId }, unitNumber: `AP2-${SUFFIX}`, type: 'BHK1', sizeSqft: 850, expectedRent: 60000,
+    });
+    const renter = await api<{ id: string }>('POST', '/api/v1/renters', {
+        nameEn: `TEST-Approval Tenant Two ${SUFFIX}`, email: `wt-approval-tenant2-${SUFFIX.toLowerCase()}@example.invalid`,
+        phone: `+97150${String(1000000 + Math.floor(Math.random() * 8999999))}`, primaryLanguage: 'EN', createPortalAccount: false,
+    });
+    const lease = await api<{ id: string }>('POST', '/api/v1/leases', {
+        unitId: unit.id, renterId: renter.id, startDate: iso(START), endDate: iso(END), agreementDate: iso(START), contractDate: iso(START),
+        gracePeriodDays: 5, paymentTerms: 2, paymentMethod: 'CHEQUE', depositPaymentMethod: 'CASH', rentVatApplicable: false,
+        lines: [{ chargeTypeCode: 'RENT', grossAmount: 60000, discountAmount: 0, narration: '', vatApplicable: false }],
+    });
+    await api('POST', `/api/v1/leases/${lease.id}/cheques/generate`, { installments: 2, foldDepositsAndFeesIntoFirst: false });
+    await api('POST', `/api/v1/leases/${lease.id}/cheques/numbers`, {
+        startingNumber: String(500000 + Math.floor(Math.random() * 50000)), routingNumber: '033020515', accountNo: '0011223344556',
+    });
+    await api('POST', `/api/v1/leases/${lease.id}/accounts/submit`, {});
+    const rows = await api<{ id: string; chequeNumber: string }[]>('GET', `/api/v1/leases/${lease.id}/cheques`);
+    const row = rows[0];
+    // The scan's image on row 1, as the upload step leaves it before the attach.
+    execFileSync('psql', ['-h', '127.0.0.1', '-U', 'postgres', '-d', DB, '-v', 'ON_ERROR_STOP=1', '-c',
+        `update cheques set image_blob_path = 'wt/scan-1.jpg', image_url = 'https://x/wt/scan-1.jpg' where id = '${row.id}'`]);
+    const res = await fetch(`${BACKEND}/api/v1/leases/${lease.id}/cheques/bulk-attach`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ items: [{
+            chequeId: row.id, chequeNumber: '999123', chequeDate: '2026-12-25', bankName: 'Other Bank',
+            imageUrl: 'https://x/wt/scan-1.jpg', imageBlobPath: 'wt/scan-1.jpg', imageUploadedAt: new Date().toISOString(),
+        }] }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('CONTRACT_WITH_ACCOUNTS');
+    const after = await api<{ id: string; chequeNumber: string }[]>('GET', `/api/v1/leases/${lease.id}/cheques`);
+    expect(after.find(c => c.id === row.id)?.chequeNumber).toBe(row.chequeNumber);
+
+    await flow(browser, '05-waiting-contract-refuses-scan', async page => {
+        await signIn(page, manager);
+        await page.goto(`/en/dashboard/leases/${lease.id}`);
+        await expect(page.getByTestId('lease-waiting-for-accounts')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId('accounts-review-waiting')).toBeVisible();
+        await pause(page, 1500);
+        await page.getByTestId('lease-tab-payments').click();
+        await expect(page.getByText(row.chequeNumber).first()).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId('lease-scan-cheques')).toHaveCount(0);
+        await expect(page.getByTestId('lease-save-cheques')).toHaveCount(0);
+        await pause(page, 2500);
+    });
+});
+
