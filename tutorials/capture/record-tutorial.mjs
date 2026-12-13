@@ -44,7 +44,16 @@ const totalSceneWeight = sceneWeights.reduce((total, weight) => total + weight, 
 // A scenario that shows a PDF inline (tutorial 11's contract preview) asks for
 // the full Chromium build: the default headless shell has no PDF viewer and
 // renders the preview as an empty frame.
-const browser = await chromium.launch({ headless: true, ...(scenario.browserChannel ? { channel: scenario.browserChannel } : {}) });
+// `uiLanguage` (e.g. 'en-GB') sets the browser's own language, which is what
+// native date inputs format by: en-GB shows dd/mm/yyyy, as UAE users see it.
+const browser = await chromium.launch({
+  headless: true,
+  ...(scenario.browserChannel ? { channel: scenario.browserChannel } : {}),
+  ...(scenario.uiLanguage ? {
+    args: [`--lang=${scenario.uiLanguage}`],
+    env: { ...process.env, LANG: `${scenario.uiLanguage.replace('-', '_')}.UTF-8`, LANGUAGE: scenario.uiLanguage },
+  } : {}),
+});
 const recordedVideoPaths = [];
 // Seconds of lead-in (blank document, loading shell) at the start of each clip.
 const clipLeadIns = [];
@@ -138,6 +147,8 @@ async function openLive(role, sceneIndex, scene, host) {
     viewport: { width: 1920, height: 1080 },
     colorScheme: 'light',
     locale: 'en-AE',
+    // Dubai's date, not the recording machine's: "today" decides which cheques can be banked.
+    ...(scenario.timezoneId ? { timezoneId: scenario.timezoneId } : {}),
   };
   if (!validateOnly) {
     contextOptions.recordVideo = { dir: videoDir, size: { width: 1920, height: 1080 } };

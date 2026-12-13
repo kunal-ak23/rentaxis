@@ -47,7 +47,10 @@ export const workRoot = process.env.TUTORIAL_WORK_DIR
   ? path.resolve(process.env.TUTORIAL_WORK_DIR)
   : path.join(artifactRoot, 'work');
 
-if (!fs.existsSync(narrationPath)) throw new Error(`Narration not found: ${narrationPath}`);
+// Silent demo videos (tutorials/record-silent.sh) have no narration: their
+// length comes from TUTORIAL_SILENT_SECONDS instead of a narration text.
+export const silentSeconds = Number(process.env.TUTORIAL_SILENT_SECONDS || 0);
+if (!silentSeconds && !fs.existsSync(narrationPath)) throw new Error(`Narration not found: ${narrationPath}`);
 if (!fs.existsSync(authStatePath)) {
   throw new Error(`Super-admin auth state is missing (${authStatePath}). Run the auth setup for this environment before recording.`);
 }

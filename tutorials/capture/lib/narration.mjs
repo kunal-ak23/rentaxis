@@ -2,9 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { narrationPath, speechRate, tutorialId, workRoot } from './context.mjs';
+import { narrationPath, silentSeconds, speechRate, tutorialId, workRoot } from './context.mjs';
 
 export function narrationDurationSeconds() {
+  // A silent video (record-silent.sh) is as long as it was asked to be.
+  if (silentSeconds > 0) return silentSeconds;
   if ((process.env.TUTORIAL_TTS_PROVIDER || 'openai') !== 'mac') {
     const suppliedAudio = process.env.TUTORIAL_AUDIO_FILE;
     if (suppliedAudio && fs.existsSync(suppliedAudio)) {
