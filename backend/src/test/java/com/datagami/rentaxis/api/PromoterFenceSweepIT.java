@@ -177,6 +177,10 @@ class PromoterFenceSweepIT extends AbstractPromoterIT {
         if (path.startsWith("/api/auth/")) {
             return true;
         }
+        // The signed unsubscribe link from an email: skipped by ApiSecurityFilter too.
+        if (path.equals("/api/v1/email/unsubscribe")) {
+            return true;
+        }
         return ANONYMOUS_PREFIXES.stream().anyMatch(path::startsWith);
     }
 

@@ -41,6 +41,27 @@ public class SecurityConfig {
                 partnerFailedAuthPerMinute, partnerPerKeyPerMinute, partnerPerKeyBurst);
     }
 
+    /**
+     * Every route anyone may call without a principal. Each one must also pass
+     * {@link ApiSecurityFilter} untouched (its skip list, the partner prefix it does
+     * not filter, or the error dispatch it never sees): under
+     * {@code app.auth.legacy-headers=internal} the filter 401s any other request
+     * that has neither a bearer token nor the web server's proof, so a public route
+     * missing from its skip list would silently stop working in production.
+     * {@code SecurityConfigPermitAllTest} enforces that for every entry here; add new
+     * public routes HERE, not in a separate {@code permitAll()} line.
+     *
+     * <p>The promoter developer API ({@code PARTNER_PREFIX}): PartnerApiKeyFilter
+     * alone authenticates it (X-Api-Key), refusing a missing or bad key with its own
+     * 401 before this point; the controllers also require PARTNER_API.
+     */
+    public static final String[] PERMIT_ALL = {
+            PartnerApiKeyFilter.PARTNER_PREFIX + "**",
+            "/api/v1/auth/**", "/api/auth/**", "/api/webhooks/**", "/actuator/health", "/actuator/info",
+            "/error", "/api/v1/assets/serve/" + AssetController.PUBLIC_PREFIX + "/**", "/public/**",
+            "/api/v1/public/**", "/api/v1/email/unsubscribe",
+    };
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -65,11 +86,7 @@ public class SecurityConfig {
                         // (PR #342). Everything else under /api/auth runs before login.
                         .requestMatchers(ApiSecurityFilter.SELF_SERVICE_PROFILE_PATH,
                                 ApiSecurityFilter.SELF_SERVICE_PROFILE_PATH + "/**").authenticated()
-                        // The promoter developer API: PartnerApiKeyFilter alone authenticates
-                        // it (X-Api-Key), refusing a missing or bad key with its own 401
-                        // before this point; the controllers also require PARTNER_API.
-                        .requestMatchers(PartnerApiKeyFilter.PARTNER_PREFIX + "**").permitAll()
-                        .requestMatchers("/api/v1/auth/**", "/api/auth/**", "/api/webhooks/**", "/actuator/health", "/actuator/info", "/error", "/api/v1/assets/serve/" + AssetController.PUBLIC_PREFIX + "/**", "/public/**", "/api/v1/public/**", "/api/v1/email/unsubscribe").permitAll()
+                        .requestMatchers(PERMIT_ALL).permitAll()
                         .anyRequest().authenticated())
                 // Order matters: rate limit MUST run before auth so abusive IPs are
                 // throttled before any token parsing / DB lookups happen.

@@ -97,8 +97,17 @@ start_backend() {
   local jar
   jar=$(ls "$src"/backend/build/libs/*-SNAPSHOT.jar 2>/dev/null | grep -v plain | head -1)
   [[ -n "$jar" ]] || { echo "no backend jar; run build" >&2; exit 1; }
+  # Auth settings from the caller's environment win over .env.backend (which
+  # may set INTERNAL_PROXY_SECRET empty), so a take can run the backend in
+  # APP_AUTH_LEGACY_HEADERS=internal mode with the same proxy secret start_web
+  # hands the web server. Unset in the caller's environment: .env.backend rules.
+  local keep_token=${APP_AUTH_TOKEN_SECRET:-} keep_proxy=${INTERNAL_PROXY_SECRET:-} \
+    keep_mode=${APP_AUTH_LEGACY_HEADERS:-}
   (
     set -a; source "$repo/.env.backend"; set +a
+    if [[ -n "$keep_token" ]]; then export APP_AUTH_TOKEN_SECRET="$keep_token"; fi
+    if [[ -n "$keep_proxy" ]]; then export INTERNAL_PROXY_SECRET="$keep_proxy"; fi
+    if [[ -n "$keep_mode" ]]; then export APP_AUTH_LEGACY_HEADERS="$keep_mode"; fi
     export SPRING_DATASOURCE_URL="jdbc:postgresql://$db_host:$db_port/$db_name"
     export SERVER_PORT="$backend_port" SPRING_PROFILES_ACTIVE=tutorials
     # Never send anything outward from a recording: stub payments, blank

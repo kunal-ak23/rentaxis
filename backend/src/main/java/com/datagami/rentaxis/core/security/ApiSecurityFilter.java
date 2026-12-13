@@ -42,10 +42,32 @@ import java.util.UUID;
  *       Two opt-in tightenings on top: (a) SUPER_ADMIN assertions must carry
  *       {@code X-Internal-Auth} matching {@code app.auth.internal-proxy-secret}
  *       once that secret is set (only the web proxy legitimately asserts
- *       SUPER_ADMIN; no mobile app does), and (b) the phase-2 kill switch
- *       {@code app.auth.legacy-headers=deny} rejects any request without a
- *       valid Bearer.</li>
+ *       SUPER_ADMIN; no mobile app does), and (b) {@code app.auth.legacy-headers}
+ *       decides who may use this path at all — see below.</li>
  * </ol>
+ *
+ * <p>{@code app.auth.legacy-headers} ({@code APP_AUTH_LEGACY_HEADERS}):
+ * <ul>
+ *   <li>{@code allow} (default, local dev): anyone may use the legacy headers.
+ *       Behind a public edge this is the header-trust hole: a caller who knows
+ *       a user's id and tenant id becomes that user with no token.</li>
+ *   <li>{@code internal} (production): the legacy headers are accepted only
+ *       from the Next.js web server, which proves itself with
+ *       {@code X-Internal-Auth} equal to {@code app.auth.internal-proxy-secret}
+ *       and reaches the backend over the internal network, never through the
+ *       public edge (Caddy strips both {@code X-Internal-Auth} and the identity
+ *       headers). Every other request on a non-skipped path needs a valid
+ *       Bearer, or gets 401 {@link AuthReason#LEGACY_DENIED}. The backend
+ *       refuses to start in this mode without both the proxy secret (blank
+ *       turns the proxy check into "always true", which would reopen the hole)
+ *       and the token secret (without it no client but the web server could
+ *       authenticate at all).</li>
+ *   <li>{@code deny}: no legacy headers from anyone. The web server
+ *       authenticates with them, so this mode signs out the whole dashboard
+ *       until the web carries a real bearer token.</li>
+ * </ul>
+ * Any other value is a startup error, so a typo cannot silently mean
+ * {@code allow}.
  *
  * <p>Config knobs live here (not in {@link AuthTokenService}) because they
  * gate filter routing, not token cryptography: the token service owns only
@@ -62,6 +84,11 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
     private final String internalProxySecret;
     private final String legacyHeadersMode;
 
+    /** {@code app.auth.legacy-headers} values; see the class comment. */
+    public static final String LEGACY_ALLOW = "allow";
+    public static final String LEGACY_INTERNAL = "internal";
+    public static final String LEGACY_DENY = "deny";
+
     public ApiSecurityFilter(AuthTokenService authTokenService,
             BearerTokenStateCheck tokenStateCheck,
             LegacyHeaderIdentityCheck legacyIdentityCheck,
@@ -71,7 +98,36 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
         this.tokenStateCheck = tokenStateCheck;
         this.legacyIdentityCheck = legacyIdentityCheck;
         this.internalProxySecret = internalProxySecret == null ? "" : internalProxySecret;
-        this.legacyHeadersMode = legacyHeadersMode == null ? "allow" : legacyHeadersMode;
+        this.legacyHeadersMode = validatedMode(legacyHeadersMode, this.internalProxySecret, authTokenService);
+    }
+
+    /**
+     * The normalised mode, or a startup failure. Fails closed: a misspelt mode
+     * or an {@code internal} mode missing either secret stops the backend
+     * rather than quietly running with the header path open to the internet.
+     */
+    static String validatedMode(String configured, String internalProxySecret, AuthTokenService tokens) {
+        String mode = configured == null || configured.isBlank()
+                ? LEGACY_ALLOW
+                : configured.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!mode.equals(LEGACY_ALLOW) && !mode.equals(LEGACY_INTERNAL) && !mode.equals(LEGACY_DENY)) {
+            throw new IllegalStateException("app.auth.legacy-headers (APP_AUTH_LEGACY_HEADERS) must be "
+                    + "allow, internal or deny; got '" + configured + "'.");
+        }
+        if (mode.equals(LEGACY_INTERNAL)) {
+            if (internalProxySecret.isBlank()) {
+                throw new IllegalStateException("app.auth.legacy-headers=internal requires "
+                        + "app.auth.internal-proxy-secret (INTERNAL_PROXY_SECRET). Without it the internal-proxy "
+                        + "check passes every request and anyone could use the X-User-* headers again. "
+                        + "Set the same INTERNAL_PROXY_SECRET on the backend and the web server.");
+            }
+            if (!tokens.enabled()) {
+                throw new IllegalStateException("app.auth.legacy-headers=internal requires "
+                        + "app.auth.token-secret (APP_AUTH_TOKEN_SECRET). Without it no bearer token is issued "
+                        + "or accepted, so every client except the web server would be refused.");
+            }
+        }
+        return mode;
     }
 
     /**
@@ -124,7 +180,11 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
                 // skipping the filter for it would leave that caller anonymous.
                 || path.startsWith("/api/v1/assets/serve/" + AssetController.PUBLIC_PREFIX + "/")
                 || path.startsWith("/public/")
-                || path.startsWith("/api/v1/public/"))) {
+                || path.startsWith("/api/v1/public/")
+                // The signed unsubscribe link from an email (permitAll in
+                // SecurityConfig): opened in a browser, so it carries no identity
+                // at all, and the internal/deny modes must not 401 it.
+                || path.equals("/api/v1/email/unsubscribe"))) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -141,14 +201,28 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
 
         // Phase-2 kill switch: once flipped to "deny", nothing without a valid
         // Bearer gets past this filter on non-skipped paths.
-        if ("deny".equalsIgnoreCase(legacyHeadersMode)) {
+        if (LEGACY_DENY.equals(legacyHeadersMode)) {
             refuse(response, HttpServletResponse.SC_UNAUTHORIZED, AuthReason.LEGACY_DENIED,
                     "A valid bearer token is required.");
             return;
         }
 
-        // Path 2: legacy headers, passed from the Next.js proxy middleware and
-        // (for now) the installed mobile apps.
+        // "internal": the legacy headers are the web server's alone. Without the
+        // web server's proof this is a direct caller (a mobile app, a script, an
+        // attacker who read someone's user and tenant ids), and it needs a valid
+        // Bearer like everyone else. Refused whether or not it sent X-User-*
+        // headers: Caddy strips them, and an old app that lost them must still
+        // get the 401 that sends it back to its login screen, not an anonymous
+        // 403 it keeps retrying. The validated mode guarantees the secret is set,
+        // so internalProxyAuthenticated cannot pass on a blank secret here.
+        if (LEGACY_INTERNAL.equals(legacyHeadersMode) && !internalProxyAuthenticated(request)) {
+            refuse(response, HttpServletResponse.SC_UNAUTHORIZED, AuthReason.LEGACY_DENIED,
+                    "A valid bearer token is required.");
+            return;
+        }
+
+        // Path 2: legacy headers, passed from the Next.js proxy middleware and,
+        // in "allow" mode only, from old mobile builds that hold no token.
         handleLegacyHeaders(request, response, filterChain, path);
     }
 
@@ -304,7 +378,9 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
         byte[] expected = internalProxySecret.getBytes(StandardCharsets.UTF_8);
         byte[] actual = presented != null ? presented.getBytes(StandardCharsets.UTF_8) : new byte[0];
         // MessageDigest.isEqual: constant-time comparison — do not replace with
-        // String.equals, which leaks a timing oracle.
+        // String.equals, which leaks a timing oracle. Its running time depends
+        // only on the expected length, not on how much of the presented value
+        // matches.
         return MessageDigest.isEqual(expected, actual);
     }
 
@@ -325,7 +401,12 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
         ORG_INACTIVE,
         /** The caller is not a member of the requested organisation (or named none). */
         NOT_A_MEMBER,
-        /** Legacy X-User-* headers are switched off (app.auth.legacy-headers=deny). */
+        /**
+         * Legacy X-User-* headers are not accepted from this caller: switched off
+         * (app.auth.legacy-headers=deny), or reserved for the web server
+         * (app.auth.legacy-headers=internal) and this request lacks its proof.
+         * Either way a valid bearer token is required.
+         */
         LEGACY_DENIED,
         /** The bearer token is invalid, expired or revoked. */
         BAD_TOKEN,
