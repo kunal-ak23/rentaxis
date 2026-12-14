@@ -26,11 +26,26 @@ import java.util.List;
 public final class TemplateWorkbookWriter {
 
     public static final String NOTES_SHEET = "Notes";
+    /**
+     * A flag that starts with this is a cell to check before anything else (PR #541
+     * review: a balancing row worth a whole contract, or one on a contract that starts on
+     * or after the acquisition). Written orange instead of yellow.
+     */
+    public static final String CHECK_FIRST = "CHECK FIRST: ";
 
     private TemplateWorkbookWriter() {
     }
 
     public static byte[] write(byte[] templateBytes, TemplateSchema schema, FormattedOutput output, String intro) {
+        return write(templateBytes, schema, output, intro, null);
+    }
+
+    /**
+     * The same, writing the cut-off date marker into row 2 of the Notes sheet when
+     * {@code cutoff} is given ({@link com.datagami.rentaxis.core.service.cutover.CutoverMarker}).
+     */
+    public static byte[] write(byte[] templateBytes, TemplateSchema schema, FormattedOutput output, String intro,
+                               java.time.LocalDate cutoff) {
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(templateBytes))) {
             CellStyle text = wb.createCellStyle();
             text.setDataFormat(wb.createDataFormat().getFormat("@"));
@@ -38,10 +53,16 @@ public final class TemplateWorkbookWriter {
             yellow.cloneStyleFrom(text);
             yellow.setFillForegroundColor(IndexedColors.YELLOW.getIndex());
             yellow.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            CellStyle orange = wb.createCellStyle();
+            orange.cloneStyleFrom(text);
+            orange.setFillForegroundColor(IndexedColors.LIGHT_ORANGE.getIndex());
+            orange.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            org.apache.poi.ss.usermodel.CreationHelper factory = wb.getCreationHelper();
 
             for (TemplateSchema.SheetSpec spec : schema.sheets()) {
                 XSSFSheet sheet = wb.getSheet(spec.name());
                 if (sheet == null) continue;
+                org.apache.poi.xssf.usermodel.XSSFDrawing drawings = sheet.createDrawingPatriarch();
                 for (int r = sheet.getLastRowNum(); r >= 1; r--) {
                     XSSFRow row = sheet.getRow(r);
                     if (row != null) sheet.removeRow(row);
@@ -56,12 +77,19 @@ public final class TemplateWorkbookWriter {
                         if ((v == null || v.isEmpty()) && !flagged) continue;
                         XSSFCell cell = row.createCell(c);
                         cell.setCellValue(v == null ? "" : v);
-                        cell.setCellStyle(flagged ? yellow : text);
+                        cell.setCellStyle(!flagged ? text
+                                : src.flags()[c].startsWith(CHECK_FIRST) ? orange : yellow);
+                        // Why it is highlighted, on the cell itself: the Notes sheet says it too,
+                        // but nobody reads row 900 of the notes while looking at a cell.
+                        if (flagged) comment(drawings, factory, sheet, cell, src.flags()[c]);
                     }
                 }
             }
 
             writeNotes(wb, output.notes(), intro);
+            if (cutoff != null) {
+                com.datagami.rentaxis.core.service.cutover.CutoverMarker.write(wb.getSheet(NOTES_SHEET), cutoff);
+            }
 
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             wb.write(out);
@@ -69,6 +97,20 @@ public final class TemplateWorkbookWriter {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static void comment(org.apache.poi.xssf.usermodel.XSSFDrawing drawings,
+                                org.apache.poi.ss.usermodel.CreationHelper factory, XSSFSheet sheet, XSSFCell cell,
+                                String text) {
+        org.apache.poi.ss.usermodel.ClientAnchor anchor = factory.createClientAnchor();
+        anchor.setCol1(cell.getColumnIndex() + 1);
+        anchor.setCol2(cell.getColumnIndex() + 5);
+        anchor.setRow1(cell.getRowIndex());
+        anchor.setRow2(cell.getRowIndex() + 4);
+        org.apache.poi.ss.usermodel.Comment comment = drawings.createCellComment(anchor);
+        comment.setString(factory.createRichTextString(text.length() > 1000 ? text.substring(0, 1000) : text));
+        comment.setAuthor("Miftah AI format");
+        cell.setCellComment(comment);
     }
 
     private static void writeNotes(XSSFWorkbook wb, List<Note> notes, String intro) {

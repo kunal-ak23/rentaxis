@@ -5,11 +5,17 @@ import en from "../../../../messages/en.json";
 import ar from "../../../../messages/ar.json";
 import { AiFormatPanel } from "../AiFormatPanel";
 
+vi.mock("@/i18n/routing", () => ({
+    Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+        <a href={href} {...rest}>{children}</a>
+    ),
+}));
+
 /**
  * 9 Dec: "Have your own file? Let AI format it" in the Add to Portfolio dialog. The
  * panel never imports: it formats, offers the workbook and a dry-run validation.
  */
-type Call = { url: string; method: string };
+type Call = { url: string; method: string; body?: FormData };
 let calls: Call[];
 let statusAvailable: boolean;
 let formatResponse: { status: number; body: unknown };
@@ -35,7 +41,7 @@ beforeEach(() => {
     validateResponse = { status: 200, body: { valid: true, errors: [], warnings: [] } };
     global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        calls.push({ url, method: init?.method ?? "GET" });
+        calls.push({ url, method: init?.method ?? "GET", ...(init?.body ? { body: init.body as FormData } : {}) });
         const reply = url.endsWith("/status") ? { status: 200, body: { available: statusAvailable } }
             : url.endsWith("/validate") ? validateResponse : formatResponse;
         return { ok: reply.status < 400, status: reply.status, json: async () => reply.body } as Response;
@@ -46,8 +52,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const renderPanel = (locale: "en" | "ar" = "en") => render(
-    <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : ar}><AiFormatPanel /></NextIntlClientProvider>);
+const renderPanel = (locale: "en" | "ar" = "en", target: "portfolio" | "cutover" = "portfolio") => render(
+    <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : ar}><AiFormatPanel target={target} /></NextIntlClientProvider>);
 
 const chooseFile = () => {
     const input = screen.getByTestId("ai-format-file") as HTMLInputElement;
@@ -61,7 +67,7 @@ describe("AiFormatPanel", () => {
         chooseFile();
         fireEvent.click(screen.getByTestId("ai-format-submit"));
         await screen.findByTestId("ai-format-result");
-        expect(calls).toContainEqual({ url: "/api/proxy/v1/import/portfolio/ai-format", method: "POST" });
+        expect(calls.map(c => ({ url: c.url, method: c.method }))).toContainEqual({ url: "/api/proxy/v1/import/portfolio/ai-format", method: "POST" });
         expect(screen.getByTestId("ai-format-count-Cheques")).toHaveTextContent("5");
         expect(screen.getByText("6 cells are highlighted in yellow for you to check")).toBeInTheDocument();
         expect(screen.getAllByText("Dates are day/month/year").length).toBeGreaterThan(0);
@@ -78,7 +84,7 @@ describe("AiFormatPanel", () => {
         expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
         fireEvent.click(screen.getByTestId("ai-format-validate"));
         expect(await screen.findByText(en.AiImportFormat.valid)).toBeInTheDocument();
-        expect(calls).toContainEqual({ url: "/api/proxy/v1/import/portfolio/ai-format/validate", method: "POST" });
+        expect(calls.map(c => ({ url: c.url, method: c.method }))).toContainEqual({ url: "/api/proxy/v1/import/portfolio/ai-format/validate", method: "POST" });
     });
 
     it("lists what the import would reject", async () => {
@@ -159,5 +165,37 @@ describe("AiFormatPanel", () => {
         renderPanel("ar");
         expect(await screen.findByTestId("ai-format-open")).toHaveTextContent(ar.AiImportFormat.open);
         expect(screen.getByTestId("ai-format-teaser")).toHaveTextContent(ar.AiImportFormat.teaser);
+    });
+
+    it("points a cut-off sheet formatted for the portfolio to the cut-over page", async () => {
+        formatResponse = { status: 200, body: { ...RESULT, cutoverSuggested: true, cutoffDate: "" } };
+        renderPanel();
+        fireEvent.click(await screen.findByTestId("ai-format-open"));
+        chooseFile();
+        fireEvent.click(screen.getByTestId("ai-format-submit"));
+        const hint = await screen.findByTestId("ai-format-cutover-hint");
+        expect(hint).toHaveTextContent(en.AiImportFormat.cutoverHintLink);
+        expect(hint.querySelector("a")?.getAttribute("href")).toBe("/dashboard/finance/import-batches");
+    });
+
+    it("on the cut-over page formats into the cut-over workbook with the typed cut-off date and no portfolio validation", async () => {
+        formatResponse = { status: 200, body: { ...RESULT,
+            rowsPerSheet: { Properties: 1, Units: 6, Renters: 5, Contracts: 10, Cheques: 13, Parking: 0 },
+            cutoverSuggested: false, cutoffDate: "2026-10-06" } };
+        renderPanel("en", "cutover");
+        expect(await screen.findByTestId("ai-format-teaser")).toHaveTextContent(en.AiImportFormat.cutover.teaser);
+        expect(calls[0].url).toBe("/api/proxy/v1/import/portfolio/ai-format/cutover/status");
+        fireEvent.click(screen.getByTestId("ai-format-open"));
+        chooseFile();
+        fireEvent.change(screen.getByTestId("ai-format-cutoff-date"), { target: { value: "2026-10-06" } });
+        fireEvent.click(screen.getByTestId("ai-format-submit"));
+        await screen.findByTestId("ai-format-result");
+        const post = calls.find(c => c.method === "POST");
+        expect(post?.url).toBe("/api/proxy/v1/import/portfolio/ai-format/cutover");
+        expect(post?.body?.get("cutoffDate")).toBe("2026-10-06");
+        expect(screen.getByTestId("ai-format-count-Contracts")).toHaveTextContent("10");
+        expect(screen.getByText(/post it as an acquisition on 2026-10-06/)).toBeInTheDocument();
+        expect(screen.queryByTestId("ai-format-validate")).toBeNull();
+        expect(screen.queryByTestId("ai-format-cutover-hint")).toBeNull();
     });
 });

@@ -626,6 +626,11 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                                                         {t("settledBeforeAcquisition")}
                                                     </span>
                                                 )}
+                                                {c.micrMissing && (
+                                                    <span className="block text-[10px] text-warning" data-testid={`cheque-micr-missing-${c.id}`}>
+                                                        {t("micrMissing")}
+                                                    </span>
+                                                )}
                                                 {c.status === "REGISTERED" && c.withdrawnAt && (
                                                     <span
                                                         className="block text-[10px] text-muted"

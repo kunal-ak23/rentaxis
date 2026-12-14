@@ -382,6 +382,10 @@ public class ChequeService {
         requireStatus(cheque, "deposit", ChequeStatus.REGISTERED);
         requireDepositable(cheque);
         if (replay == null) {
+            // Owner ruling 14 Dec 2026: a cheque imported without its MICR numbers is banked
+            // only once both are filled in. A replay is the record of a deposit that already
+            // happened, so it is not asked.
+            requireMicrBeforeDeposit(cheque);
             // Break-it R2 money2 F1/F2: the slip records a visit to the bank that happened.
             manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_DEPOSIT, r.dateOrToday());
             // Owner 1 Dec 2026: cheques may be banked before their date. The client
@@ -449,6 +453,9 @@ public class ChequeService {
                 problems.add(label(c) + " is " + c.getStatus());
             } else if (c.getMode() != ChequeMode.PDC) {
                 problems.add(label(c) + " is a " + c.getMode() + " receipt, not a cheque");
+            } else if (c.awaitsMicr()) {
+                // Owner ruling 14 Dec 2026: imported without its MICR numbers.
+                problems.add(micrMissingProblem(c));
             } else if (Boolean.TRUE.equals(request.useChequeDates()) && c.getChequeDate() != null
                     && manualDates.isAfterToday(c.getChequeDate())) {
                 // Its own date is still to come: it cannot have been banked, and
@@ -2401,6 +2408,28 @@ public class ChequeService {
                 penaltyAssessments.save(assessment);
             }
         });
+    }
+
+    /**
+     * Owner ruling 14 Dec 2026 (changeset 220): a cheque the cut-over import brought in
+     * without its routing and/or account number ({@link Cheque#awaitsMicr}) cannot be
+     * deposited until both are filled in on its details. Cheques stored before changeset
+     * 210 without them are not marked and are not asked.
+     */
+    static void requireMicrBeforeDeposit(Cheque cheque) {
+        if (cheque.awaitsMicr()) {
+            throw new BusinessRuleViolationException(micrMissingProblem(cheque)
+                    + ". Fill them in on the cheque's details, then deposit it.");
+        }
+    }
+
+    private static String micrMissingProblem(Cheque c) {
+        boolean routing = ChequeMicr.normalize(c.getRoutingNumber()) == null;
+        boolean account = ChequeMicr.normalize(c.getDraweeAccountNo()) == null;
+        String what = routing && account ? "routing number and account number"
+                : routing ? "routing number" : "account number";
+        return "Cheque " + label(c) + " was imported without its " + what + " (routing/account missing); the "
+                + what + " from its MICR line must be filled in before it is deposited";
     }
 
     private static void requireDepositable(Cheque cheque) {

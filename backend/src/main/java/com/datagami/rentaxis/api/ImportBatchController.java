@@ -143,6 +143,13 @@ public class ImportBatchController {
         // acquisition, none means go-live. A date stored by an earlier attempt must
         // not turn a post the caller made as go-live into an acquisition.
         java.time.LocalDate requested = body == null ? null : body.acquisitionDate();
+        // PR #541 review: a batch formatted by AI from a cut-off sheet posts only as an
+        // acquisition on or after its cut-off. Answered here, before a job exists, so the
+        // dialog shows the sentence instead of a job that fails a second later; the post
+        // itself checks again under the batch lock.
+        com.datagami.rentaxis.core.service.cutover.ImportBatchService.requireCutoffRespected(batch.getCutoffDate(),
+                requested != null ? requested
+                        : batch.getStatus() == ImportBatchStatus.DRAFT ? null : batch.getAcquisitionDate());
         if (requested != null
                 || (batch.getStatus() == ImportBatchStatus.DRAFT && batch.getAcquisitionDate() != null)) {
             batches.setAcquisitionDate(id, requested);

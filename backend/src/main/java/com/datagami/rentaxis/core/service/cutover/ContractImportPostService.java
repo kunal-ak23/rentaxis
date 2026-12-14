@@ -198,6 +198,10 @@ public class ContractImportPostService {
         // opening position of their own, dated the acquisition date; it never reads or
         // moves the organisation's opening balances, so the rule below is not its.
         LocalDate acquiredOn = batch.getAcquisitionDate();
+        // PR #541 review: a batch formatted by AI from a cut-off sheet is an acquisition on
+        // or after its cut-off, or its balancing rows become receipts. Refused before
+        // anything else, under the lock.
+        ImportBatchService.requireCutoffRespected(batch.getCutoffDate(), acquiredOn);
         // The opening balances are the LAST step of the cut-over (review C2, ruling
         // R17; spec §10.3 "Amendment 2026-09-22"). The OB journal posts PACT's figure
         // LESS what step 1 left on the books, so putting more of step 1 on the books
@@ -461,6 +465,7 @@ public class ContractImportPostService {
                 return existing;
             }
             ImportBatch successor = batches.createSuccessor(jobId, label, reversedId, reversed.getAcquisitionDate());
+            if (reversed.getCutoffDate() != null) batches.markCutoff(successor.getId(), reversed.getCutoffDate());
             for (UUID leaseId : leaseIds) {
                 batches.linkLease(successor.getId(), leaseId);
             }

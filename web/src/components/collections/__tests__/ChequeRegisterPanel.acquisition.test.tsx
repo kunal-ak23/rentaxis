@@ -62,6 +62,19 @@ describe("ChequeRegisterPanel — acquisition cheques", () => {
         expect(screen.queryByTestId("cheque-row-action-receipt-c1")).not.toBeInTheDocument();
     });
 
+    it("marks a REGISTERED cheque imported without its routing/account number (changeset 220)", async () => {
+        api.list.mockResolvedValue(page([
+            cheque({ id: "c3", seqNo: 3, status: "REGISTERED", clearedAt: null, micrMissing: true }),
+            cheque({ id: "c4", seqNo: 4, status: "REGISTERED", clearedAt: null }),
+        ]));
+        api.summary.mockResolvedValue({});
+        api.aging.mockResolvedValue({ buckets: [], totalCount: 0 });
+        renderPanel();
+
+        expect(await screen.findByTestId("cheque-micr-missing-c3")).toHaveTextContent("Routing/account missing");
+        expect(screen.queryByTestId("cheque-micr-missing-c4")).not.toBeInTheDocument();
+    });
+
     it("still offers a receipt on an ordinary CLEARED PDC row, and never a bounce", async () => {
         api.list.mockResolvedValue(page([cheque({ id: "c2", seqNo: 2 })]));
         api.summary.mockResolvedValue({});

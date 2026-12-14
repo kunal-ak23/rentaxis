@@ -62,6 +62,14 @@ public class ImportBatch extends BaseTenantEntity {
     @Column(name = "acquisition_date") private java.time.LocalDate acquisitionDate;
 
     /**
+     * Changeset 221: the cut-off date a workbook formatted by AI from a client's cut-off
+     * sheet carries ({@code CutoverMarker}). Its balancing rows are only right in an
+     * acquisition dated on or after it, so the post refuses a go-live post and an earlier
+     * acquisition date. Null on every hand-made cut-over batch.
+     */
+    @Column(name = "cutoff_date") private java.time.LocalDate cutoffDate;
+
+    /**
      * When the batch and everything it created were deleted, and by whom. The batch
      * row outlives its own contents on purpose: after a discard it is the only
      * record that the import happened at all.

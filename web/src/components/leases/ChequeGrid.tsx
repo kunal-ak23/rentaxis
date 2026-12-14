@@ -948,6 +948,11 @@ export default function ChequeGrid({
                                                 {tc("settledBeforeAcquisition")}
                                             </span>
                                         )}
+                                        {c.micrMissing && (
+                                            <span className="ms-1 text-[9px] text-warning" data-testid={`cheque-micr-missing-${i}`}>
+                                                {tc("micrMissing")}
+                                            </span>
+                                        )}
                                         {c.payeeCheck === "MISMATCH" && (
                                             <span className="block mt-1 text-[9px] text-red-700" data-testid={`cheque-payee-mismatch-${i}`}>
                                                 <span className="font-semibold">{tc("payeeMismatch")}</span>

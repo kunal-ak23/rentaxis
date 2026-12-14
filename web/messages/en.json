@@ -3279,6 +3279,7 @@
     "daysOverdue": "{n} days overdue",
     "ledgerSettled": "Settled",
     "settledBeforeAcquisition": "Banked by previous owner",
+    "micrMissing": "Routing/account missing",
     "writeOffPending": "A write-off is pending approval",
     "depositNotYetDue": "Not before {date}: a cheque cannot be presented before its date",
     "owedOfFace": "of {face}",
@@ -4083,6 +4084,8 @@
     "cutoverKindAcquisitionHint": "The buildings in this batch were acquired after go-live. Cheques already banked by the previous owner are settled through a \"Due to/from vendor\" clearing account instead of being replayed as ours.",
     "acquisitionDateLabel": "Acquisition date",
     "acquisitionDateRequired": "An acquisition date is required.",
+    "cutoffDateLocked": "This batch was formatted by AI from a cut-off sheet dated {date}. It posts only as an acquisition on {date} or later: its \"Collected by the previous owner\" rows would otherwise be booked as money received into your bank.",
+    "acquisitionBeforeCutoff": "The acquisition date cannot be before the cut-off date {date}.",
     "acquisitionDateOn": "Acquired {date}",
     "acquisitionDatePending": "Acquisition date {date}",
     "confirmPostAgain": "This batch was reversed, so posting it creates a NEW batch to hold the new journals. The reversed one stays in the list as history.",
@@ -7147,6 +7150,16 @@
       "unmappable": "AI could not map this file to the import template. Check that it holds a table of units, tenants or contracts, or fill in the template by hand.",
       "aiFailed": "The AI service did not answer. Wait a minute and try again.",
       "busy": "AI formatting is busy with other files right now. Wait a minute and try again."
+    },
+    "cutoverHint": "This looks like a previous owner's building handover (cut-off) sheet. The portfolio import has no acquisition settlement, so format it on the cut-over page instead:",
+    "cutoverHintLink": "Finance > Import Batches",
+    "cutover": {
+      "teaser": "Have the previous owner's cut-off sheet? Let AI format it",
+      "title": "Let AI format a building handover (cut-off) file",
+      "intro": "Upload the previous owner's cut-off workbook as it is: the unit list with tenants, rents and deposits, and the post-dated cheque sheets. AI maps it; the server applies the accounting (contract lines, replaced cheques, what the previous owner collected) and gives you a cut-over workbook to review. Nothing is imported until you upload that workbook with Upload cut-over workbook.",
+      "cutoffDate": "Cut-off (acquisition) date",
+      "cutoffDateHint": "Optional: leave blank to use the date the file states.",
+      "reviewWarning": "AI can be wrong. Download the workbook, check every yellow cell and the Notes sheet, then upload it with Upload cut-over workbook and post it as an acquisition on {date}. The upload shows a dry run before anything posts."
     },
     "close": "Close"
   }

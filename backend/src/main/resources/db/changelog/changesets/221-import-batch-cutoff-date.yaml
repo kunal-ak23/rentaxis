@@ -1,0 +1,20 @@
+# PR #541 review: a cut-over workbook written by "Let AI format it" from a client's
+# cut-off sheet is only right when posted as an acquisition dated at the cut-off: its
+# balancing rows ("Collected by the previous owner") are TRANSFERs CLEARED the day
+# before, which an acquisition on the cut-off settles with the previous owner and a
+# go-live post would book as real receipts. The workbook carries the date (row 2 of
+# its Notes sheet); the cut-over upload stores it here, and the post refuses a go-live
+# post or an acquisition before it. Null on every hand-made cut-over batch.
+databaseChangeLog:
+  - changeSet:
+      id: 221-import-batch-cutoff-date
+      author: claude
+      changes:
+        - addColumn:
+            tableName: import_batches
+            columns:
+              - column:
+                  name: cutoff_date
+                  type: date
+      rollback:
+        - dropColumn: { tableName: import_batches, columnName: cutoff_date }

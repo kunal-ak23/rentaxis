@@ -105,7 +105,8 @@ public final class PlanApplier {
                 if (!fromRow.isEmpty() && readsSource) placed.get(table.name()).add(r);
                 produced.addAll(fromRow);
             }
-            rowsBySheet.get(sheet.name()).addAll(dedupe(produced, sheet, target.dedupeBy(), notes));
+            rowsBySheet.get(sheet.name()).addAll(dedupe(produced, sheet, target.dedupeBy(), !target.groups().isEmpty(),
+                    notes));
         }
 
         // Required columns, highlighted wherever the result left them blank.
@@ -116,6 +117,15 @@ public final class PlanApplier {
                         row.flags()[c.index()] = REQUIRED_BLANK;
                     }
                 }
+            }
+        }
+
+        // A sheet no target reads (a summary, a copy, vendor payments) is named, once,
+        // rather than left to look like an oversight.
+        for (SourceTable t : tables) {
+            if (!dataRows.containsKey(t.name())) {
+                notes.add(new Note(NoteType.INFO, t.name(), null, null,
+                        "Ignored: nothing from this sheet was copied into the template"));
             }
         }
 
@@ -304,10 +314,12 @@ public final class PlanApplier {
     /**
      * Rows sharing the {@code dedupeBy} values become one: blanks are filled from later
      * rows, a disagreement keeps the first value and is highlighted. With no
-     * {@code dedupeBy}, only rows identical in every cell are collapsed — and each
+     * {@code dedupeBy}, only rows identical in every cell are collapsed — never, for a
+     * target with repeated groups, rows from different source rows — and each
      * collapsed group gets a note, so no source row vanishes without a word.
      */
-    private static List<Row> dedupe(List<Row> rows, TemplateSchema.SheetSpec sheet, List<String> by, Notes notes) {
+    private static List<Row> dedupe(List<Row> rows, TemplateSchema.SheetSpec sheet, List<String> by, boolean grouped,
+                                    Notes notes) {
         List<Integer> keyCols = by.stream().map(b -> sheet.column(b).orElseThrow().index()).toList();
         Map<String, Row> kept = new LinkedHashMap<>();
         Map<Row, List<Integer>> identical = new LinkedHashMap<>();
@@ -316,6 +328,9 @@ public final class PlanApplier {
             String key;
             if (keyCols.isEmpty()) {
                 key = String.join("\u0001", row.values());
+                // Repeated blocks are instalments: two identical ones on different source rows
+                // (two cash payments of the same amount on the same day) are two payments.
+                if (grouped) key += "\u0001" + row.sourceRow();
             } else {
                 StringBuilder sb = new StringBuilder();
                 boolean any = false;

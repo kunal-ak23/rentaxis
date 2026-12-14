@@ -82,7 +82,8 @@ public final class MappingPlanParser {
                 repairs.add("Ignored a source sheet the file does not have: " + clip(s.sheet()));
                 continue;
             }
-            int header = Math.max(1, Math.min(s.headerRow(), t.rows().size()));
+            // 0: a list with no header row (its first row is data).
+            int header = Math.max(0, Math.min(s.headerRow(), t.rows().size()));
             int first = Math.max(header + 1, s.firstDataRow());
             int last = Math.max(0, s.lastDataRow());
             List<String> skip = new ArrayList<>();
@@ -150,7 +151,8 @@ public final class MappingPlanParser {
 
         List<String> assumptions = nonNull(raw.assumptions()).stream()
                 .filter(a -> a != null && !a.isBlank()).limit(MAX_ASSUMPTIONS).map(MappingPlanParser::clip).toList();
-        return new ParsedPlan(new MappingPlan(true, "", List.copyOf(sources.values()), targets, assumptions),
+        return new ParsedPlan(new MappingPlan(true, "", List.copyOf(sources.values()), targets, assumptions,
+                cutoffDate(raw.cutoffDate(), tables, repairs)),
                 List.copyOf(repairs));
     }
 
@@ -205,6 +207,28 @@ public final class MappingPlanParser {
                     clip(m.note())));
         }
         return out;
+    }
+
+    /**
+     * The model's cut-off date, kept only when it is an ISO date some cell of the file
+     * holds (cells render dates as yyyy-MM-dd): a date the model made up is dropped.
+     */
+    static String cutoffDate(String raw, List<SourceTable> tables, List<String> repairs) {
+        if (raw == null || raw.isBlank()) return "";
+        String d = raw.trim();
+        try {
+            java.time.LocalDate.parse(d);
+        } catch (java.time.format.DateTimeParseException e) {
+            repairs.add("Ignored a cut-off date that is not a date: " + clip(d));
+            return "";
+        }
+        for (SourceTable t : tables) {
+            for (List<String> row : t.rows()) {
+                for (String v : row) if (d.equals(v)) return d;
+            }
+        }
+        repairs.add("Ignored a cut-off date the file does not hold: " + d);
+        return "";
     }
 
     private static <T> List<T> nonNull(List<T> list) {

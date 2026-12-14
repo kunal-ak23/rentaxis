@@ -246,6 +246,45 @@ public class ImportBatchService {
         return batches.save(b);
     }
 
+    /**
+     * Changeset 221: record the cut-off date the uploaded workbook carries
+     * ({@link CutoverMarker}). On a DRAFT with no acquisition date yet, the cut-off also
+     * becomes its acquisition date, so the post dialog offers that.
+     */
+    @Transactional
+    public ImportBatch markCutoff(UUID batchId, java.time.LocalDate cutoff) {
+        ImportBatch b = get(batchId);
+        b.setCutoffDate(cutoff);
+        if (cutoff != null && b.getStatus() == ImportBatchStatus.DRAFT && b.getAcquisitionDate() == null) {
+            b.setAcquisitionDate(cutoff);
+        }
+        return batches.save(b);
+    }
+
+    /**
+     * PR #541 review: a batch formatted by AI from a cut-off sheet posts only as an
+     * acquisition dated on or after its cut-off. Its balancing rows ("Collected by the
+     * previous owner") are TRANSFERs CLEARED the day before the cut-off: an acquisition
+     * from the cut-off settles them with the previous owner, while a go-live post (or an
+     * acquisition on or before that day) would book every one as money in our bank.
+     * Hand-made batches carry no cut-off and are not asked.
+     */
+    public static void requireCutoffRespected(java.time.LocalDate cutoff, java.time.LocalDate acquiredOn) {
+        if (cutoff == null) return;
+        if (acquiredOn == null) {
+            throw new BusinessRuleViolationException("This batch was formatted by AI from a cut-off sheet dated "
+                    + cutoff + ". Post it as an acquisition dated " + cutoff + " (or later), not as the go-live"
+                    + " cut-over: its \"Collected by the previous owner\" rows would otherwise be booked as money"
+                    + " received into your bank.");
+        }
+        if (acquiredOn.isBefore(cutoff)) {
+            throw new BusinessRuleViolationException("The acquisition date " + acquiredOn + " is before the cut-off"
+                    + " date " + cutoff + " this batch was formatted for. Post it as an acquisition dated " + cutoff
+                    + " (or later): with an earlier date its \"Collected by the previous owner\" rows would be booked"
+                    + " as money received into your bank.");
+        }
+    }
+
     /** The leases this batch created. Resolves the batch first, so another tenant's id is "not found". */
     @Transactional(readOnly = true)
     public List<UUID> leaseIds(UUID batchId) {

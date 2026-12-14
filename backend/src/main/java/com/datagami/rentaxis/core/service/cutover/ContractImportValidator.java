@@ -334,6 +334,10 @@ public class ContractImportValidator {
         // saying it anyway would bury the one error that matters under a hundred
         // "not found on the Properties sheet".
         if (!errors.isEmpty()) return new PortfolioImportService.ValidationOutcome(errors, warnings);
+        // PR #541 review: the cut-off date a workbook formatted by AI carries decides how the
+        // batch may post, so an unreadable one is an error, never a silent go-live.
+        String marker = CutoverMarker.problem(wb);
+        if (marker != null) errors.add(new ImportErrorDTO(CutoverMarker.SHEET, CutoverMarker.ROW + 1, "B", marker));
 
         Set<String> propertyNames = validateProperties(propertiesSheet, lk, errors, warnings, plan);
         Map<String, Unit> reusedUnits = new HashMap<>();
@@ -1045,11 +1049,17 @@ public class ContractImportValidator {
                 ChequeMode mode = validateMode(row, hi, rowNum, errors);
                 validateChequeNumber(row, hi, mode, number, numbersByContract, rowNum, errors);
                 if (mode == ChequeMode.PDC) {
-                    // Changeset 210 (7 Dec 2026 ruling): every cheque carries the routing
-                    // and account numbers from its MICR line; a row without them is refused.
+                    // Changeset 210 (7 Dec 2026 ruling): a cheque carries the routing and
+                    // account numbers from its MICR line. Owner ruling 14 Dec 2026: on this
+                    // sheet either may be blank — one warning per such row, and the cheque
+                    // comes in marked "routing/account missing" (changeset 220) and cannot
+                    // be deposited until both are filled in. A given value is still checked,
+                    // and an all-zero placeholder is refused. A skipped contract's rows are
+                    // not imported, so they are not warned about.
                     com.datagami.rentaxis.core.service.ChequeMicrColumns.validate(row, hi, "Cheques", rowNum,
                             com.datagami.rentaxis.core.service.ChequeMicrColumns.ROUTING,
-                            com.datagami.rentaxis.core.service.ChequeMicrColumns.ACCOUNT, errors);
+                            com.datagami.rentaxis.core.service.ChequeMicrColumns.ACCOUNT, errors,
+                            skipped ? new ArrayList<>() : warnings);
                 }
 
                 dateCell(SheetCells.cell(row, hi, "PostingDate"), true, "Cheques", rowNum, "PostingDate", errors, warnings);

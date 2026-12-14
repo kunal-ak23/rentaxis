@@ -108,5 +108,10 @@ public record ChequeDTO(UUID id,
                         String draweeAccountNo,
                         /* Changeset 210: the bank routing number on the cheque's MICR line (UAE: 9
                            digits, bank + branch). Null on cheques captured before it. */
-                        String routingNumber) {
+                        String routingNumber,
+                        /* Owner ruling 14 Dec 2026 (changeset 220): "routing/account missing" — the
+                           cut-over import brought this cheque in without its routing and/or account
+                           number and one is still blank. It cannot be deposited until both are
+                           filled in on its details. False on every other cheque. */
+                        boolean micrMissing) {
 }

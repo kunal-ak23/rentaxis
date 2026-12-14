@@ -390,6 +390,34 @@ class PortfolioImportServiceTest {
     }
 
     /**
+     * Owner ruling 14 Dec 2026: the portfolio import still requires both numbers (a blank one
+     * stays an error, not a warning), and an all-zero placeholder is refused here too.
+     */
+    @Test
+    void chequesSheet_blankMicrStaysAnError_andAnAllZeroPlaceholderIsRefused() {
+        Workbook wb = buildLegacyWorkbook();
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "30000", "CHEQUE");
+        addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
+                "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "30000", "CHEQUE");
+        setCell(wb, "Cheques", 1, "RoutingNo", "000000000");
+        setCell(wb, "Cheques", 2, "AccountNo", "");
+
+        var outcome = service.validateAll(wb);
+
+        assertThat(outcome.errors()).filteredOn(e -> "Cheques".equals(e.getSheet()) && e.getRow() == 2)
+                .singleElement().satisfies(e -> {
+                    assertThat(e.getField()).isEqualTo("RoutingNo");
+                    assertThat(e.getMessage()).contains("is all zeros, which is a placeholder")
+                            .doesNotContain("leave the cell blank");
+                });
+        assertThat(outcome.errors()).filteredOn(e -> "Cheques".equals(e.getSheet()) && e.getRow() == 3)
+                .singleElement().satisfies(e -> assertThat(e.getMessage()).contains("AccountNo is required on a cheque row"));
+        assertThat(outcome.warnings()).noneMatch(w -> w.getMessage().contains("routing/account missing"));
+    }
+
+    /**
      * Review of #526: a blank Method takes the lease's PaymentMethod in the validator and
      * the persist alike, and every row that resolves to a cheque is asked for the pair.
      */

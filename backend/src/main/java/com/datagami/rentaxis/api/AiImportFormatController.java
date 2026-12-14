@@ -5,6 +5,7 @@ import com.datagami.rentaxis.core.service.PortfolioImportService;
 import com.datagami.rentaxis.core.service.aiformat.AiFormatException;
 import com.datagami.rentaxis.core.service.aiformat.AiImportFormatService;
 import com.datagami.rentaxis.core.service.aiformat.FormattedOutput;
+import com.datagami.rentaxis.core.service.aiformat.PlanPrompt;
 import com.datagami.rentaxis.core.service.aiformat.SourceFileReader;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +40,8 @@ import java.util.Map;
 public class AiImportFormatController {
 
     private static final String ROLES = "hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')";
+    /** The cut-over upload's own roles (PortfolioImportController): the accountant assembles it. */
+    private static final String CUTOVER_ROLES = "hasAnyRole('SUPER_ADMIN','TENANT_ADMIN','ACCOUNTANT')";
     private static final long MAX_VALIDATE_BYTES = 10L * 1024 * 1024;
 
     private final AiImportFormatService service;
@@ -50,8 +55,19 @@ public class AiImportFormatController {
         }
     }
 
+    /**
+     * {@code cutoverSuggested}: the file looks like a building-handover cut-off sheet, which
+     * the cut-over (acquisition) path formats properly. {@code cutoffDate}: the acquisition
+     * date the cut-over path used ("" on the portfolio path).
+     */
     public record FormatResultDTO(String fileName, String workbookBase64, Map<String, Integer> rowsPerSheet,
-                                  int flaggedCells, int noteCount, List<NoteDTO> notes, List<String> assumptions) {
+                                  int flaggedCells, int noteCount, List<NoteDTO> notes, List<String> assumptions,
+                                  boolean cutoverSuggested, String cutoffDate) {
+        static FormatResultDTO of(AiImportFormatService.Formatted f) {
+            return new FormatResultDTO(f.fileName(), Base64.getEncoder().encodeToString(f.workbook()),
+                    f.rowsPerSheet(), f.flaggedCells(), f.noteCount(), f.notes().stream().map(NoteDTO::of).toList(),
+                    f.assumptions(), f.cutoverSuggested(), f.cutoffDate());
+        }
     }
 
     public record ValidateResultDTO(boolean valid, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
@@ -77,9 +93,50 @@ public class AiImportFormatController {
         try {
             // The bytes are copied into memory only once a slot is held (a BUSY request never reads them).
             AiImportFormatService.Formatted f = service.formatUpload(file::getBytes, file.getOriginalFilename());
-            return ResponseEntity.ok(new FormatResultDTO(f.fileName(),
-                    Base64.getEncoder().encodeToString(f.workbook()), f.rowsPerSheet(), f.flaggedCells(),
-                    f.noteCount(), f.notes().stream().map(NoteDTO::of).toList(), f.assumptions()));
+            return ResponseEntity.ok(FormatResultDTO.of(f));
+        } catch (AiFormatException e) {
+            return error(e);
+        } catch (IOException e) {
+            return badRequest("The uploaded file could not be read");
+        }
+    }
+
+    /** Whether the cut-over page's button should show. */
+    @GetMapping("/cutover/status")
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> cutoverStatus() {
+        if (TenantContextHolder.getTenantId() == null) return noTenant();
+        return ResponseEntity.ok(new StatusDTO(service.isAvailable()));
+    }
+
+    /**
+     * A previous owner's building-handover ("cut-off") file into the cut-over workbook, for
+     * Finance → Import Batches → Upload cut-over workbook (which dry-runs it before anything
+     * posts). {@code cutoffDate} (yyyy-MM-dd, optional) is the acquisition date; without it
+     * the date the file states is used.
+     */
+    @PostMapping(path = "/cutover", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(CUTOVER_ROLES)
+    public ResponseEntity<?> formatCutover(@RequestParam("file") MultipartFile file,
+                                           @RequestParam(value = "cutoffDate", required = false) String cutoffDate) {
+        if (TenantContextHolder.getTenantId() == null) return noTenant();
+        if (!service.isAvailable()) return error(AiFormatException.notConfigured());
+        if (file == null || file.isEmpty()) return badRequest("Choose a file to format");
+        if (file.getSize() > SourceFileReader.MAX_FILE_BYTES) {
+            return error(AiFormatException.badFile(SourceFileReader.TOO_LARGE));
+        }
+        LocalDate cutoff = null;
+        if (cutoffDate != null && !cutoffDate.isBlank()) {
+            try {
+                cutoff = LocalDate.parse(cutoffDate.trim());
+            } catch (DateTimeParseException e) {
+                return badRequest("The cut-off date must be a date (yyyy-MM-dd)");
+            }
+        }
+        try {
+            AiImportFormatService.Formatted f = service.formatUpload(file::getBytes, file.getOriginalFilename(),
+                    PlanPrompt.Target.CUTOVER, cutoff);
+            return ResponseEntity.ok(FormatResultDTO.of(f));
         } catch (AiFormatException e) {
             return error(e);
         } catch (IOException e) {

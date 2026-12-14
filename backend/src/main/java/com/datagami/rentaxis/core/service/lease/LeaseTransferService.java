@@ -526,6 +526,8 @@ public class LeaseTransferService {
                 // so a cheque captured before the routing number existed transfers unchanged.
                 copy.setRoutingNumber(old.getRoutingNumber());
                 copy.setDraweeAccountNo(old.getDraweeAccountNo());
+                // Changeset 220: a cheque imported without them stays "routing/account missing".
+                copy.setMicrMissingAtImport(old.isMicrMissingAtImport());
                 // The same paper: its payee and the payee check (and who confirmed a
                 // mismatch) travel with it (PR #389 review m6).
                 copy.setPayeeName(old.getPayeeName());

@@ -217,16 +217,50 @@ class ContractImportValidatorTest {
     // changeset 210: the MICR line's routing and account numbers
     // ------------------------------------------------------------------
 
+    /**
+     * Owner ruling 14 Dec 2026: on the cut-over sheet a blank RoutingNo and/or AccountNo
+     * is not an error. Each such cheque row carries exactly one warning, naming what is
+     * missing and that it must be filled in before the cheque is deposited.
+     */
     @Test
-    void aChequeRowWithoutItsRoutingOrAccountNumberIsRefusedOnThatRow() throws Exception {
+    void aBlankRoutingOrAccountNumberIsOneWarningPerChequeRowNotAnError() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 1, 14, "");          // row 2: routing blank
+            set(wb, "Cheques", 2, 14, "");          // row 3: both blank
+            set(wb, "Cheques", 2, 15, "   ");
+            set(wb, "Cheques", 3, 15, "");          // row 4: account blank
+            assertThat(errors(wb)).isEmpty();
+            List<ImportErrorDTO> micr = warnings(wb).stream()
+                    .filter(w -> "Cheques".equals(w.getSheet()) && w.getMessage().contains("routing/account missing"))
+                    .toList();
+            assertThat(micr).extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField)
+                    .containsExactly(Tuple.tuple(2, "RoutingNo"), Tuple.tuple(3, "RoutingNo"), Tuple.tuple(4, "AccountNo"));
+            assertThat(micr.get(0).getMessage()).isEqualTo("RoutingNo is blank. The cheque is imported marked"
+                    + " \"routing/account missing\": the routing number from its MICR line must be filled in on the"
+                    + " cheque's details before it is deposited.");
+            assertThat(micr.get(1).getMessage()).startsWith("RoutingNo and AccountNo are blank.")
+                    .contains("the routing and account numbers from its MICR line must be filled in")
+                    .contains("before it is deposited");
+            assertThat(micr.get(2).getMessage()).startsWith("AccountNo is blank.");
+        }
+        // A complete workbook warns about none of its cheques.
+        try (Workbook wb = workbook(true)) {
+            assertThat(warnings(wb)).noneMatch(w -> w.getMessage().contains("routing/account missing"));
+        }
+    }
+
+    @Test
+    void aGivenMicrNumberIsStillCheckedWhenTheOtherIsBlank() throws Exception {
         try (Workbook wb = workbook(true)) {
             set(wb, "Cheques", 2, 14, "");
-            set(wb, "Cheques", 3, 15, "12AB");
-            assertThat(errors(wb))
-                    .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField)
-                    .containsExactlyInAnyOrder(Tuple.tuple(3, "RoutingNo"), Tuple.tuple(4, "AccountNo"));
-            assertThat(errors(wb)).anySatisfy(e -> assertThat(e.getMessage())
-                    .contains("RoutingNo is required on a cheque row"));
+            set(wb, "Cheques", 2, 15, "12AB");
+            assertThat(errors(wb)).singleElement().satisfies(e -> {
+                assertThat(e.getRow()).isEqualTo(3);
+                assertThat(e.getField()).isEqualTo("AccountNo");
+                assertThat(e.getMessage()).contains("must be 6 to 23 digits");
+            });
+            assertThat(warnings(wb)).filteredOn(w -> w.getMessage().contains("routing/account missing"))
+                    .singleElement().satisfies(w -> assertThat(w.getMessage()).startsWith("RoutingNo is blank."));
         }
         try (Workbook wb = workbook(true)) {
             set(wb, "Cheques", 1, 14, "30262012");
@@ -234,6 +268,25 @@ class ContractImportValidatorTest {
                 assertThat(e.getField()).isEqualTo("RoutingNo");
                 assertThat(e.getMessage()).contains("must be exactly 9 digits");
             });
+        }
+    }
+
+    /** Owner ruling 14 Dec 2026: an all-zero routing or account number is a placeholder, refused. */
+    @Test
+    void anAllZeroRoutingOrAccountNumberIsRefusedAsAPlaceholder() throws Exception {
+        try (Workbook wb = workbook(true)) {
+            set(wb, "Cheques", 1, 14, "000000000");
+            set(wb, "Cheques", 2, 15, "0000000000000");
+            set(wb, "Cheques", 3, 14, "000-000-000");
+            assertThat(errors(wb)).extracting(ImportErrorDTO::getRow, ImportErrorDTO::getField).containsExactlyInAnyOrder(
+                    Tuple.tuple(2, "RoutingNo"), Tuple.tuple(3, "AccountNo"), Tuple.tuple(4, "RoutingNo"));
+            assertThat(errors(wb)).allSatisfy(e -> assertThat(e.getMessage())
+                    .contains("is all zeros, which is a placeholder and not a real")
+                    .contains("or leave the cell blank"));
+            assertThat(errors(wb)).filteredOn(e -> e.getRow() == 2).singleElement()
+                    .satisfies(e -> assertThat(e.getMessage()).startsWith("RoutingNo '000000000' is all zeros"));
+            // Refused, not warned about as blank.
+            assertThat(warnings(wb)).noneMatch(w -> w.getMessage().contains("routing/account missing"));
         }
     }
 

@@ -732,6 +732,13 @@ export type Cheque = {
    * (or a fixture that predates this field) reads as `false`, never `undefined.anything`.
    */
   settledBeforeAcquisition?: boolean;
+  /**
+   * Changeset 220: imported by the cut-over without its routing and/or account
+   * number and still without one; the server refuses its deposit until both are
+   * filled in on its details (`Cheque.awaitsMicr`). Optional: an older server
+   * does not send it.
+   */
+  micrMissing?: boolean;
   /** F14-24/F14-62: RR-yy/n, given when the money landed; null before that or on rows cleared before the series. */
   receiptNumber?: string | null;
   /**

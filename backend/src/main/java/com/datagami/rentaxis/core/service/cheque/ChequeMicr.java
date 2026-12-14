@@ -31,6 +31,14 @@ import java.util.regex.Pattern;
  *
  * <p>Cheques already stored without them are not retro-blocked: depositing,
  * clearing, bouncing or replacing one never asks for them.</p>
+ *
+ * <p>Owner ruling 14 Dec 2026: the cut-over contract import alone accepts a blank
+ * RoutingNo / AccountNo, with a dry-run warning per row. Such a cheque is marked
+ * ({@code Cheque.micrMissingAtImport}, changeset 220), posts without them, and is
+ * refused at deposit until both are filled in on its details
+ * ({@code Cheque.awaitsMicr}). An all-zero number is a placeholder, not a number,
+ * and both imports refuse it ({@link #allZero}); so do the details dialog, the
+ * bulk attach and every other {@link #check} / {@link #problems} caller.</p>
  */
 public final class ChequeMicr {
 
@@ -51,17 +59,39 @@ public final class ChequeMicr {
         return s.isEmpty() ? null : s;
     }
 
-    /** The routing number's format problem, or null when it is well formed or not given. */
+    private static final Pattern ZEROS = Pattern.compile("0+");
+
+    /** A value of nothing but zeros ("000000000"): a placeholder typed in place of the number. */
+    public static boolean allZero(String raw) {
+        String s = normalize(raw);
+        return s != null && ZEROS.matcher(s).matches();
+    }
+
+    public static final String ROUTING_ALL_ZERO =
+            "routing number is all zeros, a placeholder: enter the 9-digit bank and branch code printed on the cheque";
+    public static final String ACCOUNT_ALL_ZERO =
+            "account number is all zeros, a placeholder: enter the drawer's account number printed on the cheque";
+
+    /**
+     * The routing number's problem, or null when it is well formed or not given. An
+     * all-zero value is a problem everywhere (PR #541 review): typed on the details
+     * dialog or the bulk attach, it would otherwise release the deposit gate of a
+     * cheque imported "routing/account missing".
+     */
     public static String routingProblem(String raw) {
         String s = normalize(raw);
-        if (s == null || ROUTING.matcher(s).matches()) return null;
+        if (s == null) return null;
+        if (allZero(s)) return ROUTING_ALL_ZERO;
+        if (ROUTING.matcher(s).matches()) return null;
         return "routing number must be exactly 9 digits (the bank and branch code on the cheque's MICR line)";
     }
 
-    /** The account number's format problem, or null when it is well formed or not given. */
+    /** The account number's problem, or null when it is well formed or not given. All zeros is one. */
     public static String accountProblem(String raw) {
         String s = normalize(raw);
-        if (s == null || ACCOUNT.matcher(s).matches()) return null;
+        if (s == null) return null;
+        if (allZero(s)) return ACCOUNT_ALL_ZERO;
+        if (ACCOUNT.matcher(s).matches()) return null;
         return "account number must be " + ACCOUNT_MIN + " to " + ACCOUNT_MAX
                 + " digits (the drawer's account number on the cheque's MICR line)";
     }
