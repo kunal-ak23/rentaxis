@@ -764,7 +764,8 @@ public class ContractImportPersistService {
                     new BigDecimal(SheetCells.cell(row, hi, "Amount").trim()),
                     blankToNull(SheetCells.cell(row, hi, "Narration")),
                     mode)
-                    // Changeset 210: required on a PDC row by the validator.
+                    // Changeset 210; blank allowed on this sheet (owner ruling 14 Dec 2026):
+                    // the row below is then marked micrMissingAtImport.
                     .withMicr(mode == ChequeMode.PDC ? blankToNull(com.datagami.rentaxis.core.service.ChequeMicrColumns
                                     .routing(row, hi, com.datagami.rentaxis.core.service.ChequeMicrColumns.ROUTING)) : null,
                             mode == ChequeMode.PDC ? blankToNull(com.datagami.rentaxis.core.service.ChequeMicrColumns
@@ -810,6 +811,12 @@ public class ContractImportPersistService {
                 c.setImportedDepositedOn(r.deposited());
                 c.setImportedClearedOn(r.cleared());
                 c.setImportedBouncedOn(r.bounced());
+                // Owner ruling 14 Dec 2026 (changeset 220): a PDC the sheet gave without its
+                // routing and/or account number is marked "routing/account missing"; it posts
+                // and is replayed, but cannot be deposited until both are filled in.
+                c.setMicrMissingAtImport(c.getMode() == ChequeMode.PDC
+                        && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null
+                        || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null));
             }
             chequeRepository.saveAll(stored);
             created += stored.size();

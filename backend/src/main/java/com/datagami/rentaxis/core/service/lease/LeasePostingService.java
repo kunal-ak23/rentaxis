@@ -1115,7 +1115,18 @@ public class LeasePostingService {
             // Unlike the number rule above, the import's own generated rows (numberExempt) are
             // asked too (9 Dec ruling: MICR is mandatory on every PDC). Such a lease fails the
             // post and the portfolio import keeps it as a DRAFT with the reason.
+            // Owner ruling 14 Dec 2026: a cheque the cut-over import brought in without them
+            // (micrMissingAtImport, changeset 220) posts as it is — it is gated at deposit
+            // instead (ChequeService) — but a number it does carry must still be well formed.
             if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC
+                    && c.getTransferredFromId() == null && c.isMicrMissingAtImport()) {
+                String which = "Cheque #" + c.getSeqNo()
+                        + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");
+                for (String p : com.datagami.rentaxis.core.service.cheque.ChequeMicr.problems(
+                        c.getRoutingNumber(), c.getDraweeAccountNo(), false)) {
+                    otherErrors.add(which + ": " + p + ".");
+                }
+            } else if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC
                     && c.getTransferredFromId() == null) {
                 String which = "Cheque #" + c.getSeqNo()
                         + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");

@@ -31,6 +31,13 @@ import java.util.regex.Pattern;
  *
  * <p>Cheques already stored without them are not retro-blocked: depositing,
  * clearing, bouncing or replacing one never asks for them.</p>
+ *
+ * <p>Owner ruling 14 Dec 2026: the cut-over contract import alone accepts a blank
+ * RoutingNo / AccountNo, with a dry-run warning per row. Such a cheque is marked
+ * ({@code Cheque.micrMissingAtImport}, changeset 220), posts without them, and is
+ * refused at deposit until both are filled in on its details
+ * ({@code Cheque.awaitsMicr}). An all-zero number is a placeholder, not a number,
+ * and both imports refuse it ({@link #allZero}).</p>
  */
 public final class ChequeMicr {
 
@@ -49,6 +56,14 @@ public final class ChequeMicr {
         if (raw == null) return null;
         String s = SEPARATORS.matcher(raw.trim()).replaceAll("");
         return s.isEmpty() ? null : s;
+    }
+
+    private static final Pattern ZEROS = Pattern.compile("0+");
+
+    /** A value of nothing but zeros ("000000000"): a placeholder typed in place of the number. */
+    public static boolean allZero(String raw) {
+        String s = normalize(raw);
+        return s != null && ZEROS.matcher(s).matches();
     }
 
     /** The routing number's format problem, or null when it is well formed or not given. */

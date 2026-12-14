@@ -53,4 +53,30 @@ class ChequeMicrTest {
         assertThat(ChequeMicr.forMode(ChequeMode.CASH, "033020010")).isNull();
         assertThat(ChequeMicr.forMode(ChequeMode.TRANSFER, "033020010")).isNull();
     }
+
+    /** Owner ruling 14 Dec 2026: an all-zero number is a placeholder, whatever its separators. */
+    @Test
+    void anAllZeroValueIsAPlaceholder() {
+        assertThat(ChequeMicr.allZero("000000000")).isTrue();
+        assertThat(ChequeMicr.allZero("000-000 000")).isTrue();
+        assertThat(ChequeMicr.allZero("0000000000000")).isTrue();
+        assertThat(ChequeMicr.allZero("302620122")).isFalse();
+        assertThat(ChequeMicr.allZero("0101234567001")).isFalse();
+        assertThat(ChequeMicr.allZero("")).isFalse();
+        assertThat(ChequeMicr.allZero(null)).isFalse();
+    }
+
+    /** Changeset 220: only a cheque imported without its numbers, and still without one, awaits them. */
+    @Test
+    void onlyAChequeImportedWithoutItsNumbersAwaitsThem() {
+        com.datagami.rentaxis.domain.entity.Cheque legacy = new com.datagami.rentaxis.domain.entity.Cheque();
+        assertThat(legacy.awaitsMicr()).as("stored before changeset 210, never marked").isFalse();
+        com.datagami.rentaxis.domain.entity.Cheque imported = new com.datagami.rentaxis.domain.entity.Cheque();
+        imported.setMicrMissingAtImport(true);
+        assertThat(imported.awaitsMicr()).isTrue();
+        imported.setRoutingNumber("302620122");
+        assertThat(imported.awaitsMicr()).as("account still missing").isTrue();
+        imported.setDraweeAccountNo("0101234567001");
+        assertThat(imported.awaitsMicr()).isFalse();
+    }
 }

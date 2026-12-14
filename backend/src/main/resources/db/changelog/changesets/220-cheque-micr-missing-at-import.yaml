@@ -1,0 +1,24 @@
+# Owner ruling 14 Dec 2026: a cut-over (contract import) Cheques row may leave RoutingNo
+# and/or AccountNo blank. The cheque is imported, the dry run warns once per such row,
+# and micr_missing_at_import marks the cheque as "routing/account missing". A marked
+# cheque cannot be deposited until both numbers are filled in on its details.
+#
+# A flag rather than "routing_number is null": cheques stored before changeset 210 are
+# null too, and they keep working through every lifecycle step. The flag is never
+# cleared: the cheque is "missing" while the flag is set and either number is still
+# null (Cheque#awaitsMicr), so filling both in releases it.
+databaseChangeLog:
+  - changeSet:
+      id: 220-cheque-micr-missing-at-import
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column:
+                  name: micr_missing_at_import
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints: { nullable: false }
+      rollback:
+        - dropColumn: { tableName: cheques, columnName: micr_missing_at_import }

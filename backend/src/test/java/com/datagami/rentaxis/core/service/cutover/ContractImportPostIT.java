@@ -633,6 +633,108 @@ class ContractImportPostIT extends AbstractPostgresIT {
     }
 
     // ------------------------------------------------------------------
+    // owner ruling 14 Dec 2026: blank MICR on a cut-over cheque row
+    // ------------------------------------------------------------------
+
+    @Autowired com.datagami.rentaxis.core.service.cheque.ChequeDetailsService chequeDetails;
+
+    /** The template with SAMPLE-0001's cheque rows' RoutingNo and AccountNo left blank. */
+    private Workbook templateWithSample1MicrBlank() throws Exception {
+        Workbook wb = fixture.template();
+        var sheet = wb.getSheet("Cheques");
+        var hi = new com.datagami.rentaxis.core.service.SheetCells.HeaderIndex(sheet);
+        int routing = hi.col("RoutingNo");
+        int account = hi.col("AccountNo");
+        assertThat(routing).isNotNegative();
+        assertThat(account).isNotNegative();
+        int blanked = 0;
+        for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+            var row = sheet.getRow(i);
+            if (row == null || row.getCell(0) == null || !"SAMPLE-0001".equals(row.getCell(0).getStringCellValue())) continue;
+            row.getCell(routing, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK).setBlank();
+            row.getCell(account, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK).setBlank();
+            blanked++;
+        }
+        assertThat(blanked).isEqualTo(2);
+        return wb;
+    }
+
+    @Test
+    void aChequeImportedWithoutItsMicrNumbersPostsButIsDepositedOnlyOnceTheyAreFilledIn() throws Exception {
+        UUID batchId;
+        try (Workbook wb = templateWithSample1MicrBlank()) {
+            // The dry run: no error, one warning per cheque row that is missing them.
+            var outcome = tx.execute(s -> contractValidator.validate(wb));
+            assertThat(outcome.errors()).isEmpty();
+            assertThat(outcome.warnings()).filteredOn(w -> w.getMessage().contains("routing/account missing"))
+                    .hasSize(2)
+                    .allSatisfy(w -> {
+                        assertThat(w.getSheet()).isEqualTo("Cheques");
+                        assertThat(w.getMessage()).startsWith("RoutingNo and AccountNo are blank.")
+                                .contains("before it is deposited");
+                    });
+            batchId = contractPersist.persist(wb, fixture.newJob()).batchId();
+        }
+
+        // Persisted with the mark, and without inventing numbers.
+        UUID first = leaseIdOf("SAMPLE-0001");
+        UUID second = leaseIdOf("SAMPLE-0002");
+        tx.executeWithoutResult(s -> {
+            assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(first)).hasSize(2).allSatisfy(c -> {
+                assertThat(c.isMicrMissingAtImport()).isTrue();
+                assertThat(c.getRoutingNumber()).isNull();
+                assertThat(c.getDraweeAccountNo()).isNull();
+                assertThat(c.awaitsMicr()).isTrue();
+            });
+            assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(second))
+                    .allSatisfy(c -> assertThat(c.isMicrMissingAtImport()).isFalse());
+        });
+
+        // The post does not refuse them: both contracts post, and the cheque PACT
+        // recorded as cleared is replayed through its deposit.
+        BulkPostResult result = postService.post(batchId);
+        assertThat(result.leasesFailed()).isZero();
+        assertThat(result.leasesPosted()).isEqualTo(2);
+        Cheque outstanding = tx.execute(s -> {
+            assertThat(leaseOf("SAMPLE-0001").getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            List<Cheque> rows = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
+            Cheque cleared = rows.stream().filter(c -> "100001".equals(c.getChequeNumber())).findFirst().orElseThrow();
+            assertThat(cleared.getStatus()).isEqualTo(ChequeStatus.CLEARED);
+            assertThat(cleared.getCrtJournalId()).isNotNull();
+            Cheque registered = rows.stream().filter(c -> "100002".equals(c.getChequeNumber())).findFirst().orElseThrow();
+            assertThat(registered.getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+            assertThat(registered.getPdrJournalId()).isNotNull();
+            return registered;
+        });
+        UUID id = outstanding.getId();
+        LocalDate payableOn = outstanding.getChequeDate();
+
+        // Refused at deposit, alone or in a batch, until the numbers are filled in.
+        assertThatThrownBy(() -> chequeService.deposit(id, ChequeActionRequest.on(payableOn)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque 100002 was imported without its routing number and account number"
+                        + " (routing/account missing)")
+                .hasMessageContaining("must be filled in before it is deposited")
+                .hasMessageContaining("Fill them in on the cheque's details, then deposit it.");
+        assertThatThrownBy(() -> chequeService.depositBatch(
+                new com.datagami.rentaxis.api.dto.cheque.DepositBatchRequest(List.of(id), payableOn, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("100002 was imported without its routing number and account number");
+        ChequeStatus still = tx.execute(s -> chequeRepo.findById(id).orElseThrow().getStatus());
+        assertThat(still).isEqualTo(ChequeStatus.REGISTERED);
+
+        // Filled in on the cheque's details: the mark is released and the deposit goes through.
+        var filled = chequeDetails.updateDetails(id, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(
+                null, null, null, null, null, null, null, null, null, null, null)
+                .withMicr("302620122", "0101234567001"));
+        assertThat(filled.micrMissing()).isFalse();
+        assertThat(filled.routingNumber()).isEqualTo("302620122");
+        var deposited = chequeService.deposit(id, ChequeActionRequest.on(payableOn));
+        assertThat(deposited.status()).isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(deposited.micrMissing()).isFalse();
+    }
+
+    // ------------------------------------------------------------------
     // cheque replay
     // ------------------------------------------------------------------
 

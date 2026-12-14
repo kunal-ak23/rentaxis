@@ -113,6 +113,26 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "routing_number", length = 9)
     private String routingNumber;
 
+    /**
+     * Owner ruling 14 Dec 2026 (changeset 220): the cut-over contract import brought this
+     * PDC in with its RoutingNo and/or AccountNo blank. Never cleared; see
+     * {@link #awaitsMicr()} for the "routing/account missing" mark it drives. False on
+     * every other cheque, including those stored before changeset 210 with both null.
+     */
+    @Column(name = "micr_missing_at_import", nullable = false)
+    private boolean micrMissingAtImport;
+
+    /**
+     * "Routing/account missing": imported without them ({@link #micrMissingAtImport})
+     * and still without one or both. Such a cheque cannot be deposited until both are
+     * filled in on its details; filling them in releases it.
+     */
+    public boolean awaitsMicr() {
+        return micrMissingAtImport
+                && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(routingNumber) == null
+                || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(draweeAccountNo) == null);
+    }
+
     /** The account cleared funds land in — the bank or cash account for this receipt. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "debit_account_id")

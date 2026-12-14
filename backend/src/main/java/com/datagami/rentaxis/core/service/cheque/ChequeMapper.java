@@ -123,7 +123,8 @@ public final class ChequeMapper {
                 c.getWithdrawnByName(),
                 c.getWithdrawalReason(),
                 c.getDraweeAccountNo(),
-                c.getRoutingNumber());
+                c.getRoutingNumber(),
+                c.awaitsMicr());
     }
 
     private static <T, R> R nullSafe(T source, Function<T, R> get) {

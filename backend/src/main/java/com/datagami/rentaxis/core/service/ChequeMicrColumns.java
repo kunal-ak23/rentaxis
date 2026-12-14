@@ -12,7 +12,10 @@ import java.util.List;
  * The two MICR columns of a cheque row in both import workbooks — the v1 portfolio
  * Cheques sheet (and its Leases sheet's booking-deposit cheque) and the cut-over
  * Cheques sheet (changeset 210, 7 Dec 2026 ruling): {@code RoutingNo} and
- * {@code AccountNo}, required on every cheque row.
+ * {@code AccountNo}, required on every cheque row of the portfolio workbook. The
+ * cut-over workbook allows them blank (owner ruling 14 Dec 2026, see
+ * {@link #validate(Row, SheetCells.HeaderIndex, String, int, String, String, List, List)});
+ * both refuse an all-zero placeholder.
  *
  * <p>A workbook made from a template older than the columns is refused row by row,
  * with a message that says to download the new template: guessing the numbers is
@@ -65,10 +68,27 @@ public final class ChequeMicrColumns {
 
     /**
      * Adds this cheque row's MICR problems to {@code errors}: the old-template refusal
-     * when the columns are missing, else each missing or malformed value.
+     * when the columns are missing, else each missing, all-zero or malformed value.
+     * The portfolio import's rule: both numbers are required.
      */
     public static void validate(Row row, SheetCells.HeaderIndex hi, String sheet, int rowNum,
                                 String routingHeader, String accountHeader, List<ImportErrorDTO> errors) {
+        validate(row, hi, sheet, rowNum, routingHeader, accountHeader, errors, null);
+    }
+
+    /**
+     * The same, with a blank value allowed when {@code blankWarnings} is not null: the
+     * cut-over import's rule (owner ruling 14 Dec 2026). A blank RoutingNo and/or AccountNo
+     * is then not an error but one warning per row, added to {@code blankWarnings}; the
+     * cheque is imported marked "routing/account missing" ({@code Cheque.micrMissingAtImport})
+     * and cannot be deposited until both are filled in. A value that is given is still
+     * checked: a number cell, an all-zero placeholder or a malformed value is an error.
+     * Missing columns are still the old-template refusal.
+     */
+    public static void validate(Row row, SheetCells.HeaderIndex hi, String sheet, int rowNum,
+                                String routingHeader, String accountHeader, List<ImportErrorDTO> errors,
+                                List<ImportErrorDTO> blankWarnings) {
+        boolean blankAllowed = blankWarnings != null;
         if (!hi.has(routingHeader) || !hi.has(accountHeader)) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, oldTemplate(sheet, routingHeader, accountHeader)));
             return;
@@ -79,8 +99,12 @@ public final class ChequeMicrColumns {
         if (isNumeric(row, hi, routingHeader)) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, numericCell(routingHeader, "routing number")));
         } else if (ChequeMicr.normalize(routing) == null) {
-            errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, routingHeader + " is required on a cheque row:"
-                    + " the 9-digit bank and branch code on the cheque's MICR line"));
+            if (!blankAllowed) {
+                errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, routingHeader + " is required on a cheque row:"
+                        + " the 9-digit bank and branch code on the cheque's MICR line"));
+            }
+        } else if (ChequeMicr.allZero(routing)) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader, allZero(routingHeader, routing, "routing number", blankAllowed)));
         } else if (ChequeMicr.routingProblem(routing) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, routingHeader,
                     routingHeader + " '" + routing + "' must be exactly 9 digits"));
@@ -92,12 +116,50 @@ public final class ChequeMicrColumns {
         } else if (isNumeric(row, hi, accountHeader)) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, numericCell(accountHeader, "account number")));
         } else if (ChequeMicr.normalize(account) == null) {
-            errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " is required on a cheque row:"
-                    + " the drawer's account number on the cheque's MICR line"));
+            if (!blankAllowed) {
+                errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " is required on a cheque row:"
+                        + " the drawer's account number on the cheque's MICR line"));
+            }
+        } else if (ChequeMicr.allZero(account)) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, allZero(accountHeader, account, "account number", blankAllowed)));
         } else if (ChequeMicr.accountProblem(account) != null) {
             errors.add(new ImportErrorDTO(sheet, rowNum, accountHeader, accountHeader + " '" + account
                     + "' must be " + ChequeMicr.ACCOUNT_MIN + " to " + ChequeMicr.ACCOUNT_MAX + " digits"));
         }
+        if (blankAllowed) {
+            String w = blankWarning(blankCell(row, hi, routingHeader), blankCell(row, hi, accountHeader),
+                    routingHeader, accountHeader);
+            if (w != null) {
+                blankWarnings.add(new ImportErrorDTO(sheet, rowNum,
+                        blankCell(row, hi, routingHeader) ? routingHeader : accountHeader, w));
+            }
+        }
+    }
+
+    /** Blank, and not a number cell (a number cell is refused as one, whatever it holds). */
+    private static boolean blankCell(Row row, SheetCells.HeaderIndex hi, String header) {
+        return !isNumeric(row, hi, header) && ChequeMicr.normalize(SheetCells.getCellString(row, hi.col(header))) == null;
+    }
+
+    /**
+     * The cut-over dry run's one warning for a cheque row with a blank routing and/or
+     * account number, or null when neither is blank.
+     */
+    static String blankWarning(boolean routingBlank, boolean accountBlank, String routingHeader, String accountHeader) {
+        if (!routingBlank && !accountBlank) return null;
+        String which = routingBlank && accountBlank ? routingHeader + " and " + accountHeader + " are"
+                : (routingBlank ? routingHeader : accountHeader) + " is";
+        String what = routingBlank && accountBlank ? "routing and account numbers"
+                : routingBlank ? "routing number" : "account number";
+        return which + " blank. The cheque is imported marked \"routing/account missing\": the " + what
+                + " from its MICR line must be filled in on the cheque's details before it is deposited.";
+    }
+
+    /** An all-zero value: a placeholder, not the number on the cheque. */
+    static String allZero(String header, String value, String what, boolean blankAllowed) {
+        return header + " '" + value + "' is all zeros, which is a placeholder and not a real " + what
+                + ". Type the " + what + " from the cheque's MICR line"
+                + (blankAllowed ? ", or leave the cell blank and fill it in on the cheque before it is deposited" : "");
     }
 
     /** A cell Excel holds as a number: its leading zeros may already be gone. */
