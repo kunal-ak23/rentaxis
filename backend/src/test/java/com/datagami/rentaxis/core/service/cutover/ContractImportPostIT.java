@@ -756,29 +756,83 @@ class ContractImportPostIT extends AbstractPostgresIT {
     @Autowired com.datagami.rentaxis.core.service.lease.ChequeGenerationService chequeGeneration;
 
     /**
-     * PR #541 follow-up: regenerating the draft grid of a contract the cut-over imported
-     * without routing/account numbers keeps the "routing/account missing" mark on the new
-     * rows; the grid of a contract imported with them is not marked.
+     * PR #544 review: regenerating a grid the cut-over imported would delete the
+     * previous owner's rows and their imported history and write the full value as
+     * fresh cheques, so it is refused; the rows are edited instead. A contract the
+     * cut-over did not touch still regenerates.
      */
     @Test
-    void aRegeneratedDraftGridKeepsTheRoutingAccountMissingMark() throws Exception {
+    void aCutoverImportedGridIsNotRegenerated() throws Exception {
         try (Workbook wb = templateWithSample1MicrBlank()) {
             contractPersist.persist(wb, fixture.newJob());
         }
         UUID first = leaseIdOf("SAMPLE-0001");
-        UUID second = leaseIdOf("SAMPLE-0002");
-        chequeGeneration.generate(first, null, null);
-        chequeGeneration.generate(second, null, null);
+        List<UUID> before = tx.execute(s -> chequeRepo.findByLease_IdOrderBySeqNoAsc(first).stream()
+                .map(Cheque::getId).toList());
+
+        assertThatThrownBy(() -> chequeGeneration.generate(first, null, null))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("imported at cut-over")
+                .hasMessageContaining("drop the previous owner's collections and the imported cheque history")
+                .hasMessageContaining("edit the rows instead");
+
         tx.executeWithoutResult(s -> {
-            List<Cheque> regenerated = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
-            assertThat(regenerated).isNotEmpty().filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).isNotEmpty()
-                    .allSatisfy(c -> {
-                        assertThat(c.getRoutingNumber()).isNull();
-                        assertThat(c.isMicrMissingAtImport()).isTrue();
-                    });
-            assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(second)).isNotEmpty()
-                    .allSatisfy(c -> assertThat(c.isMicrMissingAtImport()).isFalse());
+            List<Cheque> rows = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
+            assertThat(rows).extracting(Cheque::getId).containsExactlyElementsOf(before);
+            assertThat(rows).allSatisfy(c -> assertThat(c.getImportedStatus()).isNotNull());
         });
+    }
+
+    /**
+     * PR #544 review: the "routing/account missing" mark is the imported cheque's own.
+     * Saving the grid keeps it on that cheque, and a cheque typed onto the same grid by
+     * hand is not marked, so the post asks it for its MICR numbers.
+     */
+    @Test
+    void aChequeAddedByHandToAMarkedGridNeedsItsMicrAtThePost() throws Exception {
+        UUID batchId;
+        try (Workbook wb = templateWithSample1MicrBlank()) {
+            batchId = contractPersist.persist(wb, fixture.newJob()).batchId();
+        }
+        UUID first = leaseIdOf("SAMPLE-0001");
+        List<com.datagami.rentaxis.api.dto.lease.ChequeRowInput> rows = tx.execute(s -> {
+            List<com.datagami.rentaxis.api.dto.lease.ChequeRowInput> out = new java.util.ArrayList<>();
+            LocalDate last = null;
+            for (Cheque c : chequeRepo.findByLease_IdOrderBySeqNoAsc(first)) {
+                out.add(new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(c.getId(), c.getSeqNo(),
+                        c.getPostingDate(), c.getChequeNumber(), c.getChequeDate(), c.getPayeeBank(),
+                        c.getPayerName(), c.getDebitAccount() == null ? null : c.getDebitAccount().getId(),
+                        c.getAmount(), c.getNarration(), c.getMode(), c.getVatAmount(), c.getRowKind(),
+                        c.getDraweeAccountNo(), c.getRoutingNumber()));
+                last = c.getChequeDate();
+            }
+            // Typed by hand: a cheque with its number and no MICR pair.
+            out.add(new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(null, null, null, "100003",
+                    last.plusMonths(1), "Sample Bank", null, null, new BigDecimal("1000.00"), "Added by hand",
+                    com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC, null, null));
+            return out;
+        });
+        chequeGeneration.saveRows(first, rows);
+
+        tx.executeWithoutResult(s -> {
+            List<Cheque> saved = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
+            assertThat(saved).hasSize(3);
+            assertThat(saved).filteredOn(c -> "100002".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> assertThat(c.isMicrMissingAtImport()).as("retained, still marked").isTrue());
+            assertThat(saved).filteredOn(c -> "100003".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> assertThat(c.isMicrMissingAtImport()).as("typed by hand").isFalse());
+        });
+
+        BulkPostResult result = postService.post(batchId);
+        assertThat(result.leases())
+                .filteredOn(o -> "SAMPLE-0001".equals(o.externalContractRef()))
+                .singleElement()
+                .satisfies(o -> {
+                    assertThat(o.outcome()).isEqualTo(LeaseOutcome.Outcome.FAILED);
+                    assertThat(o.reason()).contains("(100003) has no routing number")
+                            .contains("(100003) has no account number")
+                            .doesNotContain("(100002) has no routing number");
+                });
     }
 
     // ------------------------------------------------------------------

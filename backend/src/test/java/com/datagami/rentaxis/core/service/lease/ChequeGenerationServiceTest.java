@@ -304,27 +304,28 @@ class ChequeGenerationServiceTest {
     }
 
     /**
-     * PR #541 follow-up: a grid the cut-over imported without routing/account numbers
-     * keeps its mark through a regeneration; a grid that never had it is not marked.
+     * PR #544 review: the "routing/account missing" mark is the row's own. A retained
+     * cheque keeps it; a new row on the same grid is never marked; a row that stops
+     * being a cheque loses it.
      */
     @Test
-    void aRegeneratedRowKeepsTheRoutingAccountMissingMarkOnlyOnAMarkedGrid() {
-        com.datagami.rentaxis.domain.entity.Cheque blank = new com.datagami.rentaxis.domain.entity.Cheque();
-        blank.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
-        ChequeGenerationService.keepMicrMark(blank, true);
-        assertThat(blank.isMicrMissingAtImport()).isTrue();
+    void theRoutingAccountMissingMarkBelongsToTheRowNotTheGrid() {
+        com.datagami.rentaxis.domain.entity.Cheque retained = new com.datagami.rentaxis.domain.entity.Cheque();
+        retained.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        retained.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(retained, true);
+        assertThat(retained.isMicrMissingAtImport()).as("a retained imported cheque keeps its mark").isTrue();
 
-        com.datagami.rentaxis.domain.entity.Cheque handMade = new com.datagami.rentaxis.domain.entity.Cheque();
-        handMade.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
-        ChequeGenerationService.keepMicrMark(handMade, false);
-        assertThat(handMade.isMicrMissingAtImport()).as("a grid never imported without them").isFalse();
+        com.datagami.rentaxis.domain.entity.Cheque unmarked = new com.datagami.rentaxis.domain.entity.Cheque();
+        unmarked.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        ChequeGenerationService.keepMicrMark(unmarked, true);
+        assertThat(unmarked.isMicrMissingAtImport()).as("a retained row is never marked anew").isFalse();
 
-        com.datagami.rentaxis.domain.entity.Cheque filled = new com.datagami.rentaxis.domain.entity.Cheque();
-        filled.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
-        filled.setRoutingNumber("302620122");
-        filled.setDraweeAccountNo("0101234567001");
-        ChequeGenerationService.keepMicrMark(filled, true);
-        assertThat(filled.isMicrMissingAtImport()).as("both numbers in: nothing missing").isFalse();
+        com.datagami.rentaxis.domain.entity.Cheque added = new com.datagami.rentaxis.domain.entity.Cheque();
+        added.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        added.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(added, false);
+        assertThat(added.isMicrMissingAtImport()).as("a new row needs its MICR at the post").isFalse();
 
         com.datagami.rentaxis.domain.entity.Cheque cash = new com.datagami.rentaxis.domain.entity.Cheque();
         cash.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);

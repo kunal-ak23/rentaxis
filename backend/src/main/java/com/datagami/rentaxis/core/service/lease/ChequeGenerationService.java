@@ -458,7 +458,17 @@ public class ChequeGenerationService {
         // wins. Any difference in shape carries nothing, so a number can never
         // land on a different kind of instalment. Regenerating to fix a date or an
         // amount no longer wipes a cheque book the user has already typed in.
-        List<Cheque> previous = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId).stream()
+        List<Cheque> all = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId);
+        // PR #544 review: a cut-over grid carries the previous owner's history on its
+        // rows (imported_status, the "Collected by the previous owner" row). A new
+        // schedule would drop it and post the full value as fresh cheques, so the
+        // rows are edited, never regenerated.
+        if (all.stream().anyMatch(c -> c.getImportedStatus() != null)) {
+            throw new BusinessRuleViolationException("These cheques were imported at cut-over. Regenerating them"
+                    + " would drop the previous owner's collections and the imported cheque history; edit the"
+                    + " rows instead.");
+        }
+        List<Cheque> previous = all.stream()
                 .filter(c -> c.getStatus() == ChequeStatus.DRAFT)
                 .toList();
         boolean carry = previous.size() == rows.size();
@@ -473,15 +483,17 @@ public class ChequeGenerationService {
         // Changeset 210: the MICR pair typed on old row i travels with its number.
         List<String> keptRouting = new ArrayList<>(rows.size());
         List<String> keptAccounts = new ArrayList<>(rows.size());
+        // Changeset 220: the "routing/account missing" mark is the row's own, so it
+        // travels per index like the pair it stands for. A reshaped grid is new paper
+        // and needs its MICR at the post.
+        List<Boolean> keptMicrMarks = new ArrayList<>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
             keptNumbers.add(carry ? previous.get(i).getChequeNumber() : null);
             keptBanks.add(carry ? previous.get(i).getPayeeBank() : null);
             keptRouting.add(carry ? previous.get(i).getRoutingNumber() : null);
             keptAccounts.add(carry ? previous.get(i).getDraweeAccountNo() : null);
+            keptMicrMarks.add(carry && previous.get(i).isMicrMissingAtImport());
         }
-        // Changeset 220: a grid the cut-over imported without routing/account numbers keeps
-        // its "routing/account missing" mark through a regeneration (PR #541 follow-up).
-        boolean micrMarked = previous.stream().anyMatch(Cheque::isMicrMissingAtImport);
         chequeRepository.deleteByLease_IdAndStatus(leaseId, ChequeStatus.DRAFT);
         chequeRepository.flush();
 
@@ -506,7 +518,8 @@ public class ChequeGenerationService {
             c.setRoutingNumber(mode == ChequeMode.PDC ? keptRouting.get(i) : null);
             c.setDraweeAccountNo(mode == ChequeMode.PDC ? keptAccounts.get(i) : null);
             c.setDebitAccount(r.debitAccountId() != null ? debitAccount : defaultFor(mode, lease, debitAccount));
-            keepMicrMark(c, micrMarked);
+            c.setMicrMissingAtImport(keptMicrMarks.get(i));
+            keepMicrMark(c, true);
             saved.add(c);
         }
         return toDtos(chequeRepository.saveAll(saved), lease);
@@ -815,8 +828,6 @@ public class ChequeGenerationService {
         List<ChequeRowInput> input = rows == null ? List.of() : rows;
 
         List<Cheque> existing = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId);
-        // Changeset 220: see keepMicrMark. Read before any row is deleted.
-        boolean micrMarked = existing.stream().anyMatch(Cheque::isMicrMissingAtImport);
         Map<UUID, Cheque> drafts = new LinkedHashMap<>();
         Set<String> takenByOthers = new HashSet<>();
         for (Cheque c : existing) {
@@ -871,7 +882,7 @@ public class ChequeGenerationService {
                 c.setPayerName(row.payerName());
             }
             applyMicr(c, row);
-            keepMicrMark(c, micrMarked);
+            keepMicrMark(c, row.id() != null);
             if (row.debitAccountId() != null) {
                 c.setDebitAccount(account(row.debitAccountId()));
             } else if (c.getDebitAccount() == null) {
@@ -945,24 +956,16 @@ public class ChequeGenerationService {
     }
 
     /**
-     * Changeset 220 (PR #541 follow-up): a draft grid the cut-over imported without
-     * routing/account numbers ({@code micrMissingAtImport}) keeps its mark when the grid
-     * is regenerated or saved with new rows. Regeneration writes new cheque rows, so the
-     * mark is carried at the grid's level: on a grid that had a marked row, every PDC row
-     * still missing a number is marked (it posts, and waits at deposit, as the imported
-     * one did). A row that is not a cheque carries no mark; a row with both numbers keeps
-     * whatever it had, and {@code Cheque.awaitsMicr} reads it as complete. A grid that never
-     * had a marked row is untouched, so a hand-made contract still needs both at the post.
+     * Changeset 220 (PR #544 review): the "routing/account missing" mark
+     * ({@code micrMissingAtImport}) belongs to the one cheque the cut-over imported
+     * without its MICR numbers, never to the grid. A retained row keeps its own mark
+     * and loses it only when it stops being a cheque. A row that was not there before
+     * (typed by hand, or a regenerated row whose shape changed) is never marked, so
+     * the post asks it for both numbers like any hand-made cheque.
      */
-    static void keepMicrMark(Cheque c, boolean gridWasMarked) {
-        if (c.getMode() != null && c.getMode() != ChequeMode.PDC) {
+    static void keepMicrMark(Cheque c, boolean retained) {
+        if (!retained || (c.getMode() != null && c.getMode() != ChequeMode.PDC)) {
             c.setMicrMissingAtImport(false);
-            return;
-        }
-        if (gridWasMarked
-                && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null
-                || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null)) {
-            c.setMicrMissingAtImport(true);
         }
     }
 

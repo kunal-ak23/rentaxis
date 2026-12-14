@@ -396,7 +396,6 @@ public class ContractImportPostService {
         }));
     }
 
-    /** One contract of the batch, and the reference a failure has to name. */
     /**
      * PR #541 follow-up: the guard read off the rows themselves, not off the workbook's
      * cut-off marker (Notes B2), which the user can edit or delete. A row narrated
@@ -437,6 +436,7 @@ public class ContractImportPostService {
         }
     }
 
+    /** One contract of the batch, and the reference a failure has to name. */
     private record Plan(UUID leaseId, String ref, LocalDate contractDate) {
     }
 
