@@ -83,4 +83,56 @@ class VoucherPdfRendererTest {
     void thePrintedStampIsTheGivenInstantInDubai() {
         assertThat(renderer.html(print("POSTED", null, null), "en")).contains("20/08/2026 12:00");
     }
+
+    // ------------------------------------------------------------------ Arabic bidi (production BPV-26/1)
+
+    private static VoucherPdfRenderer.Print arabicBpv() {
+        var rows = List.of(new VoucherPdfRenderer.Allocation("PISR-26/14", "DL-INV-0091", LocalDate.of(2026, 2, 20),
+                new BigDecimal("15000.00"), new BigDecimal("12500.00"), new BigDecimal("2500.00")));
+        return new VoucherPdfRenderer.Print("BPV", "BPV-26/1", LocalDate.of(2026, 3, 5), "POSTED", null,
+                "Dune Light Facility Services", "خدمات ضوء الكثبان للمرافق", "100300400500003",
+                "A-02-02-001 — Bank", "A-02-02-001 — البنك", "CHEQUE", "000123", LocalDate.of(2026, 3, 5),
+                "TRF/2026/0305", "Payment (Feb)", List.of(LINE), new BigDecimal("12500.00"), "AED Twelve Thousand Five Hundred Only",
+                "فقط اثنا عشر ألفاً وخمسمائة درهم إماراتي لا غير",
+                new VoucherPdfRenderer.Allocations(rows, new BigDecimal("12500.00"), new BigDecimal("12500.00"), BigDecimal.ZERO),
+                Instant.parse("2026-03-05T08:00:00Z"), "it");
+    }
+
+    /** Production fault 1: the date wrapped as "05/03" over "/2026" in a squeezed value column. */
+    @Test
+    void anArabicDateStaysOnOneLineInAFixedWidthColumn() {
+        String html = renderer.html(arabicBpv(), "ar");
+        assertThat(html).contains(".nw { white-space: nowrap; }")
+                .contains("table.head td.v1 { width: 40%; } table.head td.v2 { width: 28%; }")
+                .contains("<td class=\"v2\"><span class=\"nw\">05/03/2026</span></td>")
+                .contains("<td><span class=\"nw\">20/02/2026</span></td>");
+    }
+
+    /** Production fault 2: the TRN printed with mirrored brackets, ")الرقم الضريبي 100300400500003(". */
+    @Test
+    void theArabicPayeeTrnIsInThePagesDirectionNotALeftToRightSpan() {
+        String html = renderer.html(arabicBpv(), "ar");
+        assertThat(html).contains("<td class=\"v1\"><b>خدمات ضوء الكثبان للمرافق</b>"
+                        + "<div class=\"trn\">(الرقم الضريبي 100300400500003)</div></td>")
+                .doesNotContain("<span class=\"ltr\">(");
+    }
+
+    @Test
+    void latinValuesOnTheArabicPrintAreLeftToRightBlocksAndArabicOnesAreNot() {
+        String html = renderer.html(arabicBpv(), "ar");
+        assertThat(html).contains(".bidi-ltr { direction: ltr; }")
+                .contains("<div class=\"bidi-ltr\"><b>BPV-26/1</b></div>")
+                .contains("<div class=\"bidi-ltr\">000123</div>")
+                .contains("<div class=\"bidi-ltr\">TRF/2026/0305</div>")
+                .contains("<div class=\"bidi-ltr\">Payment (Feb)</div>")
+                .contains("<div class=\"bidi-ltr\">PISR-26/14</div>")
+                .contains("<div class=\"bidi-ltr\">DL-INV-0091</div>")
+                .contains("<div class=\"bidi-ltr\">Settlement</div>")
+                // A code before an Arabic name already reads right to left: no block.
+                .contains("<td class=\"v1\">A-02-02-001 — البنك</td>")
+                .contains("<td>L-01 — ذمم المورد</td>");
+        // The English print is left to right throughout: no blocks.
+        assertThat(renderer.html(arabicBpv(), "en")).doesNotContain("bidi-ltr\">")
+                .contains("<b>Dune Light Facility Services</b><div class=\"trn\">(TRN 100300400500003)</div>");
+    }
 }

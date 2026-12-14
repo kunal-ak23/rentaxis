@@ -145,4 +145,16 @@ class SupplierStatementPdfRendererTest {
         assertThat(html).contains("Owed per the ledger (closing balance)", "<span>1,250.00</span>", "<span>250.00</span>",
                 "journal voucher");
     }
+
+    /** The Arabic statement: dates on one line; Latin text (an English narration, a voucher number) left to right. */
+    @Test
+    void theArabicStatementIsolatesLatinTextAndKeepsDatesOnOneLine() {
+        String html = renderer.html(statement(), "ar");
+        assertThat(html).contains("<td><span class=\"nw\">10/09/2026</span></td>")
+                .contains("<td><span class=\"nw\">19/09/2026</span></td>")
+                .contains("<td><div class=\"bidi-ltr\">TRF-7781 &lt;script&gt;</div></td>")
+                .contains("<td><div class=\"bidi-ltr\">BPV-26/55</div></td>")
+                .contains("<td><div class=\"bidi-ltr\">INV-7790</div></td>");
+        assertThat(renderer.html(statement(), "en")).doesNotContain("bidi-ltr\">");
+    }
 }
