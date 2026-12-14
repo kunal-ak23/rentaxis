@@ -132,7 +132,7 @@ describe("PortfolioSection — unit details", () => {
         fireEvent.change(screen.getByTestId("portfolio-filter-status"), { target: { value: "VACANT" } });
         await waitFor(() => expect(calls.at(-1)).toBe("/api/proxy/v1/dashboard/properties/p1/units?floor=2&status=VACANT&page=0&size=10"));
         const row = await screen.findByTestId("portfolio-unit-row-u10");
-        expect(text(row)).toContain("Ready to lease");
+        expect(text(row)).toContain("Ready to let");
         expect(screen.queryByTestId("portfolio-unit-row-u11")).toBeNull();
         expect(text(screen.getByTestId("portfolio-showing"))).toBe("Showing 1–1 of 1 units");
     });

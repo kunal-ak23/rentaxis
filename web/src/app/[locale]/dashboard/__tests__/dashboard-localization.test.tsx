@@ -129,7 +129,7 @@ describe("dashboard home localization", () => {
             "Contract pipeline", "Needs you now", "Unit Status", "Settlement due", "Draft contracts to post",
             "Nothing needs you right now", "No properties yet", "Occupied", "Vacant",
             // The buildings section (client request, Dec 2026).
-            "Our Buildings", "Unit Details", "Key insights", "Ready to lease", "Booking", "Reserved", "Filters",
+            "Our Buildings", "Unit Details", "Key insights", "Ready to let", "Booking", "Reserved", "Filters",
             "Monthly collection", "Building overview", "Showing", "Portfolio Dashboard", "Performance", "vs last month",
         ]) {
             expect(text, `"${literal}" should not appear on the Arabic dashboard`).not.toContain(literal);
