@@ -50,7 +50,7 @@ public final class CutoverAssembler {
 
     static final String PLACEHOLDER_PHONE = "+971500000000";
     static final String PLACEHOLDER_EMAIL_DOMAIN = "@placeholder.invalid";
-    static final String COLLECTED = "Collected by the previous owner before the acquisition";
+    public static final String COLLECTED = "Collected by the previous owner before the acquisition";
     static final String MICR_MISSING = "Routing/account number not in the file: fill it in from the cheque before"
             + " it is deposited";
     private static final Pattern VACANT = Pattern.compile(
@@ -454,6 +454,16 @@ public final class CutoverAssembler {
                 // Cheque rows that name no building belong to the only contract of that flat number.
                 List<Instrument> unnamed = effective.remove(lease.propertyKey() + "||" + lease.unitKey());
                 if (unnamed != null) mine.addAll(unnamed);
+            }
+            if (lease.buildingKey().isEmpty() && !sharedFlatNumbers.contains(lease.propertyUnit())) {
+                // The other way round: the cheque rows name a building, the contract row does
+                // not. The only contract of that flat number in the property is theirs.
+                List<String> named = effective.keySet().stream().filter(k -> {
+                    String[] parts = k.split("\\|", -1);
+                    return parts[0].equals(lease.propertyKey()) && !parts[1].isEmpty()
+                            && parts[2].equals(lease.unitKey());
+                }).toList();
+                for (String k : named) mine.addAll(effective.remove(k));
             }
             mine.sort(Comparator.comparing((Instrument x) -> x.date() == null ? LocalDate.MAX : x.date()));
             BigDecimal total = lease.gross().subtract(lease.discount()).add(lease.deposit());

@@ -236,6 +236,7 @@ public class ContractImportPostService {
         LocalDate recogniseThrough = booksStart.minusDays(1);
 
         List<Plan> plan = planOf(target);
+        requirePreviousOwnerRowsBeforeAcquisition(plan, acquiredOn);
         if (acquiredOn != null) requireAcquirable(plan, acquiredOn, booksStart, target, repostOf);
         List<LeaseOutcome> outcomes = new ArrayList<>(plan.size());
         List<ImportErrorDTO> failures = new ArrayList<>();
@@ -393,6 +394,46 @@ public class ContractImportPostService {
             properties.save(p);
             propertyAccounts.acquisitionClearingLeaf(p.getId());
         }));
+    }
+
+    /**
+     * PR #541 follow-up: the guard read off the rows themselves, not off the workbook's
+     * cut-off marker (Notes B2), which the user can edit or delete. A row narrated
+     * {@link com.datagami.rentaxis.core.service.aiformat.CutoverAssembler#COLLECTED} and
+     * imported CLEARED is money the previous owner collected before handing over. Only an
+     * acquisition dated after the day it was banked settles it with the previous owner
+     * ({@code ContractImportLeasePoster.bankedBefore}); a go-live post, or an acquisition on
+     * or before that day, would book it as a receipt into our bank. Refused before any
+     * contract is touched. A batch without such rows (every hand-made one) is not asked.
+     */
+    private void requirePreviousOwnerRowsBeforeAcquisition(List<Plan> plan, LocalDate acquiredOn) {
+        if (jdbc == null || plan.isEmpty()) return;
+        List<UUID> leaseIds = plan.stream().map(Plan::leaseId).toList();
+        // The day the previous owner banked it, as the acquisition replay reads it.
+        List<LocalDate> banked = jdbc.queryForList("""
+                select coalesce(c.imported_deposited_on, c.imported_cleared_on) from cheques c
+                 where c.tenant_id = :t and c.lease_id in (:ids) and c.narration = :n
+                   and c.imported_status = 'CLEARED'""", new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
+                .addValue("t", com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId())
+                .addValue("ids", leaseIds)
+                .addValue("n", com.datagami.rentaxis.core.service.aiformat.CutoverAssembler.COLLECTED), LocalDate.class);
+        if (banked.isEmpty()) return;
+        LocalDate latest = banked.stream().filter(java.util.Objects::nonNull).max(LocalDate::compareTo).orElse(null);
+        String rows = banked.size() + " cheque row" + (banked.size() == 1 ? "" : "s") + " \""
+                + com.datagami.rentaxis.core.service.aiformat.CutoverAssembler.COLLECTED + "\"";
+        if (acquiredOn == null) {
+            throw new BusinessRuleViolationException("This batch holds " + rows + ": the previous owner's"
+                    + " collections" + (latest == null ? "" : ", cleared on " + latest) + ". Post it as an acquisition"
+                    + (latest == null ? "" : " dated after " + latest) + ", not as the go-live cut-over, or they would"
+                    + " be booked as money received into your bank.");
+        }
+        if (latest == null || !latest.isBefore(acquiredOn)) {
+            throw new BusinessRuleViolationException("This batch holds " + rows + ": the previous owner's"
+                    + " collections" + (latest == null ? "" : ", cleared on " + latest) + ". The acquisition date "
+                    + acquiredOn + " is not after that day: post it as an acquisition dated after "
+                    + (latest == null ? "the day they were collected" : latest.toString()) + ", or they would be booked"
+                    + " as money received into your bank.");
+        }
     }
 
     /** One contract of the batch, and the reference a failure has to name. */

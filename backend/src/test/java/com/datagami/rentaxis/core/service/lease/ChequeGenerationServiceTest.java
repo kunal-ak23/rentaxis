@@ -302,4 +302,35 @@ class ChequeGenerationServiceTest {
             assertThat(r.amount()).isEqualByComparingTo("3000");
         });
     }
+
+    /**
+     * PR #544 review: the "routing/account missing" mark is the row's own. A retained
+     * cheque keeps it; a new row on the same grid is never marked; a row that stops
+     * being a cheque loses it.
+     */
+    @Test
+    void theRoutingAccountMissingMarkBelongsToTheRowNotTheGrid() {
+        com.datagami.rentaxis.domain.entity.Cheque retained = new com.datagami.rentaxis.domain.entity.Cheque();
+        retained.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        retained.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(retained, true);
+        assertThat(retained.isMicrMissingAtImport()).as("a retained imported cheque keeps its mark").isTrue();
+
+        com.datagami.rentaxis.domain.entity.Cheque unmarked = new com.datagami.rentaxis.domain.entity.Cheque();
+        unmarked.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        ChequeGenerationService.keepMicrMark(unmarked, true);
+        assertThat(unmarked.isMicrMissingAtImport()).as("a retained row is never marked anew").isFalse();
+
+        com.datagami.rentaxis.domain.entity.Cheque added = new com.datagami.rentaxis.domain.entity.Cheque();
+        added.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        added.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(added, false);
+        assertThat(added.isMicrMissingAtImport()).as("a new row needs its MICR at the post").isFalse();
+
+        com.datagami.rentaxis.domain.entity.Cheque cash = new com.datagami.rentaxis.domain.entity.Cheque();
+        cash.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        cash.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(cash, true);
+        assertThat(cash.isMicrMissingAtImport()).as("only a cheque carries the numbers").isFalse();
+    }
 }

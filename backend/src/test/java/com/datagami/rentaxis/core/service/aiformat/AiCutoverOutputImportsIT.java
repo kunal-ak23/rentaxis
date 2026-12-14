@@ -175,6 +175,66 @@ class AiCutoverOutputImportsIT extends AbstractPostgresIT {
         }
     }
 
+    /** The AI single-building workbook, persisted after {@code edit} changed it; the tenant left in context. */
+    private UUID persistEdited(java.util.function.Consumer<Workbook> edit) throws Exception {
+        byte[] workbook = format(CutoffFixture.singleBuildingPlan(), CutoffFixture.singleBuilding());
+        cutoverFixture.newCutOverTenant("AI-ROWS");
+        cutoverFixture.authenticateAsTenantAdmin();
+        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(workbook))) {
+            edit.accept(wb);
+            return contractPersist.persist(wb, cutoverFixture.newJob()).batchId();
+        }
+    }
+
+    /**
+     * PR #541 follow-up (i): the user moved the cut-off in Notes B2 back from 2026-10-06
+     * to 2026-10-03. The marker guard is satisfied by an acquisition on 2026-10-04, but
+     * the balancing rows still say the previous owner banked them on 2026-10-05: the rows
+     * refuse it. An acquisition after that day posts.
+     */
+    @Test
+    void anEditedCutOffDateCannotMoveTheAcquisitionBeforeThePreviousOwnersCollections() throws Exception {
+        try {
+            UUID batchId = persistEdited(wb -> wb.getSheet("Notes").getRow(1).getCell(1).setCellValue("2026-10-03"));
+            assertThat(batches.get(batchId).getCutoffDate()).isEqualTo(java.time.LocalDate.of(2026, 10, 3));
+
+            batches.setAcquisitionDate(batchId, java.time.LocalDate.of(2026, 10, 4));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> postService.post(batchId))
+                    .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                    .hasMessageContaining("the previous owner's collections, cleared on 2026-10-05")
+                    .hasMessageContaining("post it as an acquisition dated after 2026-10-05");
+            assertThat(jdbc.queryForObject("select count(*) from journal_entries where import_batch_id = ?",
+                    Long.class, batchId)).isZero();
+
+            batches.setAcquisitionDate(batchId, java.time.LocalDate.of(2026, 10, 6));
+            assertThat(postService.post(batchId).leasesPosted()).isEqualTo(5);
+        } finally {
+            cutoverFixture.clearAuthentication();
+            TenantContextHolder.clear();
+        }
+    }
+
+    /** PR #541 follow-up (ii): with the Notes sheet deleted there is no marker, and the rows still refuse go-live. */
+    @Test
+    void withoutItsNotesSheetTheAiWorkbookStillRefusesGoLive() throws Exception {
+        try {
+            UUID batchId = persistEdited(wb -> wb.removeSheetAt(wb.getSheetIndex("Notes")));
+            assertThat(batches.get(batchId).getCutoffDate()).as("no marker").isNull();
+            assertThat(batches.get(batchId).getAcquisitionDate()).isNull();
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> postService.post(batchId))
+                    .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                    .hasMessageContaining("This batch holds 5 cheque rows")
+                    .hasMessageContaining("the previous owner's collections")
+                    .hasMessageContaining("not as the go-live cut-over");
+            assertThat(jdbc.queryForObject("select count(*) from journal_entries where import_batch_id = ?",
+                    Long.class, batchId)).isZero();
+        } finally {
+            cutoverFixture.clearAuthentication();
+            TenantContextHolder.clear();
+        }
+    }
+
     private JsonNode upload(byte[] bytes) throws Exception {
         MultipartBodyBuilder parts = new MultipartBodyBuilder();
         parts.part("file", new ByteArrayResource(bytes) {
