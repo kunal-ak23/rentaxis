@@ -2,6 +2,7 @@ package com.datagami.rentaxis.domain.repository;
 
 import com.datagami.rentaxis.core.util.NaturalOrderComparator;
 import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.UnitStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
@@ -81,6 +82,21 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
         """)
     List<Object[]> countByPropertyAndStatusInScope(@Param("unrestricted") boolean unrestricted,
                                                    @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * The units with a stored {@code status}, within the caller's properties:
+     * {@code [UUID unitId, UUID propertyId]}. The dashboard counts a MAINTENANCE unit as
+     * "maintenance" only when no lease occupies or reserves it (a leased unit keeps its
+     * MAINTENANCE flag, see {@code LeaseService.applyHolder}), so it needs the ids.
+     */
+    @Query("""
+        select u.id, u.property.id from Unit u
+        where u.status = :status
+          and (:unrestricted = true or u.property.id in :propertyIds)
+        """)
+    List<Object[]> unitPropertyIdsWithStatusInScope(@Param("status") UnitStatus status,
+                                                    @Param("unrestricted") boolean unrestricted,
+                                                    @Param("propertyIds") Collection<UUID> propertyIds);
 
     /**
      * Portfolio dashboard: one property's units as plain columns —

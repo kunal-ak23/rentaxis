@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMonths, buildingInsights, monthOptions, percentChange, share } from "../portfolio";
+import { addMonths, buildingInsights, monthOptions, pendingSeries, percentChange, share } from "../portfolio";
 import type { PortfolioProperty } from "@/lib/api/portfolioDashboard";
 
 const P: PortfolioProperty = {
@@ -53,5 +53,14 @@ describe("buildingInsights", () => {
     it("does not divide by an empty previous month", () => {
         expect(buildingInsights({ ...P, collectedLastMonth: 0 })[0]).toMatchObject({ key: "insightCollectedNoPrevious" });
         expect(buildingInsights({ ...P, collectedLastMonth: 0, collectedThisMonth: 0 })[0]).toMatchObject({ key: "insightNoCollections" });
+    });
+
+    it("plots pending on the card's basis, not expected minus collected", () => {
+        // A month with a bounced row: expected 10,000, collected 4,000, still to clear 2,000.
+        expect(pendingSeries([
+            { expected: 10000, collected: 4000, pending: 2000 } as { pending?: number },
+            { pending: 0 },
+            {},
+        ])).toEqual([2000, 0, 0]);
     });
 });

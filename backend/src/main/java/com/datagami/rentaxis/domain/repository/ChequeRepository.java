@@ -479,6 +479,15 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                                                  @Param("unrestricted") boolean unrestricted,
                                                  @Param("propertyIds") Collection<UUID> propertyIds);
 
+    /** {@link #sumByStatusInAndChequeDateBetween} per month: {@code [String yyyy-MM, BigDecimal amount]}. */
+    @Query("select function('to_char', c.chequeDate, 'YYYY-MM'), coalesce(sum(c.amount), 0) from Cheque c where "
+            + STATUS_DATED_IN_SCOPE + " group by function('to_char', c.chequeDate, 'YYYY-MM')")
+    List<Object[]> sumByStatusInByMonth(@Param("statuses") Collection<ChequeStatus> statuses,
+                                        @Param("from") LocalDate from,
+                                        @Param("toExclusive") LocalDate toExclusive,
+                                        @Param("unrestricted") boolean unrestricted,
+                                        @Param("propertyIds") Collection<UUID> propertyIds);
+
     /** {@link #sumByStatusInAndChequeDateBetween} per property: {@code [UUID propertyId, BigDecimal amount]}. */
     @Query("select c.property.id, coalesce(sum(c.amount), 0) from Cheque c where " + STATUS_DATED_IN_SCOPE
             + " group by c.property.id")

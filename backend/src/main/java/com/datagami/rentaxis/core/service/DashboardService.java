@@ -98,12 +98,7 @@ public class DashboardService {
         if (!scope.blocked()) {
             for (Object[] row : unitRepository.countByStatusInScope(
                     scope.unrestricted(), scope.propertyIds())) {
-                UnitStatus status = (UnitStatus) row[0];
-                long count = ((Number) row[1]).longValue();
-                totalUnits += count;
-                if (status == UnitStatus.MAINTENANCE) {
-                    maintenanceCount = count;
-                }
+                totalUnits += ((Number) row[1]).longValue();
             }
             // F14-01: occupied means a posted lease whose term covers today, not
             // unit.status — posting flips the unit to OCCUPIED the day the contract
@@ -111,9 +106,18 @@ public class DashboardService {
             java.util.Set<java.util.UUID> occupied = new java.util.HashSet<>(leaseRepository.unitIdsOccupiedOnInScope(
                     today, scope.unrestricted(), scope.propertyIds()));
             occupiedCount = occupied.size();
-            reservedCount = leaseRepository.unitIdsReservedAfterInScope(
-                    today, scope.unrestricted(), scope.propertyIds()).stream()
-                    .filter(id -> !occupied.contains(id)).count();
+            java.util.Set<java.util.UUID> reserved = new java.util.HashSet<>(leaseRepository.unitIdsReservedAfterInScope(
+                    today, scope.unrestricted(), scope.propertyIds()));
+            reserved.removeAll(occupied);
+            reservedCount = reserved.size();
+            // A leased unit keeps its MAINTENANCE flag (LeaseService.applyHolder): it is
+            // occupied or reserved first, as the portfolio dashboard's unit table reads it,
+            // so it is not taken off the vacant count twice.
+            maintenanceCount = unitRepository.unitPropertyIdsWithStatusInScope(
+                    UnitStatus.MAINTENANCE, scope.unrestricted(), scope.propertyIds()).stream()
+                    .map(row -> (java.util.UUID) row[0])
+                    .filter(id -> !occupied.contains(id) && !reserved.contains(id))
+                    .count();
         }
         long vacantCount = Math.max(0, totalUnits - occupiedCount - reservedCount - maintenanceCount);
         summary.setTotalUnits((int) totalUnits);
@@ -322,16 +326,23 @@ public class DashboardService {
             String ym = (String) row[0];
             BigDecimal expected = row[1] != null ? (BigDecimal) row[1] : BigDecimal.ZERO;
             BigDecimal collected = row[2] != null ? (BigDecimal) row[2] : BigDecimal.ZERO;
-            byYm.put(ym, new BigDecimal[]{expected, collected});
+            byYm.put(ym, new BigDecimal[]{expected, collected, BigDecimal.ZERO});
+        }
+        // The pending card's basis, month by month (its sparkline).
+        for (Object[] row : scope.blocked() ? List.<Object[]>of()
+                : chequeRepository.sumByStatusInByMonth(OUTSTANDING, from, toExclusive,
+                        scope.unrestricted(), scope.propertyIds())) {
+            BigDecimal pending = row[1] != null ? (BigDecimal) row[1] : BigDecimal.ZERO;
+            byYm.computeIfAbsent((String) row[0], k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO})[2] = pending;
         }
 
         List<MonthlyCollectionDTO> series = new ArrayList<>(12);
         for (int i = 0; i < 12; i++) {
             YearMonth ym = start.plusMonths(i);
             String key = String.format("%04d-%02d", ym.getYear(), ym.getMonthValue());
-            BigDecimal[] vals = byYm.getOrDefault(key, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal[] vals = byYm.getOrDefault(key, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             String label = ym.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
-            series.add(new MonthlyCollectionDTO(label, key, vals[0], vals[1]));
+            series.add(new MonthlyCollectionDTO(label, key, vals[0], vals[1], vals[2]));
         }
         return series;
     }

@@ -33,7 +33,11 @@ function unit(n: number, over: Partial<PortfolioUnitRow> = {}): PortfolioUnitRow
 /** The units endpoint over 12 units of the picked property, honouring page/size/status/floor. */
 let calls: string[] = [];
 const ALL = [
-    ...Array.from({ length: 9 }, (_, i) => unit(i + 1)),
+    unit(1),
+    unit(2, { note: "RENEWAL_BOOKED", noteDate: "2027-02-01" }),
+    unit(3, { note: "NEXT_CONTRACT", noteDate: "2027-02-01" }),
+    unit(4, { note: "LEAVING", noteDate: "2027-01-15" }),
+    ...Array.from({ length: 5 }, (_, i) => unit(i + 5)),
     unit(10, { status: "VACANT", contractId: null, tenantNameEn: null, contractEnd: null, monthlyRent: null, note: "READY_TO_LEASE", floor: "2", unitNumber: "201" }),
     unit(11, { status: "RESERVED", tenantNameEn: "Booked", note: "BOOKING", noteDate: "2027-01-01", floor: "2", unitNumber: "202" }),
     unit(12, { note: "EXPIRING", noteDate: "2026-12-24", floor: "2", unitNumber: "203" }),
@@ -135,6 +139,33 @@ describe("PortfolioSection — unit details", () => {
         expect(text(row)).toContain("Ready to let");
         expect(screen.queryByTestId("portfolio-unit-row-u11")).toBeNull();
         expect(text(screen.getByTestId("portfolio-showing"))).toBe("Showing 1–1 of 1 units");
+    });
+
+    it("calls a booking a renewal only when it renews the current contract", async () => {
+        renderSection([property(1)]);
+        await screen.findByTestId("portfolio-unit-row-u1");
+        expect(text(screen.getByTestId("portfolio-unit-row-u2"))).toContain("Renewal from 01/02/2027");
+        expect(text(screen.getByTestId("portfolio-unit-row-u3"))).toContain("Next contract from 01/02/2027");
+        expect(text(screen.getByTestId("portfolio-unit-row-u3"))).not.toContain("Renewal");
+    });
+
+    it("marks a tenancy on its way out (notice given or terminated) as leaving, in amber", async () => {
+        renderSection([property(1)]);
+        const row = await screen.findByTestId("portfolio-unit-row-u4");
+        expect(text(row)).toContain("Leaving on 15/01/2027");
+        const note = within(row).getByText((_, el) => el?.tagName === "TD" && text(el as HTMLElement) === "Leaving on 15/01/2027");
+        expect(note.className).toContain("amber");
+    });
+
+    it("Refresh goes back to page one", async () => {
+        renderSection([property(1)]);
+        await screen.findByTestId("portfolio-unit-row-u1");
+        fireEvent.click(screen.getByTestId("portfolio-next"));
+        await screen.findByTestId("portfolio-unit-row-u11");
+        fireEvent.click(screen.getByTestId("portfolio-refresh"));
+        await waitFor(() => expect(calls.at(-1)).toBe("/api/proxy/v1/dashboard/properties/p1/units?page=0&size=10"));
+        await screen.findByTestId("portfolio-unit-row-u1");
+        expect(text(screen.getByTestId("portfolio-showing"))).toBe("Showing 1–10 of 12 units");
     });
 
     it("pages forward and back", async () => {
