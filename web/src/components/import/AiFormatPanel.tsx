@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
 
 /**
- * "Have your own file? Let AI format it" — inside the Import portfolio dialog.
+ * "Have your own file? Let AI format it" — inside the Add to Portfolio dialog.
  *
  * Any spreadsheet goes up; the server asks AI for a mapping, applies it to every row
  * and answers with the portfolio template filled in. Nothing is imported here: the

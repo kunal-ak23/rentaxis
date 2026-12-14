@@ -14,7 +14,6 @@ vi.mock("@/i18n/routing", () => ({
 }));
 vi.mock("@/components/dashboard/FollowUpsWidget", () => ({ default: () => null }));
 vi.mock("@/components/dashboard/TodayList", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/UnitStatusBoard", () => ({ default: () => null }));
 
 import DashboardPage from "../page";
 

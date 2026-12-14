@@ -152,15 +152,6 @@ function PropertiesPageInner() {
         currentTenantName: ""
     });
 
-    const [showImportForm, setShowImportForm] = useState(false);
-    const [importFile, setImportFile] = useState<File | null>(null);
-    const [importPreview, setImportPreview] = useState<string[][]>([]);
-    const [importLoading, setImportLoading] = useState(false);
-    const [importResult, setImportResult] = useState<any>(null);
-    const [importFormData, setImportFormData] = useState({
-        nameEn: "", nameAr: "", emirate: "DUBAI", address: "", type: "RESIDENTIAL", makaniNumber: ""
-    });
-
     // Portfolio Import state
     const [showPortfolioImport, setShowPortfolioImport] = useState(false);
     const [portfolioFile, setPortfolioFile] = useState<File | null>(null);
@@ -281,17 +272,6 @@ function PropertiesPageInner() {
             console.error(err);
             setPropertyFormError(err instanceof ApiError ? err.message : t("propertyCreateFailed"));
         }
-    };
-
-    const handleFileSelect = (file: File) => {
-        setImportFile(file);
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const text = e.target?.result as string;
-            const rows = text.split("\n").filter(r => r.trim()).map(r => r.split(","));
-            setImportPreview(rows.slice(0, 6)); // header + 5 rows
-        };
-        reader.readAsText(file);
     };
 
     const handlePortfolioUpload = async () => {
@@ -435,46 +415,6 @@ function PropertiesPageInner() {
         setPortfolioTemplateError(null);
         setPortfolioPreview(null);
         setPortfolioPreviewError(null);
-    };
-
-    const downloadTemplate = async () => {
-        const res = await fetch("/api/proxy/v1/properties/import/template");
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "property-import-template.csv";
-        a.click();
-        URL.revokeObjectURL(url);
-    };
-
-    const handleImportSubmit = async (ev: React.FormEvent) => {
-        ev.preventDefault();
-        if (!importFile) return;
-        setImportLoading(true);
-        try {
-            const formData = new FormData();
-            formData.append("file", importFile);
-            formData.append("nameEn", importFormData.nameEn);
-            formData.append("nameAr", importFormData.nameAr);
-            formData.append("emirate", importFormData.emirate);
-            formData.append("address", importFormData.address);
-            formData.append("type", importFormData.type);
-            formData.append("makaniNumber", importFormData.makaniNumber);
-
-            const res = await fetch("/api/proxy/v1/properties/import", {
-                method: "POST",
-                body: formData,
-            });
-            const data = await res.json().catch(() => ({ error: true, message: t("importFailedStatus", { status: res.status }) }));
-            setImportResult(data);
-            if (res.ok) fetchStats();
-        } catch (err) {
-            console.error(err);
-            setImportResult({ error: true, message: t("importNetworkError") });
-        } finally {
-            setImportLoading(false);
-        }
     };
 
     const filteredStats = stats.filter(s => {
@@ -636,8 +576,7 @@ function PropertiesPageInner() {
                                 triggerTestId="properties-more"
                                 items={[
                                     { id: "project", label: t("addProject"), testId: "properties-add-project", icon: Plus, onSelect: () => { setProjectFormError(null); setShowProjectForm(true); } },
-                                    { id: "import", label: t("importProperty"), testId: "properties-import", icon: Upload, onSelect: () => setShowImportForm(true) },
-                                    { id: "portfolio", label: t("importPortfolio"), testId: "properties-import-portfolio", icon: FileSpreadsheet, onSelect: () => setShowPortfolioImport(true) },
+                                    { id: "portfolio", label: t("addToPortfolio"), testId: "properties-import-portfolio", icon: FileSpreadsheet, onSelect: () => setShowPortfolioImport(true) },
                                     ...(stats.length > 0 ? [{ id: "bulk-rent", label: t("bulkEditRent"), testId: "properties-bulk-rent", icon: Banknote, onSelect: () => setShowBulkRent(true) }] : []),
                                 ]}
                             />
@@ -820,7 +759,7 @@ function PropertiesPageInner() {
                                         <FileSpreadsheet size={20} />
                                     </div>
                                     <div>
-                                        <h2 className="text-lg font-bold">{t("importPortfolio")}</h2>
+                                        <h2 className="text-lg font-bold">{t("addToPortfolio")}</h2>
                                         <p className="text-xs text-muted font-medium">{t("portfolioImportDesc")}</p>
                                     </div>
                                 </div>
@@ -1075,191 +1014,6 @@ function PropertiesPageInner() {
                                 </div>
                             </div>
                         )}
-                    </div>
-                </div>
-            )}
-
-            {/* Import Property Modal */}
-            {showImportForm && (
-                <div className="fixed inset-0 bg-foreground/40 backdrop-blur-sm flex items-center justify-center p-4 z-[100]">
-                    <div className="bg-surface rounded-xl p-8 max-w-2xl w-full shadow-2xl border border-border relative max-h-[90vh] overflow-y-auto">
-                        <button onClick={() => { setShowImportForm(false); setImportFile(null); setImportPreview([]); setImportResult(null); }} aria-label={t("close")} className="cursor-pointer absolute end-6 top-6 p-2 text-muted hover:text-foreground transition-all duration-200 focus:ring-2 focus:ring-primary/30 focus:outline-none rounded-lg"><X size={18} /></button>
-                        <h2 className="text-lg font-bold mb-1">{t("importProperty")}</h2>
-                        <p className="text-xs text-muted mb-8 font-medium">
-                            {t("importPropertyDesc")}
-                        </p>
-
-                        {/* Import Result */}
-                        {importResult && (() => {
-                            // Success bodies (BulkPropertyImportResultDTO) always carry `errors: []`,
-                            // so gate on length, not truthiness. Global-handler failures carry
-                            // `{error: true, message}` — render the message, never the boolean flag.
-                            const errorList: string[] = Array.isArray(importResult.errors)
-                                ? importResult.errors
-                                : importResult.errors != null ? [String(importResult.errors)] : [];
-                            const failed = errorList.length > 0 || Boolean(importResult.error);
-                            return (
-                                <div className={cn(
-                                    "mb-6 rounded-xl px-5 py-4 border text-sm",
-                                    failed
-                                        ? "bg-error/10 border-error/30 text-error"
-                                        : "bg-success/10 border-success/30 text-success"
-                                )}>
-                                    {errorList.length > 0 ? (
-                                        <div>
-                                            <p className="font-semibold mb-2">{t("importFailedList")}</p>
-                                            <ul className="list-disc list-inside space-y-1 text-xs">
-                                                {errorList.map((err: string, i: number) => (
-                                                    <li key={i}>{err}</li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    ) : failed ? (
-                                        <p className="font-semibold">
-                                            {typeof importResult.message === "string" && importResult.message
-                                                ? importResult.message
-                                                : typeof importResult.error === "string"
-                                                    ? importResult.error
-                                                    : t("importCheckFile")}
-                                        </p>
-                                    ) : (
-                                        <div>
-                                            <p className="font-semibold mb-1">{t("importSuccessfulExcl")}</p>
-                                            <p className="text-xs">
-                                                {importResult.buildingsCreated !== undefined && `${t("buildingsCreated", { count: importResult.buildingsCreated })} `}
-                                                {importResult.unitsCreated !== undefined && t("unitsCreated", { count: importResult.unitsCreated })}
-                                            </p>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })()}
-
-                        <form onSubmit={handleImportSubmit} className="grid grid-cols-2 gap-5">
-                            <div className="col-span-1">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("nameEn")} *</label>
-                                <input required placeholder={t("projectNamePlaceholder")} className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.nameEn} onChange={ev => setImportFormData({ ...importFormData, nameEn: ev.target.value })} />
-                            </div>
-                            <div className="col-span-1">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("nameAr")}</label>
-                                <input dir="rtl" placeholder="اسم المشروع بالعربية" className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.nameAr} onChange={ev => setImportFormData({ ...importFormData, nameAr: ev.target.value })} />
-                            </div>
-                            <div className="col-span-1">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("emirate")}</label>
-                                <select className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.emirate} onChange={ev => setImportFormData({ ...importFormData, emirate: ev.target.value })}>
-                                    {["DUBAI", "ABU_DHABI", "SHARJAH", "AJMAN", "UMM_AL_QUWAIN", "RAS_AL_KHAIMAH", "FUJAIRAH"].map(opt => (
-                                        <option key={opt} value={opt}>{e(opt)}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div className="col-span-1">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("type")}</label>
-                                <select className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.type} onChange={ev => setImportFormData({ ...importFormData, type: ev.target.value })}>
-                                    {["RESIDENTIAL", "COMMERCIAL", "MIXED"].map(opt => (
-                                        <option key={opt} value={opt}>{propertyTypeLabel(opt)}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div className="col-span-2">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("address")}</label>
-                                <input placeholder={t("addressPlaceholder")} className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.address} onChange={ev => setImportFormData({ ...importFormData, address: ev.target.value })} />
-                            </div>
-                            <div className="col-span-1">
-                                <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-1.5 ms-1">{t("makaniNumber")}</label>
-                                <input placeholder={t("makaniPlaceholder")} className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={importFormData.makaniNumber} onChange={ev => setImportFormData({ ...importFormData, makaniNumber: ev.target.value })} />
-                            </div>
-
-                            {/* CSV Upload Section */}
-                            <div className="col-span-2 mt-2">
-                                <div className="flex items-center justify-between mb-2">
-                                    <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] ms-1">{t("csvFile")} *</label>
-                                    <button type="button" onClick={downloadTemplate} data-testid="properties-import-template" className="cursor-pointer text-xs font-semibold text-primary hover:text-primary/80 transition-colors">
-                                        {t("downloadTemplate")}
-                                    </button>
-                                </div>
-                                <p className="text-[10px] text-muted mb-2 ms-1" data-testid="properties-import-csv-help">{t("projectCsvHelp")}</p>
-                                <div
-                                    className={cn(
-                                        "border-2 border-dashed rounded-xl p-6 text-center transition-colors",
-                                        importFile ? "border-primary/40 bg-primary/5" : "border-border hover:border-primary/30"
-                                    )}
-                                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                                    onDrop={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        const file = e.dataTransfer.files?.[0];
-                                        if (file && file.name.endsWith(".csv")) handleFileSelect(file);
-                                    }}
-                                >
-                                    {importFile ? (
-                                        <div className="flex items-center justify-center gap-2">
-                                            <Upload size={14} className="text-primary" />
-                                            <span className="text-xs font-semibold text-foreground">{importFile.name}</span>
-                                            <button type="button" onClick={() => { setImportFile(null); setImportPreview([]); }} className="cursor-pointer text-muted hover:text-error transition-colors ms-2">
-                                                <X size={14} />
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <label className="cursor-pointer">
-                                            <div className="flex flex-col items-center gap-2">
-                                                <Upload size={20} className="text-muted" />
-                                                <span className="text-xs text-muted font-medium">{t("dropCsv")}</span>
-                                            </div>
-                                            <input
-                                                type="file"
-                                                accept=".csv"
-                                                className="hidden"
-                                                onChange={(e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (file) handleFileSelect(file);
-                                                }}
-                                            />
-                                        </label>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* CSV Preview */}
-                            {importPreview.length > 0 && (
-                                <div className="col-span-2 mt-1">
-                                    <label className="block text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-2 ms-1">{t("preview")}</label>
-                                    <div className="overflow-x-auto rounded-lg border border-border">
-                                        <table className="w-full text-xs">
-                                            <thead>
-                                                <tr className="bg-input/50">
-                                                    {importPreview[0]?.map((header, i) => (
-                                                        <th key={i} className="px-3 py-2 text-start text-[10px] font-semibold text-muted uppercase tracking-wider whitespace-nowrap">{header.trim()}</th>
-                                                    ))}
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {importPreview.slice(1).map((row, ri) => (
-                                                    <tr key={ri} className="border-t border-border">
-                                                        {row.map((cell, ci) => (
-                                                            <td key={ci} className="px-3 py-1.5 text-foreground whitespace-nowrap">{cell.trim()}</td>
-                                                        ))}
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="col-span-2 flex justify-end gap-3 mt-4">
-                                <button type="button" onClick={() => { setShowImportForm(false); setImportFile(null); setImportPreview([]); setImportResult(null); }} className="cursor-pointer px-6 py-3 text-xs font-bold text-muted transition-all duration-200 focus:ring-2 focus:ring-primary/30 focus:outline-none rounded-lg">{t("cancel")}</button>
-                                <button
-                                    type="submit"
-                                    disabled={importLoading || !importFile || !importFormData.nameEn}
-                                    className={cn(
-                                        "cursor-pointer px-8 py-3 bg-primary text-primary-foreground rounded-xl text-xs font-bold transition-all duration-200 focus:ring-2 focus:ring-primary/30 focus:outline-none",
-                                        (importLoading || !importFile || !importFormData.nameEn) && "opacity-50 cursor-not-allowed"
-                                    )}
-                                >
-                                    {importLoading ? t("importing") : t("import")}
-                                </button>
-                            </div>
-                        </form>
                     </div>
                 </div>
             )}

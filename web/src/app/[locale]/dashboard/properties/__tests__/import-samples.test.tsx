@@ -4,8 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../../messages/en.json";
 
 /**
- * Client demo 2026-12-01: both bulk imports on the Properties page keep a downloadable
- * sample beside the upload, and the project CSV says what its parking column does.
+ * Client demo 2026-12-01: Add to Portfolio keeps a downloadable sample beside the upload.
  */
 vi.mock("@/i18n/routing", () => ({
     Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
@@ -29,17 +28,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const renderPage = () => render(<NextIntlClientProvider locale="en" messages={en}><PropertiesPage /></NextIntlClientProvider>);
 
-describe("Properties imports — samples", () => {
-    it("the project CSV import offers its template and explains the parking column", async () => {
-        renderPage();
-        await screen.findByTestId("properties-more-menu");
-        fireEvent.click(screen.getByTestId("properties-more"));
-        fireEvent.click(screen.getByTestId("properties-import"));
-        expect(await screen.findByTestId("properties-import-csv-help")).toHaveTextContent(en.MasterData.projectCsvHelp);
-        fireEvent.click(screen.getByTestId("properties-import-template"));
-        await vi.waitFor(() => expect(requested).toContain("/api/proxy/v1/properties/import/template"));
-    });
-
+describe("Add to Portfolio — sample", () => {
     it("the portfolio import offers its workbook template", async () => {
         renderPage();
         await screen.findByTestId("properties-more-menu");

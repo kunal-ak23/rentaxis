@@ -398,15 +398,12 @@ for (const { role } of ROLES) {
                     await expect(page.getByTestId('pipeline-active')).toContainText(/[1-9]/);
                     await expect(page.getByTestId('today-list')).toBeVisible();
                     await expect(page.getByTestId('kpi-unit-status')).toBeVisible();
-                    const tile = page.getByTestId(`unit-tile-${lease.unitId}`);
-                    await expect(tile).toBeVisible();
-                    await expect(tile).toHaveAttribute('data-status', /OCCUPIED|EXPIRING/);
-                    await tile.click();
-                    await expect(page.getByTestId('unit-board-drawer')).toBeVisible();
-                    await inView(page, 'unit-board-drawer', viewport.width, failures, `${at} unit panel`);
-                    await expect(page.getByTestId('unit-board-open-contract')).toHaveAttribute('href', new RegExp(`/leases/${leaseId}$`));
-                    await page.keyboard.press('Escape');
-                    await expect(page.getByTestId('unit-board-drawer')).toHaveCount(0);
+                    // The portfolio dashboard (Dec 2026): building tiles, then the picked building's units.
+                    await expect(page.getByTestId('portfolio-buildings')).toBeVisible();
+                    const row = page.getByTestId(`portfolio-unit-row-${lease.unitId}`);
+                    await expect(row).toHaveAttribute('data-status', /OCCUPIED|RESERVED/);
+                    await expect(page.getByTestId(`portfolio-unit-contract-${lease.unitId}`)).toHaveAttribute('href', new RegExp(`/leases/${leaseId}$`));
+                    await inView(page, 'portfolio-unit-table', viewport.width, failures, `${at} unit table`);
                 }
 
                 // The contract list: pills, then one menu per row.
