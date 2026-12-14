@@ -108,14 +108,9 @@ public class PortfolioDashboardService {
         }
 
         // --- Occupancy: the summary's formula per property ---
-        Map<UUID, Integer> maintenance = new HashMap<>();
         for (Object[] row : unitRepository.countByPropertyAndStatusInScope(unrestricted, ids)) {
-            UUID propertyId = uuid(row[0]);
             int n = count(row[2]);
-            with(byId, propertyId, dto -> dto.setTotalUnits(dto.getTotalUnits() + n));
-            if (row[1] == UnitStatus.MAINTENANCE) {
-                maintenance.merge(propertyId, n, Integer::sum);
-            }
+            with(byId, row[0], dto -> dto.setTotalUnits(dto.getTotalUnits() + n));
         }
         Set<UUID> occupiedUnits = new HashSet<>();
         for (Object[] row : leaseRepository.unitPropertyIdsOccupiedOnInScope(today, unrestricted, ids)) {
@@ -128,6 +123,14 @@ public class PortfolioDashboardService {
             UUID unitId = uuid(row[0]);
             if (!occupiedUnits.contains(unitId) && reservedUnits.add(unitId)) {
                 with(byId, row[1], dto -> dto.setReservedUnits(dto.getReservedUnits() + 1));
+            }
+        }
+        // Maintenance only where no lease occupies or reserves the unit: the table's order.
+        Map<UUID, Integer> maintenance = new HashMap<>();
+        for (Object[] row : unitRepository.unitPropertyIdsWithStatusInScope(UnitStatus.MAINTENANCE, unrestricted, ids)) {
+            UUID unitId = uuid(row[0]);
+            if (!occupiedUnits.contains(unitId) && !reservedUnits.contains(unitId)) {
+                maintenance.merge(uuid(row[1]), 1, Integer::sum);
             }
         }
         for (PortfolioPropertyDTO dto : byId.values()) {
@@ -235,6 +238,9 @@ public class PortfolioDashboardService {
                 .toList();
 
         int total = matching.size();
+        int totalPages = (total + pageSize - 1) / pageSize;
+        // Past the end (a filter or a refresh shrank the list): the last page, not an empty one.
+        pageNo = Math.min(pageNo, Math.max(0, totalPages - 1));
         int from = Math.min(pageNo * pageSize, total);
         List<UnitLine> pageLines = matching.subList(from, Math.min(from + pageSize, total));
 
@@ -248,7 +254,7 @@ public class PortfolioDashboardService {
                 .map(u -> row(u, leasesByUnit.getOrDefault(u.unitId(), List.of()), today))
                 .toList();
 
-        return new PortfolioUnitsPageDTO(rows, pageNo, pageSize, total, (total + pageSize - 1) / pageSize,
+        return new PortfolioUnitsPageDTO(rows, pageNo, pageSize, total, totalPages,
                 floors.stream().filter(f -> !f.isEmpty()).toList(), new ArrayList<>(buildings.values()), statusCounts);
     }
 
@@ -272,13 +278,15 @@ public class PortfolioDashboardService {
                         .filter(l -> l.getStartDate() == null || !l.getStartDate().isAfter(today))
                         .max(Comparator.comparing(Lease::getStartDate, Comparator.nullsFirst(Comparator.naturalOrder())))
                         .orElse(null);
-                LocalDate end = lease == null ? null : endOf(lease);
                 if (u.nextBooked() && upcoming != null) {
-                    note = "RENEWAL_BOOKED";
+                    // A renewal only when the next contract says it renews this one;
+                    // another renter's booking is just the next contract.
+                    note = lease != null && lease.getId() != null && lease.getId().equals(upcoming.getRenewedFromLeaseId())
+                            ? "RENEWAL_BOOKED" : "NEXT_CONTRACT";
                     noteDate = upcoming.getStartDate();
-                } else if (end != null && !end.isAfter(today.plusDays(EXPIRING_HORIZON_DAYS))) {
+                } else if (lease != null && expiringWithin(lease, today, today.plusDays(EXPIRING_HORIZON_DAYS))) {
                     note = "EXPIRING";
-                    noteDate = end;
+                    noteDate = lease.getEndDate();
                 }
             }
             case "RESERVED" -> {
@@ -298,6 +306,16 @@ public class PortfolioDashboardService {
                 lease == null ? null : endOf(lease),
                 lease == null ? null : LeaseService.monthlyRentOf(lease),
                 note, noteDate);
+    }
+
+    /**
+     * The tiles' "expiring" ({@link LeaseRepository#EXPIRING_IN_SCOPE}) for one lease: an
+     * ACTIVE contract whose end date falls in {@code [from, to]}. The row note and the
+     * insight's count use this one rule, so the notes on a building's units add up to it.
+     */
+    static boolean expiringWithin(Lease lease, LocalDate from, LocalDate to) {
+        LocalDate end = lease.getEndDate();
+        return lease.getStatus() == LeaseStatus.ACTIVE && end != null && !end.isBefore(from) && !end.isAfter(to);
     }
 
     /** The day the tenancy ends: a termination date cuts the term short. */

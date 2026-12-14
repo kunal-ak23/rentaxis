@@ -7,8 +7,12 @@ import java.util.regex.Pattern;
 
 /**
  * The floor a unit sits on, read from its number the way the web's unit board
- * (which the portfolio dashboard replaced) read it: "07-01" is "07", "M-1501" is "15", "302" is "3", "B1204" is "12". A number with no floor in it
+ * (which the portfolio dashboard replaced) read it: "07-01" is "7", "M-1501" is "15", "302" is "3", "B1204" is "12". A number with no floor in it
  * gives "". There is no floor column; the number is where the client keeps it.
+ *
+ * <p>A numeric floor carries no leading zeros, so "07-01" and "702" are both on floor
+ * "7" (one option in the filter, and the filter finds both). A floor with letters in it
+ * ("G", "M", "B1") is kept as written.</p>
  */
 public final class UnitFloors {
 
@@ -30,7 +34,7 @@ public final class UnitFloors {
             if (LETTERS.matcher(head).matches() && restDigits.length() >= 3) {
                 return number(restDigits.substring(0, restDigits.length() - 2));
             }
-            return head;
+            return head.chars().allMatch(Character::isDigit) ? number(head) : head;
         }
         Matcher m = LETTERS_THEN_DIGITS.matcher(n);
         if (m.matches()) {
@@ -51,10 +55,9 @@ public final class UnitFloors {
         }
         boolean na = a.chars().allMatch(Character::isDigit);
         boolean nb = b.chars().allMatch(Character::isDigit);
-        if (na && nb) {
-            return new BigInteger(a).compareTo(new BigInteger(b));
-        }
-        return natural(a, b);
+        int c = na && nb ? new BigInteger(a).compareTo(new BigInteger(b)) : natural(a, b);
+        // Equal by value but written differently ("B01", "B1"): still two floors, never one.
+        return c != 0 ? c : a.compareTo(b);
     };
 
     /** "A-2" before "A-10": runs of digits compare as numbers, the rest case-insensitively. */
