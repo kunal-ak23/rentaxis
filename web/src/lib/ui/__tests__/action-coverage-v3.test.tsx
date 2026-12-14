@@ -14,7 +14,6 @@ for (const [mod, id] of [
     ["@/components/leases/LeasePenaltiesTab", "probe-penalties"], ["@/components/leases/LeaseAddendaPanel", "probe-addenda"],
     ["@/components/leases/LeaseInteractionsPanel", "probe-interactions"], ["@/components/leases/LeaseAssignmentCard", "assignment-card"],
     ["@/components/leases/BadDebtCard", "bad-debt-card"], ["@/components/dashboard/TodayList", "today-list"],
-    ["@/components/dashboard/UnitStatusBoard", "unit-board"],
 ] as const) {
     vi.doMock(mod, () => ({ default: () => <div data-testid={id} /> }));
 }

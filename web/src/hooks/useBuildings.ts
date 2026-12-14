@@ -6,13 +6,12 @@ export type Building = { id: string; nameEn?: string | null; nameAr?: string | n
 /**
  * S16-02: the towers (Buildings) of one property, for the Tower/Building
  * filter on the Units, Contracts and Tickets lists — `GET
- * /buildings/property/{propertyId}` (the same read `UnitStatusBoard` uses to
- * group by tower). Empty for a property with no towers, so callers hide the
+ * /buildings/property/{propertyId}`. Empty for a property with no towers, so callers hide the
  * select rather than show a filter with nothing to pick.
  */
 export function useBuildings(propertyId: string | null | undefined) {
     const locale = useLocale();
-    // Tagged by the property it was fetched for (the `UnitStatusBoard` pattern):
+    // Tagged by the property it was fetched for:
     // reading it back only when the tag still matches `propertyId` means no
     // setState has to run synchronously in the effect body just to clear a
     // stale value — a falsy or just-changed `propertyId` simply has no match.
