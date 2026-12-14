@@ -6,7 +6,7 @@ import ar from "../../../../messages/ar.json";
 import { AiFormatPanel } from "../AiFormatPanel";
 
 /**
- * 9 Dec: "Have your own file? Let AI format it" in the Import portfolio dialog. The
+ * 9 Dec: "Have your own file? Let AI format it" in the Add to Portfolio dialog. The
  * panel never imports: it formats, offers the workbook and a dry-run validation.
  */
 type Call = { url: string; method: string };

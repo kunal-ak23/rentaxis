@@ -29,13 +29,15 @@ describe("Properties header", () => {
         expect(add).toHaveAttribute("data-tour", "add-property-btn");
         const menu = screen.getByTestId("properties-more-menu");
         expect(menu).not.toBeVisible();
-        for (const label of [en.MasterData.addProject, en.MasterData.importProperty, en.MasterData.importPortfolio]) {
+        for (const label of [en.MasterData.addProject, en.MasterData.addToPortfolio]) {
             expect(within(menu).getByText(label)).toBeInTheDocument();
         }
+        expect(within(menu).queryByText("Import Property")).toBeNull();
+        expect(screen.queryByTestId("properties-import")).toBeNull();
         fireEvent.click(screen.getByTestId("properties-more"));
         expect(menu).toBeVisible();
         fireEvent.click(screen.getByTestId("properties-import-portfolio"));
-        expect(await screen.findByText(en.MasterData.importPortfolio, { selector: "h2" })).toBeInTheDocument();
+        expect(await screen.findByText(en.MasterData.addToPortfolio, { selector: "h2" })).toBeInTheDocument();
     });
 
     it("shows no create actions to a role that cannot create", async () => {

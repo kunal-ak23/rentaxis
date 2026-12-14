@@ -29,7 +29,7 @@ const SERVER_NOT_CSV = {
     error: true,
     status: 400,
     code: "import.notCsv",
-    message: "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Import Portfolio for an Excel workbook.",
+    message: "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Add to Portfolio for an Excel workbook.",
 };
 
 let uploads: number;

@@ -23,7 +23,7 @@ const tenantEmails = ['omar.almansoori@oasiscrest.example', 'leila.farouk@oasisc
 const listPage = '/en/dashboard/properties';
 
 const importDialog = (page) => page.locator('div')
-  .filter({ has: page.getByRole('heading', { name: 'Import Portfolio', exact: true }) })
+  .filter({ has: page.getByRole('heading', { name: 'Add to Portfolio', exact: true }) })
   .filter({ has: page.getByRole('button', { name: 'Upload & Import', exact: true }) }).last();
 const resultPanel = (page) => page.locator('div')
   .filter({ has: page.getByRole('button', { name: 'Close', exact: true }) })
@@ -48,7 +48,7 @@ const scenes = [
   // Weights are the seconds of narration each scene covers, and paces put
   // each action on its cue (measured from the synthesized subtitles).
   {
-    ...roleRouteScene('tenantAdmin', listPage, 'Import Portfolio',
+    ...roleRouteScene('tenantAdmin', listPage, 'Add to Portfolio',
       'One workbook, built from the current template: Properties, Units, Tenants and Tenancy Contracts sheets.', { weight: 31.9 }),
     run: async (page) => {
       purgeProject(tenantId, projectName);

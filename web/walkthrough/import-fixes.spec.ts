@@ -30,7 +30,7 @@ const FILES = path.join(TAKES, 'files');
 const SUFFIX = Math.random().toString(36).slice(2, 7);
 const RUN_PASSWORD = `${randomBytes(12).toString('base64url')}Aa9!`;
 
-const NOT_CSV = 'This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Import Portfolio for an Excel workbook.';
+const NOT_CSV = 'This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties → More → Add to Portfolio for an Excel workbook.';
 const ACCOUNT_COLUMNS = ['RentalIncomeAccount', 'RentalReceivableAccount', 'AdvanceRentAccount',
     'BankAccount', 'PdcReceivableAccount', 'SecurityDepositAccount'];
 

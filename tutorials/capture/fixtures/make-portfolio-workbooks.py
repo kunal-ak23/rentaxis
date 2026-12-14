@@ -4,7 +4,7 @@
     python3 tutorials/capture/fixtures/make-portfolio-workbooks.py <portfolio-import-template.xlsx>
 
 Download the template from the running app first (Properties & Units > More >
-Import Portfolio > Download Template). Writes, next to this script:
+Add to Portfolio > Download Template). Writes, next to this script:
   oasis-crest-garden-villas.xlsx          valid: 1 project, 2 buildings, 4 units, 2 tenants
   oasis-crest-garden-villas-invalid.xlsx  the same with two deliberate mistakes
 All data is fictional (Oasis Crest demo brand, reserved .example addresses).
