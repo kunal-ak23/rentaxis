@@ -18,6 +18,7 @@ import {
     type ContractImportResult, type DiscardResult, type ImportBatch, type ImportBatchStatus,
     type LeaseOutcome, type PostJob,
 } from "@/lib/api/cutover";
+import { AiFormatPanel } from "@/components/import/AiFormatPanel";
 import {
     CONTRACT_IMPORT_ACCEPT, batchAction, canDiscardBatch, canDownloadImportTemplate, canReverseBatch,
     contractImportRefusal, isBatchFinal, isBulkPostTerminal, isImportJobTerminal, isRepost,
@@ -476,6 +477,16 @@ export default function ImportBatchesPage() {
                     </div>
                 )}
             </div>
+
+            {/*
+             * A previous owner's cut-off sheet, in whatever layout it came, formatted
+             * into the workbook the upload above takes (same roles as the upload).
+             */}
+            {canDownloadImportTemplate(userRole) && (
+                <div className="-mt-4 mb-6">
+                    <AiFormatPanel target="cutover" />
+                </div>
+            )}
 
             {banner && (
                 <div

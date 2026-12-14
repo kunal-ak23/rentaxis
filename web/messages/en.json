@@ -7086,6 +7086,16 @@
       "aiFailed": "The AI service did not answer. Wait a minute and try again.",
       "busy": "AI formatting is busy with other files right now. Wait a minute and try again."
     },
+    "cutoverHint": "This looks like a previous owner's building handover (cut-off) sheet. The portfolio import has no acquisition settlement, so format it on the cut-over page instead:",
+    "cutoverHintLink": "Finance > Import Batches",
+    "cutover": {
+      "teaser": "Have the previous owner's cut-off sheet? Let AI format it",
+      "title": "Let AI format a building handover (cut-off) file",
+      "intro": "Upload the previous owner's cut-off workbook as it is: the unit list with tenants, rents and deposits, and the post-dated cheque sheets. AI maps it; the server applies the accounting (contract lines, replaced cheques, what the previous owner collected) and gives you a cut-over workbook to review. Nothing is imported until you upload that workbook with Upload cut-over workbook.",
+      "cutoffDate": "Cut-off (acquisition) date",
+      "cutoffDateHint": "Optional: leave blank to use the date the file states.",
+      "reviewWarning": "AI can be wrong. Download the workbook, check every yellow cell and the Notes sheet, then upload it with Upload cut-over workbook and post it as an acquisition on {date}. The upload shows a dry run before anything posts."
+    },
     "close": "Close"
   }
 }

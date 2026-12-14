@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, ShieldCheck, Sparkles, Upload, X } from "lucide-react";
+import { Link } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
 import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
 
@@ -13,6 +14,14 @@ import { importErrorText, type CodedMessage } from "@/lib/importErrorText";
  * and answers with the portfolio template filled in. Nothing is imported here: the
  * user downloads the workbook, checks the yellow cells, and uploads it through the
  * ordinary import above. "Validate now" runs that import's own validation as a dry run.
+ *
+ * `target="cutover"` (Finance > Import Batches): a previous owner's building-handover
+ * ("cut-off") file becomes the cut-over workbook, posted as an acquisition on the
+ * cut-off date. The server does the accounting (contract lines, replaced cheques,
+ * what the previous owner collected); the cut-over upload on that page is itself a
+ * dry run, so there is no "Validate now" here. An optional cut-off date overrides the
+ * one the file states. On the portfolio target, a file that looks like a cut-off sheet
+ * gets a pointer to the cut-over page instead.
  */
 
 const BASE = "/api/proxy/v1/import/portfolio/ai-format";
@@ -31,7 +40,11 @@ export type AiFormatResult = {
     noteCount: number;
     notes: AiFormatNote[];
     assumptions: string[];
+    cutoverSuggested?: boolean;
+    cutoffDate?: string;
 };
+
+export type AiFormatTarget = "portfolio" | "cutover";
 
 type ValidationRow = { sheet: string; row: number | null; field: string | null } & CodedMessage;
 type ValidationResult = { valid: boolean; errors: ValidationRow[]; warnings: ValidationRow[] };
@@ -74,8 +87,11 @@ async function readError(res: Response): Promise<ServerError> {
     }
 }
 
-export function AiFormatPanel() {
+export function AiFormatPanel({ target = "portfolio" }: { target?: AiFormatTarget }) {
     const t = useTranslations("AiImportFormat");
+    const cutover = target === "cutover";
+    const endpoint = cutover ? `${BASE}/cutover` : BASE;
+    const [cutoffDate, setCutoffDate] = useState("");
     const tImportErr = useTranslations("ImportErrors");
     const [available, setAvailable] = useState<boolean | null>(null);
     const [open, setOpen] = useState(false);
@@ -88,7 +104,7 @@ export function AiFormatPanel() {
 
     useEffect(() => {
         let cancelled = false;
-        fetch(`${BASE}/status`)
+        fetch(`${endpoint}/status`)
             .then(async (res) => {
                 if (cancelled) return;
                 if (!res.ok) { setAvailable(false); return; }
@@ -97,7 +113,7 @@ export function AiFormatPanel() {
             })
             .catch(() => { if (!cancelled) setAvailable(false); });
         return () => { cancelled = true; };
-    }, []);
+    }, [endpoint]);
 
     const reset = () => {
         setFile(null);
@@ -132,7 +148,8 @@ export function AiFormatPanel() {
         try {
             const form = new FormData();
             form.append("file", file);
-            const res = await fetch(BASE, { method: "POST", body: form });
+            if (cutover && cutoffDate) form.append("cutoffDate", cutoffDate);
+            const res = await fetch(endpoint, { method: "POST", body: form });
             if (!res.ok) {
                 setError(await failure(res));
                 return;
@@ -183,7 +200,7 @@ export function AiFormatPanel() {
             <div className="mt-6 rounded-xl border border-border bg-surface px-4 py-3 flex items-center justify-between gap-3" data-testid="ai-format-teaser">
                 <div className="flex items-center gap-2 text-xs">
                     <Sparkles size={14} className="text-primary shrink-0" />
-                    <span className="font-semibold text-foreground">{t("teaser")}</span>
+                    <span className="font-semibold text-foreground">{t(cutover ? "cutover.teaser" : "teaser")}</span>
                 </div>
                 <button
                     type="button"
@@ -211,9 +228,9 @@ export function AiFormatPanel() {
             </button>
             <div className="flex items-center gap-2 mb-1">
                 <Sparkles size={16} className="text-primary" />
-                <h3 className="text-sm font-bold">{t("title")}</h3>
+                <h3 className="text-sm font-bold">{t(cutover ? "cutover.title" : "title")}</h3>
             </div>
-            <p className="text-xs text-muted mb-4">{t("intro")}</p>
+            <p className="text-xs text-muted mb-4">{t(cutover ? "cutover.intro" : "intro")}</p>
 
             {!result && (
                 <>
@@ -236,6 +253,16 @@ export function AiFormatPanel() {
                         <input type="file" accept={ACCEPT} className="hidden" data-testid="ai-format-file"
                             onChange={(e) => pick(e.target.files?.[0])} />
                     </label>
+
+                    {cutover && (
+                        <label className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-semibold">{t("cutover.cutoffDate")}</span>
+                            <input type="date" value={cutoffDate} data-testid="ai-format-cutoff-date"
+                                onChange={(e) => setCutoffDate(e.target.value)}
+                                className="border border-border rounded-lg px-2 py-1 bg-surface text-foreground" />
+                            <span className="text-muted">{t("cutover.cutoffDateHint")}</span>
+                        </label>
+                    )}
 
                     <div className="flex justify-end mt-4">
                         <button type="button" data-testid="ai-format-submit" onClick={format} disabled={!file || busy}
@@ -269,8 +296,20 @@ export function AiFormatPanel() {
                 <div data-testid="ai-format-result">
                     <div className="flex items-start gap-2 bg-warning/10 border border-warning/30 rounded-xl px-4 py-3 text-xs mb-4">
                         <AlertCircle size={14} className="shrink-0 mt-0.5 text-warning" />
-                        <span>{t("reviewWarning")}</span>
+                        <span>{cutover
+                            ? t("cutover.reviewWarning", { date: result.cutoffDate ?? "" })
+                            : t("reviewWarning")}</span>
                     </div>
+
+                    {!cutover && result.cutoverSuggested && (
+                        <div className="flex items-start gap-2 bg-primary/10 border border-primary/30 rounded-xl px-4 py-3 text-xs mb-4" data-testid="ai-format-cutover-hint">
+                            <AlertCircle size={14} className="shrink-0 mt-0.5 text-primary" />
+                            <span>
+                                {t("cutoverHint")}{" "}
+                                <Link href="/dashboard/finance/import-batches" className="font-semibold text-primary underline">{t("cutoverHintLink")}</Link>
+                            </span>
+                        </div>
+                    )}
 
                     <h4 className="text-xs font-semibold text-muted uppercase tracking-[0.15em] mb-2">{t("rowsPerSheet")}</h4>
                     <table className="w-full text-xs mb-3">
@@ -316,11 +355,11 @@ export function AiFormatPanel() {
 
                     <div className="flex flex-wrap justify-end gap-3">
                         <button type="button" onClick={reset} className="cursor-pointer px-4 py-2.5 text-xs font-bold text-muted rounded-lg focus:ring-2 focus:ring-primary/30 focus:outline-none">{t("another")}</button>
-                        <button type="button" data-testid="ai-format-validate" onClick={validate} disabled={validating}
+                        {!cutover && <button type="button" data-testid="ai-format-validate" onClick={validate} disabled={validating}
                             className={cn("cursor-pointer px-4 py-2.5 border border-primary/30 text-primary rounded-xl text-xs font-bold flex items-center gap-2 focus:ring-2 focus:ring-primary/30 focus:outline-none", validating && "opacity-50 cursor-not-allowed")}>
                             {validating ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
                             {validating ? t("validating") : t("validate")}
-                        </button>
+                        </button>}
                         <button type="button" data-testid="ai-format-download" onClick={download}
                             className="cursor-pointer px-5 py-2.5 bg-primary text-primary-foreground rounded-xl text-xs font-bold flex items-center gap-2 focus:ring-2 focus:ring-primary/30 focus:outline-none">
                             <Download size={14} /> {t("download")}
