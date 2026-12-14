@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { CheckCircle, FileText, Loader2, Paperclip, Plus, Trash2, Upload } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import AccountPicker, { loadAccounts } from "@/components/finance/AccountPicker";
+import VoucherPrintMenu from "@/components/finance/VoucherPrintMenu";
 import SettlementAccountPicker from "@/components/finance/SettlementAccountPicker";
 import RefundPaymentAccountPicker from "@/components/finance/RefundPaymentAccountPicker";
 import { UnitPicker } from "@/components/pickers/UnitPicker";
@@ -1030,6 +1031,11 @@ export default function VoucherForm({
                             {t("unallocatedAdvance")}: <bdi dir="ltr">{fmtAmount(settlement.open)}</bdi>
                         </span>
                     )}
+                    {type === "BPV" && savedId && !amending && (
+                        <div className="ms-auto">
+                            <VoucherPrintMenu voucherId={savedId} voucherNumber={voucherNumber} />
+                        </div>
+                    )}
                     {voucherNumber ? (
                         <span className="text-xs font-mono font-bold text-foreground" data-testid="voucher-number">
                             {voucherNumber}
@@ -1513,6 +1519,14 @@ export default function VoucherForm({
             {vatBlocked && editable && (
                 <p id="voucher-vat-blocked" data-testid="vat-blocked" className="text-xs text-warning -mt-3">
                     {t("vatNeedsTrnHint", { vendor: vendor?.nameEn ?? "" })}
+                </p>
+            )}
+
+            {/* Until a supplier is picked there are no invoices to show: say where the allocation panel comes from. */}
+            {hasAllocationPanel && editable && !vendorId && !isRefund && (
+                <p className="bg-surface border border-dashed border-border rounded-xl px-5 py-4 text-xs text-muted"
+                    data-testid="allocate-pick-vendor">
+                    {t("pickVendorForInvoices")}
                 </p>
             )}
 

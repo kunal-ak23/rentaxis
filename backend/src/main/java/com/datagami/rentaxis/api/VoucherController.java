@@ -71,6 +71,8 @@ public class VoucherController {
     private final VoucherAttachmentService attachments;
     private final VoucherAllocationService allocationService;
     private final PayablesService payables;
+    private final com.datagami.rentaxis.core.service.voucher.PaymentVoucherPrintService printService;
+    private final com.datagami.rentaxis.domain.repository.UserRepository users;
 
     @GetMapping
     public ResponseEntity<Page<VoucherDTO>> list(
@@ -178,6 +180,33 @@ public class VoucherController {
         requireTenantSelected();
         vouchers.get(id);   // 404 for an id outside the tenant
         return ResponseEntity.ok(allocationDtos(allocationService.ofVoucher(id)));
+    }
+
+    /**
+     * The payment voucher printed as a PDF, English or Arabic: the voucher, the invoices it settles (live
+     * allocations) reconciled to the amount paid, and signature blocks. A draft prints marked DRAFT. Payment
+     * vouchers only: any other type is a 400. Nothing is written.
+     */
+    @GetMapping("/{id}/pdf")
+    public ResponseEntity<byte[]> pdf(@PathVariable UUID id, @RequestParam(defaultValue = "en") String lang) {
+        requireTenantSelected();
+        com.datagami.rentaxis.core.service.voucher.PaymentVoucherPrintService.Pdf pdf =
+                printService.pdf(id, lang, callerName());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + pdf.fileName() + "\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf.bytes());
+    }
+
+    /** The name the printout's footer shows; the voucher still prints when the caller cannot be named. */
+    private String callerName() {
+        try {
+            return users.findById(CallerIdentity.callerId())
+                    .map(u -> u.getName() != null && !u.getName().isBlank() ? u.getName() : u.getEmail())
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     @PostMapping(path = "/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

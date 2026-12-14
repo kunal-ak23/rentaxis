@@ -65,6 +65,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/receivables/tenant-outstanding`, "canAccessFinance"), r(`${F}/receivables/ageing`, "canAccessFinance"),
     r(`${F}/receivables/unit-wise`, "canAccessFinance"), r(`${F}/receivables/cheque-bounces`, "canAccessFinance"),
     r(`${F}/payables/advances`, "canManagePayables"),
+    r(`${F}/payables/supplier-ledger`, "canManagePayables"),
     // General Ledger › Revenue recognition reconciliation (RevenueRecognitionReportController: finance roles).
     r(`${F}/revenue-recognition`, "canAccessFinance"),
     // Lease Dump: LeaseDumpReportController admits the lease readers; a property manager is narrowed to their buildings.

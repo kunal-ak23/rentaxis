@@ -23,7 +23,7 @@ describe("buildNav — rail sections and panel items per role (all flags on)", (
             ["accounting", ["cash-receipt", "cheque-registers", "debit-note", "tenant-credit-note", "penalties", "tenant-outstanding", "ar-ageing",
                 "unit-receivables", "cheque-bounces", "upcoming-pdcs", "tenant-ledger",
                 "purchase-invoice", "payment-voucher", "credit-note", "vouchers", "payment-runs", "issued-cheques", "opening-items",
-                "aging", "advances-paid", "vendors", "customers",
+                "aging", "advances-paid", "supplier-ledger", "vendors", "customers",
                 "accounts", "journals", "general-ledger", "opening-balances", "recognition", "revenue-recognition", "bank-accounts", "bank-reconciliation",
                 "reports-hub", "lease-dump", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return",
                 "fiscal", "account-template", "charge-types", "import-batches", "reconciliation"]],

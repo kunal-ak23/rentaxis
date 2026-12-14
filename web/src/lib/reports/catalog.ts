@@ -52,6 +52,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     // Accounts Payable
     entry("advances-paid", "registers", { ns: "Reports", key: "advancesPaid" }, "descAdvancesPaid", `${F}/payables/advances`,
         "canManagePayables", ["xlsx", "pdf", "csv"], false, { group: "payable", testId: "sidebar-advances-paid" }),
+    // One supplier's payable ledger over a period (client request, Dec 2026); ties to the AP aging's balance.
+    entry("supplier-ledger", "registers", { ns: "Reports", key: "supplierLedger" }, "descSupplierLedger", `${F}/payables/supplier-ledger`,
+        "canManagePayables", ["xlsx", "pdf", "csv"], false, { group: "payable", testId: "sidebar-supplier-ledger" }),
     // General Ledger
     entry("general-ledger", "registers", { ns: "Ledger", key: "generalLedger" }, "descGeneralLedger", `${F}/general-ledger`,
         "canAccessFinance", ["csv"], false, { group: "generalLedger", testId: "sidebar-general-ledger" }),
