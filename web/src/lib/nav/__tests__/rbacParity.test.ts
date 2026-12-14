@@ -50,6 +50,8 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/finance/reports/lease-dump": "/dashboard/leases",
     // Advance Paid lists the advances the payables aging and the vendor pages already show (canManagePayables).
     "/dashboard/finance/payables/advances": "/dashboard/finance/payables/payment-runs",
+    // Supplier Ledger reads one vendor's payable leaf, which the vendor page's statement already prints (canManagePayables).
+    "/dashboard/finance/payables/supplier-ledger": "/dashboard/finance/payables/payment-runs",
     // Revenue recognition reconciliation reads the rental income and advance rent leaves the General Ledger shows,
     // under its gate (canAccessFinance).
     "/dashboard/finance/revenue-recognition": "/dashboard/finance/general-ledger",

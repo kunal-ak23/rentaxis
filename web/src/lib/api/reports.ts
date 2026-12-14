@@ -133,7 +133,7 @@ export const reportsApi = {
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
 export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid"
-    | "revenue-recognition" | "lease-dump";
+    | "revenue-recognition" | "lease-dump" | "supplier-ledger";
 
 /**
  * A summary report's filter. `asOf` for the balance reports, `from`/`to` for the period reports (the
@@ -157,6 +157,8 @@ export interface SummaryQuery {
     groupBy?: "building";
     /** Lease Dump: one contract status (`LeaseStatus`); empty means every status. */
     status?: string;
+    /** Supplier Ledger: the supplier (required; nothing loads without one). */
+    vendorId?: string;
 }
 
 export type AgeingBasis = "INVOICE" | "DUE";
@@ -177,6 +179,7 @@ export function summaryParams(q: SummaryQuery) {
         search: q.search?.trim() || undefined,
         groupBy: q.groupBy || undefined,
         status: q.status || undefined,
+        vendorId: q.vendorId || undefined,
     };
 }
 

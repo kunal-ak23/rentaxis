@@ -1383,6 +1383,46 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
             expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.allocationsExceedPayment));
     });
 
+    it("prints a saved payment voucher in English or Arabic, through the proxy", async () => {
+        api.get.mockResolvedValue(detail({
+            docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/55", paymentAccountId: "bank-1",
+            paymentMethod: "TRANSFER", paymentReference: "TRF-7781",
+            lines: [{ lineNo: 1, accountId: "pay-1", accountCode: "210101", accountName: "Emirates Facilities",
+                description: null, amount: 2050, vatRate: 0, vatAmount: 0, propertyId: null, unitId: null }],
+            settlement: { amount: 2050, allocated: 2050, open: 0, status: null },
+        }));
+        renderForm("BPV", { voucherId: "v1" });
+        const print = await screen.findByTestId("print-voucher");
+        expect(print).toHaveTextContent(en.Vouchers.printVoucher);
+        fireEvent.click(print);
+        const items = await screen.findAllByRole("menuitem");
+        expect(items.map(i => i.textContent)).toEqual([en.Reports.exportPdfEn, en.Reports.exportPdfAr]);
+        fireEvent.click(items[1]);
+        await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) =>
+            String(u) === "/api/proxy/v1/finance/vouchers/v1/pdf?lang=ar")).toBe(true));
+    });
+
+    it("offers no print before a payment is saved, and none on an invoice", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        expect(screen.queryByTestId("print-voucher")).toBeNull();
+        cleanup();
+        api.get.mockResolvedValue(detail({ status: "POSTED", voucherNumber: "PISR-26/1" }));
+        renderForm("PISR", { voucherId: "v1" });
+        await screen.findByTestId("voucher-number");
+        expect(screen.queryByTestId("print-voucher")).toBeNull();
+    });
+
+    it("says to pick the supplier before it can list the invoices to allocate", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        expect(screen.getByTestId("allocate-pick-vendor")).toHaveTextContent(en.Vouchers.pickVendorForInvoices);
+        expect(screen.queryByTestId("allocate-panel")).toBeNull();
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        expect(await screen.findByTestId("allocate-panel")).toHaveTextContent("INV-7790");
+        expect(screen.queryByTestId("allocate-pick-vendor")).toBeNull();
+    });
+
     it("starts a payment's amendment from what it settles and sends that by default", async () => {
         allocations = [{ id: "a1", live: true, invoiceNumber: "INV-7781", invoiceVoucherId: "inv-81", amount: 1450 },
             { id: "a2", live: true, invoiceNumber: "INV-7790", invoiceVoucherId: "inv-90", amount: 600 }];

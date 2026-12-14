@@ -3837,6 +3837,8 @@
     "unsavedChanges": "Unsaved changes — save the draft so the figures you finalize are the ones on screen."
   },
   "Vouchers": {
+    "printVoucher": "Print voucher",
+    "pickVendorForInvoices": "Pick the supplier above to see their open invoices and allocate this payment to them.",
     "pdcBanner": "Held in PDC payable until presented: the bank is credited when the cheque is presented, not on this voucher’s date.",
     "vouchers": "Vouchers",
     "vouchersDesc": "Purchase and service invoices, and the payments that settle them.",
@@ -6569,6 +6571,11 @@
     "descUnitReceivables": "By building and unit: the tenant, net due, instalments past due, what is overdue and the PDCs still held.",
     "descChequeBounces": "Cheques returned by the bank in a period, with the reason and the cheque that replaced them.",
     "descAdvancesPaid": "Unallocated payments and supplier credit notes, by vendor.",
+    "supplierLedger": "Supplier Ledger",
+    "descSupplierLedger": "One supplier's account over a period: brought forward, every invoice, payment and credit note with its reference, and the running and closing balance.",
+    "supplierFilter": "Supplier",
+    "selectSupplier": "Select a supplier",
+    "pickSupplier": "Pick a supplier and a period, then Apply, to see their ledger.",
     "asOfLabel": "As of {date}",
     "returnedFrom": "Returned from",
     "sumRows": "Rows {from}–{to} of {total}",

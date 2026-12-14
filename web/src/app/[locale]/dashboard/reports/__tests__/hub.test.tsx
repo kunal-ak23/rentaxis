@@ -29,6 +29,7 @@ describe("Reports hub", () => {
         expect(cards()).toEqual([
             "report-card-tenant-outstanding", "report-card-ar-ageing", "report-card-unit-receivables",
             "report-card-cheque-bounces", "report-card-tenant-ledger", "report-card-advances-paid",
+            "report-card-supplier-ledger",
             "report-card-general-ledger", "report-card-revenue-recognition", "report-card-lease-dump",
             "report-card-trial-balance",
             "report-card-company-pl", "report-card-property-pl", "report-card-property-statement",
@@ -59,7 +60,8 @@ describe("Reports hub", () => {
         fireEvent.change(search, { target: { value: "cheque" } });
         expect(cards()).toEqual(["report-card-cheque-bounces", "report-card-tenant-ledger"]);
         fireEvent.change(search, { target: { value: "BALANCE" } });
-        expect(cards()).toEqual(["report-card-tenant-outstanding", "report-card-general-ledger", "report-card-trial-balance", "report-card-balance-sheet"]);
+        expect(cards()).toEqual(["report-card-tenant-outstanding", "report-card-supplier-ledger", "report-card-general-ledger",
+            "report-card-trial-balance", "report-card-balance-sheet"]);
         fireEvent.change(search, { target: { value: "zzz" } });
         expect(cards()).toEqual([]);
         expect(screen.getByText("No report matches “zzz”.")).toBeInTheDocument();
