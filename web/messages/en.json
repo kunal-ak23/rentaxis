@@ -5888,7 +5888,7 @@
       "notes": "Notes"
     },
     "note": {
-      "READY_TO_LEASE": "Ready to lease",
+      "READY_TO_LEASE": "Ready to let",
       "BOOKING": "Booking · starts {date}",
       "BOOKING_UNDATED": "Booking",
       "EXPIRING": "Ends in {days, plural, =0 {today} one {# day} other {# days}}",
