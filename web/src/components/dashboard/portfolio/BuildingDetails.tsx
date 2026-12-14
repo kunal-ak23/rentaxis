@@ -126,7 +126,7 @@ export default function BuildingDetails({ property: p, units, failed, hasTowers,
     return (
         <section data-testid="portfolio-unit-details" aria-labelledby="portfolio-details-title" className="flex flex-col gap-4">
             <div className="rounded-[var(--radius-lg)] bg-[var(--ink-900)] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 shadow-[var(--shadow)]">
-                <h2 id="portfolio-details-title" className="font-serif text-[18px] font-semibold text-white! m-0 min-w-0 truncate">
+                <h2 id="portfolio-details-title" className="font-serif text-[18px] font-semibold text-white m-0 min-w-0 truncate">
                     {t("unitDetails", { name })}
                 </h2>
                 <dl className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px]" data-testid="portfolio-band">

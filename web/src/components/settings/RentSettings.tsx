@@ -254,7 +254,7 @@ export default function RentSettings({ embedded = false, hideOnlinePaymentToggle
         <div className="max-w-4xl">
             {/* Page Header */}
             <div className="mb-8">
-                <Heading className="text-2xl font-bold text-foreground tracking-tight flex items-center gap-3">
+                <Heading className={`${embedded ? "text-lg" : "text-xl"} font-bold text-foreground tracking-tight flex items-center gap-3`}>
                     <Settings size={24} className="text-primary" />
                     {t("rentSettings")}
                 </Heading>
