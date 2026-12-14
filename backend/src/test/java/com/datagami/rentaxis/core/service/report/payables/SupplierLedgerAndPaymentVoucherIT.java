@@ -5,6 +5,20 @@ import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.VendorService;
+import com.datagami.rentaxis.api.dto.payables.ApOpeningItemDTO;
+import com.datagami.rentaxis.api.dto.payables.ApOpeningItemInputDTO;
+import com.datagami.rentaxis.api.exception.ReportTooLargeException;
+import com.datagami.rentaxis.core.service.ledger.LedgerQueryService;
+import com.datagami.rentaxis.core.service.ledger.PostingRequest;
+import com.datagami.rentaxis.core.service.ledger.PostingService;
+import com.datagami.rentaxis.core.service.payables.ApOpeningItemService;
+import com.datagami.rentaxis.core.service.report.grid.ReportCaps;
+import com.datagami.rentaxis.core.service.report.tenantledger.TenantLedgerQueries;
+import com.datagami.rentaxis.domain.entity.enums.JournalDocType;
+import com.datagami.rentaxis.domain.entity.enums.JournalSourceType;
+import com.datagami.rentaxis.domain.entity.enums.VoucherStatus;
+import com.datagami.rentaxis.domain.repository.VendorRepository;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import com.datagami.rentaxis.core.service.ledger.TenantFiscalSettingsService;
 import com.datagami.rentaxis.core.service.payables.PayablesService;
 import com.datagami.rentaxis.core.service.report.grid.ExportFormat;
@@ -38,6 +52,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +77,10 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
     static final LocalDate AUG_11 = LocalDate.of(2026, 8, 11);
     static final LocalDate AUG_12 = LocalDate.of(2026, 8, 12);
     static final LocalDate AUG_20 = LocalDate.of(2026, 8, 20);
+    static final LocalDate AUG_22 = LocalDate.of(2026, 8, 22);
+    static final LocalDate AUG_25 = LocalDate.of(2026, 8, 25);
+    static final LocalDate JUL_1 = LocalDate.of(2026, 7, 1);
+    static final LocalDate JUL_31 = LocalDate.of(2026, 7, 31);
     static final LocalDate AUG_31 = LocalDate.of(2026, 8, 31);
 
     @Autowired SupplierLedgerReportService ledger;
@@ -75,6 +94,13 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
     @Autowired TenantFiscalSettingsService fiscal;
     @Autowired LandlordOrgRepository orgRepo;
     @Autowired PropertyRepository propertyRepo;
+    @Autowired PostingService posting;
+    @Autowired ApOpeningItemService openingItems;
+    @Autowired VendorRepository vendorRepo;
+    @Autowired LedgerQueryService ledgerQuery;
+    @Autowired TenantLedgerQueries tenantLedgerQueries;
+    @Autowired NamedParameterJdbcTemplate jdbc;
+    @Autowired Clock clock;
 
     UUID tenant;
     Property tower;
@@ -182,6 +208,48 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
         assertThat(arCsv).contains("المورد : الساحل للصيانة", "فاتورة شراء", "الرصيد الختامي");
     }
 
+    @Test
+    void aPeriodWhoseOpeningComesFromAnOpeningBalanceEntryCarriesIt() {
+        openingBalance("3000.00");
+        ReportGridDTO july = ledger.ledger(coast.getId(), JUL_1, JUL_31, "en", "it").json(labels, 0, 200);
+        assertThat(rows(july)).singleElement().satisfies(r -> assertThat(r)
+                .containsEntry("docType", "Opening balance").containsEntry("credit", "3000.00")
+                .containsEntry("balance", "-3000.00"));
+        ReportGridDTO aug = ledger.ledger(coast.getId(), AUG_1, AUG_31, "en", "it").json(labels, 0, 200);
+        assertThat(aug.items().stream().filter(i -> i.type().equals("opening")).findFirst().orElseThrow().cells())
+                .containsEntry("balance", "-3000.00");
+        assertThat(total(aug)).containsEntry("balance", "-4100.00");
+        assertThat(payables.ledgerBalance(coast.getId(), AUG_31)).isEqualByComparingTo("-4100.00");
+    }
+
+    @Test
+    void aVoidPaymentStaysOnTheLedgerWithItsReversal() {
+        vouchers.voidVoucher(payment.getId(), AUG_25, "entered twice");
+        List<Map<String, String>> rows = rows(ledger.ledger(coast.getId(), AUG_1, AUG_31, "en", "it").json(labels, 0, 200));
+        assertThat(rows).hasSize(5);
+        assertThat(rows.get(4)).containsEntry("docDate", "2026-08-25").containsEntry("credit", "3200.00")
+                .containsEntry("reference", "CHQ-501").containsEntry("balance", "-4300.00");
+    }
+
+    /** Every format reads the ledger up to its own row cap: a long ledger refuses the PDF, not the screen or Excel. */
+    @Test
+    void eachFormatIsCappedAtItsOwnRowLimit() {
+        SupplierLedgerReportService small = new SupplierLedgerReportService(vendorRepo, ledgerQuery, payables,
+                tenantLedgerQueries, labels, jdbc, clock, new ReportCaps(10, 10, 2));
+        assertThatThrownBy(() -> small.ledger(coast.getId(), AUG_1, AUG_31, "en", "it", ExportFormat.PDF))
+                .isInstanceOf(ReportTooLargeException.class).hasMessageContaining("PDF")
+                .satisfies(e -> assertThat(((ReportTooLargeException) e).getCode())
+                        .isEqualTo(ReportTooLargeException.CODE_PDF));
+        assertThat(small.ledger(coast.getId(), AUG_1, AUG_31, "en", "it", ExportFormat.XLSX).totalRows()).isEqualTo(4);
+        assertThat(small.ledger(coast.getId(), AUG_1, AUG_31, "en", "it").json(labels, 0, 200).items()).isNotEmpty();
+        SupplierLedgerReportService tiny = new SupplierLedgerReportService(vendorRepo, ledgerQuery, payables,
+                tenantLedgerQueries, labels, jdbc, clock, new ReportCaps(3, 3, 2));
+        assertThatThrownBy(() -> tiny.ledger(coast.getId(), AUG_1, AUG_31, "en", "it", ExportFormat.CSV))
+                .isInstanceOf(ReportTooLargeException.class)
+                .satisfies(e -> assertThat(((ReportTooLargeException) e).getCode())
+                        .isEqualTo(ReportTooLargeException.CODE));
+    }
+
     // ------------------------------------------------------------------ printed payment voucher
 
     @Test
@@ -211,7 +279,7 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
         assertThat(x(row, "INV-1002")).isGreaterThan(x(row, "1,500.00"));
         assertThat(x(row, "1,500.00")).isGreaterThan(x(row, "500.00"));
         assertThat(PdfWords.rightmost(PdfWords.lineOf(ar, "200.00")).arabic()).isTrue();
-        assertThat(text(pdf)).contains("INV-1001", "3,200.00");
+        assertThat(text(pdf)).contains("INV-1001", "3,200.00").doesNotContain("Thousand");
     }
 
     @Test
@@ -227,7 +295,65 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
     void aDraftIsMarked() throws IOException {
         Voucher draft = vouchers.createDraft(bpvInput(AUG_31, "100.00"));
         String text = text(print.pdf(draft.getId(), "en", "it").bytes());
-        assertThat(text).contains("DRAFT", "not posted", "Invoices are allocated when the voucher is posted");
+        assertThat(text).contains("DRAFT", "not posted", "Invoices are allocated when the voucher is posted")
+                .doesNotContain("On account").doesNotContain("Total allocated");
+    }
+
+    /**
+     * Review #1: "balance after this payment" is the invoice's balance once this payment was allocated. A credit
+     * note and a second payment on the same invoice later do not change the first payment's reprint; the second
+     * payment prints the step it took.
+     */
+    @Test
+    void aLaterPaymentOrCreditNoteOnTheSameInvoiceDoesNotChangeAnEarlierPrint() throws IOException {
+        assertThat(texts(rowOf(print.pdf(payment.getId(), "en", "it").bytes(), "INV-1002")))
+                .contains("1,500.00", "1,000.00", "500.00");
+        VoucherService.VoucherInput cn = new VoucherService.VoucherInput(VoucherType.PCN, AUG_22, coast.getId(),
+                "CN-77", "Credit note CN-77", null, null, null, null, null,
+                List.of(new VoucherService.VoucherLineInput(repairs.getId(), "Rebate", new BigDecimal("100.00"),
+                        BigDecimal.ZERO, tower.getId(), null)));
+        vouchers.post(vouchers.createDraft(cn).getId(), List.of(new AllocationInput(inv2.getId(), null,
+                new BigDecimal("100.00"))));
+        Voucher second = vouchers.post(vouchers.createDraft(bpvInput(AUG_25, "400.00", "CHQ-502")).getId(),
+                List.of(new AllocationInput(inv2.getId(), null, new BigDecimal("400.00"))));
+        assertThat(allocations.liveOnInvoice(inv2.getId(), null)).isEqualByComparingTo("1500.00");
+
+        byte[] reprint = print.pdf(payment.getId(), "en", "it").bytes();
+        assertThat(text(reprint)).contains("Balance after this payment");
+        assertThat(texts(rowOf(reprint, "INV-1002"))).contains("1,500.00", "1,000.00", "500.00");
+        assertThat(texts(rowOf(print.pdf(second.getId(), "en", "it").bytes(), "INV-1002")))
+                .contains("1,500.00", "400.00", "0.00").doesNotContain("500.00");
+    }
+
+    @Test
+    void aVoidPaymentPrintsVoidWithoutItsReleasedAllocations() throws IOException {
+        vouchers.voidVoucher(payment.getId(), AUG_25, "entered twice");
+        String text = text(print.pdf(payment.getId(), "en", "it").bytes());
+        assertThat(text).contains("VOID", "released when it was voided").doesNotContain("INV-1001")
+                .doesNotContain("On account").doesNotContain("Total allocated");
+    }
+
+    @Test
+    void aReversedPaymentPrintsReversedWithoutItsReleasedAllocations() throws IOException {
+        Voucher reversed = vouchers.reversePayment(payment.getId(), AUG_25, "cheque stopped");
+        assertThat(reversed.getStatus()).isEqualTo(VoucherStatus.REVERSED);
+        String text = text(print.pdf(payment.getId(), "en", "it").bytes());
+        assertThat(text).contains("REVERSED", "released when it was reversed").doesNotContain("INV-1002")
+                .doesNotContain("On account");
+        String ar = text(print.pdf(payment.getId(), "ar", "it").bytes());
+        assertThat(ar).doesNotContain("INV-1002");
+    }
+
+    @Test
+    void anAllocationToAnOpeningItemPrintsItsInvoiceNumber() throws IOException {
+        openingBalance("3000.00");
+        ApOpeningItemDTO old = openingItems.create(new ApOpeningItemInputDTO(coast.getId(), "OLD-7",
+                LocalDate.of(2026, 6, 15), null, new BigDecimal("2000.00"), null));
+        Voucher pay = vouchers.post(vouchers.createDraft(bpvInput(AUG_25, "1500.00", "CHQ-503")).getId(),
+                List.of(new AllocationInput(null, old.id(), new BigDecimal("1500.00"))));
+        byte[] pdf = print.pdf(pay.getId(), "en", "it").bytes();
+        assertThat(texts(rowOf(pdf, "OLD-7"))).contains("15/06/2026", "2,000.00", "1,500.00", "500.00");
+        assertThat(text(pdf)).contains("On account / advance");
     }
 
     @Test
@@ -264,6 +390,21 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
         }
     }
 
+    private void openingBalance(String amount) {
+        posting.post(new PostingRequest(JournalDocType.OB, JUL_31, "Opening balances",
+                PostingRequest.Dimensions.none(), JournalSourceType.OPENING_BALANCE, null, null, List.of(
+                        PostingRequest.dr(accounts.getAccountByCode("A-02-05-001").getId(), new BigDecimal(amount)),
+                        PostingRequest.cr(coast.getPayableAccount().getId(), new BigDecimal(amount)))));
+    }
+
+    private static List<Word> rowOf(byte[] pdf, String text) throws IOException {
+        return PdfWords.lineOf(PdfWords.on(pdf, 1), text);
+    }
+
+    private static List<String> texts(List<Word> words) {
+        return words.stream().map(Word::text).toList();
+    }
+
     private Voucher pisr(String invoiceNumber, LocalDate date, String amount) {
         VoucherService.VoucherInput in = new VoucherService.VoucherInput(VoucherType.PISR, date, coast.getId(),
                 invoiceNumber, "AC repairs " + invoiceNumber, null, null, null, null, null,
@@ -273,8 +414,12 @@ class SupplierLedgerAndPaymentVoucherIT extends AbstractPostgresIT {
     }
 
     private VoucherService.VoucherInput bpvInput(LocalDate date, String amount) {
+        return bpvInput(date, amount, "CHQ-501");
+    }
+
+    private VoucherService.VoucherInput bpvInput(LocalDate date, String amount, String cheque) {
         return new VoucherService.VoucherInput(VoucherType.BPV, date, coast.getId(), null, "Payment to Coastline",
-                null, null, bank.getId(), "CHQ-501", date,
+                null, null, bank.getId(), cheque, date,
                 List.of(new VoucherService.VoucherLineInput(coast.getPayableAccount().getId(), "Settlement",
                         new BigDecimal(amount), BigDecimal.ZERO, null, null)),
                 null, null, VoucherPaymentMethod.CHEQUE, null);

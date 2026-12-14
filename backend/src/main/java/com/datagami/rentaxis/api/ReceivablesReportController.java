@@ -206,7 +206,7 @@ public class ReceivablesReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) List<String> hide,
             @RequestParam(defaultValue = "en") String lang) {
-        return file(format, supplierLedger.ledger(vendorId, from, to, lang, callerName()), hide);
+        return file(format, supplierLedger.ledger(vendorId, from, to, lang, callerName(), ExportFormat.of(format)), hide);
     }
 
     // ------------------------------------------------------------------

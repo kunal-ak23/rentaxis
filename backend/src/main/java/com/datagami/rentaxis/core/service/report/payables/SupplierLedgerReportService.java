@@ -9,6 +9,7 @@ import com.datagami.rentaxis.core.service.ledger.LedgerQueryService;
 import com.datagami.rentaxis.core.service.payables.PayablesService;
 import com.datagami.rentaxis.core.service.report.grid.Band;
 import com.datagami.rentaxis.core.service.report.grid.ExportFormat;
+import com.datagami.rentaxis.core.service.report.grid.ReportCaps;
 import com.datagami.rentaxis.core.service.report.grid.ReportColumn;
 import com.datagami.rentaxis.core.service.report.grid.ReportFilter;
 import com.datagami.rentaxis.core.service.report.grid.ReportLabels;
@@ -81,10 +82,11 @@ public class SupplierLedgerReportService {
     private final ReportLabels labels;
     private final NamedParameterJdbcTemplate jdbc;
     private final Clock clock;
+    private final ReportCaps caps;
 
     public SupplierLedgerReportService(VendorRepository vendors, LedgerQueryService ledger, PayablesService payables,
                                        TenantLedgerQueries names, ReportLabels labels, NamedParameterJdbcTemplate jdbc,
-                                       Clock clock) {
+                                       Clock clock, ReportCaps caps) {
         this.vendors = vendors;
         this.ledger = ledger;
         this.payables = payables;
@@ -92,10 +94,20 @@ public class SupplierLedgerReportService {
         this.labels = labels;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.caps = caps;
     }
 
-    /** The Supplier Ledger of {@code vendorId} from {@code from} to {@code to}, in {@code lang}. */
+    /** The Supplier Ledger of {@code vendorId} from {@code from} to {@code to}, in {@code lang}, for the screen. */
     public ReportSheet ledger(UUID vendorId, LocalDate from, LocalDate to, String lang, String generatedBy) {
+        return ledger(vendorId, from, to, lang, generatedBy, null);
+    }
+
+    /**
+     * The Supplier Ledger for {@code format} ({@code null}: the paged screen). The ledger is read up to that format's
+     * row cap — the screen pages, so it reads up to the largest file cap — and one longer is a 422 for that format.
+     */
+    public ReportSheet ledger(UUID vendorId, LocalDate from, LocalDate to, String lang, String generatedBy,
+                              ExportFormat format) {
         UUID t = Search.requireTenant();
         if (vendorId == null) {
             throw new BusinessRuleViolationException("Pick a supplier");
@@ -112,10 +124,11 @@ public class SupplierLedgerReportService {
         BigDecimal opening = BigDecimal.ZERO;
         List<ReportSheet.Row> rows = new ArrayList<>();
         if (v.getPayableAccount() != null) {
-            AccountLedgerDTO g = ledger.vendorLedger(vendorId, from, to);
+            int cap = format != null ? caps.maxRows(format)
+                    : Math.max(caps.maxRows(ExportFormat.XLSX), caps.maxRows(ExportFormat.CSV));
+            AccountLedgerDTO g = ledger.vendorLedger(vendorId, from, to, cap);
             if (g.truncated()) {
-                throw new ReportTooLargeException(ExportFormat.CSV, LedgerQueryService.MAX_ROWS + 1L,
-                        LedgerQueryService.MAX_ROWS);
+                throw new ReportTooLargeException(format != null ? format : ExportFormat.XLSX, cap + 1L, cap);
             }
             BigDecimal closing = payables.ledgerBalance(vendorId, to);
             if (closing.compareTo(g.closingBalance()) != 0) {
@@ -179,7 +192,10 @@ public class SupplierLedgerReportService {
         return out;
     }
 
-    /** The entry's document type as the accountant reads it ("Purchase invoice"), else its code. */
+    /**
+     * The entry's document type as the accountant reads it ("Purchase invoice"). Every {@code JournalDocType} has a
+     * label in both bundles (a test holds them to it); an unknown code still prints as itself rather than failing.
+     */
     private static String docType(String code, ReportLabels.Bound l) {
         if (code == null) {
             return null;

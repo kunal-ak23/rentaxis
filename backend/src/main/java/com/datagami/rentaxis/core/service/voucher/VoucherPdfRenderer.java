@@ -42,13 +42,14 @@ public class VoucherPdfRenderer {
     /** The letterhead: the organisation as the other printed documents show it. {@code logoHtml} is an inline img or "". */
     public record Letterhead(String name, String address, String trn, String phone, String logoHtml) { }
 
-    /** One voucher line. */
-    public record Line(String account, String description, BigDecimal amount, BigDecimal vat, BigDecimal gross) { }
+    /** One voucher line. {@code accountAr} is the account with its Arabic name, or null when it has none. */
+    public record Line(String account, String accountAr, String description, BigDecimal amount, BigDecimal vat,
+                       BigDecimal gross) { }
 
     /**
      * One invoice the voucher settles. {@code documentNumber} is the invoice voucher's number (or the opening item's
-     * number), {@code supplierInvoice} the supplier's own invoice number; {@code balanceAfter} is what is still open
-     * on the invoice after every live allocation.
+     * number), {@code supplierInvoice} the supplier's own invoice number; {@code balanceAfter} is what was left open
+     * on the invoice once this payment was allocated (a later payment or credit note does not change it).
      */
     public record Allocation(String documentNumber, String supplierInvoice, LocalDate invoiceDate, BigDecimal gross,
                              BigDecimal allocated, BigDecimal balanceAfter) { }
@@ -59,12 +60,16 @@ public class VoucherPdfRenderer {
      */
     public record Allocations(List<Allocation> rows, BigDecimal allocated, BigDecimal payable, BigDecimal onAccount) { }
 
-    /** Everything one printed voucher shows. {@code status} is the voucher's (DRAFT, POSTED, REVERSED or VOID). */
+    /**
+     * Everything one printed voucher shows. {@code status} is the voucher's (DRAFT, POSTED, REVERSED or VOID).
+     * {@code allocations} is null when there is nothing to reconcile: a draft, a void or reversed voucher (its
+     * allocations were released), or a voucher with no supplier. With a supplier, a note then says why.
+     */
     public record Print(String docType, String voucherNumber, LocalDate docDate, String status, Letterhead org,
                         String payee, String payeeAr, String payeeTrn, String account, String accountAr,
                         String paymentMethod, String chequeNumber, LocalDate chequeDate, String reference,
                         String narration, List<Line> lines, BigDecimal total, String amountInWords,
-                        Allocations allocations, Instant generatedAt, String generatedBy) { }
+                        String amountInWordsAr, Allocations allocations, Instant generatedAt, String generatedBy) { }
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.ENGLISH)
@@ -118,8 +123,8 @@ public class VoucherPdfRenderer {
         put("allocSupplierInv", "Supplier invoice", "فاتورة المورد");
         put("allocDate", "Invoice date", "تاريخ الفاتورة");
         put("allocGross", "Invoice amount", "مبلغ الفاتورة");
-        put("allocAmount", "Allocated now", "المخصص بهذا السند");
-        put("allocBalance", "Balance remaining", "الرصيد المتبقي");
+        put("allocAmount", "Allocated by this voucher", "المخصص بهذا السند");
+        put("allocBalance", "Balance after this payment", "الرصيد بعد هذه الدفعة");
         put("allocTotal", "Total allocated", "إجمالي المخصص");
         put("onAccount", "On account / advance (not allocated)", "على الحساب / دفعة مقدمة (غير مخصصة)");
         put("payable", "Paid on the supplier's account", "المدفوع على حساب المورد");
@@ -129,6 +134,11 @@ public class VoucherPdfRenderer {
                 "لا توجد فواتير مخصصة: كامل الدفعة على الحساب.");
         put("draftAllocations", "Invoices are allocated when the voucher is posted.",
                 "تُخصص الفواتير عند ترحيل السند.");
+        put("releasedAllocations.VOID", "Not shown: this voucher's invoice allocations were released when it was voided.",
+                "غير معروضة: أُلغي تخصيص الفواتير لهذا السند عند إلغائه.");
+        put("releasedAllocations.REVERSED",
+                "Not shown: this voucher's invoice allocations were released when it was reversed.",
+                "غير معروضة: أُلغي تخصيص الفواتير لهذا السند عند عكسه.");
         put("preparedBy", "Prepared by", "أعدّه");
         put("checkedBy", "Checked by", "راجعه");
         put("approvedBy", "Approved by", "اعتمده");
@@ -237,23 +247,32 @@ public class VoucherPdfRenderer {
                         th(label("lineAmount", ar), true), th(label("lineVat", ar), true), th(label("lineGross", ar), true)))
                 .append("</tr>");
         for (Line l : p.lines()) {
-            b.append("<tr>").append(PdfRow.cells(ar, "<td>" + esc(l.account()) + "</td>", "<td>" + esc(l.description()) + "</td>",
+            String lineAccount = ar && notBlank(l.accountAr()) ? l.accountAr() : l.account();
+            b.append("<tr>").append(PdfRow.cells(ar, "<td>" + esc(lineAccount) + "</td>", "<td>" + esc(l.description()) + "</td>",
                     num(money(l.amount())), num(blankZero(l.vat())), num(money(l.gross())))).append("</tr>");
         }
         b.append("<tr class=\"total\">").append(PdfRow.cells(ar, "<td colspan=\"4\">" + esc(label("total", ar)) + "</td>",
                 num("AED " + money(p.total())))).append("</tr></table>");
-        if (notBlank(p.amountInWords())) {
+        if (ar && notBlank(p.amountInWordsAr())) {
+            b.append("<div class=\"words\">").append(esc(label("inWords", ar))).append(": <b>")
+                    .append(esc(p.amountInWordsAr())).append("</b></div>");
+        } else if (notBlank(p.amountInWords())) {
             b.append("<div class=\"words\">").append(esc(label("inWords", ar))).append(": <span class=\"ltr\"><b>")
                     .append(esc(p.amountInWords())).append("</b></span></div>");
         }
 
         // Allocated invoices, reconciled to the payment.
+        // Only a posted voucher with a supplier reconciles; a draft or a released one with a supplier says why not.
         Allocations a = p.allocations();
+        if (a == null && notBlank(p.payee()) && !posted) {
+            String why = "DRAFT".equals(p.status()) ? "draftAllocations" : "releasedAllocations." + p.status();
+            b.append("<h2>").append(esc(label("allocations", ar))).append("</h2>")
+                    .append("<div class=\"note\">").append(esc(label(why, ar))).append("</div>");
+        }
         if (a != null) {
             b.append("<h2>").append(esc(label("allocations", ar))).append("</h2>");
             if (a.rows().isEmpty()) {
-                b.append("<div class=\"note\">").append(esc(label("DRAFT".equals(p.status()) ? "draftAllocations"
-                        : "noAllocations", ar))).append("</div>");
+                b.append("<div class=\"note\">").append(esc(label("noAllocations", ar))).append("</div>");
             } else {
                 b.append("<table><tr>").append(PdfRow.cells(ar, th(label("allocDoc", ar), false),
                         th(label("allocSupplierInv", ar), false), th(label("allocDate", ar), false),
