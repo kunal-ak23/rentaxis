@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
@@ -24,6 +24,9 @@ const SUMMARY = {
 const TOTALS: Record<string, number> = { DRAFT: 3, ACTIVE: 8, NOTICE_GIVEN: 1, TERMINATED: 2, EXPIRED: 1 };
 let pagedCalls: string[] = [];
 const PROPERTIES_EMPTY = { on: false };
+/** How many /dashboard/properties reads fail before one succeeds. */
+const PROPERTIES_FAILURES = { left: 0 };
+let propertiesCalls = 0;
 const PROPERTIES = [{ id: "p1", nameEn: "Tower One", nameAr: null, code: "T1", buildings: 0, totalUnits: 10, occupiedUnits: 7,
     reservedUnits: 1, vacantUnits: 2, maintenanceUnits: 0, occupancyRate: 70, expiringIn30Days: 0, expiringIn90Days: 1,
     dueThisMonth: 0, collectedThisMonth: 0, dueLastMonth: 0, collectedLastMonth: 0, pendingThisMonth: 0, overdueAmount: 0 }];
@@ -32,6 +35,8 @@ beforeEach(() => {
     pagedCalls = [];
     session.role = "TENANT_ADMIN";
     PROPERTIES_EMPTY.on = false;
+    PROPERTIES_FAILURES.left = 0;
+    propertiesCalls = 0;
     global.fetch = vi.fn(async (u: RequestInfo | URL) => {
         const url = String(u);
         const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
@@ -46,7 +51,14 @@ beforeEach(() => {
             return json({ content, totalElements: TOTALS[status] ?? 0, totalPages: 1, number: 0, size: 1 });
         }
         if (url.includes("monthly")) return json([]);
-        if (url.includes("/dashboard/properties")) return json(PROPERTIES_EMPTY.on ? [] : PROPERTIES);
+        if (url.includes("/dashboard/properties")) {
+            propertiesCalls++;
+            if (PROPERTIES_FAILURES.left > 0) {
+                PROPERTIES_FAILURES.left--;
+                return { ok: false, status: 500, json: async () => ({}) } as Response;
+            }
+            return json(PROPERTIES_EMPTY.on ? [] : PROPERTIES);
+        }
         return json(SUMMARY);
     }) as unknown as typeof fetch;
 });
@@ -85,9 +97,9 @@ describe("Home (spec §1a, §6)", () => {
         expect(new URL(upcomingRead!, "http://x").searchParams.get("size")).toBe("100");
     });
 
-    it("skips the pipeline and the unit board for a role that cannot read contracts or properties", async () => {
+    it("skips the pipeline and the buildings for a role that cannot read contracts or properties", async () => {
         // Sandbox role test M4: TENANT_USER is refused the summary too, so its Home
-        // is the limited one — no tiles, no pipeline, no board, no lease reads.
+        // is the limited one — no tiles, no pipeline, no buildings, no lease reads.
         session.role = "TENANT_USER";
         renderHome();
         await screen.findByTestId("home-limited");
@@ -112,5 +124,21 @@ describe("Home (spec §1a, §6)", () => {
         await new Promise(r => setTimeout(r, 0));
         expect(screen.queryByTestId("portfolio-buildings")).toBeNull();
         expect(document.getElementById("unit-status")).toBe(screen.getByTestId("kpi-unit-status"));
+    });
+
+    it("says the buildings failed to load, with Retry, instead of dropping the section", async () => {
+        PROPERTIES_FAILURES.left = 1;
+        renderHome();
+        const failed = await screen.findByTestId("portfolio-buildings-failed");
+        expect(failed).toHaveTextContent("Couldn't load your buildings.");
+        // Home › Unit Status still lands on the section.
+        expect(document.getElementById("unit-status")).toBe(screen.getByTestId("portfolio-buildings"));
+        expect(screen.getByTestId("kpi-unit-status")).not.toHaveAttribute("id");
+        const before = propertiesCalls;
+        fireEvent.click(screen.getByTestId("portfolio-buildings-retry"));
+        await waitFor(() => expect(screen.queryByTestId("portfolio-buildings-failed")).toBeNull());
+        expect(propertiesCalls).toBe(before + 1);
+        expect(screen.getByTestId("portfolio-buildings")).toBeInTheDocument();
+        expect(document.getElementById("unit-status")).toBe(screen.getByTestId("portfolio-buildings"));
     });
 });

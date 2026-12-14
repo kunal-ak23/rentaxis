@@ -27,9 +27,9 @@ const field = "bg-surface text-foreground border border-border rounded-lg px-3 p
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
 type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "revenueRecognition"
-    | "leaseDump";
+    | "leaseDump" | "supplierLedger";
 type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid"
-    | "descRevenueRecognition" | "descLeaseDump";
+    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger";
 type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts";
 
 interface ReportConfig {
@@ -52,6 +52,8 @@ interface ReportConfig {
     groupByBuilding?: boolean;
     /** A contract status pick (Lease Dump). */
     status?: boolean;
+    /** A supplier pick, required: the report waits for one (Supplier Ledger). */
+    vendor?: boolean;
     /** The file formats the report exports (default: Excel, both PDFs and CSV). */
     formats?: readonly ExportOption["id"][];
     /** The columns a viewer may hide (mirrors the sheet's `hideable` in ReceivablesReportService). */
@@ -84,6 +86,10 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
             "noticeDate", "terminatedOn", "rent", "discounts", "otherCharges", "vat", "deposit", "paymentMethod",
             "instalments", "graceDays", "freeFrom", "freeTo", "ejari", "parking", "createdBy", "createdAt", "postedBy",
             "postedAt"] },
+    // Accounts Payable (backend: SupplierLedgerReportService); hideable mirrors its HIDEABLE.
+    "supplier-ledger": { title: "supplierLedger", desc: "descSupplierLedger", permission: "canManagePayables",
+        dates: "period", fromLabel: "periodFrom", property: false, onlyWithBalance: false, vendor: true,
+        hideable: ["reference", "description"], count: "sumRows" },
 };
 
 /** The contract statuses the Lease Dump can be narrowed to (`LeaseStatus`), in lifecycle order. */
@@ -143,6 +149,8 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     if (sp.get("groupBy") === "building") q.groupBy = "building";
     const status = sp.get("status");
     if (status && (LEASE_STATUSES as readonly string[]).includes(status)) q.status = status;
+    const vendorId = sp.get("vendorId");
+    if (vendorId) q.vendorId = vendorId;
     return q;
 }
 
@@ -151,7 +159,7 @@ function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> 
     return {
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
         onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined,
-        groupBy: q.groupBy || undefined, status: q.status,
+        groupBy: q.groupBy || undefined, status: q.status, vendorId: q.vendorId || undefined,
         basis: q.basis, buckets: q.buckets, view: q.view, page: undefined,
     };
 }
@@ -209,6 +217,7 @@ function SummaryReport({ report, summary }: {
     const userRole = session?.user?.role as UserRole | undefined;
     const allowed = hasPermission(userRole, cfg.permission);
     const properties = useNameLookup("properties");
+    const suppliers = useSuppliers(!!cfg.vendor && allowed);
 
     const { draft, setDraft, applied, apply } = useReportQuery(sp => readSummaryQuery(sp, cfg), writeSummaryQuery);
     const [hidden, setHidden] = useHiddenColumns(`summaryReport.${report}.hiddenColumns`, cfg.hideable);
@@ -219,7 +228,9 @@ function SummaryReport({ report, summary }: {
     const [year, setYear] = useState(() => Number((draft.from ?? businessTodayIso()).slice(0, 4)));
     const [result, setResult] = useState<Result | null>(null);
 
-    const key = allowed ? JSON.stringify([report, applied, page, locale, run]) : null;
+    // A report that needs a supplier waits for one: nothing loads, the page says to pick one.
+    const waiting = !!cfg.vendor && !applied.vendorId;
+    const key = allowed && !waiting ? JSON.stringify([report, applied, page, locale, run]) : null;
 
     useEffect(() => {
         if (!key) return;
@@ -237,7 +248,7 @@ function SummaryReport({ report, summary }: {
 
     const current = key && result?.key === key ? result : null;
     const grid = current?.grid ?? null;
-    const state: ReportState = !current ? "loading" : current.error !== null ? "error" : grid && isEmpty(grid) ? "empty" : "ready";
+    const state: ReportState = waiting ? "idle" : !current ? "loading" : current.error !== null ? "error" : grid && isEmpty(grid) ? "empty" : "ready";
 
     const onApply = (next?: SummaryQuery) => {
         apply(next);
@@ -321,6 +332,20 @@ function SummaryReport({ report, summary }: {
                                     </div>
                                 )}
                             </>
+                        )}
+                        {cfg.vendor && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-vendor">{t("supplierFilter")}</label>
+                                <select id="sr-vendor" data-testid="summary-supplier"
+                                    className={`${field} w-full sm:w-auto sm:min-w-[14rem]`}
+                                    value={draft.vendorId ?? ""}
+                                    onChange={ev => setDraft({ ...draft, vendorId: ev.target.value || undefined })}>
+                                    <option value="">{t("selectSupplier")}</option>
+                                    {suppliers.map(v => (
+                                        <option key={v.id} value={v.id}>{locale === "ar" && v.nameAr ? v.nameAr : v.nameEn}</option>
+                                    ))}
+                                </select>
+                            </div>
                         )}
                         {cfg.property && (
                             <div className="w-full sm:w-auto">
@@ -416,11 +441,11 @@ function SummaryReport({ report, summary }: {
                 <div className="flex items-center gap-2">
                     {grid && <ColumnPicker columns={grid.columns} hideable={hideable} hidden={hiddenHere}
                         onChange={next => setHidden([...next, ...hidden.filter(k => !hideable.includes(k))])} />}
-                    <ExportMenu options={exportOptions} disabled={!grid} />
+                    <ExportMenu options={exportOptions} disabled={!grid || waiting} />
                 </div>
             }
             state={state}
-            idleMessage=""
+            idleMessage={cfg.vendor ? t("pickSupplier") : ""}
             error={current?.error}
             onRetry={() => setRun(r => r + 1)}
             truncated={grid?.page.truncated ? { shown: grid.page.pageRows, total: grid.page.totalRows } : null}
@@ -428,4 +453,24 @@ function SummaryReport({ report, summary }: {
             {grid && <GroupedReportTable grid={grid} onPage={onPage} groupsLabel={countLabel} hiddenKeys={hiddenHere} />}
         </ReportShell>
     );
+}
+
+type Supplier = { id: string; nameEn: string; nameAr: string | null; active?: boolean };
+
+/** The organisation's suppliers for a supplier pick (`GET /v1/vendors`, unpaginated), by name; none when `enabled` is false. */
+function useSuppliers(enabled: boolean): Supplier[] {
+    const [rows, setRows] = useState<Supplier[]>([]);
+    useEffect(() => {
+        if (!enabled) return;
+        let alive = true;
+        fetch("/api/proxy/v1/vendors")
+            .then(r => (r.ok ? r.json() : []))
+            .then((data: unknown) => {
+                if (!alive || !Array.isArray(data)) return;
+                setRows([...(data as Supplier[])].sort((a, b) => (a.nameEn ?? "").localeCompare(b.nameEn ?? "")));
+            })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [enabled]);
+    return rows;
 }

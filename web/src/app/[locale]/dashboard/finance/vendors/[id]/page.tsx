@@ -38,6 +38,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
 export default function VendorAccountPage() {
     const t = useTranslations("Payables");
     const tCommon = useTranslations("Common");
+    const tReports = useTranslations("Reports");
     const locale = useLocale();
     const params = useParams<{ id: string }>();
     const vendorId = params.id;
@@ -142,6 +143,10 @@ export default function VendorAccountPage() {
                     <div><span className="text-muted">{t("advances")}</span> <bdi dir="ltr" className="font-bold tabular-nums" data-testid="vendor-advance">{fmtAmount(totalAdvance)}</bdi></div>
                     <Link href={`/dashboard/finance/general-ledger?vendorId=${vendorId}`} className="flex items-center gap-1 text-primary font-semibold hover:underline">
                         <BookOpen size={13} />{t("ledger")}
+                    </Link>
+                    <Link href={`/dashboard/finance/payables/supplier-ledger?vendorId=${vendorId}`} data-testid="vendor-supplier-ledger"
+                        className="flex items-center gap-1 text-primary font-semibold hover:underline">
+                        <BookOpen size={13} />{tReports("supplierLedger")}
                     </Link>
                 </div>
             </div>

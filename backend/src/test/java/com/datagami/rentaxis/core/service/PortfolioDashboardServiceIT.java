@@ -243,16 +243,16 @@ class PortfolioDashboardServiceIT extends AbstractPostgresIT {
         PortfolioUnitsPageDTO all = portfolio.units(second.getId(), null, null, null, 0, 2);
         assertThat(all.totalElements()).isEqualTo(3);
         assertThat(all.totalPages()).isEqualTo(2);
-        assertThat(all.floors()).containsExactly("07", "08");
+        assertThat(all.floors()).containsExactly("7", "8");
         assertThat(all.content()).extracting(PortfolioUnitsPageDTO.Row::unitNumber).containsExactly("07-01", "07-02");
         assertThat(all.content().get(0).note()).isEqualTo("EXPIRING");
         assertThat(all.content().get(0).noteDate()).isEqualTo(today.plusDays(20));
 
         assertThat(portfolio.units(second.getId(), null, null, null, 1, 2).content())
                 .extracting(PortfolioUnitsPageDTO.Row::unitNumber).containsExactly("08-01");
-        assertThat(portfolio.units(second.getId(), "08", null, null, 0, 10).content())
+        assertThat(portfolio.units(second.getId(), "8", null, null, 0, 10).content())
                 .extracting(PortfolioUnitsPageDTO.Row::unitNumber).containsExactly("08-01");
-        PortfolioUnitsPageDTO vacantOn7 = portfolio.units(second.getId(), "07", "vacant", null, 0, 10);
+        PortfolioUnitsPageDTO vacantOn7 = portfolio.units(second.getId(), "7", "vacant", null, 0, 10);
         assertThat(vacantOn7.content()).extracting(PortfolioUnitsPageDTO.Row::unitNumber).containsExactly("07-02");
         // The counts are the property's, before any filter.
         assertThat(vacantOn7.statusCounts()).containsEntry("VACANT", 2).containsEntry("OCCUPIED", 1);

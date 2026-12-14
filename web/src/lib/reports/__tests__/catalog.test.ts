@@ -36,7 +36,7 @@ describe("report catalog", () => {
         const nav = buildAccountingNav("TENANT_ADMIN", { booksLive: true });
         const ids = (g: string) => nav.find(x => x.id === g)!.items.map(i => i.id);
         expect(ids("receivable")).toEqual(expect.arrayContaining(["tenant-outstanding", "ar-ageing", "unit-receivables", "cheque-bounces", "tenant-ledger"]));
-        expect(ids("payable")).toEqual(expect.arrayContaining(["advances-paid"]));
+        expect(ids("payable")).toEqual(expect.arrayContaining(["advances-paid", "supplier-ledger"]));
         expect(ids("generalLedger")).toEqual(expect.arrayContaining(["general-ledger"]));
         expect(ids("reports")).toEqual(["reports-hub", "lease-dump", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]);
         const all = nav.flatMap(g => g.items.map(i => i.id));

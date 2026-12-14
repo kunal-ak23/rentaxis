@@ -66,10 +66,17 @@ public record ReportSheet(String key, ReportMeta meta, List<ReportColumn> column
         }
     }
 
-    /** A group: its band label ({@code null} in a flat sheet) and its rows. */
-    public record Group(String label, List<Row> rows) {
+    /**
+     * A group: its band label ({@code null} in a flat sheet), its rows and, on a sheet with a BALANCE column, the
+     * balance it opens with ({@code null}: no brought-forward row, the running balance starts at zero).
+     */
+    public record Group(String label, List<Row> rows, BigDecimal opening) {
         public Group {
             rows = List.copyOf(rows);
+        }
+
+        public Group(String label, List<Row> rows) {
+            this(label, rows, null);
         }
     }
 
@@ -110,9 +117,53 @@ public record ReportSheet(String key, ReportMeta meta, List<ReportColumn> column
         return new GroupTotals(sums, 0, BigDecimal.ZERO);
     }
 
-    /** The REPORT TOTAL: every row's sums. */
+    /** A group's totals: its rows' sums and, with a BALANCE column, its closing balance (opening + Σ debit − Σ credit). */
+    GroupTotals totals(Group g) {
+        GroupTotals sums = totals(g.rows());
+        ReportColumn balance = balanceColumn();
+        if (balance == null) {
+            return sums;
+        }
+        BigDecimal closing = g.opening() == null ? BigDecimal.ZERO : g.opening();
+        for (Row r : g.rows()) {
+            closing = closing.add(number(r.cells().get(balance.debitKey()))).subtract(number(r.cells().get(balance.creditKey())));
+        }
+        return new GroupTotals(sums.sums(), 0, closing);
+    }
+
+    /** The REPORT TOTAL: every row's sums, and the groups' closing balances added up. */
     public GroupTotals grandTotals() {
-        return totals(groups.stream().flatMap(g -> g.rows().stream()).toList());
+        GroupTotals sums = totals(groups.stream().flatMap(g -> g.rows().stream()).toList());
+        if (balanceColumn() == null) {
+            return sums;
+        }
+        BigDecimal closing = BigDecimal.ZERO;
+        for (Group g : groups) {
+            closing = closing.add(totals(g).closing());
+        }
+        return new GroupTotals(sums.sums(), 0, closing);
+    }
+
+    private ReportColumn balanceColumn() {
+        return columns.stream().filter(c -> c.kind() == Kind.BALANCE).findFirst().orElse(null);
+    }
+
+    private static BigDecimal number(Object v) {
+        return v instanceof BigDecimal b ? b : BigDecimal.ZERO;
+    }
+
+    /** The balance a group's page break carries forward: its opening plus the rows before {@code firstRow} (1-based). */
+    private BigDecimal carriedForward(Group g, int firstRow) {
+        ReportColumn balance = balanceColumn();
+        if (balance == null || g.opening() == null) {
+            return null;
+        }
+        BigDecimal b = g.opening();
+        for (int i = 0; i < firstRow - 1 && i < g.rows().size(); i++) {
+            Row r = g.rows().get(i);
+            b = b.add(number(r.cells().get(balance.debitKey()))).subtract(number(r.cells().get(balance.creditKey())));
+        }
+        return b;
     }
 
     /** The columns a file prints: the hideable ones the viewer hid are left out entirely. */
@@ -149,9 +200,12 @@ public record ReportSheet(String key, ReportMeta meta, List<ReportColumn> column
             int first = span != null && gi == span.firstGroup() ? span.firstRow() : 1;
             int last = span != null && gi == span.lastGroup() ? span.lastRow() : g.rows().size();
             if (first > 1) {
-                w.continueGroup(1, band, g.label(), null);
+                w.continueGroup(1, band, g.label(), carriedForward(g, first));
             } else {
                 w.openGroup(1, band, g.label());
+                if (g.opening() != null && balanceColumn() != null) {
+                    w.opening(g.opening());
+                }
             }
             for (int r = first; r <= last && r <= g.rows().size(); r++) {
                 write(w, g.rows().get(r - 1), keys);
@@ -159,7 +213,7 @@ public record ReportSheet(String key, ReportMeta meta, List<ReportColumn> column
             if (last < g.rows().size()) {
                 break;                                        // the page stops inside this group
             }
-            w.closeGroup(labels.get(subtotalKey), totals(g.rows()));
+            w.closeGroup(labels.get(subtotalKey), totals(g));
         }
         w.end(grandTotals());
     }
