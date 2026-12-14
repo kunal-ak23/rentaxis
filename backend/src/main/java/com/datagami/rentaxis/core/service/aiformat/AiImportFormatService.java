@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,9 +101,14 @@ public class AiImportFormatService {
         byte[] bytes() throws IOException;
     }
 
+    /**
+     * The result. {@code cutoverSuggested}: a portfolio-path file that looks like a
+     * building-handover cut-off sheet, which belongs on the cut-over path instead.
+     * {@code cutoffDate}: the acquisition date the cut-over path used, "" otherwise.
+     */
     public record Formatted(byte[] workbook, String fileName, Map<String, Integer> rowsPerSheet,
                             int flaggedCells, int noteCount, List<FormattedOutput.Note> notes,
-                            List<String> assumptions) {
+                            List<String> assumptions, boolean cutoverSuggested, String cutoffDate) {
     }
 
     public boolean isAvailable() {
@@ -123,6 +129,16 @@ public class AiImportFormatService {
      * uploads are in memory at once.
      */
     public Formatted formatUpload(Upload upload, String filename) throws IOException {
+        return formatUpload(upload, filename, PlanPrompt.Target.PORTFOLIO, null);
+    }
+
+    /**
+     * {@link PlanPrompt.Target#CUTOVER}: a building-handover file into the cut-over
+     * (acquisition) workbook. {@code cutoffDate} is the acquisition date the user typed, or
+     * null to take the one the file states.
+     */
+    public Formatted formatUpload(Upload upload, String filename, PlanPrompt.Target target, LocalDate cutoffDate)
+            throws IOException {
         if (!planClient.isAvailable()) throw AiFormatException.notConfigured();
         UUID tenant = TenantContextHolder.getTenantId();
         UUID key = tenant == null ? NO_TENANT : tenant;
@@ -130,7 +146,9 @@ public class AiImportFormatService {
         try {
             if (!slots.tryAcquire()) throw AiFormatException.busy();
             try {
-                return formatHoldingSlot(upload.bytes(), filename);
+                return target == PlanPrompt.Target.CUTOVER
+                        ? formatCutoverHoldingSlot(upload.bytes(), filename, cutoffDate)
+                        : formatHoldingSlot(upload.bytes(), filename);
             } finally {
                 slots.release();
             }
@@ -189,7 +207,54 @@ public class AiImportFormatService {
         List<FormattedOutput.Note> notes = output.notes();
         return new Formatted(workbook, outputName(filename), counts, output.flaggedCells(), notes.size(),
                 notes.size() > NOTES_IN_RESPONSE ? List.copyOf(notes.subList(0, NOTES_IN_RESPONSE)) : notes,
-                parsed.plan().assumptions());
+                parsed.plan().assumptions(), CutoffSheets.looksLikeCutoff(tables), "");
+    }
+
+    private Formatted formatCutoverHoldingSlot(byte[] bytes, String filename, LocalDate typedCutoff) {
+        List<SourceTable> tables = SourceFileReader.read(bytes, filename);
+
+        byte[] template;
+        try {
+            template = templateService.generateCutOverTemplate();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        TemplateSchema cutover = TemplateSchema.fromTemplate(template);
+        TemplateSchema facts = AcquisitionSchema.schema();
+
+        String answer = planClient.requestPlan(PlanPrompt.systemPrompt(PlanPrompt.Target.CUTOVER),
+                PlanPrompt.userMessage(facts, tables), PlanPrompt.PLAN_SCHEMA);
+        MappingPlanParser.ParsedPlan parsed = MappingPlanParser.parse(answer, facts, tables);
+        FormattedOutput mapped = PlanApplier.apply(parsed.plan(), parsed.repairs(), facts, tables);
+
+        LocalDate cutoff = typedCutoff;
+        String dateSource = "as you entered it";
+        if (cutoff == null && !parsed.plan().cutoffDate().isBlank()) {
+            cutoff = LocalDate.parse(parsed.plan().cutoffDate());
+            dateSource = "read from the file by the AI: check it";
+        }
+        if (cutoff == null) {
+            throw AiFormatException.unmappable("The AI found no cut-off date in this file. Enter the cut-off"
+                    + " (acquisition) date and format it again.");
+        }
+        FormattedOutput output = CutoverAssembler.assemble(mapped, cutover, cutoff, dateSource);
+
+        String intro = "Formatted by AI from \"" + safeName(filename) + "\" for a building acquisition on " + cutoff
+                + ". Check every yellow cell and the notes below, then upload this workbook under Finance > Import"
+                + " Batches > Upload cut-over workbook. This Notes sheet is ignored by the import.";
+        byte[] workbook = TemplateWorkbookWriter.write(template, cutover, output, intro);
+
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (TemplateSchema.SheetSpec s : cutover.sheets()) counts.put(s.name(), output.rowCount(s.name()));
+        int sourceRows = tables.stream().mapToInt(t -> t.rows().size()).sum();
+        log.info("AI cut-over format: ext={}, bytes={}, tables={}, sourceRows={}, out={}, flagged={}, repairs={}",
+                SourceFileReader.extension(filename), bytes.length, tables.size(), sourceRows, counts,
+                output.flaggedCells(), parsed.repairs().size());
+
+        List<FormattedOutput.Note> notes = output.notes();
+        return new Formatted(workbook, outputName(filename), counts, output.flaggedCells(), notes.size(),
+                notes.size() > NOTES_IN_RESPONSE ? List.copyOf(notes.subList(0, NOTES_IN_RESPONSE)) : notes,
+                parsed.plan().assumptions(), false, cutoff.toString());
     }
 
     /**

@@ -5,7 +5,11 @@ import com.azure.core.http.HttpHeaders;
 import com.azure.core.http.HttpRequest;
 import com.azure.core.http.HttpResponse;
 import com.datagami.rentaxis.core.config.AzureOpenAIConfig;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -13,6 +17,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,6 +33,7 @@ class AzureOpenAIImportPlanClientTest {
     static final class FailingTransport implements HttpClient {
         final int status;
         final AtomicInteger requests = new AtomicInteger();
+        final AtomicReference<String> body = new AtomicReference<>();
 
         FailingTransport(int status) {
             this.status = status;
@@ -36,6 +42,7 @@ class AzureOpenAIImportPlanClientTest {
         @Override
         public Mono<HttpResponse> send(HttpRequest request) {
             requests.incrementAndGet();
+            if (request.getBodyAsBinaryData() != null) body.set(request.getBodyAsBinaryData().toString());
             return Mono.just(new Reply(request, status));
         }
     }
@@ -98,5 +105,46 @@ class AzureOpenAIImportPlanClientTest {
         FailingTransport transport = new FailingTransport(400);
         assertThat(failWith(transport).reason()).isEqualTo(AiFormatException.Reason.AI_FAILED);
         assertThat(transport.requests.get()).isEqualTo(1);
+    }
+
+    @Test
+    void theRequestCarriesTheOutputBudget() {
+        FailingTransport transport = new FailingTransport(400);
+        failWith(transport);
+        assertThat(transport.body.get()).contains("\"max_tokens\":" + AzureOpenAIImportPlanClient.MAX_OUTPUT_TOKENS);
+    }
+
+    /**
+     * The biggest plan the fixtures hold (two buildings, fourteen targets, every column
+     * object spelled out as the strict schema makes the model write it) fits the output
+     * budget with half as much again to spare: the reason the budget is not lower.
+     */
+    @Test
+    void aFullTwoBuildingCutOverPlanFitsTheOutputBudgetWithRoomToSpare() {
+        int tokens = AzureOpenAIImportPlanClient.estimateTokens(CutoffFixture.twoBuildingsPlan());
+        assertThat(tokens * 3 / 2).as("estimated plan tokens: %d", tokens)
+                .isLessThan(AzureOpenAIImportPlanClient.MAX_OUTPUT_TOKENS);
+    }
+
+    /**
+     * Production logged only "HttpResponseException": the status and the service's error
+     * code are what say a quota from an outage. Never the error's message or body, which
+     * can quote the request.
+     */
+    @Test
+    void aFailureLogsItsStatusAndErrorCodeButNotTheErrorMessage() {
+        Logger logger = (Logger) LoggerFactory.getLogger(AzureOpenAIImportPlanClient.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            failWith(new FailingTransport(429));
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list).extracting(ILoggingEvent::getFormattedMessage)
+                .anySatisfy(m -> assertThat(m).contains("status=429").contains("code=x")
+                        .contains("estPromptTokens=").contains("maxTokens=" + AzureOpenAIImportPlanClient.MAX_OUTPUT_TOKENS))
+                .allSatisfy(m -> assertThat(m).doesNotContain("\"no\"").doesNotContain("message"));
     }
 }

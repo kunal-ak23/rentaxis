@@ -7,6 +7,10 @@ import java.util.List;
  * rows themselves. Java applies it to every row ({@link PlanApplier}); the model only
  * ever sees a sample. Field names here are the JSON contract in {@link PlanPrompt#PLAN_SCHEMA}.
  *
+ * <p>{@code cutoffDate} is the cut-off (takeover) date a building handover file states,
+ * ISO yyyy-MM-dd, or "" — used only by the cut-over formatter, and only when it is a
+ * value some cell of the file actually holds ({@link MappingPlanParser}).</p>
+ *
  * <p>Source columns are referenced by letter (A, B, … AA), never by header text: headers
  * repeat, are blank, or are in Arabic, and a letter is unambiguous.</p>
  */
@@ -15,7 +19,8 @@ public record MappingPlan(
         String reason,
         List<SourceSpec> sources,
         List<TargetSpec> targets,
-        List<String> assumptions) {
+        List<String> assumptions,
+        String cutoffDate) {
 
     /**
      * Where the data sits in one source sheet. Rows are 1-based as the user sees them;

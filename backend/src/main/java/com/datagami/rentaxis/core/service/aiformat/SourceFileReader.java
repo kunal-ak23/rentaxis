@@ -197,6 +197,9 @@ public final class SourceFileReader {
                 if (row != null) {
                     int lastCell = Math.min(row.getLastCellNum(), MAX_COLUMNS);
                     for (int c = 0; c < lastCell; c++) cells.add(clip(render(row.getCell(c))));
+                    // Formatting run out to the sheet's last column (XFD) leaves empty cells
+                    // that would make every row look 120 columns wide; they are not data.
+                    trimTrailingBlankCells(cells);
                 }
                 boolean blank = cells.stream().allMatch(String::isBlank);
                 // A data row past the cap refuses now, before the rest of the sheet is read;
@@ -558,6 +561,10 @@ public final class SourceFileReader {
         while (!rows.isEmpty() && rows.get(rows.size() - 1).stream().allMatch(v -> v == null || v.isBlank())) {
             rows.remove(rows.size() - 1);
         }
+    }
+
+    private static void trimTrailingBlankCells(List<String> cells) {
+        while (!cells.isEmpty() && cells.get(cells.size() - 1).isBlank()) cells.remove(cells.size() - 1);
     }
 
     private static List<String> capColumns(List<String> cells) {

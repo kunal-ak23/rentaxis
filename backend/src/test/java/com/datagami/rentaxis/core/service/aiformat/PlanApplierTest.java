@@ -184,6 +184,43 @@ class PlanApplierTest {
         assertThat(o.rowsBySheet().get("Tenancy Contracts").get(1).flags()[start]).isNull();
     }
 
+    /**
+     * Two cash payments of the same amount on the same day, on two rows of a cheque list,
+     * are two payments: a target with repeated groups never collapses rows that came from
+     * different source rows (real handover file: two replacement cash rows became one).
+     */
+    @Test
+    void identicalInstalmentsOnDifferentRowsAreBothKept() {
+        SourceTable t = new SourceTable("pdc", List.of(
+                List.of("Unit", "Amount", "Date"),
+                List.of("511", "9800", "2026-09-19"),
+                List.of("511", "9800", "2026-09-19")));
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Cheques","sourceSheet":"pdc","dedupeBy":[],"columns":[%s],
+                  "groups":[{"label":"1","columns":[%s,%s]}]}]}""".formatted(
+                ClientStyleFixture.src("UnitNumber", "A"), ClientStyleFixture.src("Amount", "B"),
+                ClientStyleFixture.src("DueDate", "C"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        assertThat(o.rowsBySheet().get("Cheques")).hasSize(2);
+    }
+
+    /** A list with no header row ("pending pdc"): headerRow 0, and its first row is data. */
+    @Test
+    void headerRowZeroReadsAHeaderlessListFromItsFirstRow() {
+        SourceTable t = new SourceTable("pending", List.of(List.of("101", "x"), List.of("102", "y")));
+        String plan = """
+                {"canExpress":true,"reason":"","assumptions":[],
+                 "sources":[{"sheet":"pending","headerRow":0,"firstDataRow":1,"lastDataRow":0,"skipIfBlank":[]}],
+                 "targets":[{"sheet":"Units","sourceSheet":"pending","dedupeBy":[],"groups":[],
+                  "columns":[%s]}]}""".formatted(ClientStyleFixture.src("UnitNumber", "A"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        int unit = schema.sheet("Units").orElseThrow().column("UnitNumber").orElseThrow().index();
+        assertThat(o.rowsBySheet().get("Units")).extracting(r -> r.values()[unit]).containsExactly("101", "102");
+    }
+
     @Test
     void aValueOutsideTheDropdownIsKeptAndHighlighted() {
         SourceTable t = new SourceTable("S", List.of(List.of("Unit", "Mode"), List.of("101", "Crypto")));
