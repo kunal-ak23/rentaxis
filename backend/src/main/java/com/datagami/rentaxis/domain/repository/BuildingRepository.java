@@ -10,4 +10,9 @@ import java.util.UUID;
 @Repository
 public interface BuildingRepository extends JpaRepository<Building, UUID> {
     List<Building> findByPropertyId(UUID propertyId);
+
+    /** How many buildings each of these properties has: {@code [UUID propertyId, Long count]}. */
+    @org.springframework.data.jpa.repository.Query(
+            "select b.property.id, count(b) from Building b where b.property.id in :ids group by b.property.id")
+    List<Object[]> countByPropertyIds(@org.springframework.data.repository.query.Param("ids") java.util.Collection<UUID> ids);
 }
