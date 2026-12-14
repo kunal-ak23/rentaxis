@@ -108,6 +108,17 @@ describe("voucher list", () => {
         expect(pay).toHaveTextContent("750.00");
     });
 
+    it("offers Print (English or Arabic) on a payment voucher's row, and not on an invoice's", async () => {
+        renderList();
+        const print = await screen.findByTestId("print-voucher-v-pay");
+        expect(print).toHaveTextContent(en.Vouchers.printVoucher);
+        fireEvent.click(print);
+        expect((await screen.findAllByRole("menuitem")).map(i => i.textContent))
+            .toEqual([en.Reports.exportPdfEn, en.Reports.exportPdfAr]);
+        expect(screen.queryByTestId("print-voucher-v-posted")).toBeNull();
+        expect(screen.queryByTestId("print-voucher-v-draft")).toBeNull();
+    });
+
     /** The number IS the journal's entry number, taken at posting time. */
     it("shows no document number on a draft", async () => {
         renderList();

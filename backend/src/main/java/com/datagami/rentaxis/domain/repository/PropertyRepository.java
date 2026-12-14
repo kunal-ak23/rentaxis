@@ -31,6 +31,28 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
         """)
     long countInScope(@Param("unrestricted") boolean unrestricted,
                       @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * Portfolio dashboard tiles: {@code [UUID id, String nameEn, String nameAr, String code]}
+     * of each property the caller may see, oldest first (the order they were set up or
+     * imported in). Bound to the organisation in SQL; {@code allTenants} is a SUPER_ADMIN
+     * with none selected. {@code propertyIds} is never empty (a sentinel when unrestricted).
+     */
+    @Query(value = """
+        select p.id, p.name_en, p.name_ar, p.code from properties p
+        where (:allTenants = true or p.tenant_id = :tenantId)
+          and (:unrestricted = true or p.id in (:propertyIds))
+        order by p.created_at asc, p.name_en asc, p.id asc
+        """, nativeQuery = true)
+    List<Object[]> dashboardTilesInScope(@Param("tenantId") UUID tenantId,
+                                         @Param("allTenants") boolean allTenants,
+                                         @Param("unrestricted") boolean unrestricted,
+                                         @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** The property if it is this organisation's ({@code allTenants}: a SUPER_ADMIN with none selected). */
+    @Query("select p from Property p where p.id = :id and (:allTenants = true or p.tenantId = :tenantId)")
+    java.util.Optional<Property> findInTenant(@Param("id") UUID id, @Param("tenantId") UUID tenantId,
+                                              @Param("allTenants") boolean allTenants);
     /**
      * @deprecated Relies on the {@code tenantFilter} Hibernate filter being
      *     enabled by {@code TenantAspect} on the current session. That works

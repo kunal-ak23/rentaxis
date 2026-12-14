@@ -41,6 +41,41 @@ import java.util.UUID;
 public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
 
     /**
+     * The dashboard's "pending this month" as a where clause over {@code Cheque c}: rows in
+     * {@code :statuses} maturing in {@code [:from, :toExclusive)} on a lease past signature,
+     * within the caller's properties. Shared by the summary and its per-property breakdown.
+     */
+    String STATUS_DATED_IN_SCOPE = """
+        c.status in :statuses
+          and c.status <> com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT
+          and c.chequeDate >= :from and c.chequeDate < :toExclusive
+          and c.lease.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
+                                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
+          and (:unrestricted = true or c.property.id in :propertyIds)
+        """;
+
+    /** {@link #aggregateMonthly}'s two sums: every live row ("expected") and the CLEARED ones ("collected"). */
+    String MONTHLY_SUMS = """
+        coalesce(sum(c.amount), 0),
+               coalesce(sum(case when c.status = com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CLEARED
+                                 then c.amount else 0 end), 0)
+        """;
+
+    /** {@link #aggregateMonthly}'s rows: live instruments dated in {@code [:from, :toExclusive)}, within the caller's properties. */
+    String MONTHLY_IN_SCOPE = """
+        c.chequeDate >= :from and c.chequeDate < :toExclusive
+          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.RETURNED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REPLACED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.TRANSFERRED)
+          and c.lease.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
+                                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
+          and (:unrestricted = true or c.property.id in :propertyIds)
+          and c.settledBeforeAcquisition = false
+        """;
+
+    /**
      * What makes a row part of the <em>register</em> rather than of a lease's grid.
      *
      * <p>A {@code DRAFT} cheque is a proposal: it has no {@code PDR} behind it and
@@ -437,20 +472,30 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
      * Value of the rows in these statuses maturing in {@code [from, toExclusive)} —
      * what the dashboard means by "expected this month".
      */
-    @Query("""
-        select coalesce(sum(c.amount), 0) from Cheque c
-        where c.status in :statuses
-          and c.status <> com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT
-          and c.chequeDate >= :from and c.chequeDate < :toExclusive
-          and c.lease.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
-                                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
-          and (:unrestricted = true or c.property.id in :propertyIds)
-        """)
+    @Query("select coalesce(sum(c.amount), 0) from Cheque c where " + STATUS_DATED_IN_SCOPE)
     BigDecimal sumByStatusInAndChequeDateBetween(@Param("statuses") Collection<ChequeStatus> statuses,
                                                  @Param("from") LocalDate from,
                                                  @Param("toExclusive") LocalDate toExclusive,
                                                  @Param("unrestricted") boolean unrestricted,
                                                  @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #sumByStatusInAndChequeDateBetween} per month: {@code [String yyyy-MM, BigDecimal amount]}. */
+    @Query("select function('to_char', c.chequeDate, 'YYYY-MM'), coalesce(sum(c.amount), 0) from Cheque c where "
+            + STATUS_DATED_IN_SCOPE + " group by function('to_char', c.chequeDate, 'YYYY-MM')")
+    List<Object[]> sumByStatusInByMonth(@Param("statuses") Collection<ChequeStatus> statuses,
+                                        @Param("from") LocalDate from,
+                                        @Param("toExclusive") LocalDate toExclusive,
+                                        @Param("unrestricted") boolean unrestricted,
+                                        @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #sumByStatusInAndChequeDateBetween} per property: {@code [UUID propertyId, BigDecimal amount]}. */
+    @Query("select c.property.id, coalesce(sum(c.amount), 0) from Cheque c where " + STATUS_DATED_IN_SCOPE
+            + " group by c.property.id")
+    List<Object[]> sumByStatusInAndChequeDateBetweenByProperty(@Param("statuses") Collection<ChequeStatus> statuses,
+                                                               @Param("from") LocalDate from,
+                                                               @Param("toExclusive") LocalDate toExclusive,
+                                                               @Param("unrestricted") boolean unrestricted,
+                                                               @Param("propertyIds") Collection<UUID> propertyIds);
 
     /**
      * The register's most recent movements, newest first — the dashboard's activity
@@ -580,28 +625,24 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
      * from both: a replaced cheque and its replacement are the same money, and
      * counting each would double the month.</p>
      */
-    @Query("""
-        select function('to_char', c.chequeDate, 'YYYY-MM'),
-               coalesce(sum(c.amount), 0),
-               coalesce(sum(case when c.status = com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CLEARED
-                                 then c.amount else 0 end), 0)
-        from Cheque c
-        where c.chequeDate >= :from and c.chequeDate < :toExclusive
-          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT,
-                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED,
-                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.RETURNED,
-                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REPLACED,
-                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.TRANSFERRED)
-          and c.lease.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
-                                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
-          and (:unrestricted = true or c.property.id in :propertyIds)
-          and c.settledBeforeAcquisition = false
-        group by function('to_char', c.chequeDate, 'YYYY-MM')
-        """)
+    @Query("select function('to_char', c.chequeDate, 'YYYY-MM'), " + MONTHLY_SUMS + " from Cheque c where "
+            + MONTHLY_IN_SCOPE + " group by function('to_char', c.chequeDate, 'YYYY-MM')")
     List<Object[]> aggregateMonthly(@Param("from") LocalDate from,
                                     @Param("toExclusive") LocalDate toExclusive,
                                     @Param("unrestricted") boolean unrestricted,
                                     @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * {@link #aggregateMonthly} per property:
+     * {@code [UUID propertyId, String yyyy-MM, BigDecimal expected, BigDecimal collected]}.
+     */
+    @Query("select c.property.id, function('to_char', c.chequeDate, 'YYYY-MM'), " + MONTHLY_SUMS
+            + " from Cheque c where " + MONTHLY_IN_SCOPE
+            + " group by c.property.id, function('to_char', c.chequeDate, 'YYYY-MM')")
+    List<Object[]> aggregateMonthlyByProperty(@Param("from") LocalDate from,
+                                              @Param("toExclusive") LocalDate toExclusive,
+                                              @Param("unrestricted") boolean unrestricted,
+                                              @Param("propertyIds") Collection<UUID> propertyIds);
 
     /**
      * The reminder job's list: live instruments maturing on one date. Bounded by
@@ -811,6 +852,22 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                         @Param("propertyId") UUID propertyId,
                         @Param("unrestricted") boolean unrestricted,
                         @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * {@link #dueTotals}'s overdue amount per property, over the same {@link #OPEN_DUE_CTE}:
+     * {@code [UUID propertyId, BigDecimal overdueAmount]}. Properties with nothing overdue are absent.
+     */
+    @Query(value = OPEN_DUE_CTE + """
+        select o.property_id, coalesce(sum(o.open_amount), 0)
+        from open_due o where o.open_amount > 0 and o.overdue
+        group by o.property_id
+        """, nativeQuery = true)
+    List<Object[]> overdueByProperty(@Param("tenantId") UUID tenantId,
+                                     @Param("allTenants") boolean allTenants,
+                                     @Param("today") LocalDate today,
+                                     @Param("propertyId") UUID propertyId,
+                                     @Param("unrestricted") boolean unrestricted,
+                                     @Param("propertyIds") Collection<UUID> propertyIds);
 
     /** One aging-report row: a due row with something still open. */
     interface OpenDueRow {

@@ -13,9 +13,9 @@ function topmostModal(): Element | null {
 
 /**
  * A panel that slides in from the inline end (the right in English, the left
- * in Arabic). The contract page opens Assignment and Write off in it, and the
- * unit status board its unit details. Esc, the backdrop and the close button
- * all close it; focus moves into it on open, stays inside while it is the top
+ * in Arabic). The contract page opens Assignment and Write off in it. Esc,
+ * the backdrop and the close button all close it; focus moves into it on
+ * open, stays inside while it is the top
  * dialog (Tab and Shift+Tab wrap), and goes back where it was on close. A
  * dialog opened from inside it gets Esc first (PR #368 R1 P3-4).
  */

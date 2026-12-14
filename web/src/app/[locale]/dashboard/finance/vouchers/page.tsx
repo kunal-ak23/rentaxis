@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { Pagination } from "@/components/ui/Pagination";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import VoucherPrintMenu from "@/components/finance/VoucherPrintMenu";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { ApiError } from "@/lib/api/facilities";
 import { fmtAmount } from "@/lib/api/ledger";
@@ -378,6 +379,10 @@ export default function VoucherListPage() {
                                                             </Link>
                                                         )}
                                                     </>
+                                                )}
+                                                {v.docType === "BPV" && (
+                                                    <VoucherPrintMenu voucherId={v.id} voucherNumber={v.voucherNumber}
+                                                        testId={`print-voucher-${v.id}`} />
                                                 )}
                                             </div>
                                         </td>

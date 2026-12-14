@@ -30,7 +30,6 @@ vi.mock("@/i18n/routing", () => ({
     ),
 }));
 vi.mock("@/components/dashboard/TodayList", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/UnitStatusBoard", () => ({ default: () => null }));
 
 import DashboardPage from "../page";
 
@@ -48,7 +47,8 @@ const fetchMock = vi.fn(async (url: unknown) => {
     if (u.includes("/monthly-collections")) return { ok: true, status: 200, json: async () => [] };
     return { ok: true, status: 200, json: async () => ({ content: [], totalElements: 0 }) };
 });
-const dashboardCalls = () => fetchMock.mock.calls.map(c => String(c[0])).filter(u => u.includes("/dashboard/"));
+// The path only: every dashboard read now carries the picked month (?month=YYYY-MM).
+const dashboardCalls = () => fetchMock.mock.calls.map(c => String(c[0]).split("?")[0]).filter(u => u.includes("/dashboard/"));
 
 function renderPage(messages: typeof en = en, locale = "en") {
     return render(
@@ -96,7 +96,8 @@ describe("Home — roles without the summary (sandbox role test M4)", () => {
         session.role = r;
         renderPage();
         await waitFor(() => expect(dashboardCalls()).toEqual(
-            expect.arrayContaining(["/api/proxy/v1/dashboard/summary", "/api/proxy/v1/dashboard/monthly-collections"])));
+            expect.arrayContaining(["/api/proxy/v1/dashboard/summary", "/api/proxy/v1/dashboard/monthly-collections",
+                "/api/proxy/v1/dashboard/properties"])));
         expect(await screen.findByTestId("kpi-overdue")).toBeInTheDocument();
         expect(screen.queryByTestId("home-limited")).toBeNull();
     });

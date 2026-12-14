@@ -2,6 +2,7 @@ package com.datagami.rentaxis.domain.repository;
 
 import com.datagami.rentaxis.core.util.NaturalOrderComparator;
 import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.enums.UnitStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
@@ -72,6 +73,44 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
         """)
     List<Object[]> countByStatusInScope(@Param("unrestricted") boolean unrestricted,
                                         @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #countByStatusInScope} per property: {@code [UUID propertyId, UnitStatus, Long count]}. */
+    @Query("""
+        select u.property.id, u.status, count(u) from Unit u
+        where (:unrestricted = true or u.property.id in :propertyIds)
+        group by u.property.id, u.status
+        """)
+    List<Object[]> countByPropertyAndStatusInScope(@Param("unrestricted") boolean unrestricted,
+                                                   @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * The units with a stored {@code status}, within the caller's properties:
+     * {@code [UUID unitId, UUID propertyId]}. The dashboard counts a MAINTENANCE unit as
+     * "maintenance" only when no lease occupies or reserves it (a leased unit keeps its
+     * MAINTENANCE flag, see {@code LeaseService.applyHolder}), so it needs the ids.
+     */
+    @Query("""
+        select u.id, u.property.id from Unit u
+        where u.status = :status
+          and (:unrestricted = true or u.property.id in :propertyIds)
+        """)
+    List<Object[]> unitPropertyIdsWithStatusInScope(@Param("status") UnitStatus status,
+                                                    @Param("unrestricted") boolean unrestricted,
+                                                    @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /**
+     * Portfolio dashboard: one property's units as plain columns —
+     * {@code [UUID id, String unitNumber, UUID buildingId, String buildingNameEn,
+     * String buildingNameAr, UnitStatus status]}. Bound to the organisation here as well
+     * as by the tenant filter; {@code allTenants} is a SUPER_ADMIN with none selected.
+     */
+    @Query("""
+        select u.id, u.unitNumber, b.id, b.nameEn, b.nameAr, u.status from Unit u left join u.building b
+        where u.property.id = :propertyId and (:allTenants = true or u.tenantId = :tenantId)
+        """)
+    List<Object[]> dashboardRowsOfProperty(@Param("propertyId") UUID propertyId,
+                                           @Param("tenantId") UUID tenantId,
+                                           @Param("allTenants") boolean allTenants);
 
     @EntityGraph(attributePaths = "property")
     List<Unit> findByIdIn(Collection<UUID> ids);

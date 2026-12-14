@@ -5,6 +5,7 @@ import com.datagami.rentaxis.api.dto.ledger.LedgerRowDTO;
 import com.datagami.rentaxis.api.dto.payables.AdvanceDTO;
 import com.datagami.rentaxis.api.dto.payables.OpenItemDTO;
 import com.datagami.rentaxis.core.util.PdfResourcePolicy;
+import com.datagami.rentaxis.core.util.PdfBidi;
 import com.datagami.rentaxis.core.util.PdfRow;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.core.io.ClassPathResource;
@@ -165,6 +166,7 @@ public class SupplierStatementPdfRenderer {
                 .append("th { background: #f4f4f4; font-size: 8pt; } td.num, th.num { text-align: " + end + "; } .num span, .ltr { direction: ltr; unicode-bidi: embed; }")
                 .append("tr.total td { font-weight: bold; border-top: 1px solid #999; } .note { color: #666; font-size: 8pt; margin-top: 1mm; }")
                 .append(".footer { margin-top: 6mm; font-size: 8pt; color: #555; }")
+                .append(PdfBidi.CSS)
                 .append("</style></head><body>");
         String name = ar && s.vendorNameAr() != null && !s.vendorNameAr().isBlank() ? s.vendorNameAr() : s.vendorName();
         b.append("<h1>").append(esc(label("title", ar))).append("</h1>");
@@ -186,8 +188,9 @@ public class SupplierStatementPdfRenderer {
                 num(balance(g.openingBalance(), ar)))).append("</tr>");
         for (LedgerRowDTO r : g.rows()) {
             String text = r.narration() != null && !r.narration().isBlank() ? r.narration() : r.particular();
-            b.append("<tr>").append(PdfRow.cells(ar, "<td><span class=\"ltr\">" + DAY.format(r.entryDate()) + "</span></td>",
-                    "<td>" + esc(r.entryNumber()) + "</td>", "<td>" + esc(r.docType()) + "</td>", "<td>" + esc(text) + "</td>",
+            b.append("<tr>").append(PdfRow.cells(ar, "<td>" + PdfBidi.nowrap(DAY.format(r.entryDate())) + "</td>",
+                    "<td>" + cell(r.entryNumber(), ar) + "</td>", "<td>" + cell(r.docType(), ar) + "</td>",
+                    "<td>" + cell(text, ar) + "</td>",
                     num(amount(r.debit())), num(amount(r.credit())), num(balance(r.balance(), ar)))).append("</tr>");
         }
         b.append("<tr class=\"total\">").append(PdfRow.cells(ar, "<td colspan=\"4\">" + esc(label("closing", ar)) + "</td>",
@@ -207,10 +210,10 @@ public class SupplierStatementPdfRenderer {
                     th(label("gross", ar), true), th(label("paid", ar), true), th(label("open", ar), true))).append("</tr>");
             for (OpenItemDTO i : s.openItems()) {
                 totalOpen = totalOpen.add(i.open());
-                b.append("<tr>").append(PdfRow.cells(ar, "<td>" + esc(i.invoiceNumber()) + "</td>",
-                        "<td>" + esc(i.docNumber()) + "</td>",
-                        "<td><span class=\"ltr\">" + DAY.format(i.invoiceDate()) + "</span></td>",
-                        "<td><span class=\"ltr\">" + DAY.format(i.dueDate()) + "</span></td>",
+                b.append("<tr>").append(PdfRow.cells(ar, "<td>" + cell(i.invoiceNumber(), ar) + "</td>",
+                        "<td>" + cell(i.docNumber(), ar) + "</td>",
+                        "<td>" + PdfBidi.nowrap(DAY.format(i.invoiceDate())) + "</td>",
+                        "<td>" + PdfBidi.nowrap(DAY.format(i.dueDate())) + "</td>",
                         num(String.valueOf(i.daysOverdue())), num(amount(i.gross())), num(amount(i.allocated())),
                         num(amount(i.open())))).append("</tr>");
             }
@@ -226,8 +229,8 @@ public class SupplierStatementPdfRenderer {
                             th(label("paid", ar), true), th(label("unallocated", ar), true))).append("</tr>");
             for (AdvanceDTO a : s.advances()) {
                 totalAdvance = totalAdvance.add(a.unallocated());
-                b.append("<tr>").append(PdfRow.cells(ar, "<td>" + esc(a.voucherNumber()) + "</td>",
-                        "<td><span class=\"ltr\">" + DAY.format(a.docDate()) + "</span></td>", num(amount(a.paid())),
+                b.append("<tr>").append(PdfRow.cells(ar, "<td>" + cell(a.voucherNumber(), ar) + "</td>",
+                        "<td>" + PdfBidi.nowrap(DAY.format(a.docDate())) + "</td>", num(amount(a.paid())),
                         num(amount(a.unallocated())))).append("</tr>");
             }
             b.append("</table>");
@@ -255,6 +258,11 @@ public class SupplierStatementPdfRenderer {
         }
         b.append("</div></body></html>");
         return b.toString();
+    }
+
+    /** A text cell's markup: on the Arabic page, Latin-only text is its own left-to-right block ({@link PdfBidi}). */
+    private static String cell(String text, boolean ar) {
+        return PdfBidi.cell(esc(text), text, ar);
     }
 
     private static String th(String text, boolean numeric) {

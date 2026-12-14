@@ -1,5 +1,6 @@
 package com.datagami.rentaxis.core.service.report;
 
+import com.datagami.rentaxis.core.util.PdfBidi;
 import com.datagami.rentaxis.core.util.PdfResourcePolicy;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.core.io.ClassPathResource;
@@ -120,6 +121,7 @@ public final class ReportPdf {
                 .append("th { background: #f4f4f4; font-size: 7.5pt; } td.num, th.num { text-align: ").append(end).append("; }")
                 .append(".num span { direction: ltr; unicode-bidi: embed; }")
                 .append("span.ltr { direction: ltr; unicode-bidi: embed; }")
+                .append(PdfBidi.CSS)
                 .append("tr.HEAD td { font-weight: bold; background: #fafafa; } tr.STRONG td { font-weight: bold; }")
                 .append("tr.TOTAL td { font-weight: bold; border-top: 1px solid #1B1B1B; }")
                 .append("tr.OK td { color: #1a7f37; font-weight: bold; } tr.BAD td { color: #b42318; font-weight: bold; }")
@@ -161,7 +163,7 @@ public final class ReportPdf {
                 int first = span > 1 ? span : 0;
                 if (span > 1 && !ar) spanningLabel(b, r, span);
                 for (int i = first; i < cols; i++) {
-                    cell(b, t, r, ar ? cols - 1 - (i - first) : i);
+                    cell(b, t, r, ar ? cols - 1 - (i - first) : i, ar);
                 }
                 if (span > 1 && ar) spanningLabel(b, r, span);
                 b.append("</tr>");
@@ -180,17 +182,21 @@ public final class ReportPdf {
     }
 
     /** Column {@code c} of a row; an amount sits in an LTR span. */
-    private static void cell(StringBuilder b, Table t, Row r, int c) {
+    private static void cell(StringBuilder b, Table t, Row r, int c, boolean ar) {
         String v = c < r.cells().size() ? r.cells().get(c) : "";
         boolean n = num(t, c);
-        // An id or code ("101 (TWR)", "PDR-26/3") keeps its left-to-right order inside an RTL page. A span, not
-        // an LRM mark: the shared sanitiser strips bidi controls from the HTML.
-        boolean ltr = !n && t.ltr() != null && c < t.ltr().size() && Boolean.TRUE.equals(t.ltr().get(c)) && !v.isEmpty();
         b.append("<td").append(n ? " class=\"num\"" : "").append(">");
-        if (n) b.append("<span>");
-        if (ltr) b.append("<span class=\"ltr\">");
-        b.append(esc(v));
-        if (n || ltr) b.append("</span>");
+        if (n) {
+            b.append("<span>").append(esc(v)).append("</span>");
+        } else if (ar) {
+            // On an Arabic page any Latin-only text ("101 (TWR)", "PDR-26/3", an English narration "Rent (Feb)") is
+            // its own left-to-right block: a span changes nothing in openhtmltopdf, and in the cell's right-to-left
+            // paragraph its edge punctuation printed mirrored on the wrong side ({@link PdfBidi}).
+            b.append(PdfBidi.cell(esc(v), v, true));
+        } else {
+            boolean ltr = t.ltr() != null && c < t.ltr().size() && Boolean.TRUE.equals(t.ltr().get(c)) && !v.isEmpty();
+            b.append(ltr ? "<span class=\"ltr\">" + esc(v) + "</span>" : esc(v));
+        }
         b.append("</td>");
     }
 

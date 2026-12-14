@@ -39,7 +39,7 @@ public class DashboardService {
      * have not arrived. A bounced cheque is not here — it has been superseded or is
      * about to be, and it is counted as overdue instead.
      */
-    private static final Set<ChequeStatus> OUTSTANDING =
+    static final Set<ChequeStatus> OUTSTANDING =
             EnumSet.of(ChequeStatus.REGISTERED, ChequeStatus.DEPOSITED, ChequeStatus.ONLINE_PENDING);
 
     /** How many rows the activity feed shows. */
@@ -68,6 +68,19 @@ public class DashboardService {
      */
     @Transactional(readOnly = true)
     public DashboardSummaryDTO getSummary() {
+        return getSummary(null);
+    }
+
+    /**
+     * {@link #getSummary()} with the month's money read for {@code month} (null: this
+     * month). Only the figures defined over a calendar month move with it — due,
+     * collected and pending for the month, and what cleared in it and the month before.
+     * Occupancy, expiring, overdue and the all-time totals are as of today whatever the
+     * month: they are positions, not flows, and the register cannot say what was
+     * overdue on a past date.
+     */
+    @Transactional(readOnly = true)
+    public DashboardSummaryDTO getSummary(YearMonth month) {
         DashboardSummaryDTO summary = new DashboardSummaryDTO();
         Scope scope = scope();
         // The landlord's day: the JVM default zone is app.time-zone (Asia/Dubai,
@@ -85,12 +98,7 @@ public class DashboardService {
         if (!scope.blocked()) {
             for (Object[] row : unitRepository.countByStatusInScope(
                     scope.unrestricted(), scope.propertyIds())) {
-                UnitStatus status = (UnitStatus) row[0];
-                long count = ((Number) row[1]).longValue();
-                totalUnits += count;
-                if (status == UnitStatus.MAINTENANCE) {
-                    maintenanceCount = count;
-                }
+                totalUnits += ((Number) row[1]).longValue();
             }
             // F14-01: occupied means a posted lease whose term covers today, not
             // unit.status — posting flips the unit to OCCUPIED the day the contract
@@ -98,9 +106,18 @@ public class DashboardService {
             java.util.Set<java.util.UUID> occupied = new java.util.HashSet<>(leaseRepository.unitIdsOccupiedOnInScope(
                     today, scope.unrestricted(), scope.propertyIds()));
             occupiedCount = occupied.size();
-            reservedCount = leaseRepository.unitIdsReservedAfterInScope(
-                    today, scope.unrestricted(), scope.propertyIds()).stream()
-                    .filter(id -> !occupied.contains(id)).count();
+            java.util.Set<java.util.UUID> reserved = new java.util.HashSet<>(leaseRepository.unitIdsReservedAfterInScope(
+                    today, scope.unrestricted(), scope.propertyIds()));
+            reserved.removeAll(occupied);
+            reservedCount = reserved.size();
+            // A leased unit keeps its MAINTENANCE flag (LeaseService.applyHolder): it is
+            // occupied or reserved first, as the portfolio dashboard's unit table reads it,
+            // so it is not taken off the vacant count twice.
+            maintenanceCount = unitRepository.unitPropertyIdsWithStatusInScope(
+                    UnitStatus.MAINTENANCE, scope.unrestricted(), scope.propertyIds()).stream()
+                    .map(row -> (java.util.UUID) row[0])
+                    .filter(id -> !occupied.contains(id) && !reserved.contains(id))
+                    .count();
         }
         long vacantCount = Math.max(0, totalUnits - occupiedCount - reservedCount - maintenanceCount);
         summary.setTotalUnits((int) totalUnits);
@@ -145,7 +162,7 @@ public class DashboardService {
         // money owed, and every query here excludes them. A property manager's
         // totals have to equal what they see on /api/v1/cheques for the same
         // properties, which is why the scope resolved above is the one used here.
-        LocalDate monthStart = today.withDayOfMonth(1);
+        LocalDate monthStart = month == null ? today.withDayOfMonth(1) : month.atDay(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
 
         Map<ChequeStatus, BigDecimal> byStatus = new EnumMap<>(ChequeStatus.class);
@@ -261,17 +278,26 @@ public class DashboardService {
      * every query rather than asking Postgres to match an empty {@code in} list.</p>
      */
     private Scope scope() {
-        List<java.util.UUID> visible = leaseAccessPolicy.visiblePropertyIds();
-        if (visible == null) {
-            return new Scope(true, List.of(), false);
-        }
-        if (visible.isEmpty()) {
-            return new Scope(false, List.of(), true);
-        }
-        return new Scope(false, visible, false);
+        return Scope.of(leaseAccessPolicy);
     }
 
-    private record Scope(boolean unrestricted, List<java.util.UUID> propertyIds, boolean blocked) {
+    /** Everything, these properties, or nothing ({@code blocked}). Shared with {@link PortfolioDashboardService}. */
+    record Scope(boolean unrestricted, List<java.util.UUID> propertyIds, boolean blocked) {
+        static Scope of(LeaseAccessPolicy policy) {
+            List<java.util.UUID> visible = policy.visiblePropertyIds();
+            if (visible == null) {
+                return new Scope(true, List.of(), false);
+            }
+            if (visible.isEmpty()) {
+                return new Scope(false, List.of(), true);
+            }
+            return new Scope(false, visible, false);
+        }
+
+        /** {@code propertyIds} for a JPQL {@code in} list: never empty. */
+        java.util.Collection<java.util.UUID> sqlIds() {
+            return com.datagami.rentaxis.core.util.Search.scopeIds(propertyIds);
+        }
     }
 
     /**
@@ -281,7 +307,13 @@ public class DashboardService {
      */
     @Transactional(readOnly = true)
     public List<MonthlyCollectionDTO> getMonthlyCollections() {
-        YearMonth current = YearMonth.from(LocalDate.now());
+        return getMonthlyCollections(null);
+    }
+
+    /** The twelve months ending with {@code endMonth} (null: this month). */
+    @Transactional(readOnly = true)
+    public List<MonthlyCollectionDTO> getMonthlyCollections(YearMonth endMonth) {
+        YearMonth current = endMonth == null ? YearMonth.from(LocalDate.now()) : endMonth;
         YearMonth start = current.minusMonths(11);
         LocalDate from = start.atDay(1);
         LocalDate toExclusive = current.plusMonths(1).atDay(1);
@@ -294,16 +326,23 @@ public class DashboardService {
             String ym = (String) row[0];
             BigDecimal expected = row[1] != null ? (BigDecimal) row[1] : BigDecimal.ZERO;
             BigDecimal collected = row[2] != null ? (BigDecimal) row[2] : BigDecimal.ZERO;
-            byYm.put(ym, new BigDecimal[]{expected, collected});
+            byYm.put(ym, new BigDecimal[]{expected, collected, BigDecimal.ZERO});
+        }
+        // The pending card's basis, month by month (its sparkline).
+        for (Object[] row : scope.blocked() ? List.<Object[]>of()
+                : chequeRepository.sumByStatusInByMonth(OUTSTANDING, from, toExclusive,
+                        scope.unrestricted(), scope.propertyIds())) {
+            BigDecimal pending = row[1] != null ? (BigDecimal) row[1] : BigDecimal.ZERO;
+            byYm.computeIfAbsent((String) row[0], k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO})[2] = pending;
         }
 
         List<MonthlyCollectionDTO> series = new ArrayList<>(12);
         for (int i = 0; i < 12; i++) {
             YearMonth ym = start.plusMonths(i);
             String key = String.format("%04d-%02d", ym.getYear(), ym.getMonthValue());
-            BigDecimal[] vals = byYm.getOrDefault(key, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal[] vals = byYm.getOrDefault(key, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             String label = ym.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
-            series.add(new MonthlyCollectionDTO(label, key, vals[0], vals[1]));
+            series.add(new MonthlyCollectionDTO(label, key, vals[0], vals[1], vals[2]));
         }
         return series;
     }

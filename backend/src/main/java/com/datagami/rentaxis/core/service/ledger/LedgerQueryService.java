@@ -260,9 +260,19 @@ public class LedgerQueryService {
     }
 
     public AccountLedgerDTO vendorLedger(UUID vendorId, LocalDate from, LocalDate to) {
+        return vendorLedger(vendorId, from, to, MAX_ROWS);
+    }
+
+    /**
+     * A vendor's payable ledger with at most {@code cap} rows ({@code truncated} when it has more): the Supplier
+     * Ledger report reads up to its export format's row cap rather than the screen ledger's {@link #MAX_ROWS}.
+     */
+    public AccountLedgerDTO vendorLedger(UUID vendorId, LocalDate from, LocalDate to, int cap) {
         Vendor v = vendors.findById(vendorId).orElseThrow(() -> new NotFoundException("Vendor not found"));
         if (v.getPayableAccount() == null) throw new BusinessRuleViolationException("Vendor has no ledger account yet");
-        return accountLedger(v.getPayableAccount().getId(), new LedgerFilter(from, to, null, null, null, null));
+        LedgerFilter f = new LedgerFilter(from, to, null, null, null, null).normalised();
+        Account account = v.getPayableAccount();
+        return build(account, openings(List.of(account.getId()), f).getOrDefault(account.getId(), BigDecimal.ZERO), f, cap);
     }
 
     /**

@@ -61,6 +61,7 @@ export const IDENTITY_PARAMS: Record<string, string[]> = {
     "/dashboard/finance/vouchers/credit-note": ["id"],
     "/dashboard/finance/vouchers/purchase-invoice": ["id"],
     "/dashboard/finance/tenant-ledger": ["renterId"],
+    "/dashboard/finance/payables/supplier-ledger": ["vendorId"],
 };
 
 /** Path plus the route's identity parameters, in a stable order. */

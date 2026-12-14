@@ -38,7 +38,7 @@ describe("summary reports", () => {
         const backendKey: Record<string, string> = {
             "tenant-outstanding": "tenant-outstanding", "ar-ageing": "ar-ageing", "unit-receivables": "unit-receivables",
             "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid", "revenue-recognition": "revenue-recognition",
-            "lease-dump": "lease-dump",
+            "lease-dump": "lease-dump", "supplier-ledger": "supplier-ledger",
         };
         for (const key of Object.keys(SUMMARY_REPORTS)) {
             const entry = REPORT_CATALOG.find(r => r.key === backendKey[key]);
@@ -197,6 +197,56 @@ describe("summary reports", () => {
             role.current = "TENANT_USER";
             global.fetch = vi.fn() as typeof fetch;
             render(<SummaryReportPage report="lease-dump" />);
+            expect(global.fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("Supplier Ledger", () => {
+        const vendors = [{ id: "v2", nameEn: "Zenith Cleaning", nameAr: null }, { id: "v1", nameEn: "Coastline Maintenance LLC", nameAr: "الساحل للصيانة" }];
+        const respond = (calls: string[]) => {
+            global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+                calls.push(String(url));
+                const body = String(url).endsWith("/v1/vendors") ? vendors : grid;
+                return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+            }) as typeof fetch;
+        };
+
+        it("sits under Accounts Payable with the payables gate and all three formats", () => {
+            const entry = REPORT_CATALOG.find(r => r.key === "supplier-ledger")!;
+            expect(entry.nav).toEqual({ group: "payable", testId: "sidebar-supplier-ledger" });
+            expect(entry.href).toBe("/dashboard/finance/payables/supplier-ledger");
+            expect(entry.permission).toBe("canManagePayables");
+            expect(entry.formats).toEqual(["xlsx", "pdf", "csv"]);
+        });
+
+        it("reads the supplier and the period from the address, and sends the supplier with the files", () => {
+            expect(readSummaryQuery(new URLSearchParams("vendorId=v1&from=2026-08-01&to=2026-08-31"),
+                SUMMARY_REPORTS["supplier-ledger"], "2026-12-10"))
+                .toEqual({ vendorId: "v1", from: "2026-08-01", to: "2026-08-31" });
+            expect(summaryReportsApi.fileUrl("supplier-ledger", "pdf", { vendorId: "v1", from: "2026-08-01", to: "2026-08-31" }, "ar"))
+                .toBe("/api/proxy/v1/finance/reports/supplier-ledger.pdf?from=2026-08-01&to=2026-08-31&vendorId=v1&lang=ar");
+        });
+
+        it("asks for nothing until a supplier is picked, then loads that supplier's ledger", async () => {
+            const calls: string[] = [];
+            respond(calls);
+            render(<SummaryReportPage report="supplier-ledger" />);
+            expect(await screen.findByTestId("report-idle")).toHaveTextContent("Pick a supplier");
+            await waitFor(() => expect(screen.getAllByRole("option", { name: /Coastline|Zenith/ })).toHaveLength(2));
+            expect(calls.some(u => u.includes("/finance/reports/"))).toBe(false);
+            expect(screen.getByTestId("report-export")).toBeDisabled();
+
+            fireEvent.change(screen.getByTestId("summary-supplier"), { target: { value: "v1" } });
+            fireEvent.click(screen.getByTestId("summary-apply"));
+            await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+            expect(calls.find(u => u.includes("/finance/reports/supplier-ledger?"))).toContain("vendorId=v1");
+            expect(screen.getByTestId("report-export")).not.toBeDisabled();
+        });
+
+        it("refuses a property manager, and asks the server nothing", () => {
+            role.current = "PROPERTY_MANAGER";
+            global.fetch = vi.fn() as typeof fetch;
+            render(<SummaryReportPage report="supplier-ledger" />);
             expect(global.fetch).not.toHaveBeenCalled();
         });
     });

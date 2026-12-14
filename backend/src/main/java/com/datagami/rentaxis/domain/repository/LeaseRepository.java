@@ -23,6 +23,41 @@ import java.util.UUID;
 public interface LeaseRepository extends JpaRepository<Lease, UUID> {
 
     /**
+     * F14-01's "occupied on {@code :today}" as a where clause over {@code Lease l}: a posted
+     * lease covering the day, the end cut short by a termination date, within the caller's
+     * properties. Shared by the dashboard summary and its per-property breakdown so the
+     * two count occupancy by one definition.
+     */
+    String OCCUPIED_ON_IN_SCOPE = """
+        l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE,
+                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.NOTICE_GIVEN,
+                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.RENEWED,
+                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.TERMINATED,
+                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ON_HOLD)
+          and (l.status <> com.datagami.rentaxis.domain.entity.enums.LeaseStatus.TERMINATED or l.terminatedOn is not null)
+          and l.unit is not null
+          and (l.startDate is null or l.startDate <= :today)
+          and (l.status = com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ON_HOLD or coalesce(l.terminatedOn, l.endDate) >= :today)
+          and (:unrestricted = true or l.unit.property.id in :propertyIds)
+        """;
+
+    /** F14-01's "reserved after {@code :today}": a posted lease that starts later, within the caller's properties. */
+    String RESERVED_AFTER_IN_SCOPE = """
+        l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE,
+                     com.datagami.rentaxis.domain.entity.enums.LeaseStatus.NOTICE_GIVEN)
+          and l.unit is not null
+          and l.startDate > :today
+          and (:unrestricted = true or l.unit.property.id in :propertyIds)
+        """;
+
+    /** "Expiring": an ACTIVE lease ending inside {@code [:from, :to]}, within the caller's properties. */
+    String EXPIRING_IN_SCOPE = """
+        l.status = com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE
+          and l.endDate >= :from and l.endDate <= :to
+          and (:unrestricted = true or l.unit.property.id in :propertyIds)
+        """;
+
+    /**
      * Lease counts and contracted rent per status, within the caller's properties.
      *
      * <p>Returns {@code [LeaseStatus, Long count, BigDecimal rent]}. The dashboard
@@ -48,19 +83,7 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
      * by a termination date. A posted lease that starts later does not occupy the
      * unit yet. Distinct units, within the caller's properties.
      */
-    @Query("""
-        select distinct l.unit.id from Lease l
-        where l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE,
-                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.NOTICE_GIVEN,
-                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.RENEWED,
-                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.TERMINATED,
-                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ON_HOLD)
-          and (l.status <> com.datagami.rentaxis.domain.entity.enums.LeaseStatus.TERMINATED or l.terminatedOn is not null)
-          and l.unit is not null
-          and (l.startDate is null or l.startDate <= :today)
-          and (l.status = com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ON_HOLD or coalesce(l.terminatedOn, l.endDate) >= :today)
-          and (:unrestricted = true or l.unit.property.id in :propertyIds)
-        """)
+    @Query("select distinct l.unit.id from Lease l where " + OCCUPIED_ON_IN_SCOPE)
     List<UUID> unitIdsOccupiedOnInScope(@Param("today") LocalDate today,
                                         @Param("unrestricted") boolean unrestricted,
                                         @Param("propertyIds") Collection<UUID> propertyIds);
@@ -69,17 +92,30 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
      * F14-01: units with a posted lease that starts after {@code today} — reserved
      * (upcoming), whether or not a current lease also covers today.
      */
-    @Query("""
-        select distinct l.unit.id from Lease l
-        where l.status in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE,
-                           com.datagami.rentaxis.domain.entity.enums.LeaseStatus.NOTICE_GIVEN)
-          and l.unit is not null
-          and l.startDate > :today
-          and (:unrestricted = true or l.unit.property.id in :propertyIds)
-        """)
+    @Query("select distinct l.unit.id from Lease l where " + RESERVED_AFTER_IN_SCOPE)
     List<UUID> unitIdsReservedAfterInScope(@Param("today") LocalDate today,
                                            @Param("unrestricted") boolean unrestricted,
                                            @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #unitIdsOccupiedOnInScope} with each unit's property: {@code [UUID unitId, UUID propertyId]}. */
+    @Query("select distinct l.unit.id, l.unit.property.id from Lease l where " + OCCUPIED_ON_IN_SCOPE)
+    List<Object[]> unitPropertyIdsOccupiedOnInScope(@Param("today") LocalDate today,
+                                                    @Param("unrestricted") boolean unrestricted,
+                                                    @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #unitIdsReservedAfterInScope} with each unit's property: {@code [UUID unitId, UUID propertyId]}. */
+    @Query("select distinct l.unit.id, l.unit.property.id from Lease l where " + RESERVED_AFTER_IN_SCOPE)
+    List<Object[]> unitPropertyIdsReservedAfterInScope(@Param("today") LocalDate today,
+                                                       @Param("unrestricted") boolean unrestricted,
+                                                       @Param("propertyIds") Collection<UUID> propertyIds);
+
+    /** {@link #countExpiringInScope} per property: {@code [UUID propertyId, Long count]}. */
+    @Query("select l.unit.property.id, count(l) from Lease l where " + EXPIRING_IN_SCOPE
+            + " group by l.unit.property.id")
+    List<Object[]> countExpiringByPropertyInScope(@Param("from") LocalDate from,
+                                                  @Param("to") LocalDate to,
+                                                  @Param("unrestricted") boolean unrestricted,
+                                                  @Param("propertyIds") Collection<UUID> propertyIds);
 
     /** R2 N-1: posted live leases that start after {@code day} (they reserve their units). */
     @Query("""
@@ -122,12 +158,7 @@ public interface LeaseRepository extends JpaRepository<Lease, UUID> {
      * Live tenancies ending inside {@code [from, to]}, within the caller's
      * properties — the "expiring soon" tile.
      */
-    @Query("""
-        select count(l) from Lease l
-        where l.status = com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE
-          and l.endDate >= :from and l.endDate <= :to
-          and (:unrestricted = true or l.unit.property.id in :propertyIds)
-        """)
+    @Query("select count(l) from Lease l where " + EXPIRING_IN_SCOPE)
     long countExpiringInScope(@Param("from") LocalDate from,
                               @Param("to") LocalDate to,
                               @Param("unrestricted") boolean unrestricted,
