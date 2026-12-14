@@ -123,12 +123,14 @@ public class Cheque extends BaseTenantEntity {
     private boolean micrMissingAtImport;
 
     /**
-     * "Routing/account missing": imported without them ({@link #micrMissingAtImport})
-     * and still without one or both. Such a cheque cannot be deposited until both are
+     * "Routing/account missing": imported without them ({@link #micrMissingAtImport}),
+     * still REGISTERED, and still without one or both. Such a cheque cannot be deposited until both are
      * filled in on its details; filling them in releases it.
      */
     public boolean awaitsMicr() {
+        // Only a REGISTERED cheque is still to be deposited, and only it can be edited.
         return micrMissingAtImport
+                && status == ChequeStatus.REGISTERED
                 && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(routingNumber) == null
                 || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(draweeAccountNo) == null);
     }

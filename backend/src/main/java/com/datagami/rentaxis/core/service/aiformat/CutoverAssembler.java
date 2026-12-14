@@ -123,8 +123,16 @@ public final class CutoverAssembler {
         }
     }
 
-    private record Lease(In in, String propertyKey, String unitKey, LocalDate start, LocalDate end,
-                         BigDecimal gross, BigDecimal discount, BigDecimal deposit, String rentNote) {
+    private record Lease(In in, String propertyKey, String buildingKey, String unitKey, LocalDate start,
+                         LocalDate end, BigDecimal gross, BigDecimal discount, BigDecimal deposit, String rentNote) {
+        /** property|building|unit: two towers of one property may both have a flat 101. */
+        String key() {
+            return propertyKey + "|" + buildingKey + "|" + unitKey;
+        }
+
+        String propertyUnit() {
+            return propertyKey + "|" + unitKey;
+        }
     }
 
     private record Instrument(In in, String role, BigDecimal amount, LocalDate date) {
@@ -207,6 +215,15 @@ public final class CutoverAssembler {
                         "No contract made for " + where + ": its start and end dates could not be read"));
                 continue;
             }
+            if (end.isBefore(acquisition)) {
+                // The acquisition post refuses a tenancy that ended before it: not a running
+                // tenancy of the building, whatever the previous owner still has to collect.
+                notes.add(new Note(NoteType.UNPLACED_ROW, l.row().sourceSheet(), l.row().sourceRow(), null,
+                        "No contract made for " + where + ": it ended on " + end + ", before the acquisition on "
+                                + acquisition + ", so it is not a running tenancy. Settle anything still owed on it"
+                                + " with the previous owner; renew it in the app if the tenant stays"));
+                continue;
+            }
             BigDecimal annual = money(l.v("AnnualRent"));
             BigDecimal discount = money(l.v("Discount"));
             BigDecimal net = money(l.v("NetAnnualRent"));
@@ -234,10 +251,10 @@ public final class CutoverAssembler {
                 continue;
             }
             BigDecimal deposit = money(l.v("Deposit"));
-            String k = key(l.v("PropertyName")) + "|" + unitKey(unit);
-            Lease lease = new Lease(l, key(l.v("PropertyName")), unitKey(unit), start, end, gross,
-                    discount == null ? BigDecimal.ZERO : discount, deposit == null ? BigDecimal.ZERO : deposit,
-                    rentNote);
+            Lease lease = new Lease(l, key(l.v("PropertyName")), unitKey(l.v("BuildingName")), unitKey(unit), start,
+                    end, gross, discount == null ? BigDecimal.ZERO : discount,
+                    deposit == null ? BigDecimal.ZERO : deposit, rentNote);
+            String k = lease.key();
             Lease before = leases.get(k);
             if (before != null) {
                 Lease keep = lease.end().isAfter(before.end()) ? lease : before;
@@ -261,13 +278,18 @@ public final class CutoverAssembler {
             unitsByPropertyAndNumber.add(parts[0] + "|" + parts[2]);
         }
         for (Lease lease : leases.values()) {
-            if (unitsByPropertyAndNumber.add(lease.propertyKey() + "|" + lease.unitKey())) {
+            // A lease naming its building needs that building's unit; one naming none, any unit of that number.
+            boolean missing = lease.buildingKey().isEmpty()
+                    ? !unitsByPropertyAndNumber.contains(lease.propertyUnit())
+                    : !units.containsKey(lease.key());
+            if (missing) {
+                unitsByPropertyAndNumber.add(lease.propertyUnit());
                 In l = lease.in();
                 Out o = new Out(unitSpec, l.row().sourceSheet(), l.row().sourceRow())
                         .set("PropertyName", l.get("PropertyName")).set("BuildingName", l.get("BuildingName"))
                         .set("UnitNumber", l.get("UnitNumber"))
                         .set("ExpectedRent", plain(lease.gross()));
-                units.put(lease.propertyKey() + "|" + unitKey(l.v("BuildingName")) + "|" + lease.unitKey(), o);
+                units.put(lease.key(), o);
             }
         }
         if (vacant > 0) {
@@ -283,11 +305,12 @@ public final class CutoverAssembler {
             if (unit.isBlank() || amount == null || amount.signum() <= 0) continue;
             String role = i.v("Role").toUpperCase(Locale.ROOT).contains("REPL")
                     ? AcquisitionSchema.ROLE_REPLACEMENT : AcquisitionSchema.ROLE_ORIGINAL;
-            String k = i.row().sourceSheet() + "|" + key(i.v("PropertyName")) + "|" + unitKey(unit);
+            String k = i.row().sourceSheet() + "|" + key(i.v("PropertyName")) + "|" + unitKey(i.v("BuildingName"))
+                    + "|" + unitKey(unit);
             bySheetUnit.computeIfAbsent(k, x -> new ArrayList<>())
                     .add(new Instrument(i, role, amount, date(i.v("ChequeDate"))));
         }
-        Map<String, List<Instrument>> effective = new LinkedHashMap<>(); // property|unit -> instruments
+        Map<String, List<Instrument>> effective = new LinkedHashMap<>(); // property|building|unit -> instruments
         int superseded = 0, replacementOnly = 0, rowAligned = 0;
         for (Map.Entry<String, List<Instrument>> e : bySheetUnit.entrySet()) {
             List<Instrument> all = e.getValue();
@@ -311,7 +334,7 @@ public final class CutoverAssembler {
                 rowAligned++;
             }
             String[] parts = e.getKey().split("\\|", -1);
-            effective.computeIfAbsent(parts[1] + "|" + parts[2], x -> new ArrayList<>()).addAll(keep);
+            effective.computeIfAbsent(parts[1] + "|" + parts[2] + "|" + parts[3], x -> new ArrayList<>()).addAll(keep);
         }
         if (superseded > 0) {
             notes.add(new Note(NoteType.ASSUMPTION, null, null, null, "Replaced cheques: per unit and PDC sheet,"
@@ -335,12 +358,24 @@ public final class CutoverAssembler {
         List<Row> contracts = out.get(contractSpec.name());
         List<Row> cheques = out.get(chequeSpec.name());
         LocalDate dayBefore = acquisition.minusDays(1);
+        // Flat numbers that repeat across buildings of one property: their contracts say
+        // which building, and a cheque row that does not say is not guessed at.
+        Map<String, Integer> leasesPerPropertyUnit = new HashMap<>();
+        for (Lease lease : leases.values()) leasesPerPropertyUnit.merge(lease.propertyUnit(), 1, Integer::sum);
+        Set<String> sharedFlatNumbers = new HashSet<>();
+        for (Map.Entry<String, Integer> e : leasesPerPropertyUnit.entrySet()) {
+            if (e.getValue() > 1) sharedFlatNumbers.add(e.getKey());
+        }
+        Set<String> commercialProperties = new java.util.TreeSet<>();
         for (Lease lease : leases.values()) {
             In l = lease.in();
             String unit = l.v("UnitNumber");
             String cn = l.v("ContractNumber");
             if (cn.isBlank() || contractNumbers.contains(cn.toUpperCase(Locale.ROOT))) {
-                cn = prefixes.get(lease.propertyKey()) + "-" + unit.replaceAll("[^A-Za-z0-9-]", "").toUpperCase(Locale.ROOT);
+                String building = sharedFlatNumbers.contains(lease.propertyUnit())
+                        ? l.v("BuildingName").replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT) : "";
+                cn = prefixes.get(lease.propertyKey()) + (building.isEmpty() ? "" : "-" + building) + "-"
+                        + unit.replaceAll("[^A-Za-z0-9-]", "").toUpperCase(Locale.ROOT);
                 String base = cn;
                 for (int n = 2; contractNumbers.contains(cn.toUpperCase(Locale.ROOT)); n++) cn = base + "-" + n;
             }
@@ -378,8 +413,19 @@ public final class CutoverAssembler {
                         + ". The cut-over workbook has no column for it; add it to the renter's record after import."));
             }
 
-            // Contract lines.
+            // Contract lines. VAT: the file never says, so false; on a commercial or mixed
+            // property, or a shop or office, that is flagged for the user to decide.
             String start = lease.start().toString();
+            String vatFlag = null;
+            String propertyType = value(properties.get(lease.propertyKey()), "Type");
+            String unitType = value(units.get(lease.key()), "UnitType");
+            if (propertyType.equals("COMMERCIAL") || propertyType.equals("MIXED")
+                    || unitType.equals("RETAIL") || unitType.equals("OFFICE")) {
+                vatFlag = "The file does not say whether VAT applies; a " + (unitType.equals("RETAIL")
+                        || unitType.equals("OFFICE") ? unitType.toLowerCase(Locale.ROOT) + " unit" : propertyType
+                        .toLowerCase(Locale.ROOT) + " property") + "'s rent usually carries 5% VAT: set true if it does";
+                commercialProperties.add(l.v("PropertyName"));
+            }
             Out rent = new Out(contractSpec, sheetName, srcRow)
                     .set("ContractNumber", cn).set("EjariNumber", l.get("EjariNumber"))
                     .set("PropertyName", l.get("PropertyName")).set("BuildingName", l.get("BuildingName"))
@@ -389,7 +435,7 @@ public final class CutoverAssembler {
                     .set("LineNo", "1").set("ChargeTypeCode", "RENT")
                     .set("GrossAmount", plain(lease.gross()), lease.rentNote() != null ? lease.rentNote()
                             : l.get("AnnualRent").flag())
-                    .set("DiscountAmount", plain(lease.discount())).set("VatApplicable", "false")
+                    .set("DiscountAmount", plain(lease.discount())).set("VatApplicable", "false", vatFlag)
                     .set("Narration", "Annual rent");
             contracts.add(rent.row());
             if (lease.deposit().signum() > 0) {
@@ -401,9 +447,14 @@ public final class CutoverAssembler {
             }
 
             // Cheques.
-            List<Instrument> mine = new ArrayList<>(effective.getOrDefault(lease.propertyKey() + "|" + lease.unitKey(),
-                    List.of()));
-            effective.remove(lease.propertyKey() + "|" + lease.unitKey());
+            List<Instrument> mine = new ArrayList<>();
+            List<Instrument> own = effective.remove(lease.key());
+            if (own != null) mine.addAll(own);
+            if (!lease.buildingKey().isEmpty() && !sharedFlatNumbers.contains(lease.propertyUnit())) {
+                // Cheque rows that name no building belong to the only contract of that flat number.
+                List<Instrument> unnamed = effective.remove(lease.propertyKey() + "||" + lease.unitKey());
+                if (unnamed != null) mine.addAll(unnamed);
+            }
             mine.sort(Comparator.comparing((Instrument x) -> x.date() == null ? LocalDate.MAX : x.date()));
             BigDecimal total = lease.gross().subtract(lease.discount()).add(lease.deposit());
             BigDecimal covered = BigDecimal.ZERO;
@@ -447,9 +498,23 @@ public final class CutoverAssembler {
             BigDecimal rest = total.subtract(covered);
             if (rest.compareTo(new BigDecimal("0.005")) > 0) {
                 seq++;
+                String balancingFlag;
+                if (!lease.start().isBefore(acquisition)) {
+                    balancingFlag = TemplateWorkbookWriter.CHECK_FIRST + "the contract starts on " + lease.start()
+                            + ", on or after the acquisition, yet " + plain(rest) + " of its rent + deposit is taken"
+                            + " as collected by the previous owner. Confirm they collected it, or enter the cheques";
+                } else if (covered.signum() == 0) {
+                    balancingFlag = TemplateWorkbookWriter.CHECK_FIRST + "no handed-over cheque covers any of this"
+                            + " contract: the whole rent + deposit (" + plain(rest) + ") is taken as collected by the"
+                            + " previous owner. Confirm it against their statement";
+                } else {
+                    balancingFlag = "Rent + deposit (" + plain(total) + ") less the handed-over cheques ("
+                            + plain(covered) + "), taken as collected by the previous owner before the acquisition."
+                            + " Confirm it against their statement";
+                }
                 cheques.add(new Out(chequeSpec, sheetName, srcRow)
                         .set("ContractNumber", cn).set("SeqNo", String.valueOf(seq)).set("PostingDate", start)
-                        .set("ChequeDate", dayBefore.toString()).set("Amount", plain(rest))
+                        .set("ChequeDate", dayBefore.toString()).set("Amount", plain(rest), balancingFlag)
                         .set("Narration", COLLECTED).set("Mode", "TRANSFER").set("Status", "CLEARED")
                         .set("ClearedDate", dayBefore.toString()).row());
                 balancing++;
@@ -465,9 +530,14 @@ public final class CutoverAssembler {
             List<Instrument> left = e.getValue();
             if (left.isEmpty()) continue;
             In first = left.get(0).in();
+            String[] parts = e.getKey().split("\\|", -1);
+            String why = parts[1].isEmpty() && sharedFlatNumbers.contains(parts[0] + "|" + parts[2])
+                    ? "unit " + first.v("UnitNumber") + " is in more than one building of " + first.v("PropertyName")
+                    + " and these cheque rows do not say which; add them to the right contract by hand"
+                    : "the unit has no running contract in the file";
             notes.add(new Note(NoteType.UNPLACED_ROW, first.row().sourceSheet(), first.row().sourceRow(), null,
                     left.size() + " cheque" + (left.size() == 1 ? "" : "s") + " (" + plain(sum(left)) + ") for unit "
-                            + first.v("UnitNumber") + " were not imported: the unit has no contract in the file"));
+                            + first.v("UnitNumber") + " were not imported: " + why));
         }
         notes.add(new Note(NoteType.ASSUMPTION, null, null, null, "Contracts: one per let unit; line 1 RENT is the"
                 + " annual rent (any discount on DiscountAmount), line 2 SECURITY_DEPOSIT the deposit. Cheques are"
@@ -477,6 +547,12 @@ public final class CutoverAssembler {
                     + (balancing == 1 ? "" : "s") + " got one TRANSFER row, CLEARED on " + dayBefore + ", for the part"
                     + " of rent + deposit no handed-over cheque covers (" + plain(balancingTotal) + " in all): \""
                     + COLLECTED + "\". The acquisition post settles it against the previous owner's account."));
+        }
+        if (!commercialProperties.isEmpty()) {
+            notes.add(new Note(NoteType.ASSUMPTION, null, null, null, "VAT: the file does not say whether the rent of "
+                    + String.join(", ", commercialProperties) + " carries VAT, so VatApplicable was set false and"
+                    + " flagged on every commercial contract. Check VAT on each before importing: a contract posted"
+                    + " without it has to be corrected by hand."));
         }
         if (micrBlank > 0) {
             notes.add(new Note(NoteType.ASSUMPTION, null, null, null, micrBlank + " cheque"
@@ -505,6 +581,12 @@ public final class CutoverAssembler {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** An output row's value in a column, upper-cased; "" when there is no row or no such column. */
+    private static String value(Out o, String column) {
+        if (o == null) return "";
+        return o.spec.column(column).map(c -> o.values[c.index()]).orElse("").trim().toUpperCase(Locale.ROOT);
+    }
 
     private static List<Note> capped(List<Note> notes) {
         if (notes.size() <= PlanApplier.MAX_NOTES) return notes;

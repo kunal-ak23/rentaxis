@@ -67,6 +67,13 @@ export type ImportBatch = {
      * for this: the distinction is purely whether a date was given.
      */
     acquisitionDate: string | null;
+    /**
+     * Changeset 221: the cut-off date of a workbook formatted by AI from a
+     * client's cut-off sheet. Such a batch posts only as an acquisition dated
+     * on or after it; the server refuses a go-live post or an earlier date.
+     * Null (or absent) on every hand-made batch.
+     */
+    cutoffDate?: string | null;
 };
 
 /**

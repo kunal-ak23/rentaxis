@@ -224,4 +224,240 @@ class CutoverFormatTest {
         assertThat(CutoverAssembler.mode("Cash", "000123", "")).isEqualTo("CASH");
         assertThat(CutoverAssembler.mode("", "000123", "DUBAI ISLAMIC")).isEqualTo("PDC");
     }
+
+    // ------------------------------------------------------------------ PR #541 review: the assembler's own cases
+
+    private static final LocalDate CUTOFF = LocalDate.of(2026, 10, 1);
+
+    /** One intermediate (AcquisitionSchema) row, as the applier would have produced it. */
+    private static FormattedOutput.Row in(String sheet, String sourceSheet, int sourceRow, String... pairs) {
+        TemplateSchema.SheetSpec spec = AcquisitionSchema.schema().sheet(sheet).orElseThrow();
+        int width = spec.columns().stream().mapToInt(TemplateSchema.ColumnSpec::index).max().orElse(-1) + 1;
+        String[] values = new String[width];
+        java.util.Arrays.fill(values, "");
+        for (int k = 0; k < pairs.length; k += 2) values[spec.column(pairs[k]).orElseThrow().index()] = pairs[k + 1];
+        return new FormattedOutput.Row(values, new String[width], sourceSheet, sourceRow);
+    }
+
+    private static FormattedOutput.Row lease(int row, String property, String building, String unit, String start,
+                                             String end, String rent, String deposit) {
+        return in(AcquisitionSchema.LEASES, "Calc", row, "PropertyName", property, "BuildingName", building,
+                "UnitNumber", unit, "TenantName", "Tenant " + row, "Email", "t" + row + "@example.com",
+                "Phone", "+97150000" + (1000 + row), "StartDate", start, "EndDate", end, "AnnualRent", rent,
+                "Deposit", deposit);
+    }
+
+    private static FormattedOutput.Row cheque(int row, String property, String building, String unit, String no,
+                                              String date, String amount) {
+        return in(AcquisitionSchema.INSTRUMENTS, "PDC", row, "PropertyName", property, "BuildingName", building,
+                "UnitNumber", unit, "Role", AcquisitionSchema.ROLE_ORIGINAL, "ChequeNumber", no, "ChequeDate", date,
+                "Bank", "Sample Bank", "Amount", amount);
+    }
+
+    private record Assembled(TemplateSchema schema, FormattedOutput out) {
+        List<Map<String, String>> rows(String sheet) {
+            TemplateSchema.SheetSpec spec = schema.sheet(sheet).orElseThrow();
+            List<Map<String, String>> list = new ArrayList<>();
+            for (FormattedOutput.Row r : out.rowsBySheet().get(sheet)) {
+                Map<String, String> m = new LinkedHashMap<>();
+                for (TemplateSchema.ColumnSpec c : spec.columns()) {
+                    m.put(c.name(), r.values()[c.index()]);
+                    String f = c.index() < r.flags().length ? r.flags()[c.index()] : null;
+                    if (f != null) m.put(c.name() + "!", f);
+                }
+                list.add(m);
+            }
+            return list;
+        }
+
+        List<String> notes() {
+            return out.notes().stream().map(FormattedOutput.Note::detail).toList();
+        }
+    }
+
+    private Assembled assemble(List<FormattedOutput.Row> properties, List<FormattedOutput.Row> leases,
+                               List<FormattedOutput.Row> instruments) throws Exception {
+        TemplateSchema schema = TemplateSchema.fromTemplate(templates.generateCutOverTemplate());
+        Map<String, List<FormattedOutput.Row>> rows = new LinkedHashMap<>();
+        rows.put(AcquisitionSchema.PROPERTIES, properties);
+        rows.put(AcquisitionSchema.UNITS, List.of());
+        rows.put(AcquisitionSchema.LEASES, leases);
+        rows.put(AcquisitionSchema.INSTRUMENTS, instruments);
+        return new Assembled(schema, CutoverAssembler.assemble(new FormattedOutput(rows, List.of()), schema, CUTOFF,
+                "as you entered it"));
+    }
+
+    private static List<Map<String, String>> of(List<Map<String, String>> rows, String contract) {
+        return rows.stream().filter(r -> contract.equals(r.get("ContractNumber"))).toList();
+    }
+
+    private static Map<String, String> balancing(List<Map<String, String>> cheques, String contract) {
+        List<Map<String, String>> b = of(cheques, contract).stream()
+                .filter(r -> CutoverAssembler.COLLECTED.equals(r.get("Narration"))).toList();
+        return b.isEmpty() ? null : b.get(0);
+    }
+
+    /**
+     * PR #541 review item 7: fully collected, over-collected, an unreadable or zero rent,
+     * a contract starting after the cut-off and one that ended before it.
+     */
+    @Test
+    void eachCollectionStateGetsTheRowsAndFlagsItCalls() throws Exception {
+        String p = "Sample Plaza";
+        Assembled a = assemble(List.of(), List.of(
+                        lease(1, p, "", "U1", "2026-06-01", "2027-05-31", "60000", "3000"),
+                        lease(2, p, "", "U2", "2026-06-01", "2027-05-31", "40000", "2000"),
+                        lease(3, p, "", "U3", "2026-06-01", "2027-05-31", "TBC", "1000"),
+                        lease(4, p, "", "U4", "2026-06-01", "2027-05-31", "0", "1000"),
+                        lease(5, p, "", "U5", "2026-11-01", "2027-10-31", "36000", "0"),
+                        lease(6, p, "", "U6", "2025-09-01", "2026-08-31", "30000", "1500"),
+                        lease(7, p, "", "U7", "2026-06-01", "2027-05-31", "24000", "0"),
+                        lease(8, p, "", "U8", "2026-06-01", "2027-05-31", "30000", "0")),
+                List.of(cheque(1, p, "", "U1", "000101", "2026-12-01", "31500"),
+                        cheque(2, p, "", "U1", "000102", "2027-03-01", "31500"),
+                        cheque(3, p, "", "U2", "000201", "2026-12-01", "50000"),
+                        cheque(4, p, "", "U5", "000501", "2027-02-01", "18000"),
+                        cheque(5, p, "", "U6", "000601", "2026-11-01", "15000"),
+                        cheque(6, p, "", "U8", "000801", "2026-12-01", "10000")));
+        List<Map<String, String>> contracts = a.rows("Contracts");
+        List<Map<String, String>> cheques = a.rows("Cheques");
+
+        assertThat(contracts).filteredOn(c -> "1".equals(c.get("LineNo"))).extracting(c -> c.get("UnitNumber"))
+                .as("no contract for an unreadable rent, a zero rent, or a tenancy over before the cut-off")
+                .containsExactly("U1", "U2", "U5", "U7", "U8");
+        assertThat(a.notes()).anyMatch(n -> n.contains("(unit U3)") && n.contains("rent could not be read"))
+                .anyMatch(n -> n.contains("(unit U4)") && n.contains("rent could not be read"))
+                .anyMatch(n -> n.contains("(unit U6)") && n.contains("ended on 2026-08-31"))
+                .anyMatch(n -> n.contains("for unit U6 were not imported") && n.contains("no running contract"));
+
+        // Fully collected by the handed-over cheques: no balancing row.
+        assertThat(balancing(cheques, "SP-U1")).isNull();
+        assertThat(of(cheques, "SP-U1")).hasSize(2);
+        // Over-collected: no balancing row, and a note that the import will refuse it.
+        assertThat(balancing(cheques, "SP-U2")).isNull();
+        assertThat(a.notes()).anyMatch(n -> n.startsWith("Contract SP-U2: the cheques (50000.00) are more than"
+                + " rent + deposit (42000.00)"));
+        // Starting after the cut-off: whatever the cheques leave is flagged CHECK FIRST.
+        assertThat(balancing(cheques, "SP-U5")).containsEntry("Amount", "18000.00")
+                .hasEntrySatisfying("Amount!", f -> assertThat(f).startsWith(TemplateWorkbookWriter.CHECK_FIRST)
+                        .contains("starts on 2026-11-01"));
+        // No cheque at all: the whole contract value, flagged CHECK FIRST.
+        assertThat(balancing(cheques, "SP-U7")).containsEntry("Amount", "24000.00")
+                .containsEntry("ChequeDate", "2026-09-30").containsEntry("Status", "CLEARED")
+                .hasEntrySatisfying("Amount!", f -> assertThat(f).startsWith(TemplateWorkbookWriter.CHECK_FIRST)
+                        .contains("no handed-over cheque covers any of this contract"));
+        // Part collected: an ordinary flag, still on the cell.
+        assertThat(balancing(cheques, "SP-U8")).containsEntry("Amount", "20000.00")
+                .hasEntrySatisfying("Amount!", f -> assertThat(f).doesNotStartWith(TemplateWorkbookWriter.CHECK_FIRST)
+                        .contains("less the handed-over cheques (10000.00)"));
+    }
+
+    /** PR #541 review item 4: two towers of one property, both with a flat 101. */
+    @Test
+    void twoTowersOfOnePropertyKeepTheirOwnFlat101AndItsCheques() throws Exception {
+        String p = "Twin Towers";
+        Assembled a = assemble(List.of(), List.of(
+                        lease(1, p, "Tower A", "101", "2026-06-01", "2027-05-31", "50000", "0"),
+                        lease(2, p, "Tower B", "101", "2026-07-01", "2027-06-30", "70000", "0"),
+                        lease(3, p, "Tower A", "102", "2026-06-01", "2027-05-31", "40000", "0")),
+                List.of(cheque(1, p, "Tower A", "101", "000001", "2026-12-01", "25000"),
+                        cheque(2, p, "Tower B", "101", "000002", "2026-12-01", "35000"),
+                        cheque(3, p, "", "101", "000003", "2027-01-01", "5000"),
+                        cheque(4, p, "", "102", "000004", "2027-01-01", "40000")));
+        List<Map<String, String>> contracts = a.rows("Contracts");
+        assertThat(contracts).filteredOn(c -> "1".equals(c.get("LineNo")))
+                .extracting(c -> c.get("ContractNumber") + "@" + c.get("BuildingName") + "/" + c.get("UnitNumber"))
+                .as("both contracts kept, each naming its tower")
+                .containsExactly("TT-TOWERA-101@Tower A/101", "TT-TOWERB-101@Tower B/101", "TT-102@Tower A/102");
+        assertThat(a.rows("Units")).extracting(u -> u.get("BuildingName") + "/" + u.get("UnitNumber"))
+                .containsExactlyInAnyOrder("Tower A/101", "Tower B/101", "Tower A/102");
+        List<Map<String, String>> cheques = a.rows("Cheques");
+        assertThat(of(cheques, "TT-TOWERA-101")).extracting(c -> c.get("ChequeNumber")).contains("000001")
+                .doesNotContain("000002", "000003");
+        assertThat(of(cheques, "TT-TOWERB-101")).extracting(c -> c.get("ChequeNumber")).contains("000002")
+                .doesNotContain("000001", "000003");
+        assertThat(balancing(cheques, "TT-TOWERB-101")).containsEntry("Amount", "35000.00");
+        // A row naming no tower goes to the only flat of that number, never to a shared one.
+        assertThat(of(cheques, "TT-102")).extracting(c -> c.get("ChequeNumber")).containsExactly("000004");
+        assertThat(a.notes()).anyMatch(n -> n.contains("for unit 101 were not imported")
+                && n.contains("more than one building of Twin Towers"));
+    }
+
+    /** PR #541 review item 6: a commercial property's rent is flagged for VAT, the deposit is not. */
+    @Test
+    void aCommercialPropertysRentIsFlaggedForVat() throws Exception {
+        Assembled a = assemble(
+                List.of(in(AcquisitionSchema.PROPERTIES, "Calc", 1, "PropertyName", "Trade Point", "Emirate", "DUBAI",
+                        "Type", "COMMERCIAL")),
+                List.of(lease(2, "Trade Point", "", "S1", "2026-06-01", "2027-05-31", "90000", "9000")),
+                List.of());
+        List<Map<String, String>> lines = a.rows("Contracts");
+        assertThat(lines.get(0)).containsEntry("ChargeTypeCode", "RENT").containsEntry("VatApplicable", "false")
+                .hasEntrySatisfying("VatApplicable!", f -> assertThat(f).contains("commercial property")
+                        .contains("5% VAT"));
+        assertThat(lines.get(1)).containsEntry("ChargeTypeCode", "SECURITY_DEPOSIT").doesNotContainKey("VatApplicable!");
+        assertThat(a.notes()).anyMatch(n -> n.startsWith("VAT: the file does not say whether the rent of Trade Point"));
+
+        Assembled residential = assemble(List.of(), List.of(lease(2, "Home Court", "", "1", "2026-06-01",
+                "2027-05-31", "50000", "0")), List.of());
+        assertThat(residential.rows("Contracts").get(0)).doesNotContainKey("VatApplicable!");
+    }
+
+    /**
+     * PR #541 review item 1: the workbook carries its cut-off date (Notes B2) for the
+     * upload to put on the batch, and every highlighted cell says why in a comment;
+     * CHECK FIRST cells are orange.
+     */
+    @Test
+    void theWorkbookCarriesItsCutOffDateAndEveryHighlightExplainsItself() throws Exception {
+        var result = cutover(service(CutoffFixture.singleBuildingPlan()), CutoffFixture.singleBuilding(), null);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(result.workbook()))) {
+            assertThat(com.datagami.rentaxis.core.service.cutover.CutoverMarker.read(wb))
+                    .contains(LocalDate.of(2026, 10, 6));
+            assertThat(wb.getSheet("Notes").getRow(1).getCell(0).getStringCellValue())
+                    .isEqualTo(com.datagami.rentaxis.core.service.cutover.CutoverMarker.LABEL);
+
+            Sheet cheques = wb.getSheet("Cheques");
+            Row h = cheques.getRow(0);
+            int amount = -1, narration = -1;
+            for (int c = 0; c < h.getLastCellNum(); c++) {
+                if ("Amount".equals(h.getCell(c).getStringCellValue())) amount = c;
+                if ("Narration".equals(h.getCell(c).getStringCellValue())) narration = c;
+            }
+            int balancing = 0, orange = 0;
+            for (int r = 1; r <= cheques.getLastRowNum(); r++) {
+                Row row = cheques.getRow(r);
+                if (!CutoverAssembler.COLLECTED.equals(row.getCell(narration).getStringCellValue())) continue;
+                balancing++;
+                Cell cell = row.getCell(amount);
+                assertThat(cell.getCellStyle().getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
+                assertThat(cell.getCellComment()).as("row " + (r + 1)).isNotNull();
+                String why = cell.getCellComment().getString().getString();
+                if (why.startsWith(TemplateWorkbookWriter.CHECK_FIRST)) {
+                    orange++;
+                    assertThat(cell.getCellStyle().getFillForegroundColor())
+                            .isEqualTo(org.apache.poi.ss.usermodel.IndexedColors.LIGHT_ORANGE.getIndex());
+                } else {
+                    assertThat(cell.getCellStyle().getFillForegroundColor())
+                            .isEqualTo(org.apache.poi.ss.usermodel.IndexedColors.YELLOW.getIndex());
+                }
+            }
+            assertThat(balancing).isEqualTo(5);
+            assertThat(orange).as("G05 has no handed-over cheque").isPositive();
+        }
+    }
+
+    /** Without a marker, a cut-over workbook reads as hand-made; a marker with a bad date is a sentence. */
+    @Test
+    void aWorkbookWithoutTheMarkerIsHandMadeAndABadDateIsRefused() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(templates.generateCutOverTemplate()))) {
+            assertThat(com.datagami.rentaxis.core.service.cutover.CutoverMarker.read(wb)).isEmpty();
+            assertThat(com.datagami.rentaxis.core.service.cutover.CutoverMarker.problem(wb)).isNull();
+            Sheet notes = wb.createSheet("Notes");
+            com.datagami.rentaxis.core.service.cutover.CutoverMarker.write(notes, LocalDate.of(2026, 10, 6));
+            notes.getRow(1).getCell(1).setCellValue("6 Oct");
+            assertThat(com.datagami.rentaxis.core.service.cutover.CutoverMarker.problem(wb))
+                    .contains("Cell B2 of the Notes sheet").contains("'6 Oct'");
+        }
+    }
 }

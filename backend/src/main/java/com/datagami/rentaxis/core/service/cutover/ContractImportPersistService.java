@@ -162,6 +162,15 @@ public class ContractImportPersistService {
         chargeTypeService.seedDefaults();
 
         ImportBatch batch = batches.create(job.getId(), batchLabel(job));
+        // PR #541 review (changeset 221): a workbook formatted by AI from a cut-off sheet
+        // carries its cut-off date; the batch then posts only as an acquisition from it.
+        java.time.LocalDate cutoff;
+        try {
+            cutoff = CutoverMarker.read(wb).orElse(null);
+        } catch (IllegalArgumentException e) {
+            throw new com.datagami.rentaxis.api.exception.BusinessRuleViolationException(e.getMessage());
+        }
+        if (cutoff != null) batches.markCutoff(batch.getId(), cutoff);
         Map<String, Account> accountsByName = chartByName();
         // Ruling 10 Dec 2026: what the organisation already holds of the properties this
         // workbook names — the same helper, and so the same answer, the validator acted on.
@@ -813,8 +822,12 @@ public class ContractImportPersistService {
                 c.setImportedBouncedOn(r.bounced());
                 // Owner ruling 14 Dec 2026 (changeset 220): a PDC the sheet gave without its
                 // routing and/or account number is marked "routing/account missing"; it posts
-                // and is replayed, but cannot be deposited until both are filled in.
+                // and is replayed, but cannot be deposited until both are filled in. Only a
+                // cheque imported REGISTERED: one the sheet says was deposited, cleared or
+                // bounced is past the deposit, and its details can no longer be edited, so a
+                // mark on it could never be cleared (PR #541 review).
                 c.setMicrMissingAtImport(c.getMode() == ChequeMode.PDC
+                        && (r.importedStatus() == null || r.importedStatus() == ChequeStatus.REGISTERED)
                         && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null
                         || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null));
             }

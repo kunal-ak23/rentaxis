@@ -66,6 +66,23 @@ class ChequeMicrTest {
         assertThat(ChequeMicr.allZero(null)).isFalse();
     }
 
+    /**
+     * PR #541 review: an all-zero number is refused by every check, not only by the
+     * imports: the details dialog and the bulk attach read these too, and an all-zero
+     * pair would release the deposit gate of a cheque imported without its numbers.
+     */
+    @Test
+    void everyCheckRefusesAnAllZeroNumber() {
+        assertThat(ChequeMicr.routingProblem("000000000")).isEqualTo(ChequeMicr.ROUTING_ALL_ZERO);
+        assertThat(ChequeMicr.accountProblem("000-000-0000")).isEqualTo(ChequeMicr.ACCOUNT_ALL_ZERO);
+        assertThat(ChequeMicr.problems("000000000", "0000000000", true))
+                .containsExactly(ChequeMicr.ROUTING_ALL_ZERO, ChequeMicr.ACCOUNT_ALL_ZERO);
+        assertThat(ChequeMicr.problems("000000000", null, false)).containsExactly(ChequeMicr.ROUTING_ALL_ZERO);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ChequeMicr.check("", "302620122", "000000", true))
+                .hasMessageContaining("all zeros");
+        assertThat(ChequeMicr.problems("302620122", "0101234567001", true)).isEmpty();
+    }
+
     /** Changeset 220: only a cheque imported without its numbers, and still without one, awaits them. */
     @Test
     void onlyAChequeImportedWithoutItsNumbersAwaitsThem() {
@@ -73,10 +90,17 @@ class ChequeMicrTest {
         assertThat(legacy.awaitsMicr()).as("stored before changeset 210, never marked").isFalse();
         com.datagami.rentaxis.domain.entity.Cheque imported = new com.datagami.rentaxis.domain.entity.Cheque();
         imported.setMicrMissingAtImport(true);
+        imported.setStatus(com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REGISTERED);
         assertThat(imported.awaitsMicr()).isTrue();
         imported.setRoutingNumber("302620122");
         assertThat(imported.awaitsMicr()).as("account still missing").isTrue();
         imported.setDraweeAccountNo("0101234567001");
         assertThat(imported.awaitsMicr()).isFalse();
+
+        // PR #541 review: past REGISTERED it is no longer awaiting a deposit (and can no longer be edited).
+        com.datagami.rentaxis.domain.entity.Cheque cleared = new com.datagami.rentaxis.domain.entity.Cheque();
+        cleared.setMicrMissingAtImport(true);
+        cleared.setStatus(com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CLEARED);
+        assertThat(cleared.awaitsMicr()).isFalse();
     }
 }

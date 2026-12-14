@@ -431,3 +431,5 @@ databaseChangeLog:
       file: db/changelog/changesets/217-overstay-basis-and-deposit-forfeit.yaml
   - include:
       file: db/changelog/changesets/220-cheque-micr-missing-at-import.yaml
+  - include:
+      file: db/changelog/changesets/221-import-batch-cutoff-date.yaml

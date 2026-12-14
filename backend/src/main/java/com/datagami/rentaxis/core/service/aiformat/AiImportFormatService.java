@@ -240,9 +240,12 @@ public class AiImportFormatService {
         FormattedOutput output = CutoverAssembler.assemble(mapped, cutover, cutoff, dateSource);
 
         String intro = "Formatted by AI from \"" + safeName(filename) + "\" for a building acquisition on " + cutoff
-                + ". Check every yellow cell and the notes below, then upload this workbook under Finance > Import"
-                + " Batches > Upload cut-over workbook. This Notes sheet is ignored by the import.";
-        byte[] workbook = TemplateWorkbookWriter.write(template, cutover, output, intro);
+                + ". Check every highlighted cell (orange ones first; each says why in its comment) and the notes"
+                + " below, then upload this workbook under Finance > Import"
+                + " Batches > Upload cut-over workbook and post it as an acquisition on " + cutoff + ". The import"
+                + " reads only row 2 of this sheet, the cut-off date: the batch will not post as go-live or with"
+                + " an earlier acquisition date.";
+        byte[] workbook = TemplateWorkbookWriter.write(template, cutover, output, intro, cutoff);
 
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (TemplateSchema.SheetSpec s : cutover.sheets()) counts.put(s.name(), output.rowCount(s.name()));

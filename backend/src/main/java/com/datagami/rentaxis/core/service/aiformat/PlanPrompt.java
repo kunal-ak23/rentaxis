@@ -143,6 +143,9 @@ public final class PlanPrompt {
               list of pending/extra cheques is its own target with Role "ORIGINAL". Map the column that says
               how it was paid (cheque, cash, TT, transfer) to Mode when there is one. PropertyName is the same
               CONSTANT as that building's Units and Leases.
+            - BuildingName: only when one PropertyName holds several buildings (towers, blocks, wings) whose flat
+              numbers repeat; then fill it on Units, Leases and Instruments alike. Two buildings that are separate
+              properties (each its own calculation and PDC sheet) are two PropertyNames instead.
             - "cutoffDate": the cut-off / takeover date the file states (often a lone date in the first rows of
               the calculation sheet), exactly as shown in the sample (yyyy-MM-dd); "" if none.
             """;

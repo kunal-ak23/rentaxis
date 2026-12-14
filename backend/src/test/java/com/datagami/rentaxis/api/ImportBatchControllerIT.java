@@ -392,6 +392,30 @@ class ImportBatchControllerIT extends AbstractPostgresIT {
     }
 
     /**
+     * PR #541 review: a batch formatted by AI from a cut-off sheet carries its cut-off;
+     * the post endpoint refuses a go-live post and an earlier acquisition date at once,
+     * before any job exists, and the batch DTO shows the cut-off for the dialog.
+     */
+    @Test
+    void aBatchCarryingACutOffRefusesGoLiveAndAnEarlierAcquisitionAtOnce() {
+        ImportBatch b = batches.create(null, "AI cut-over");
+        batches.markCutoff(b.getId(), LocalDate.of(2026, 10, 6));
+        assertThat(batches.get(b.getId()).getAcquisitionDate()).isEqualTo(LocalDate.of(2026, 10, 6));
+        String path = "/api/v1/finance/import-batches/" + b.getId() + "/post";
+
+        ResponseEntity<String> goLive = call(HttpMethod.POST, path, accountant, null);
+        assertThat(goLive.getStatusCode().is4xxClientError()).as(goLive.getBody()).isTrue();
+        assertThat(goLive.getBody()).contains("Post it as an acquisition dated 2026-10-06");
+        ResponseEntity<String> early = call(HttpMethod.POST, path, accountant, Map.of("acquisitionDate", "2026-10-05"));
+        assertThat(early.getStatusCode().is4xxClientError()).as(early.getBody()).isTrue();
+        assertThat(early.getBody()).contains("is before the cut-off date 2026-10-06");
+        assertThat(batches.get(b.getId()).getAcquisitionDate()).as("left as it was").isEqualTo(LocalDate.of(2026, 10, 6));
+
+        assertThat(json(call(HttpMethod.GET, "/api/v1/finance/import-batches/" + b.getId(), accountant, null))
+                .get("cutoffDate").asText()).isEqualTo("2026-10-06");
+    }
+
+    /**
      * The counterpart: a date in the body makes the post an acquisition. Awaits the
      * job rather than reading the stored date straight after the 200 (the job runs
      * on the real async executor) — the 2026-06-01 date is before this fixture's

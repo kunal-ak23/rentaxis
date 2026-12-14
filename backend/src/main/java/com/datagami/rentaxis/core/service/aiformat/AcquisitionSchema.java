@@ -68,6 +68,7 @@ public final class AcquisitionSchema {
                 col("EjariNumber", false, "")));
         sheets.add(sheet(INSTRUMENTS,
                 col("PropertyName", true, "Palm Crest Residences"),
+                col("BuildingName", false, ""),
                 col("UnitNumber", true, "101"),
                 col("Role", true, ROLE_ORIGINAL, ROLE_ORIGINAL, ROLE_REPLACEMENT),
                 col("ChequeNumber", false, "000123"),

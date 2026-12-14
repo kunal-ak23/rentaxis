@@ -724,6 +724,28 @@ describe("acquisition cut-over", () => {
         await waitFor(() => expect(api.post).toHaveBeenCalledWith("b-draft", { acquisitionDate: "2026-06-01" }));
     });
 
+    it("changeset 221: a batch formatted by AI from a cut-off sheet posts only as an acquisition from its cut-off", async () => {
+        api.list.mockResolvedValue([batch({ id: "b-draft", acquisitionDate: "2026-10-06", cutoffDate: "2026-10-06" })]);
+        renderPage();
+        await screen.findByTestId("batch-row-b-draft");
+        fireEvent.click(screen.getByTestId("post-batch-b-draft"));
+        await screen.findByTestId("confirm-post-batch");
+
+        expect(screen.getByTestId("cutover-cutoff-hint")).toHaveTextContent("formatted by AI from a cut-off sheet");
+        expect(screen.getByTestId("cutover-kind-go-live")).toBeDisabled();
+        expect(screen.getByTestId("cutover-kind-acquisition")).toBeChecked();
+        expect(screen.getByTestId("acquisition-date")).toHaveValue("2026-10-06");
+
+        fireEvent.change(screen.getByTestId("acquisition-date"), { target: { value: "2026-10-05" } });
+        expect(screen.getByTestId("acquisition-before-cutoff")).toBeInTheDocument();
+        expect(screen.getByTestId("confirm-post-batch")).toBeDisabled();
+
+        fireEvent.change(screen.getByTestId("acquisition-date"), { target: { value: "2026-10-06" } });
+        expect(screen.getByTestId("confirm-post-batch")).not.toBeDisabled();
+        fireEvent.click(screen.getByTestId("confirm-post-batch"));
+        await waitFor(() => expect(api.post).toHaveBeenCalledWith("b-draft", { acquisitionDate: "2026-10-06" }));
+    });
+
     it("surfaces the server's refusal clearly (e.g. a batch no longer DRAFT)", async () => {
         api.post.mockRejectedValue(new ApiError(400, "Import batch is POSTED; the acquisition date can be set only before it is posted."));
         renderPage();

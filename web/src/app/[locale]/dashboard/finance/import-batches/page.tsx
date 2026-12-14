@@ -1061,8 +1061,8 @@ export default function ImportBatchesPage() {
                                                                     // R1 P2-1: a DRAFT that already carries a date
                                                                     // opens on it — the server posts what the body
                                                                     // says, so the dialog must start from what is stored.
-                                                                    setCutoverKind(b.status === "DRAFT" && b.acquisitionDate ? "acquisition" : "goLive");
-                                                                    setAcquisitionDate(b.status === "DRAFT" ? (b.acquisitionDate ?? "") : "");
+                                                                    setCutoverKind(b.status === "DRAFT" && (b.acquisitionDate || b.cutoffDate) ? "acquisition" : "goLive");
+                                                                    setAcquisitionDate(b.status === "DRAFT" ? (b.acquisitionDate ?? b.cutoffDate ?? "") : "");
                                                                     setConfirmPost(b);
                                                                 }}
                                                                 className="text-primary hover:underline cursor-pointer font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1129,7 +1129,14 @@ export default function ImportBatchesPage() {
                     startPost(confirmPost, isFreshDraftPost && cutoverKind === "acquisition" ? acquisitionDate : null)
                 }
                 isLoading={posting}
-                confirmDisabled={isFreshDraftPost && cutoverKind === "acquisition" && !acquisitionDate}
+                confirmDisabled={
+                    isFreshDraftPost &&
+                    ((cutoverKind === "acquisition" && !acquisitionDate) ||
+                        // Changeset 221: a batch formatted by AI from a cut-off sheet
+                        // posts only as an acquisition on or after its cut-off.
+                        (!!confirmPost?.cutoffDate &&
+                            (cutoverKind !== "acquisition" || acquisitionDate < confirmPost.cutoffDate)))
+                }
                 title={
                     confirmPost && isRepost(confirmPost.status)
                         ? t("postAgain")
@@ -1174,6 +1181,7 @@ export default function ImportBatchesPage() {
                                     name="cutover-kind"
                                     data-testid="cutover-kind-go-live"
                                     checked={cutoverKind === "goLive"}
+                                    disabled={!!confirmPost?.cutoffDate}
                                     onChange={() => setCutoverKind("goLive")}
                                 />
                                 {t("cutoverKindGoLive")}
@@ -1189,6 +1197,11 @@ export default function ImportBatchesPage() {
                                 {t("cutoverKindAcquisition")}
                             </label>
                         </div>
+                        {confirmPost?.cutoffDate && (
+                            <p className="text-[11px] text-warning" data-testid="cutover-cutoff-hint">
+                                {t("cutoffDateLocked", { date: fmtIsoDate(confirmPost.cutoffDate, locale) })}
+                            </p>
+                        )}
                         {cutoverKind === "acquisition" && (
                             <div className="pt-1">
                                 <p className="text-[11px] text-muted mb-2">{t("cutoverKindAcquisitionHint")}</p>
@@ -1201,10 +1214,16 @@ export default function ImportBatchesPage() {
                                     type="date"
                                     className={field}
                                     value={acquisitionDate}
+                                    min={confirmPost?.cutoffDate ?? undefined}
                                     onChange={e => setAcquisitionDate(e.target.value)}
                                 />
                                 {!acquisitionDate && (
                                     <p className="mt-1 text-[11px] text-warning">{t("acquisitionDateRequired")}</p>
+                                )}
+                                {!!acquisitionDate && !!confirmPost?.cutoffDate && acquisitionDate < confirmPost.cutoffDate && (
+                                    <p className="mt-1 text-[11px] text-warning" data-testid="acquisition-before-cutoff">
+                                        {t("acquisitionBeforeCutoff", { date: fmtIsoDate(confirmPost.cutoffDate, locale) })}
+                                    </p>
                                 )}
                             </div>
                         )}

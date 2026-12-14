@@ -1118,8 +1118,13 @@ public class LeasePostingService {
             // Owner ruling 14 Dec 2026: a cheque the cut-over import brought in without them
             // (micrMissingAtImport, changeset 220) posts as it is — it is gated at deposit
             // instead (ChequeService) — but a number it does carry must still be well formed.
+            // PR #541 review: the mark is only set on a cheque imported REGISTERED. One the
+            // cut-over imported as already deposited, cleared or bounced is past its deposit
+            // (and can no longer be edited), so it is not asked for them either.
+            boolean importedPastDeposit = c.getImportedStatus() != null
+                    && c.getImportedStatus() != com.datagami.rentaxis.domain.entity.enums.ChequeStatus.REGISTERED;
             if (checks.pdcNumbersRequired() && c.getMode() == ChequeMode.PDC
-                    && c.getTransferredFromId() == null && c.isMicrMissingAtImport()) {
+                    && c.getTransferredFromId() == null && (c.isMicrMissingAtImport() || importedPastDeposit)) {
                 String which = "Cheque #" + c.getSeqNo()
                         + (c.getChequeNumber() == null || c.getChequeNumber().isBlank() ? "" : " (" + c.getChequeNumber() + ")");
                 for (String p : com.datagami.rentaxis.core.service.cheque.ChequeMicr.problems(

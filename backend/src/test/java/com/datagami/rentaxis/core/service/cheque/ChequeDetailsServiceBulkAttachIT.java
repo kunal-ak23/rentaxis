@@ -326,6 +326,14 @@ class ChequeDetailsServiceBulkAttachIT extends AbstractPostgresIT {
                 .isInstanceOf(BulkAttachValidationException.class)
                 .satisfies(e -> assertThat(reasons((BulkAttachValidationException) e))
                         .containsExactly("routing_number_invalid"));
+        // PR #541 review: an all-zero pair is a placeholder, refused here as on the details dialog.
+        BulkAttachChequeItem zeros = item(register.get(0).getId(), "C-1");
+        zeros.setRoutingNumber("000000000");
+        zeros.setDraweeAccountNo("000000000000");
+        assertThatThrownBy(() -> details.bulkAttach(leaseId, List.of(zeros)))
+                .isInstanceOf(BulkAttachValidationException.class)
+                .satisfies(e -> assertThat(reasons((BulkAttachValidationException) e))
+                        .containsExactly("routing_number_invalid", "account_number_invalid"));
 
         BulkAttachChequeItem whole = item(register.get(0).getId(), "C-1");
         whole.setRoutingNumber("033 020 010");

@@ -680,12 +680,21 @@ class ContractImportPostIT extends AbstractPostgresIT {
         UUID first = leaseIdOf("SAMPLE-0001");
         UUID second = leaseIdOf("SAMPLE-0002");
         tx.executeWithoutResult(s -> {
-            assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(first)).hasSize(2).allSatisfy(c -> {
-                assertThat(c.isMicrMissingAtImport()).isTrue();
+            List<Cheque> rows = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
+            assertThat(rows).hasSize(2).allSatisfy(c -> {
                 assertThat(c.getRoutingNumber()).isNull();
                 assertThat(c.getDraweeAccountNo()).isNull();
-                assertThat(c.awaitsMicr()).isTrue();
             });
+            // PR #541 review: only the cheque imported REGISTERED is marked. The one the
+            // sheet says the previous owner cleared is past its deposit and can never be
+            // edited, so a mark on it could never be released.
+            assertThat(rows).filteredOn(c -> "100002".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> assertThat(c.isMicrMissingAtImport()).isTrue());
+            assertThat(rows).filteredOn(c -> "100001".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> {
+                        assertThat(c.isMicrMissingAtImport()).as("imported CLEARED").isFalse();
+                        assertThat(c.awaitsMicr()).isFalse();
+                    });
             assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(second))
                     .allSatisfy(c -> assertThat(c.isMicrMissingAtImport()).isFalse());
         });
@@ -722,6 +731,16 @@ class ContractImportPostIT extends AbstractPostgresIT {
                 .hasMessageContaining("100002 was imported without its routing number and account number");
         ChequeStatus still = tx.execute(s -> chequeRepo.findById(id).orElseThrow().getStatus());
         assertThat(still).isEqualTo(ChequeStatus.REGISTERED);
+
+        // PR #541 review: an all-zero pair is a placeholder; the details dialog refuses
+        // it, so it cannot release the deposit gate.
+        assertThatThrownBy(() -> chequeDetails.updateDetails(id, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(
+                null, null, null, null, null, null, null, null, null, null, null)
+                .withMicr("000000000", "0000000000")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("all zeros");
+        Boolean awaits = tx.execute(s -> chequeRepo.findById(id).orElseThrow().awaitsMicr());
+        assertThat(awaits).isTrue();
 
         // Filled in on the cheque's details: the mark is released and the deposit goes through.
         var filled = chequeDetails.updateDetails(id, new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(

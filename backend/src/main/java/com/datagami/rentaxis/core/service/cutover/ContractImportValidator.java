@@ -334,6 +334,10 @@ public class ContractImportValidator {
         // saying it anyway would bury the one error that matters under a hundred
         // "not found on the Properties sheet".
         if (!errors.isEmpty()) return new PortfolioImportService.ValidationOutcome(errors, warnings);
+        // PR #541 review: the cut-off date a workbook formatted by AI carries decides how the
+        // batch may post, so an unreadable one is an error, never a silent go-live.
+        String marker = CutoverMarker.problem(wb);
+        if (marker != null) errors.add(new ImportErrorDTO(CutoverMarker.SHEET, CutoverMarker.ROW + 1, "B", marker));
 
         Set<String> propertyNames = validateProperties(propertiesSheet, lk, errors, warnings, plan);
         Map<String, Unit> reusedUnits = new HashMap<>();

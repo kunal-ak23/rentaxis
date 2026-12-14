@@ -50,6 +50,11 @@ class AiCutoverOutputImportsIT extends AbstractPostgresIT {
     @Autowired UserRepository userRepo;
     @Autowired PortfolioImportService importService;
     @Autowired PortfolioTemplateService templates;
+    @Autowired com.datagami.rentaxis.core.service.cutover.CutoverFixture cutoverFixture;
+    @Autowired com.datagami.rentaxis.core.service.cutover.ContractImportPersistService contractPersist;
+    @Autowired com.datagami.rentaxis.core.service.cutover.ContractImportPostService postService;
+    @Autowired com.datagami.rentaxis.core.service.cutover.ImportBatchService batches;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private final ObjectMapper json = new ObjectMapper();
     private UUID tenantId;
@@ -108,6 +113,66 @@ class AiCutoverOutputImportsIT extends AbstractPostgresIT {
     @Test
     void twoBuildingsWithCollidingFlatNumbersValidate() throws Exception {
         validatesWithWarningsOnly(format(CutoffFixture.twoBuildingsPlan(), CutoffFixture.twoBuildings()), 5);
+    }
+
+    /**
+     * PR #541 review: the AI workbook is right only as an acquisition dated at its cut-off.
+     * The upload puts the cut-off on the batch; a go-live post and an acquisition the day
+     * before are refused with nothing written; the acquisition on the cut-off posts, its
+     * "Collected by the previous owner" rows settled with the previous owner (no receipt
+     * journal), and every journal of the batch balances.
+     */
+    @Test
+    void theAiWorkbookPostsOnlyAsAnAcquisitionFromItsCutOff() throws Exception {
+        byte[] workbook = format(CutoffFixture.singleBuildingPlan(), CutoffFixture.singleBuilding());
+        java.time.LocalDate cutoff = java.time.LocalDate.of(2026, 10, 6);
+        UUID tenant = cutoverFixture.newCutOverTenant("AI-ACQ");
+        cutoverFixture.authenticateAsTenantAdmin();
+        try {
+            UUID batchId;
+            try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(workbook))) {
+                batchId = contractPersist.persist(wb, cutoverFixture.newJob()).batchId();
+            }
+            var batch = batches.get(batchId);
+            assertThat(batch.getCutoffDate()).isEqualTo(cutoff);
+            assertThat(batch.getAcquisitionDate()).as("offered to the post dialog").isEqualTo(cutoff);
+
+            batches.setAcquisitionDate(batchId, null);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> postService.post(batchId))
+                    .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                    .hasMessageContaining("Post it as an acquisition dated 2026-10-06")
+                    .hasMessageContaining("not as the go-live cut-over");
+            batches.setAcquisitionDate(batchId, cutoff.minusDays(1));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> postService.post(batchId))
+                    .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                    .hasMessageContaining("The acquisition date 2026-10-05 is before the cut-off date 2026-10-06");
+            assertThat(jdbc.queryForObject("select count(*) from journal_entries where import_batch_id = ?",
+                    Long.class, batchId)).as("nothing written by a refused post").isZero();
+
+            batches.setAcquisitionDate(batchId, cutoff);
+            var result = postService.post(batchId);
+            assertThat(result.failures()).as(String.valueOf(result.failures())).isEmpty();
+            assertThat(result.leasesPosted()).isEqualTo(5);
+
+            var collected = jdbc.queryForList("select status, settled_before_acquisition, crt_journal_id"
+                    + " from cheques where tenant_id = ? and narration = ?", tenant, CutoverAssembler.COLLECTED);
+            assertThat(collected).hasSize(5).allSatisfy(c -> {
+                assertThat(c.get("status")).isEqualTo("CLEARED");
+                assertThat(c.get("settled_before_acquisition")).isEqualTo(true);
+                assertThat(c.get("crt_journal_id")).as("no receipt into our bank").isNull();
+            });
+            assertThat(jdbc.queryForList("""
+                    select e.id from journal_entries e join journal_lines l on l.journal_entry_id = e.id
+                     where e.import_batch_id = ? group by e.id having sum(l.debit) <> sum(l.credit)""",
+                    UUID.class, batchId)).as("every journal of the batch balances").isEmpty();
+            assertThat(jdbc.queryForObject("select count(*) from journal_entries where import_batch_id = ?",
+                    Long.class, batchId)).isPositive();
+            assertThat(jdbc.queryForObject("select min(entry_date) from journal_entries where import_batch_id = ?",
+                    java.time.LocalDate.class, batchId)).isEqualTo(cutoff);
+        } finally {
+            cutoverFixture.clearAuthentication();
+            TenantContextHolder.clear();
+        }
     }
 
     private JsonNode upload(byte[] bytes) throws Exception {
