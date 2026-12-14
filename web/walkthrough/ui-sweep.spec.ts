@@ -349,7 +349,7 @@ for (const { role } of ROLES) {
 }
 
 // UI PR 3: the contract page (four tabs, ≤ 3 primary buttons + More actions, the old
-// ?tab= links), Home (pipeline, Needs you now, Unit Status board and its side panel),
+// ?tab= links), Home (pipeline, Needs you now, the building tiles and the unit table),
 // the contract list (pills, row menus) and the Properties More menu — three roles,
 // EN and AR, laptop and phone. Every menu and panel must open inside the viewport.
 async function inView(page: Page, testId: string, width: number, failures: string[], what: string) {
@@ -365,6 +365,10 @@ for (const { role } of ROLES) {
             const me = await api<{ id: string; role: string }>(null, 'POST', '/api/auth/login', creds.TENANT_ADMIN);
             const admin: Actor = { id: me.id, role: me.role, tenantId: fixture().tenantId };
             const lease = await api<{ unitId: string }>(admin, 'GET', `/api/v1/leases/${leaseId}`);
+            // Where the fixture's unit sits on Home's unit table: its building, floor and status.
+            const unitRow = (await api<{ content: { unitId: string; floor: string; status: string }[] }>(admin, 'GET',
+                `/api/v1/dashboard/properties/${fixture().propertyId}/units?size=100`)).content.find(r => r.unitId === lease.unitId);
+            expect(unitRow, 'the fixture unit is on its building\'s unit table').toBeTruthy();
             const failures: string[] = [];
             for (const viewport of WIDTHS) {
                 const context = await browser.newContext({ baseURL: BASE_URL, viewport, storageState: path.join(STATE_DIR, `${role}.json`) });
@@ -398,10 +402,15 @@ for (const { role } of ROLES) {
                     await expect(page.getByTestId('pipeline-active')).toContainText(/[1-9]/);
                     await expect(page.getByTestId('today-list')).toBeVisible();
                     await expect(page.getByTestId('kpi-unit-status')).toBeVisible();
-                    // The portfolio dashboard (Dec 2026): building tiles, then the picked building's units.
+                    // The portfolio dashboard (Dec 2026): pick the fixture's building, narrow the
+                    // table to its unit's floor and status, then the row is on page one.
                     await expect(page.getByTestId('portfolio-buildings')).toBeVisible();
+                    await page.getByTestId(`building-tile-${fixture().propertyId}`).click();
+                    await expect(page.getByTestId(`building-tile-${fixture().propertyId}`)).toHaveAttribute('aria-pressed', 'true');
+                    if (unitRow!.floor) await page.getByTestId('portfolio-filter-floor').selectOption(unitRow!.floor);
+                    await page.getByTestId('portfolio-filter-status').selectOption(unitRow!.status);
                     const row = page.getByTestId(`portfolio-unit-row-${lease.unitId}`);
-                    await expect(row).toHaveAttribute('data-status', /OCCUPIED|RESERVED/);
+                    await expect(row).toHaveAttribute('data-status', unitRow!.status);
                     await expect(page.getByTestId(`portfolio-unit-contract-${lease.unitId}`)).toHaveAttribute('href', new RegExp(`/leases/${leaseId}$`));
                     await inView(page, 'portfolio-unit-table', viewport.width, failures, `${at} unit table`);
                 }

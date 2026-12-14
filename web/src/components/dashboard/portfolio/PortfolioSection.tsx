@@ -144,7 +144,7 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
                         </label>
                     </div>
                     <button type="button" data-testid="portfolio-refresh"
-                        onClick={() => { setReload(r => r + 1); onRefresh(); }}
+                        onClick={() => { setPage(0); setReload(r => r + 1); onRefresh(); }}
                         className="mt-4 w-full inline-flex items-center justify-center gap-2 h-9 rounded-[var(--radius)] bg-[var(--ink-900)] text-white text-[12.5px] font-semibold hover:opacity-90 cursor-pointer">
                         <RefreshCw size={13} aria-hidden /> {t("refresh")}
                     </button>

@@ -9,7 +9,7 @@ import { activityText, isolate, type ActivityItem } from "@/components/dashboard
 import { collectionTile, type CollectionSummary } from "@/components/dashboard/collectionTile";
 import { cn } from "@/lib/utils";
 import {
-  Activity, AlertTriangle, Building2, Calendar, Clock, LifeBuoy, Loader2, Plus, TrendingDown, TrendingUp, Wallet,
+  Activity, AlertTriangle, Building2, Calendar, Clock, LifeBuoy, Loader2, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { hasPermission, type UserRole } from "@/lib/rbac";
@@ -23,7 +23,7 @@ import GettingStarted from "@/components/dashboard/GettingStarted";
 import TodayList from "@/components/dashboard/TodayList";
 import PortfolioSection from "@/components/dashboard/portfolio/PortfolioSection";
 import { fetchPortfolioProperties, type PortfolioProperty } from "@/lib/api/portfolioDashboard";
-import { monthLabel, monthOf, monthOptions, percentChange, propertyName } from "@/lib/dashboard/portfolio";
+import { monthLabel, monthOf, monthOptions, pendingSeries, percentChange, propertyName } from "@/lib/dashboard/portfolio";
 
 type DashboardSummary = {
   totalProperties: number;
@@ -48,6 +48,8 @@ type MonthlyPoint = {
   ym: string;
   expected: number;
   collected: number;
+  /** The month's rows still to clear (REGISTERED / DEPOSITED / ONLINE_PENDING): the pending card's basis. */
+  pending?: number;
 };
 
 // "en" alone renders US-style MM/DD/YYYY; UAE wants DD/MM/YYYY.
@@ -270,6 +272,7 @@ export default function DashboardPage() {
   const locale = useLocale();
   const { data: session, status: sessionStatus } = useSession();
   const tToday = useTranslations("Today");
+  const tPortfolio = useTranslations("Portfolio");
   const role = session?.user?.role as UserRole | undefined;
   // Sandbox role test M4: a role the summary endpoints refuse (TENANT_USER) gets a
   // Home without figures instead of two 403s and "Unable to load dashboard data".
@@ -288,6 +291,9 @@ export default function DashboardPage() {
   const [pipeline, setPipeline] = useState<PipelineStage[] | null>(null);
   const [monthly, setMonthly] = useState<MonthlyPoint[]>([]);
   const [properties, setProperties] = useState<PortfolioProperty[] | null>(null);
+  // A failed tiles read says so (with Retry) instead of dropping the section.
+  const [propertiesFailed, setPropertiesFailed] = useState(false);
+  const [propertiesReload, setPropertiesReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   // Break round 3, F1: aborted on unmount (navigating away mid-load), silently.
@@ -340,9 +346,9 @@ export default function DashboardPage() {
     if (sessionLoading || noSummary) return;
     const { signal, isCurrent } = beginProperties();
     fetchPortfolioProperties(month, signal)
-      .then(rows => { if (isCurrent()) setProperties(rows); })
-      .catch(err => { if (!isAbortError(err) && isCurrent()) setProperties([]); });
-  }, [beginProperties, sessionLoading, noSummary, month, reload]);
+      .then(rows => { if (isCurrent()) { setProperties(rows); setPropertiesFailed(false); } })
+      .catch(err => { if (!isAbortError(err) && isCurrent()) { setProperties([]); setPropertiesFailed(true); } });
+  }, [beginProperties, sessionLoading, noSummary, month, reload, propertiesReload]);
 
   // Spec §1a: the contract pipeline, from counts and bounded pages of GET /leases/paged.
   useEffect(() => {
@@ -427,7 +433,7 @@ export default function DashboardPage() {
     collectedNote = t("collectedAdvanceOnly", { amount: money(tile.advance) });
   }
   const collectedSpark = monthly.map((m) => m.collected);
-  const pendingSpark = monthly.map((m) => Math.max(0, m.expected - m.collected));
+  const pendingSpark = pendingSeries(monthly);
   // The same basis both sides: the month's cleared rows against the month before's.
   const previousPoint = monthly.length >= 2 && monthly[monthly.length - 1]?.ym === month ? monthly[monthly.length - 2] : null;
   const collectedChange = previousPoint ? percentChange(tile.collected, previousPoint.collected) : null;
@@ -509,7 +515,7 @@ export default function DashboardPage() {
           sparkData={pendingSpark.length ? pendingSpark : undefined}
         />
         {/* Home › Unit Status lands on the buildings below; without them, here (/dashboard#unit-status). */}
-        <div id={properties && properties.length > 0 ? undefined : "unit-status"} className="scroll-mt-6" data-testid="kpi-unit-status">
+        <div id={(properties && properties.length > 0) || propertiesFailed ? undefined : "unit-status"} className="scroll-mt-6" data-testid="kpi-unit-status">
           <StatCard
             tone="green"
             icon={Building2}
@@ -560,7 +566,18 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {properties && properties.length > 0 && (
+      {propertiesFailed && (
+        <section id="unit-status" data-testid="portfolio-buildings" role="alert"
+          className="scroll-mt-6 bg-surface border border-border rounded-[var(--radius-lg)] p-6 flex flex-col items-center gap-3 text-center">
+          <p className="text-[13px] text-[var(--ink-500)] m-0" data-testid="portfolio-buildings-failed">{tPortfolio("buildingsLoadFailed")}</p>
+          <button type="button" data-testid="portfolio-buildings-retry" onClick={() => setPropertiesReload((r) => r + 1)}
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-[var(--radius)] bg-[var(--ink-900)] text-white text-[12.5px] font-semibold hover:opacity-90 cursor-pointer">
+            <RefreshCw size={13} aria-hidden /> {tPortfolio("retry")}
+          </button>
+        </section>
+      )}
+
+      {!propertiesFailed && properties && properties.length > 0 && (
         <PortfolioSection
           properties={properties}
           canOpenProperty={canOpenProperty}
