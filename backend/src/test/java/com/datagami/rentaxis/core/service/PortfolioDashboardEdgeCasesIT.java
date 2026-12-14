@@ -12,12 +12,17 @@ import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Renter;
 import com.datagami.rentaxis.domain.entity.Unit;
+import com.datagami.rentaxis.domain.entity.User;
+import com.datagami.rentaxis.domain.entity.UserPropertyAssignment;
 import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
 import com.datagami.rentaxis.domain.entity.enums.UnitStatus;
+import com.datagami.rentaxis.domain.entity.enums.UserRole;
+import com.datagami.rentaxis.domain.entity.enums.UserStatus;
 import com.datagami.rentaxis.domain.repository.LandlordOrgRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
 import com.datagami.rentaxis.domain.repository.RenterRepository;
 import com.datagami.rentaxis.domain.repository.UnitRepository;
+import com.datagami.rentaxis.domain.repository.UserPropertyAssignmentRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
@@ -26,6 +31,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -48,9 +56,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   702    vacant              (floor "7", like 07-01)
  *   703    MAINTENANCE, no contract
  *   704    ACTIVE contract ending in 20 days         -- expiring
- *   705    NOTICE_GIVEN contract ending in 30 days   -- not "expiring" (the tiles' rule)
+ *   705    NOTICE_GIVEN contract ending in 30 days   -- leaving, not "expiring" (the tiles' rule)
  *   706    RENEWED contract ending in 15 days, its renewal booked from day 16
  *   707    ACTIVE contract ending in 15 days, another renter booked from day 16
+ *   708    TERMINATED contract, termination date in 10 days -- leaving
+ *   709    MAINTENANCE, a contract starting next month      -- reserved, not maintenance
  * </pre>
  */
 @SpringBootTest
@@ -70,6 +80,7 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
     @Autowired PropertyService propertyService;
     @Autowired PropertyAccountService propertyAccountService;
     @Autowired ChargeTypeService chargeTypeService;
+    @Autowired UserPropertyAssignmentRepository assignmentRepo;
     @Autowired TransactionTemplate tx;
 
     private final LocalDate today = LocalDate.now();
@@ -113,6 +124,18 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         Unit u707 = fixtures.createUnit(building, "707");
         lease(u707, "Outgoing Renter", endingOn(today.plusDays(15)), today.plusDays(15));
         lease(u707, "Incoming Renter", today.plusDays(16), today.plusDays(16).plusYears(1).minusDays(1));
+
+        UUID terminated = lease(fixtures.createUnit(building, "708"), "Early Renter", today.minusMonths(3), today.minusMonths(3).plusYears(1).minusDays(1));
+        update(terminated, l -> {
+            l.setStatus(LeaseStatus.TERMINATED);
+            l.setTerminatedOn(today.plusDays(10));
+        });
+
+        Unit u709 = fixtures.createUnit(building, "709");
+        lease(u709, "Waiting Renter", today.plusMonths(1), today.plusMonths(1).plusYears(1).minusDays(1));
+        u709 = unitRepo.findById(u709.getId()).orElseThrow();
+        u709.setStatus(UnitStatus.MAINTENANCE);
+        unitRepo.save(u709);
     }
 
     @AfterEach
@@ -159,8 +182,10 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         PortfolioUnitsPageDTO page = portfolio.units(building.getId(), null, null, null, 0, 100);
 
         assertThat(rows().get("07-01").status()).isEqualTo("OCCUPIED");
-        assertThat(t.getTotalUnits()).isEqualTo(7);
-        assertThat(t.getOccupiedUnits()).isEqualTo(5);
+        assertThat(rows().get("709").status()).isEqualTo("RESERVED");
+        assertThat(t.getTotalUnits()).isEqualTo(9);
+        assertThat(t.getOccupiedUnits()).isEqualTo(6);
+        assertThat(t.getReservedUnits()).isEqualTo(1);
         assertThat(t.getMaintenanceUnits()).isEqualTo(1);
         assertThat(t.getVacantUnits()).isEqualTo(1);
         assertThat(page.statusCounts()).containsEntry("OCCUPIED", t.getOccupiedUnits())
@@ -173,7 +198,36 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         assertThat(tiles.stream().mapToInt(PortfolioPropertyDTO::getVacantUnits).sum()).isEqualTo(summary.getVacantUnits());
         assertThat(tiles.stream().mapToInt(PortfolioPropertyDTO::getOccupiedUnits).sum()).isEqualTo(summary.getOccupiedUnits());
         assertThat(tiles.stream().mapToInt(PortfolioPropertyDTO::getTotalUnits).sum()).isEqualTo(summary.getTotalUnits());
+        assertThat(tiles.stream().mapToInt(PortfolioPropertyDTO::getReservedUnits).sum()).isEqualTo(summary.getReservedUnits());
         assertThat(leasedUnderMaintenance).isNotNull();
+    }
+
+    /** The same counts through a property manager's scope (the queries' {@code unrestricted = false} branch). */
+    @Test
+    void aPropertyManagersScopeCountsTheSameWay() {
+        asPropertyManagerFor(building.getId());
+        List<PortfolioPropertyDTO> tiles = portfolio.properties(null);
+        assertThat(tiles).extracting(PortfolioPropertyDTO::getId).containsExactly(building.getId());
+        PortfolioPropertyDTO t = tiles.get(0);
+        assertThat(t.getTotalUnits()).isEqualTo(9);
+        assertThat(t.getOccupiedUnits()).isEqualTo(6);
+        assertThat(t.getReservedUnits()).isEqualTo(1);
+        assertThat(t.getMaintenanceUnits()).isEqualTo(1);
+        assertThat(t.getVacantUnits()).isEqualTo(1);
+
+        DashboardSummaryDTO summary = dashboard.getSummary();
+        assertThat(summary.getTotalUnits()).isEqualTo(9);
+        assertThat(summary.getOccupiedUnits()).isEqualTo(6);
+        assertThat(summary.getReservedUnits()).isEqualTo(1);
+        assertThat(summary.getVacantUnits()).isEqualTo(1);
+        List<MonthlyCollectionDTO> series = dashboard.getMonthlyCollections();
+        assertThat(series.get(series.size() - 1).pending()).isEqualByComparingTo(summary.getPendingThisMonthAmount());
+        assertThat(series.get(series.size() - 1).pending()).isEqualByComparingTo(t.getPendingThisMonth());
+
+        // A manager of nothing sees nothing, in the series too.
+        asPropertyManagerFor(null);
+        assertThat(portfolio.properties(null)).isEmpty();
+        assertThat(dashboard.getMonthlyCollections()).allSatisfy(m -> assertThat(m.pending()).isEqualByComparingTo("0"));
     }
 
     /** Finding 2: the row note and the tile's 90-day count use one rule (ACTIVE, ending in the window). */
@@ -182,8 +236,14 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         Map<String, PortfolioUnitsPageDTO.Row> rows = rows();
         assertThat(rows.get("704").note()).isEqualTo("EXPIRING");
         assertThat(rows.get("704").noteDate()).isEqualTo(today.plusDays(20));
-        assertThat(rows.get("705").note()).isNull();
-        // 704 and 707 (707's note names the next contract instead); not 705 (notice given), not 706 (renewed).
+        // Notice given and terminated early: "leaving", on the day the tenancy ends, not "expiring".
+        assertThat(rows.get("705").note()).isEqualTo("LEAVING");
+        assertThat(rows.get("705").noteDate()).isEqualTo(today.plusDays(30));
+        assertThat(rows.get("708").note()).isEqualTo("LEAVING");
+        assertThat(rows.get("708").noteDate()).isEqualTo(today.plusDays(10));
+        assertThat(rows.get("708").contractEnd()).isEqualTo(today.plusDays(10));
+        // 704 and 707 (707's note names the next contract instead); not 705 (notice given),
+        // 706 (renewed) or 708 (terminated).
         assertThat(tile().getExpiringIn90Days()).isEqualTo(2);
         assertThat(tile().getExpiringIn30Days()).isEqualTo(2);
     }
@@ -206,20 +266,20 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         PortfolioUnitsPageDTO all = portfolio.units(building.getId(), null, null, null, 0, 100);
         assertThat(all.floors()).containsExactly("7");
         PortfolioUnitsPageDTO seventh = portfolio.units(building.getId(), "7", null, null, 0, 100);
-        assertThat(seventh.totalElements()).isEqualTo(7);
+        assertThat(seventh.totalElements()).isEqualTo(9);
         assertThat(seventh.content()).extracting(PortfolioUnitsPageDTO.Row::unitNumber).contains("07-01", "702");
     }
 
     /** Finding 7: a page past the end is the last page, so the footer never reads "21–12 of 12". */
     @Test
     void aPagePastTheEndIsTheLastPage() {
-        PortfolioUnitsPageDTO page = portfolio.units(building.getId(), null, "OCCUPIED", null, 7, 2);
-        assertThat(page.totalElements()).isEqualTo(5);
-        assertThat(page.totalPages()).isEqualTo(3);
-        assertThat(page.page()).isEqualTo(2);
-        assertThat(page.content()).hasSize(1);
+        PortfolioUnitsPageDTO page = portfolio.units(building.getId(), null, "OCCUPIED", null, 7, 4);
+        assertThat(page.totalElements()).isEqualTo(6);
+        assertThat(page.totalPages()).isEqualTo(2);
+        assertThat(page.page()).isEqualTo(1);
+        assertThat(page.content()).hasSize(2);
 
-        PortfolioUnitsPageDTO none = portfolio.units(building.getId(), null, "RESERVED", null, 4, 2);
+        PortfolioUnitsPageDTO none = portfolio.units(building.getId(), "9", null, null, 4, 2);
         assertThat(none.totalElements()).isZero();
         assertThat(none.page()).isZero();
         assertThat(none.content()).isEmpty();
@@ -239,5 +299,25 @@ class PortfolioDashboardEdgeCasesIT extends AbstractPostgresIT {
         assertThat(lastSeries.get(lastSeries.size() - 1).pending())
                 .isEqualByComparingTo(dashboard.getSummary(last).getPendingThisMonthAmount());
         assertThat(series.stream().map(MonthlyCollectionDTO::pending).reduce(BigDecimal.ZERO, BigDecimal::add).signum()).isPositive();
+    }
+
+    private void asPropertyManagerFor(UUID propertyId) {
+        User pm = new User();
+        pm.setEmail("pm-" + UUID.randomUUID() + "@t.io");
+        pm.setName("PM");
+        pm.setRole(UserRole.PROPERTY_MANAGER);
+        pm.setStatus(UserStatus.ACTIVE);
+        pm.setPasswordHash("x");
+        pm.setTenantId(fixtures.tenantId());
+        UUID userId = userRepo.save(pm).getId();
+        if (propertyId != null) {
+            UserPropertyAssignment assignment = new UserPropertyAssignment();
+            assignment.setUserId(userId);
+            assignment.setPropertyId(propertyId);
+            assignmentRepo.save(assignment);
+        }
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(userId.toString(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_PROPERTY_MANAGER"))));
     }
 }

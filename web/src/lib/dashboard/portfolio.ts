@@ -31,7 +31,6 @@ export function percentChange(current: number, previous: number): number | null 
     return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
-/** Whole-number share, 0 when the whole is 0. */
 /**
  * The "Pending" card's sparkline: each month's rows still to clear (REGISTERED,
  * DEPOSITED, ONLINE_PENDING) — the card's own basis. Not expected − collected,
@@ -40,6 +39,7 @@ export function percentChange(current: number, previous: number): number | null 
 export const pendingSeries = (points: { pending?: number }[]): number[] =>
     points.map(p => Math.max(0, p.pending ?? 0));
 
+/** Whole-number share, 0 when the whole is 0. */
 export const share = (part: number, whole: number): number => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 export const propertyName = (p: { nameEn: string | null; nameAr: string | null }, locale: string): string =>

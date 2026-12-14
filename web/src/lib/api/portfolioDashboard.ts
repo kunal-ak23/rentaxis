@@ -30,7 +30,7 @@ export interface PortfolioProperty {
     overdueAmount: number;
 }
 
-export type UnitNote = "READY_TO_LEASE" | "BOOKING" | "EXPIRING" | "RENEWAL_BOOKED" | "NEXT_CONTRACT" | "UNDER_MAINTENANCE";
+export type UnitNote = "READY_TO_LEASE" | "BOOKING" | "EXPIRING" | "RENEWAL_BOOKED" | "NEXT_CONTRACT" | "LEAVING" | "UNDER_MAINTENANCE";
 
 export interface PortfolioUnitRow {
     unitId: string;

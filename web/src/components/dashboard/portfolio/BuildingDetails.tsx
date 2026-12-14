@@ -113,6 +113,7 @@ export default function BuildingDetails({ property: p, units, failed, hasTowers,
             case "BOOKING": return row.noteDate ? t("note.BOOKING", { date: isolate(fmtIsoDate(row.noteDate, locale)) }) : t("note.BOOKING_UNDATED");
             case "RENEWAL_BOOKED": return t("note.RENEWAL_BOOKED", { date: isolate(fmtIsoDate(row.noteDate, locale)) });
             case "NEXT_CONTRACT": return t("note.NEXT_CONTRACT", { date: isolate(fmtIsoDate(row.noteDate, locale)) });
+            case "LEAVING": return row.noteDate ? t("note.LEAVING", { date: isolate(fmtIsoDate(row.noteDate, locale)) }) : "";
             case "EXPIRING": return row.noteDate ? t("note.EXPIRING", { days: Math.max(0, daysBetween(today, row.noteDate)) }) : "";
             default: return "";
         }
@@ -224,7 +225,7 @@ export default function BuildingDetails({ property: p, units, failed, hasTowers,
                                                     <td className="px-3 py-2.5 text-[var(--ink-600)] whitespace-nowrap"><bdi dir="ltr">{row.contractEnd ? fmtIsoDate(row.contractEnd, locale) : "—"}</bdi></td>
                                                     <td className="px-3 py-2.5 text-end tabular-nums text-foreground whitespace-nowrap"><bdi dir="ltr">{row.monthlyRent != null ? fmtAmount(row.monthlyRent) : "—"}</bdi></td>
                                                     <td className={cn("px-4 py-2.5 whitespace-nowrap text-[12px]",
-                                                        row.note === "EXPIRING" ? "text-[var(--amber-600)] font-medium"
+                                                        row.note === "EXPIRING" || row.note === "LEAVING" ? "text-[var(--amber-600)] font-medium"
                                                             : row.note === "READY_TO_LEASE" ? "text-[var(--green-600)]" : "text-[var(--ink-500)]")}>
                                                         {noteText(row)}
                                                     </td>

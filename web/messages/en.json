@@ -5886,6 +5886,7 @@
       "EXPIRING": "Ends in {days, plural, =0 {today} one {# day} other {# days}}",
       "RENEWAL_BOOKED": "Renewal from {date}",
       "NEXT_CONTRACT": "Next contract from {date}",
+      "LEAVING": "Leaving on {date}",
       "UNDER_MAINTENANCE": "Under maintenance"
     },
     "showing": "Showing {from}–{to} of {total} units",

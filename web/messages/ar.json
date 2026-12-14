@@ -5886,6 +5886,7 @@
       "EXPIRING": "{days, plural, =0 {ينتهي اليوم} one {ينتهي خلال يوم واحد} two {ينتهي خلال يومين} few {ينتهي خلال # أيام} many {ينتهي خلال # يومًا} other {ينتهي خلال # يوم}}",
       "RENEWAL_BOOKED": "تجديد اعتبارًا من {date}",
       "NEXT_CONTRACT": "العقد التالي اعتبارًا من {date}",
+      "LEAVING": "مغادرة في {date}",
       "UNDER_MAINTENANCE": "قيد الصيانة"
     },
     "showing": "عرض {from}–{to} من {total} وحدة",

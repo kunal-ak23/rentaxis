@@ -287,6 +287,11 @@ public class PortfolioDashboardService {
                 } else if (lease != null && expiringWithin(lease, today, today.plusDays(EXPIRING_HORIZON_DAYS))) {
                     note = "EXPIRING";
                     noteDate = lease.getEndDate();
+                } else if (lease != null && leavingWithin(lease, today, today.plusDays(EXPIRING_HORIZON_DAYS))) {
+                    // Notice given or terminated early: not "expiring" (the tiles' count is
+                    // ACTIVE contracts), but the unit is about to fall vacant all the same.
+                    note = "LEAVING";
+                    noteDate = endOf(lease);
                 }
             }
             case "RESERVED" -> {
@@ -310,12 +315,26 @@ public class PortfolioDashboardService {
 
     /**
      * The tiles' "expiring" ({@link LeaseRepository#EXPIRING_IN_SCOPE}) for one lease: an
-     * ACTIVE contract whose end date falls in {@code [from, to]}. The row note and the
-     * insight's count use this one rule, so the notes on a building's units add up to it.
+     * ACTIVE contract whose end date falls in {@code [from, to]}. The row's EXPIRING note
+     * uses this same rule as the tile's count, so a unit never shows "Ends in" for a
+     * contract the count leaves out. The converse does not hold: a counted contract whose
+     * unit already has its next contract booked is noted RENEWAL_BOOKED or NEXT_CONTRACT.
      */
     static boolean expiringWithin(Lease lease, LocalDate from, LocalDate to) {
         LocalDate end = lease.getEndDate();
         return lease.getStatus() == LeaseStatus.ACTIVE && end != null && !end.isBefore(from) && !end.isAfter(to);
+    }
+
+    /**
+     * A tenancy on its way out that the expiring count leaves out: notice given, or
+     * terminated with a termination date still to come, ending in {@code [from, to]}
+     * (the termination date when there is one).
+     */
+    static boolean leavingWithin(Lease lease, LocalDate from, LocalDate to) {
+        boolean leaving = lease.getStatus() == LeaseStatus.NOTICE_GIVEN
+                || (lease.getStatus() == LeaseStatus.TERMINATED && lease.getTerminatedOn() != null);
+        LocalDate end = endOf(lease);
+        return leaving && end != null && !end.isBefore(from) && !end.isAfter(to);
     }
 
     /** The day the tenancy ends: a termination date cuts the term short. */
