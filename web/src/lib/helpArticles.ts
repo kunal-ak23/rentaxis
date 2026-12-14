@@ -52,7 +52,7 @@ Skip this if the cut-over import created them.
 1. **Leasing › Properties & Units** › **More › Add Project** creates each building (a *project*), with its emirate, address and Makani number.
 2. Open the project and add its **Buildings** (towers) and **Units**, each with its expected rent a year. **Add Property** on the list page adds one unit to a project.
 3. Add parking bays on the project's **Parking** tab — attach a bay to a unit when it comes with the unit.
-4. A whole portfolio can come in one Excel workbook: **More › Import Portfolio** (sheets Properties, Units, Tenants, Tenancy Contracts, and an optional Parking sheet).
+4. A whole portfolio can come in one Excel workbook: **More › Add to Portfolio** (sheets Properties, Units, Tenants, Tenancy Contracts, and an optional Parking sheet).
 
 Videos: [Create a project and property portfolio](/dashboard/help/videos?play=06) · [Import a property portfolio in bulk](/dashboard/help/videos?play=08)
 
@@ -225,7 +225,7 @@ If the project has more than one tower:
 
 ### Importing Instead
 
-To bring in many projects at once, use **More › Import Portfolio**: one Excel workbook with Properties, Units, Tenants and Tenancy Contracts sheets, and an optional Parking sheet.
+To bring in many projects at once, use **More › Add to Portfolio**: one Excel workbook with Properties, Units, Tenants and Tenancy Contracts sheets, and an optional Parking sheet. Properties, buildings and units that already exist are kept as they are; only new ones are added.
 
 Your property is now set up and ready to manage!
 `);
@@ -255,7 +255,7 @@ The page shows your projects as cards or a table with:
 
 ### Adding a Project (Company Admins)
 
-1. Click **More › Add Project** (**Add Property** adds a unit to an existing project; **Import Property** and **Import Portfolio** are also under **More**)
+1. Click **More › Add Project** (**Add Property** adds a unit to an existing project; **Add to Portfolio** is also under **More**)
 2. Fill in the fields:
    - **Name** — in English and Arabic
    - **Emirate** and **Type** — Residential, Commercial or Mixed use
@@ -369,7 +369,7 @@ A tenant books a bookable bay from **Facilities & Parking** in the tenant portal
 
 ### The Parking sheet
 
-The portfolio import workbook (**Leasing › Properties & Units › More › Import Portfolio**) and the cut-over workbook have an optional **Parking** sheet. Each row adds or updates a bay; in the portfolio workbook, re-importing a bay updates it in place. In the cut-over workbook a bay the project already has is never changed: it is only attached to the row's unit when it is free, and the preview lists where the sheet differs from it. Fill **AttachedUnitNumber** to attach the bay to a unit, or leave it blank for a bookable bay. The import result counts the bays created and updated.
+The portfolio import workbook (**Leasing › Properties & Units › More › Add to Portfolio**) and the cut-over workbook have an optional **Parking** sheet. Each row adds or updates a bay; in the portfolio workbook, re-importing a bay updates it in place. In the cut-over workbook a bay the project already has is never changed: it is only attached to the row's unit when it is free, and the preview lists where the sheet differs from it. Fill **AttachedUnitNumber** to attach the bay to a unit, or leave it blank for a bookable bay. The import result counts the bays created and updated.
 `);
 
 // ─── Leases ─────────────────────────────────────────────────────────────────

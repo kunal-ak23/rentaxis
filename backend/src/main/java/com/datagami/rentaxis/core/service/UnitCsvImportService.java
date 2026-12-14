@@ -80,7 +80,7 @@ public class UnitCsvImportService {
     public static final String NOT_CSV_CODE = "import.notCsv";
 
     public static final String NOT_CSV_MESSAGE = "This file is not a CSV. Save the sheet as CSV (comma-separated),"
-            + " or use Properties \u2192 More \u2192 Import Portfolio for an Excel workbook.";
+            + " or use Properties \u2192 More \u2192 Add to Portfolio for an Excel workbook.";
 
     /** How much of the upload {@link #notCsv} looks at. */
     public static final int SNIFF_BYTES = 1024;

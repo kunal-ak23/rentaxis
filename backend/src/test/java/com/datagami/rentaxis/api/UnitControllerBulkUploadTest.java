@@ -176,7 +176,7 @@ class UnitControllerBulkUploadTest {
     // ------------------------------------------------------------------
 
     private static final String NOT_CSV =
-            "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties \u2192 More \u2192 Import Portfolio for an Excel workbook.";
+            "This file is not a CSV. Save the sheet as CSV (comma-separated), or use Properties \u2192 More \u2192 Add to Portfolio for an Excel workbook.";
 
     private static MockMultipartFile named(String name, byte[] bytes) {
         return new MockMultipartFile("file", name, "text/csv", bytes);

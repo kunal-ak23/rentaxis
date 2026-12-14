@@ -72,7 +72,6 @@ export const ACTION_CATALOG: CatalogEntry[] = [
     { id: "leases.views", was: "contract list table / cards / board", location: "leases.header", probe: "lease-view-board" },
     { id: "properties.addProperty", was: "properties header", location: "properties.header", probe: "properties-add-property" },
     { id: "properties.addProject", was: "properties header", location: "properties.more", probe: "properties-add-project" },
-    { id: "properties.import", was: "properties header", location: "properties.more", probe: "properties-import" },
     { id: "properties.importPortfolio", was: "properties header", location: "properties.more", probe: "properties-import-portfolio" },
     { id: "home.newContract", was: "Home New lease", location: "home", probe: "home-new-contract" },
     { id: "home.overdue", was: "Home overdue widget + KPI link", location: "home", probe: "kpi-overdue" },

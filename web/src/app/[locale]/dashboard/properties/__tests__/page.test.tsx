@@ -27,7 +27,7 @@ vi.mock("@/components/ui/Pagination", () => ({ Pagination: () => null }));
 vi.mock("@/components/ui/confirm-dialog", () => ({ ConfirmDialog: () => null }));
 
 import PropertiesPage from "../page";
-// Spec §7: Add project, Import property and Import portfolio sit under the header's More menu.
+// Spec §7: Add project and Add to Portfolio sit under the header's More menu.
 import en from "../../../../../../messages/en.json";
 
 const SAMPLE_STATS = [
@@ -58,7 +58,6 @@ type StubResponse = {
     text?: () => Promise<string>;
 };
 
-let postImportResponse: StubResponse;
 let postPropertiesResponse: StubResponse;
 let portfolioUploadResponse: StubResponse;
 let portfolioStatusResponse: StubResponse;
@@ -83,7 +82,6 @@ const READY_PREVIEW = {
 };
 
 beforeEach(() => {
-    postImportResponse = jsonStub(true, {});
     postPropertiesResponse = jsonStub(true, {});
     portfolioUploadResponse = jsonStub(true, { previewId: "pv-1", jobId: "job-1" });
     portfolioStatusResponse = jsonStub(true, { status: "PROCESSING" });
@@ -110,9 +108,6 @@ beforeEach(() => {
         if (url.includes("/v1/import/portfolio")) {
             return portfolioUploadResponse as unknown as Response;
         }
-        if (url.includes("/v1/properties/import")) {
-            return postImportResponse as unknown as Response;
-        }
         if (url.includes("/v1/properties") && init?.method === "POST") {
             return postPropertiesResponse as unknown as Response;
         }
@@ -127,65 +122,6 @@ afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     vi.useRealTimers();
-});
-
-async function openImportModalAndSubmit() {
-    render(<PropertiesPage />);
-    fireEvent.click(await screen.findByTestId("properties-more"));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Import Property/ }));
-    const fileInput = document.querySelector('input[type="file"][accept=".csv"]')!;
-    fireEvent.change(fileInput, {
-        target: { files: [new File(["BuildingName,UnitNumber\nA,101\n"], "units.csv", { type: "text/csv" })] },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Project Name (EN)"), {
-        target: { value: "Marina Tower" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Import" }));
-}
-
-describe("PropertiesPage import result", () => {
-    it("shows the success banner for a 200 whose DTO carries errors: []", async () => {
-        // BulkPropertyImportResultDTO always serializes an (empty) errors array on
-        // success; an empty array must not be treated as a failure.
-        postImportResponse = jsonStub(true, {
-            propertyId: "prop-1",
-            propertyName: "Marina Tower",
-            buildingsCreated: 2,
-            unitsCreated: 5,
-            errors: [],
-        });
-
-        await openImportModalAndSubmit();
-
-        expect(await screen.findByText("Import successful!")).toBeTruthy();
-        expect(screen.getByText(/Buildings created: 2/)).toBeTruthy();
-        expect(screen.getByText(/Units created: 5/)).toBeTruthy();
-        expect(screen.queryByText("Import failed:")).toBeNull();
-    });
-
-    it("lists row errors for a 400 whose DTO carries a non-empty errors array", async () => {
-        postImportResponse = jsonStub(false, {
-            buildingsCreated: 0,
-            unitsCreated: 0,
-            errors: ["Row 2: Invalid unit type 'VILLA'"],
-        });
-
-        await openImportModalAndSubmit();
-
-        expect(await screen.findByText("Import failed:")).toBeTruthy();
-        expect(screen.getByText("Row 2: Invalid unit type 'VILLA'")).toBeTruthy();
-    });
-
-    it("renders the message string, not the boolean error flag, for a global-handler body", async () => {
-        // GlobalExceptionHandler failures look like {error: true, message: "..."};
-        // the boolean must never be rendered in place of the message.
-        postImportResponse = jsonStub(false, { error: true, message: "Invalid emirate: MARS" });
-
-        await openImportModalAndSubmit();
-
-        expect(await screen.findByText("Invalid emirate: MARS")).toBeTruthy();
-        expect(screen.queryByText("Import successful!")).toBeNull();
-    });
 });
 
 describe("PropertiesPage enum options", () => {
@@ -223,7 +159,7 @@ describe("PropertiesPage portfolio import", () => {
     async function openPortfolioModalAndUpload() {
         render(<PropertiesPage />);
         fireEvent.click(await screen.findByTestId("properties-more"));
-        fireEvent.click(screen.getByRole("menuitem", { name: /Import Portfolio/ }));
+        fireEvent.click(screen.getByRole("menuitem", { name: /Add to Portfolio/ }));
         const fileInput = document.querySelector('input[type="file"][accept=".xlsx"]')!;
         fireEvent.change(fileInput, {
             target: { files: [new File(["stub"], "portfolio.xlsx")] },
@@ -294,7 +230,7 @@ describe("PropertiesPage portfolio import", () => {
 
         render(<PropertiesPage />);
         fireEvent.click(await screen.findByTestId("properties-more"));
-        fireEvent.click(screen.getByRole("menuitem", { name: /Import Portfolio/ }));
+        fireEvent.click(screen.getByRole("menuitem", { name: /Add to Portfolio/ }));
         const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click");
         fireEvent.click(screen.getByRole("button", { name: /Download Template/ }));
 

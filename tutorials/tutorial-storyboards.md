@@ -270,7 +270,7 @@ track is commissioned separately.
 ## 08 — Import a property portfolio in bulk
 
 - Audience: Company Admins; about 2 minutes.
-- Capture: Properties & Units › More › Import Portfolio: Download Template,
+- Capture: Properties & Units › More › Add to Portfolio: Download Template,
   upload a workbook with two deliberate mistakes (Validation Failed, nothing
   created), Try Again with the corrected workbook (1 property, 2 buildings, 4
   units, 2 tenants), open Oasis Crest Garden Villas › Units, then Tenants.
@@ -279,7 +279,7 @@ track is commissioned separately.
   hidden.
 - Narration: “Bulk import brings a whole portfolio into Miftah in one step,
   which suits onboarding a new organisation or moving from another system. As a
-  Company Admin, open Properties and Units, then More, then Import Portfolio.
+  Company Admin, open Properties and Units, then More, then Add to Portfolio.
   Always start from a fresh template: select Download Template, so the columns
   and accepted values match the version you are running. The workbook has a
   sheet each for properties, units, tenants, and tenancy contracts. Keep the

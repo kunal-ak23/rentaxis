@@ -6,7 +6,7 @@ import ar from "../../../../../../messages/ar.json";
 import { leftoverLatinWords, visibleText } from "@/test/latinText";
 
 /**
- * #81: the properties page kept Import Property / Import Portfolio, the
+ * #81: the properties page kept Import Property / Import Portfolio (now Add to Portfolio), the
  * Revenue at Capacity / Actual Revenue headers and the RESIDENTIAL badge in
  * English under /ar, and both import dialogs and the portfolio result screen
  * were English end to end.
@@ -79,25 +79,16 @@ describe("properties page in Arabic", () => {
         const { container } = renderAr();
         await screen.findByText("برج المارينا");
 
-        expect(screen.getByText(ar.MasterData.importPortfolio)).toBeInTheDocument();
+        expect(screen.getByText(ar.MasterData.addToPortfolio)).toBeInTheDocument();
         expect(screen.getByText(ar.MasterData.actualRevenue)).toBeInTheDocument();
         expect(screen.getByText(ar.MasterData.propertyTypeRESIDENTIAL)).toBeInTheDocument();
         expect(leftoverLatinWords(visibleText(container), DATA)).toEqual([]);
     });
 
-    it("the Import Property dialog carries no English", async () => {
+    it("the Add to Portfolio dialog and its failure result carry no English", async () => {
         const { container } = renderAr();
         await screen.findByText("برج المارينا");
-        fireEvent.click(screen.getByText(ar.MasterData.importProperty));
-
-        expect(screen.getByText(ar.MasterData.importPropertyDesc)).toBeInTheDocument();
-        expect(leftoverLatinWords(visibleText(container), DATA)).toEqual([]);
-    });
-
-    it("the Import Portfolio dialog and its failure result carry no English", async () => {
-        const { container } = renderAr();
-        await screen.findByText("برج المارينا");
-        fireEvent.click(screen.getByText(ar.MasterData.importPortfolio));
+        fireEvent.click(screen.getByText(ar.MasterData.addToPortfolio));
         expect(leftoverLatinWords(visibleText(container), DATA)).toEqual([]);
 
         vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -126,7 +117,7 @@ describe("properties page in Arabic", () => {
     it("the portfolio success result carries no English", async () => {
         const { container } = renderAr();
         await screen.findByText("برج المارينا");
-        fireEvent.click(screen.getByText(ar.MasterData.importPortfolio));
+        fireEvent.click(screen.getByText(ar.MasterData.addToPortfolio));
 
         vi.useFakeTimers({ shouldAdvanceTime: true });
         statusBody = {
