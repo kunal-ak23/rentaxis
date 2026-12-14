@@ -8,7 +8,10 @@ import { formatCurrencyCompact } from "@/lib/format";
 import { activityText, isolate, type ActivityItem } from "@/components/dashboard/activityText";
 import { collectionTile, type CollectionSummary } from "@/components/dashboard/collectionTile";
 import { cn } from "@/lib/utils";
-import { Activity, Calendar, LifeBuoy, Plus, TrendingDown, TrendingUp } from "lucide-react";
+import {
+  Activity, AlertTriangle, Building2, Calendar, Clock, LifeBuoy, Loader2, Plus, TrendingDown, TrendingUp, Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { leaseApi } from "@/lib/api/leasing";
 import { isAbortError } from "@/lib/api/abort";
@@ -18,7 +21,9 @@ import { buildPipeline, type PipelineStage } from "@/lib/dashboard/pipeline";
 import ContractPipeline from "@/components/dashboard/ContractPipeline";
 import GettingStarted from "@/components/dashboard/GettingStarted";
 import TodayList from "@/components/dashboard/TodayList";
-import UnitStatusBoard from "@/components/dashboard/UnitStatusBoard";
+import PortfolioSection from "@/components/dashboard/portfolio/PortfolioSection";
+import { fetchPortfolioProperties, type PortfolioProperty } from "@/lib/api/portfolioDashboard";
+import { monthLabel, monthOf, monthOptions, percentChange, propertyName } from "@/lib/dashboard/portfolio";
 
 type DashboardSummary = {
   totalProperties: number;
@@ -91,7 +96,42 @@ function Sparkline({ data, color }: { data: number[]; color: string }) {
   );
 }
 
+type Tone = "ink" | "teal" | "green" | "amber";
+
+const TONES: Record<Tone, { card: string; icon: string; label: string; sub: string; spark: string }> = {
+  ink: {
+    card: "bg-[var(--ink-900)] border-[var(--ink-900)] text-white",
+    icon: "bg-[var(--gold-500)] text-[var(--ink-900)]",
+    label: "text-white/70",
+    sub: "text-white/65",
+    spark: "var(--gold-500)",
+  },
+  teal: {
+    card: "bg-[var(--teal-100)]/55 border-[var(--teal-100)]",
+    icon: "bg-[var(--teal-600)] text-white",
+    label: "text-[var(--teal-700)]",
+    sub: "text-[var(--ink-500)]",
+    spark: "var(--teal-600)",
+  },
+  green: {
+    card: "bg-[var(--green-100)]/55 border-[var(--green-100)]",
+    icon: "bg-[var(--green-600)] text-white",
+    label: "text-[var(--green-600)]",
+    sub: "text-[var(--ink-500)]",
+    spark: "var(--green-600)",
+  },
+  amber: {
+    card: "bg-[var(--amber-100)]/60 border-[var(--amber-100)]",
+    icon: "bg-[var(--amber-600)] text-white",
+    label: "text-[var(--amber-600)]",
+    sub: "text-[var(--ink-500)]",
+    spark: "var(--amber-600)",
+  },
+};
+
 function StatCard({
+  tone,
+  icon: Icon,
   label,
   value,
   unit,
@@ -100,8 +140,10 @@ function StatCard({
   sub,
   note,
   sparkData,
-  sparkColor,
+  children,
 }: {
+  tone: Tone;
+  icon: LucideIcon;
   label: string;
   value: string;
   unit?: string;
@@ -111,25 +153,35 @@ function StatCard({
   /** A second, quieter line under `sub`. */
   note?: string;
   sparkData?: number[];
-  sparkColor?: string;
+  /** Anything drawn under the figures instead of a sparkline (a bar, a breakdown). */
+  children?: React.ReactNode;
 }) {
+  const c = TONES[tone];
   return (
-    <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-5 flex flex-col gap-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-[12.5px] text-[var(--ink-500)] font-medium">{label}</span>
-        {delta && (
-          <span className={cn("flex items-center gap-1 text-[12px] font-semibold", deltaPos ? "text-[var(--green-600)]" : "text-[var(--red-600)]")}>
-            {deltaPos ? <TrendingUp size={11} /> : <TrendingDown size={11} />} {delta}
-          </span>
-        )}
+    <div className={cn("h-full border rounded-[var(--radius-lg)] p-5 flex flex-col gap-2.5 shadow-[var(--shadow-sm)]", c.card)}>
+      <div className="flex items-start justify-between gap-3">
+        <span className={cn("text-[12.5px] font-semibold leading-snug", c.label)}>{label}</span>
+        <span className={cn("shrink-0 grid place-items-center w-9 h-9 rounded-full", c.icon)} aria-hidden>
+          <Icon size={17} />
+        </span>
       </div>
-      <div className="flex items-baseline gap-1.5">
-        <span className="font-serif text-[28px] font-semibold tracking-tight leading-none">{value}</span>
-        {unit && <span className="text-[13px] text-[var(--ink-500)] font-medium">{unit}</span>}
+      <div className="flex items-baseline gap-1.5 -mt-1">
+        <span className="font-serif text-[28px] font-semibold tracking-tight leading-none"><bdi dir="ltr">{value}</bdi></span>
+        {unit && <span className={cn("text-[13px] font-medium", c.sub)}>{unit}</span>}
       </div>
-      {sub && <p className="text-[12px] text-[var(--ink-500)]">{sub}</p>}
-      {note && <p className="text-[11.5px] text-[var(--ink-500)]">{note}</p>}
-      {sparkData && <Sparkline data={sparkData} color={sparkColor ?? "var(--accent)"} />}
+      {sub && <p className={cn("text-[12px]", c.sub)}>{sub}</p>}
+      {note && <p className={cn("text-[11.5px]", c.sub)}>{note}</p>}
+      {delta && (
+        <span data-testid="kpi-delta" className={cn("inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold",
+          tone === "ink"
+            ? deltaPos ? "bg-white/10 text-[var(--gold-400)]" : "bg-white/10 text-[#F2A79F]"
+            : deltaPos ? "bg-[var(--green-100)] text-[var(--green-600)]" : "bg-[var(--red-100)] text-[var(--red-600)]")}>
+          {deltaPos ? <TrendingUp size={11} aria-hidden /> : <TrendingDown size={11} aria-hidden />} {delta}
+        </span>
+      )}
+      <div className="mt-auto pt-1">
+        {children ?? (sparkData && sparkData.length > 1 ? <Sparkline data={sparkData} color={c.spark} /> : null)}
+      </div>
     </div>
   );
 }
@@ -226,13 +278,21 @@ export default function DashboardPage() {
   const noSummary = !!role && !hasPermission(role, "canViewDashboardSummary");
   const canManageLeases = hasPermission(role, "canManageLeases");
   const canViewLeases = hasPermission(role, "canViewLeases");
-  const canSeeBoard = hasPermission(role, "canViewProperties");
+  // The buildings section reads GET /dashboard/properties, which admits the summary's
+  // roles; only the property page behind "View full report" needs canViewProperties.
+  const canOpenProperty = hasPermission(role, "canViewProperties");
+  const currentMonth = monthOf(businessTodayIso());
+  const [month, setMonth] = useState(currentMonth);
+  const [reload, setReload] = useState(0);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [pipeline, setPipeline] = useState<PipelineStage[] | null>(null);
   const [monthly, setMonthly] = useState<MonthlyPoint[]>([]);
+  const [properties, setProperties] = useState<PortfolioProperty[] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   // Break round 3, F1: aborted on unmount (navigating away mid-load), silently.
   const beginSummary = useLatestRequest();
+  const beginProperties = useLatestRequest();
 
   useEffect(() => {
     if (sessionLoading) return;
@@ -241,11 +301,13 @@ export default function DashboardPage() {
       return;
     }
     const { signal, isCurrent } = beginSummary();
+    const q = `?month=${encodeURIComponent(month)}`;
+    setRefreshing(true);
     const load = async () => {
       try {
         const [summaryRes, monthlyRes] = await Promise.all([
-          fetch("/api/proxy/v1/dashboard/summary", { signal }),
-          fetch("/api/proxy/v1/dashboard/monthly-collections", { signal }),
+          fetch(`/api/proxy/v1/dashboard/summary${q}`, { signal }),
+          fetch(`/api/proxy/v1/dashboard/monthly-collections${q}`, { signal }),
         ]);
         // Review M4: each body is read and set on its own, as before — a bad
         // monthly body must not keep the summary cards empty.
@@ -263,12 +325,24 @@ export default function DashboardPage() {
         if (isAbortError(err) || !isCurrent()) return;
         console.error(err);
       } finally {
-        if (isCurrent()) setLoading(false);
+        if (isCurrent()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     };
 
     load();
-  }, [beginSummary, sessionLoading, noSummary]);
+  }, [beginSummary, sessionLoading, noSummary, month, reload]);
+
+  // The building tiles, for the same month (client request, Dec 2026).
+  useEffect(() => {
+    if (sessionLoading || noSummary) return;
+    const { signal, isCurrent } = beginProperties();
+    fetchPortfolioProperties(month, signal)
+      .then(rows => { if (isCurrent()) setProperties(rows); })
+      .catch(err => { if (!isAbortError(err) && isCurrent()) setProperties([]); });
+  }, [beginProperties, sessionLoading, noSummary, month, reload]);
 
   // Spec §1a: the contract pipeline, from counts and bounded pages of GET /leases/paged.
   useEffect(() => {
@@ -333,8 +407,10 @@ export default function DashboardPage() {
   // Collected against this month's dues (gap #59): both sides by due date, so
   // a catch-up banking run of old cheques shows as arrears rather than as a
   // multiple of the month. The sparkline is the monthly series, which is by
-  // due month too.
+  // due month too — and so is the comparison with the month before.
   const tile = collectionTile(summary);
+  const isCurrentMonth = month === currentMonth;
+  const monthName = monthLabel(month, locale);
   // Older summaries (and test fixtures) may not carry the field yet.
   const reservedUnits = summary.reservedUnits ?? 0;
   const money = (v: number) => isolate(formatCurrencyCompact(v));
@@ -351,31 +427,53 @@ export default function DashboardPage() {
     collectedNote = t("collectedAdvanceOnly", { amount: money(tile.advance) });
   }
   const collectedSpark = monthly.map((m) => m.collected);
+  const pendingSpark = monthly.map((m) => Math.max(0, m.expected - m.collected));
+  // The same basis both sides: the month's cleared rows against the month before's.
+  const previousPoint = monthly.length >= 2 && monthly[monthly.length - 1]?.ym === month ? monthly[monthly.length - 2] : null;
+  const collectedChange = previousPoint ? percentChange(tile.collected, previousPoint.collected) : null;
+  const collectedDelta = collectedChange == null ? undefined
+    : t("vsLastMonth", { delta: isolate(`${collectedChange > 0 ? "+" : ""}${collectedChange.toFixed(1)}%`) });
   // One "expiring" figure on the page: the pipeline's 60 days (the summary counts 30) once it has loaded.
   const expiringStage = pipeline?.find(s => s.id === "expiring");
   const expiringCount = expiringStage?.count ?? summary.expiringLeases;
   // A capped stage is a lower bound, and says so (R1 P3-6).
   const expiringLabel = expiringStage?.capped ? `${expiringCount}+` : String(expiringCount);
+  const totalUnits = summary.totalUnits || 0;
+  const bar = (part: number) => `${totalUnits > 0 ? Math.min(100, (part / totalUnits) * 100) : 0}%`;
+  const overdueBuildings = (properties ?? []).filter(p => p.overdueAmount > 0).sort((a, b) => b.overdueAmount - a.overdueAmount);
+  const overdueMax = overdueBuildings[0]?.overdueAmount ?? 0;
+  const buildingCount = properties?.length ?? summary.totalProperties;
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3" data-tour="dashboard-header">
-        <div>
-          <p className="text-[12.5px] text-[var(--ink-500)] mb-1">{dayLabel}</p>
-          <h1 className="font-serif text-[28px] font-semibold tracking-tight m-0">{t(greetingKey, { name: firstName })}</h1>
+        <div className="min-w-0">
+          <p className="text-[12.5px] text-[var(--ink-500)] mb-1">
+            <span className="font-medium text-[var(--ink-700)]">{t(greetingKey, { name: firstName })}</span>
+            <span aria-hidden> · </span>
+            <span>{dayLabel}</span>
+          </p>
+          <h1 className="font-serif text-[28px] font-semibold tracking-tight m-0">{t("portfolioTitle")}</h1>
           <p className="text-[13.5px] text-[var(--ink-600)] mt-1">
+            <span data-testid="home-subtitle">{t("portfolioSubtitle", { count: buildingCount })}</span>
+            <span aria-hidden className="mx-1.5 text-[var(--ink-300)]">|</span>
             <span className="text-[var(--gold-700)] font-semibold">{expiringStage?.capped ? tToday("expiringCapped", { count: expiringCount }) : t("expiringLeasesCount", { count: expiringCount })}</span>
-            {summary.overdueAmount > 0 ? <span className="text-[var(--red-600)] font-semibold ml-1.5">· {t("overdueSuffix", { amount: formatCurrencyCompact(summary.overdueAmount) })}</span> : null}
+            {summary.overdueAmount > 0 ? <span className="text-[var(--red-600)] font-semibold ms-1.5">· {t("overdueSuffix", { amount: formatCurrencyCompact(summary.overdueAmount) })}</span> : null}
           </p>
         </div>
-        <div className="flex gap-2">
-          {/* The month is a label, not a picker: the tiles are always this month. */}
-          <span className="flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface">
-            <Calendar size={13} />
-            {now.toLocaleDateString(dateTag(locale), { month: "short", year: "numeric" })}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {refreshing && <Loader2 size={14} className="animate-spin text-[var(--ink-400)]" aria-hidden />}
+          {/* The month moves the month's money (cards, tiles, chart); occupancy and overdue are as of today. */}
+          <label className="relative flex items-center h-9 ps-3 pe-2 gap-1.5 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface shadow-[var(--shadow-sm)] focus-within:ring-2 focus-within:ring-[var(--gold-500)]/30">
+            <Calendar size={14} className="text-[var(--gold-600)]" aria-hidden />
+            <span className="sr-only">{t("month")}</span>
+            <select data-testid="home-month" value={month} onChange={(e) => setMonth(e.target.value)}
+              className="bg-transparent pe-1 text-[12.5px] font-semibold text-foreground focus:outline-none cursor-pointer">
+              {monthOptions(currentMonth).map((m) => <option key={m} value={m}>{monthLabel(m, locale)}</option>)}
+            </select>
+          </label>
           {canManageLeases && (
-          <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white">
+          <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-9 px-3.5 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white shadow-[var(--shadow-sm)]">
             <Plus size={13} /> {t("newLease")}
           </Link>
           )}
@@ -390,27 +488,31 @@ export default function DashboardPage() {
         />
       )}
 
-      {pipeline && <ContractPipeline stages={pipeline} />}
-
-      <TodayList role={role} pipeline={pipeline} />
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5" data-testid="home-kpis">
         <StatCard
-          label={t("collectedAgainstDues")}
+          tone="ink"
+          icon={Wallet}
+          label={isCurrentMonth ? t("collectedAgainstDues") : t("collectedAgainstMonthDues", { month: monthName })}
           value={formatCurrencyCompact(tile.collected)}
           sub={collectedSub}
           note={collectedNote}
+          delta={collectedDelta}
+          deltaPos={(collectedChange ?? 0) >= 0}
           sparkData={collectedSpark.length ? collectedSpark : undefined}
-          sparkColor="var(--green-600)"
         />
         <StatCard
-          label={t("pendingThisMonth")}
+          tone="teal"
+          icon={Clock}
+          label={isCurrentMonth ? t("pendingThisMonth") : t("pendingInMonth", { month: monthName })}
           value={formatCurrencyCompact(summary.pendingThisMonthAmount)}
-          sub={t("dueThisMonthUnpaid")}
+          sub={isCurrentMonth ? t("dueThisMonthUnpaid") : t("dueInMonthUnpaid", { month: monthName })}
+          sparkData={pendingSpark.length ? pendingSpark : undefined}
         />
-        {/* Home › Unit Status lands on the board below; without it, here (/dashboard#unit-status). */}
-        <div id={canSeeBoard ? undefined : "unit-status"} className="scroll-mt-6 [&>div]:h-full" data-testid="kpi-unit-status">
+        {/* Home › Unit Status lands on the buildings below; without them, here (/dashboard#unit-status). */}
+        <div id={properties && properties.length > 0 ? undefined : "unit-status"} className="scroll-mt-6" data-testid="kpi-unit-status">
           <StatCard
+            tone="green"
+            icon={Building2}
             label={tToday("unitStatus")}
             value={summary.occupancyRate.toFixed(1)}
             unit="%"
@@ -424,26 +526,60 @@ export default function DashboardPage() {
               reservedUnits > 0 ? t("reservedSubline", { count: reservedUnits }) : null,
               tToday("portfolioNote", { properties: summary.totalProperties, active: summary.activeLeases }),
             ].filter(Boolean).join(" · ")}
-          />
+          >
+            {/* Occupied, then reserved, on one track; what is left is vacant or under maintenance. */}
+            <div className="flex h-2 w-full rounded-full overflow-hidden bg-[var(--ink-100)]" data-testid="kpi-unit-status-bar" aria-hidden>
+              <span className="h-full bg-[var(--green-600)]" style={{ width: bar(summary.occupiedUnits) }} />
+              <span className="h-full bg-[var(--gold-500)]" style={{ width: bar(reservedUnits) }} />
+            </div>
+          </StatCard>
         </div>
         <Link
           href="/dashboard/collections?tab=overdue"
           data-testid="kpi-overdue"
           aria-label={t("viewOverduePayments")}
-          className="block rounded-[var(--radius-lg)] transition-all hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30 [&>div]:hover:border-primary"
+          className="block rounded-[var(--radius-lg)] transition-all hover:shadow-[var(--shadow)] focus:outline-none focus:ring-2 focus:ring-[var(--gold-500)]/40 [&>div]:hover:border-[var(--amber-600)]"
         >
           <StatCard
+            tone="amber"
+            icon={AlertTriangle}
             label={t("overdue")}
             value={formatCurrencyCompact(summary.overdueAmount)}
             sub={t("requiresFollowUp")}
-          />
+            note={overdueBuildings.length > 0 ? t("overdueAcross", { count: overdueBuildings.length }) : undefined}
+          >
+            {overdueBuildings.length > 0 ? (
+              <div className="flex items-end gap-1 h-7" data-testid="kpi-overdue-bars" aria-hidden>
+                {overdueBuildings.slice(0, 12).map((p) => (
+                  <span key={p.id} title={propertyName(p, locale)} className="flex-1 max-w-4 rounded-sm bg-[var(--amber-600)]/70"
+                    style={{ height: `${Math.max(12, (p.overdueAmount / overdueMax) * 100)}%` }} />
+                ))}
+              </div>
+            ) : null}
+          </StatCard>
         </Link>
       </div>
 
+      {properties && properties.length > 0 && (
+        <PortfolioSection
+          properties={properties}
+          canOpenProperty={canOpenProperty}
+          onRefresh={() => setReload((r) => r + 1)}
+        />
+      )}
+
+      {/* The client's "keep all the performance stuff down below". */}
+      <div className="flex items-center gap-3 pt-2" data-testid="home-performance">
+        <h2 className="font-serif text-[20px] font-semibold text-foreground m-0 shrink-0">{t("performanceTitle")}</h2>
+        <span className="h-px flex-1 bg-border" aria-hidden />
+      </div>
+
+      {pipeline && <ContractPipeline stages={pipeline} />}
+
+      <TodayList role={role} pipeline={pipeline} />
+
       {/* Spec §6: one chart — collections against what fell due; occupancy is on Unit Status. */}
       <CollectionChart data={monthly} />
-
-      {canSeeBoard && <UnitStatusBoard />}
 
       <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-5" data-testid="recent-activity">
         <div className="font-serif text-[20px] font-semibold text-foreground mb-3">{t("recentActivity")}</div>

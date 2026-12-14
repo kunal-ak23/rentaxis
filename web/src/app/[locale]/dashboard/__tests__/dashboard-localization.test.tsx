@@ -46,12 +46,34 @@ const SUMMARY = {
     recentActivity: [],
 };
 
+const PROPERTIES = [{ id: "p1", nameEn: "Tower One", nameAr: "البرج الأول", code: "T1", buildings: 0, totalUnits: 3,
+    occupiedUnits: 1, reservedUnits: 1, vacantUnits: 1, maintenanceUnits: 0, occupancyRate: 33.3, expiringIn30Days: 0,
+    expiringIn90Days: 1, dueThisMonth: 5000, collectedThisMonth: 2500, dueLastMonth: 5000, collectedLastMonth: 5000,
+    pendingThisMonth: 2500, overdueAmount: 1200 }];
+const UNITS = {
+    content: [
+        { unitId: "u1", unitNumber: "101", buildingId: null, buildingNameEn: null, buildingNameAr: null, floor: "1", status: "OCCUPIED",
+          contractId: "l1", tenantNameEn: "Sara", tenantNameAr: "سارة", contractStart: "2026-01-01", contractEnd: "2026-12-31",
+          monthlyRent: 5000, note: "EXPIRING", noteDate: "2026-12-31" },
+        { unitId: "u2", unitNumber: "102", buildingId: null, buildingNameEn: null, buildingNameAr: null, floor: "1", status: "VACANT",
+          contractId: null, tenantNameEn: null, tenantNameAr: null, contractStart: null, contractEnd: null, monthlyRent: null,
+          note: "READY_TO_LEASE", noteDate: null },
+        { unitId: "u3", unitNumber: "103", buildingId: null, buildingNameEn: null, buildingNameAr: null, floor: "1", status: "RESERVED",
+          contractId: "l3", tenantNameEn: "Omar", tenantNameAr: null, contractStart: "2027-01-01", contractEnd: "2027-12-31",
+          monthlyRent: 4000, note: "BOOKING", noteDate: "2027-01-01" },
+    ],
+    page: 0, size: 10, totalElements: 3, totalPages: 1, floors: ["1"], buildings: [],
+    statusCounts: { OCCUPIED: 1, RESERVED: 1, VACANT: 1, MAINTENANCE: 0 },
+};
+
 beforeEach(() => {
     global.fetch = vi.fn(async (url: unknown) => {
         const u = String(url);
         if (u.includes("monthly")) return { ok: true, json: async () => [] } as Response;
         if (u.includes("/leases/paged")) return { ok: true, json: async () => ({ content: [], totalElements: 2, totalPages: 1, number: 0, size: 1 }) } as Response;
         if (u.includes("/dashboard/summary")) return { ok: true, json: async () => SUMMARY } as Response;
+        if (u.includes("/units?")) return { ok: true, json: async () => UNITS } as Response;
+        if (u.includes("/dashboard/properties")) return { ok: true, json: async () => PROPERTIES } as Response;
         return { ok: true, json: async () => [] } as Response;
     }) as unknown as typeof fetch;
 });
@@ -81,9 +103,10 @@ describe("dashboard home localization", () => {
         // Spec §1a/§6: the pipeline, "Needs you now" and Unit Status replaced the portfolio snapshot.
         expect(await screen.findByText(ar.Today.pipelineTitle)).toBeInTheDocument();
         expect(screen.getByText(ar.Today.title)).toBeInTheDocument();
-        // "Unit Status" heads both the KPI tile and the board (same words in both catalogs).
-        expect(screen.getAllByText(ar.Today.unitStatus)).toHaveLength(2);
-        expect(screen.getByTestId("unit-board")).toHaveTextContent(ar.UnitBoard.title);
+        expect(screen.getByTestId("kpi-unit-status")).toHaveTextContent(ar.Today.unitStatus);
+        expect(await screen.findByTestId("portfolio-buildings")).toHaveTextContent(ar.Portfolio.ourBuildings);
+        expect(screen.getByText(ar.Dashboard.portfolioTitle)).toBeInTheDocument();
+        expect(await screen.findByTestId("portfolio-unit-row-u1")).toHaveTextContent(ar.Portfolio.status.OCCUPIED);
         expect(screen.getByText(ar.Dashboard.newLease)).toBeInTheDocument();
     });
 
@@ -92,6 +115,7 @@ describe("dashboard home localization", () => {
         await waitFor(() =>
             expect(screen.getByText(ar.Dashboard.collectedAgainstDues)).toBeInTheDocument(),
         );
+        await screen.findByTestId("portfolio-unit-row-u3");
         const text = container.textContent ?? "";
 
         for (const literal of [
@@ -104,6 +128,9 @@ describe("dashboard home localization", () => {
             // PR 3's Home blocks.
             "Contract pipeline", "Needs you now", "Unit Status", "Settlement due", "Draft contracts to post",
             "Nothing needs you right now", "No properties yet", "Occupied", "Vacant",
+            // The buildings section (client request, Dec 2026).
+            "Our Buildings", "Unit Details", "Key insights", "Ready to lease", "Booking", "Reserved", "Filters",
+            "Monthly collection", "Building overview", "Showing", "Portfolio Dashboard", "Performance", "vs last month",
         ]) {
             expect(text, `"${literal}" should not appear on the Arabic dashboard`).not.toContain(literal);
         }

@@ -15,7 +15,6 @@ vi.mock("@/i18n/routing", () => ({
 // Child widgets fetch on their own — stub them out so this test only covers the charts.
 vi.mock("@/components/dashboard/FollowUpsWidget", () => ({ default: () => null }));
 vi.mock("@/components/dashboard/TodayList", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/UnitStatusBoard", () => ({ default: () => null }));
 
 import DashboardPage from "../page";
 
