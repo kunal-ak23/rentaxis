@@ -162,7 +162,7 @@ export default function FinesSettings({ embedded = false }: { embedded?: boolean
         <div className="max-w-4xl">
             {/* Page Header */}
             <div className="mb-8">
-                <Heading className="text-2xl font-bold text-foreground tracking-tight flex items-center gap-3">
+                <Heading className={`${embedded ? "text-lg" : "text-xl"} font-bold text-foreground tracking-tight flex items-center gap-3`}>
                     <AlertTriangle size={24} className="text-primary" />
                     {t("pageTitle")}
                 </Heading>
