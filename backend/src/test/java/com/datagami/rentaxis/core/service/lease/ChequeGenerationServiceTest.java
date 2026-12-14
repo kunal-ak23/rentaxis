@@ -302,4 +302,34 @@ class ChequeGenerationServiceTest {
             assertThat(r.amount()).isEqualByComparingTo("3000");
         });
     }
+
+    /**
+     * PR #541 follow-up: a grid the cut-over imported without routing/account numbers
+     * keeps its mark through a regeneration; a grid that never had it is not marked.
+     */
+    @Test
+    void aRegeneratedRowKeepsTheRoutingAccountMissingMarkOnlyOnAMarkedGrid() {
+        com.datagami.rentaxis.domain.entity.Cheque blank = new com.datagami.rentaxis.domain.entity.Cheque();
+        blank.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        ChequeGenerationService.keepMicrMark(blank, true);
+        assertThat(blank.isMicrMissingAtImport()).isTrue();
+
+        com.datagami.rentaxis.domain.entity.Cheque handMade = new com.datagami.rentaxis.domain.entity.Cheque();
+        handMade.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        ChequeGenerationService.keepMicrMark(handMade, false);
+        assertThat(handMade.isMicrMissingAtImport()).as("a grid never imported without them").isFalse();
+
+        com.datagami.rentaxis.domain.entity.Cheque filled = new com.datagami.rentaxis.domain.entity.Cheque();
+        filled.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC);
+        filled.setRoutingNumber("302620122");
+        filled.setDraweeAccountNo("0101234567001");
+        ChequeGenerationService.keepMicrMark(filled, true);
+        assertThat(filled.isMicrMissingAtImport()).as("both numbers in: nothing missing").isFalse();
+
+        com.datagami.rentaxis.domain.entity.Cheque cash = new com.datagami.rentaxis.domain.entity.Cheque();
+        cash.setMode(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+        cash.setMicrMissingAtImport(true);
+        ChequeGenerationService.keepMicrMark(cash, true);
+        assertThat(cash.isMicrMissingAtImport()).as("only a cheque carries the numbers").isFalse();
+    }
 }

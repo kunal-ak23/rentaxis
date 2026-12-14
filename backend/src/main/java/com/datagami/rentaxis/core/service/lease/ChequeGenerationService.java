@@ -479,6 +479,9 @@ public class ChequeGenerationService {
             keptRouting.add(carry ? previous.get(i).getRoutingNumber() : null);
             keptAccounts.add(carry ? previous.get(i).getDraweeAccountNo() : null);
         }
+        // Changeset 220: a grid the cut-over imported without routing/account numbers keeps
+        // its "routing/account missing" mark through a regeneration (PR #541 follow-up).
+        boolean micrMarked = previous.stream().anyMatch(Cheque::isMicrMissingAtImport);
         chequeRepository.deleteByLease_IdAndStatus(leaseId, ChequeStatus.DRAFT);
         chequeRepository.flush();
 
@@ -503,6 +506,7 @@ public class ChequeGenerationService {
             c.setRoutingNumber(mode == ChequeMode.PDC ? keptRouting.get(i) : null);
             c.setDraweeAccountNo(mode == ChequeMode.PDC ? keptAccounts.get(i) : null);
             c.setDebitAccount(r.debitAccountId() != null ? debitAccount : defaultFor(mode, lease, debitAccount));
+            keepMicrMark(c, micrMarked);
             saved.add(c);
         }
         return toDtos(chequeRepository.saveAll(saved), lease);
@@ -811,6 +815,8 @@ public class ChequeGenerationService {
         List<ChequeRowInput> input = rows == null ? List.of() : rows;
 
         List<Cheque> existing = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId);
+        // Changeset 220: see keepMicrMark. Read before any row is deleted.
+        boolean micrMarked = existing.stream().anyMatch(Cheque::isMicrMissingAtImport);
         Map<UUID, Cheque> drafts = new LinkedHashMap<>();
         Set<String> takenByOthers = new HashSet<>();
         for (Cheque c : existing) {
@@ -865,6 +871,7 @@ public class ChequeGenerationService {
                 c.setPayerName(row.payerName());
             }
             applyMicr(c, row);
+            keepMicrMark(c, micrMarked);
             if (row.debitAccountId() != null) {
                 c.setDebitAccount(account(row.debitAccountId()));
             } else if (c.getDebitAccount() == null) {
@@ -934,6 +941,28 @@ public class ChequeGenerationService {
         }
         if (row.routingNumber() != null) {
             c.setRoutingNumber(com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(row.routingNumber()));
+        }
+    }
+
+    /**
+     * Changeset 220 (PR #541 follow-up): a draft grid the cut-over imported without
+     * routing/account numbers ({@code micrMissingAtImport}) keeps its mark when the grid
+     * is regenerated or saved with new rows. Regeneration writes new cheque rows, so the
+     * mark is carried at the grid's level: on a grid that had a marked row, every PDC row
+     * still missing a number is marked (it posts, and waits at deposit, as the imported
+     * one did). A row that is not a cheque carries no mark; a row with both numbers keeps
+     * whatever it had, and {@code Cheque.awaitsMicr} reads it as complete. A grid that never
+     * had a marked row is untouched, so a hand-made contract still needs both at the post.
+     */
+    static void keepMicrMark(Cheque c, boolean gridWasMarked) {
+        if (c.getMode() != null && c.getMode() != ChequeMode.PDC) {
+            c.setMicrMissingAtImport(false);
+            return;
+        }
+        if (gridWasMarked
+                && (com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getRoutingNumber()) == null
+                || com.datagami.rentaxis.core.service.cheque.ChequeMicr.normalize(c.getDraweeAccountNo()) == null)) {
+            c.setMicrMissingAtImport(true);
         }
     }
 

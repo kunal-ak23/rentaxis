@@ -753,6 +753,34 @@ class ContractImportPostIT extends AbstractPostgresIT {
         assertThat(deposited.micrMissing()).isFalse();
     }
 
+    @Autowired com.datagami.rentaxis.core.service.lease.ChequeGenerationService chequeGeneration;
+
+    /**
+     * PR #541 follow-up: regenerating the draft grid of a contract the cut-over imported
+     * without routing/account numbers keeps the "routing/account missing" mark on the new
+     * rows; the grid of a contract imported with them is not marked.
+     */
+    @Test
+    void aRegeneratedDraftGridKeepsTheRoutingAccountMissingMark() throws Exception {
+        try (Workbook wb = templateWithSample1MicrBlank()) {
+            contractPersist.persist(wb, fixture.newJob());
+        }
+        UUID first = leaseIdOf("SAMPLE-0001");
+        UUID second = leaseIdOf("SAMPLE-0002");
+        chequeGeneration.generate(first, null, null);
+        chequeGeneration.generate(second, null, null);
+        tx.executeWithoutResult(s -> {
+            List<Cheque> regenerated = chequeRepo.findByLease_IdOrderBySeqNoAsc(first);
+            assertThat(regenerated).isNotEmpty().filteredOn(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).isNotEmpty()
+                    .allSatisfy(c -> {
+                        assertThat(c.getRoutingNumber()).isNull();
+                        assertThat(c.isMicrMissingAtImport()).isTrue();
+                    });
+            assertThat(chequeRepo.findByLease_IdOrderBySeqNoAsc(second)).isNotEmpty()
+                    .allSatisfy(c -> assertThat(c.isMicrMissingAtImport()).isFalse());
+        });
+    }
+
     // ------------------------------------------------------------------
     // cheque replay
     // ------------------------------------------------------------------

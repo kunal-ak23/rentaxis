@@ -383,6 +383,25 @@ class CutoverFormatTest {
                 && n.contains("more than one building of Twin Towers"));
     }
 
+    /**
+     * PR #541 follow-up: the cheque rows name a building, the contract row does not. The
+     * only contract of that flat number in the property takes them instead of losing them.
+     */
+    @Test
+    void chequesNamingABuildingFindTheOnlyContractOfThatFlat() throws Exception {
+        String p = "Garden Court";
+        Assembled a = assemble(List.of(), List.of(
+                        lease(1, p, "", "201", "2026-06-01", "2027-05-31", "40000", "0"),
+                        lease(2, p, "", "202", "2026-06-01", "2027-05-31", "30000", "0")),
+                List.of(cheque(1, p, "Block C", "201", "000201", "2026-12-01", "20000"),
+                        cheque(2, p, "Block C", "201", "000202", "2027-03-01", "20000")));
+        List<Map<String, String>> cheques = a.rows("Cheques");
+        assertThat(of(cheques, "GC-201")).extracting(c -> c.get("ChequeNumber"))
+                .containsExactly("000201", "000202");
+        assertThat(balancing(cheques, "GC-201")).as("fully covered").isNull();
+        assertThat(a.notes()).noneMatch(n -> n.contains("were not imported"));
+    }
+
     /** PR #541 review item 6: a commercial property's rent is flagged for VAT, the deposit is not. */
     @Test
     void aCommercialPropertysRentIsFlaggedForVat() throws Exception {
