@@ -3,6 +3,7 @@ package com.datagami.rentaxis.core.service.voucher;
 import com.datagami.rentaxis.core.util.PdfResourcePolicy;
 import com.datagami.rentaxis.core.util.PdfRow;
 import com.datagami.rentaxis.core.util.PdfText;
+import com.datagami.rentaxis.core.util.PdfBidi;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
@@ -176,7 +177,10 @@ public class VoucherPdfRenderer {
                 .append("th, td { padding: 1.3mm 1.5mm; border-bottom: 0.5px solid #ddd; text-align: " + start + "; vertical-align: top; }")
                 .append("th { background: #f4f4f4; font-size: 8pt; } td.num, th.num { text-align: " + end + "; }")
                 .append(".num span, .ltr { direction: ltr; unicode-bidi: embed; }")
-                .append("table.head td { border: none; padding: 0.8mm 1.5mm; } td.k { color: #555; width: 22%; }")
+                .append("table.head td { border: none; padding: 0.8mm 1.5mm; } td.k { color: #555; width: 16%; }")
+                // Fixed value widths: the payee no longer squeezes the date column until "05/03/2026" wraps.
+                .append("table.head td.v1 { width: 40%; } table.head td.v2 { width: 28%; } .trn { color: #555; font-size: 8pt; }")
+                .append(PdfBidi.CSS)
                 .append("tr.total td { font-weight: bold; border-top: 1px solid #999; }")
                 .append(".words { margin-top: 2mm; padding: 2mm; background: #faf7ec; border: 0.5px solid #EEC046; }")
                 .append(".note { color: #666; font-size: 8pt; margin-top: 1mm; }")
@@ -221,23 +225,26 @@ public class VoucherPdfRenderer {
         String account = ar && notBlank(p.accountAr()) ? p.accountAr() : p.account();
         b.append("<table class=\"head\">");
         headRow(b, ar, label("number", ar), notBlank(p.voucherNumber())
-                        ? "<span class=\"ltr\"><b>" + esc(p.voucherNumber()) + "</b></span>" : esc(label("numberPending", ar)),
-                label("date", ar), p.docDate() == null ? "" : "<span class=\"ltr\">" + DAY.format(p.docDate()) + "</span>");
-        headRow(b, ar, label("payee", ar), "<b>" + esc(payee) + "</b>"
-                        + (notBlank(p.payeeTrn()) ? " <span class=\"ltr\">(" + esc(label("trn", ar)) + " " + esc(p.payeeTrn()) + ")</span>" : ""),
+                        ? value("<b>" + esc(p.voucherNumber()) + "</b>", p.voucherNumber(), ar) : esc(label("numberPending", ar)),
+                label("date", ar), date(p.docDate()));
+        // The TRN on its own line, in the page's direction: inside a left-to-right span an Arabic page printed its
+        // brackets mirrored, ")الرقم الضريبي 100300400500003(", and beside a long name it broke over two lines.
+        String trn = notBlank(p.payeeTrn()) ? "(" + label("trn", ar) + " " + p.payeeTrn() + ")" : null;
+        headRow(b, ar, label("payee", ar), value("<b>" + esc(payee) + "</b>", payee, ar)
+                        + (trn == null ? "" : "<div class=\"trn\">" + esc(trn) + "</div>"),
                 label("status", ar), esc(label("status." + p.status(), ar)));
-        headRow(b, ar, label("account", ar), esc(account),
+        headRow(b, ar, label("account", ar), value(esc(account), account, ar),
                 label("method", ar), p.paymentMethod() == null ? "" : esc(label("method." + p.paymentMethod(), ar)));
         if (notBlank(p.chequeNumber()) || p.chequeDate() != null) {
-            headRow(b, ar, label("chequeNo", ar), "<span class=\"ltr\">" + esc(p.chequeNumber()) + "</span>",
-                    label("chequeDate", ar), p.chequeDate() == null ? "" : "<span class=\"ltr\">" + DAY.format(p.chequeDate()) + "</span>");
+            headRow(b, ar, label("chequeNo", ar), value(esc(p.chequeNumber()), p.chequeNumber(), ar),
+                    label("chequeDate", ar), date(p.chequeDate()));
         }
         if (notBlank(p.reference())) {
-            headRow(b, ar, label("reference", ar), "<span class=\"ltr\">" + esc(p.reference()) + "</span>", "", "");
+            headRow(b, ar, label("reference", ar), value(esc(p.reference()), p.reference(), ar), "", "");
         }
         if (notBlank(p.narration())) {
             b.append("<tr>").append(PdfRow.cells(ar, "<td class=\"k\">" + esc(label("narration", ar)) + "</td>",
-                    "<td colspan=\"3\">" + esc(p.narration()) + "</td>")).append("</tr>");
+                    "<td colspan=\"3\">" + value(esc(p.narration()), p.narration(), ar) + "</td>")).append("</tr>");
         }
         b.append("</table>");
 
@@ -248,7 +255,8 @@ public class VoucherPdfRenderer {
                 .append("</tr>");
         for (Line l : p.lines()) {
             String lineAccount = ar && notBlank(l.accountAr()) ? l.accountAr() : l.account();
-            b.append("<tr>").append(PdfRow.cells(ar, "<td>" + esc(lineAccount) + "</td>", "<td>" + esc(l.description()) + "</td>",
+            b.append("<tr>").append(PdfRow.cells(ar, "<td>" + value(esc(lineAccount), lineAccount, ar) + "</td>",
+                    "<td>" + value(esc(l.description()), l.description(), ar) + "</td>",
                     num(money(l.amount())), num(blankZero(l.vat())), num(money(l.gross())))).append("</tr>");
         }
         b.append("<tr class=\"total\">").append(PdfRow.cells(ar, "<td colspan=\"4\">" + esc(label("total", ar)) + "</td>",
@@ -279,9 +287,9 @@ public class VoucherPdfRenderer {
                         th(label("allocGross", ar), true), th(label("allocAmount", ar), true),
                         th(label("allocBalance", ar), true))).append("</tr>");
                 for (Allocation r : a.rows()) {
-                    b.append("<tr>").append(PdfRow.cells(ar, "<td><span class=\"ltr\">" + esc(r.documentNumber()) + "</span></td>",
-                            "<td><span class=\"ltr\">" + esc(r.supplierInvoice()) + "</span></td>",
-                            "<td><span class=\"ltr\">" + (r.invoiceDate() == null ? "" : DAY.format(r.invoiceDate())) + "</span></td>",
+                    b.append("<tr>").append(PdfRow.cells(ar, "<td>" + value(esc(r.documentNumber()), r.documentNumber(), ar) + "</td>",
+                            "<td>" + value(esc(r.supplierInvoice()), r.supplierInvoice(), ar) + "</td>",
+                            "<td>" + date(r.invoiceDate()) + "</td>",
                             num(money(r.gross())), num(money(r.allocated())), num(money(r.balanceAfter())))).append("</tr>");
                 }
                 b.append("<tr class=\"total\">").append(PdfRow.cells(ar, "<td colspan=\"4\">" + esc(label("allocTotal", ar)) + "</td>",
@@ -312,8 +320,18 @@ public class VoucherPdfRenderer {
     }
 
     private static void headRow(StringBuilder b, boolean ar, String k1, String v1, String k2, String v2) {
-        b.append("<tr>").append(PdfRow.cells(ar, "<td class=\"k\">" + esc(k1) + "</td>", "<td>" + v1 + "</td>",
-                "<td class=\"k\">" + esc(k2) + "</td>", "<td>" + v2 + "</td>")).append("</tr>");
+        b.append("<tr>").append(PdfRow.cells(ar, "<td class=\"k\">" + esc(k1) + "</td>", "<td class=\"v1\">" + v1 + "</td>",
+                "<td class=\"k\">" + esc(k2) + "</td>", "<td class=\"v2\">" + v2 + "</td>")).append("</tr>");
+    }
+
+    /** A value filling its cell: on the Arabic page, Latin-only text is its own left-to-right block ({@link PdfBidi}). */
+    private static String value(String html, String text, boolean ar) {
+        return PdfBidi.cell(html, text, ar);
+    }
+
+    /** A date on one line. */
+    private static String date(LocalDate d) {
+        return d == null ? "" : PdfBidi.nowrap(DAY.format(d));
     }
 
     private static void recon(StringBuilder b, boolean ar, String text, BigDecimal amount, boolean total) {

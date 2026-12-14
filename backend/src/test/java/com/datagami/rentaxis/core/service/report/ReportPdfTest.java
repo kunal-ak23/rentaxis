@@ -51,11 +51,26 @@ class ReportPdfTest {
                 ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("101 (TWR)", "إيجار")),
                 ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("", "x"))), List.of(true, false));
         String html = ReportPdf.html(new ReportPdf.Doc("ar", "T", List.of(), List.of(t), List.of(), false));
-        // A span with direction: ltr, not an LRM mark (the shared sanitiser strips bidi controls). An Arabic page
-        // prints its columns end to start.
-        assertThat(html).contains("span.ltr { direction: ltr; unicode-bidi: embed; }")
-                .contains("<td>إيجار</td><td><span class=\"ltr\">101 (TWR)</span></td>")
-                .contains("<td>x</td><td></td>");
+        // A left-to-right block, not a span (openhtmltopdf starts a bidi paragraph only at a block) and not an LRM
+        // mark (the shared sanitiser strips bidi controls). Any Latin-only text gets one, an id column or not;
+        // Arabic text stays in the page's direction. An Arabic page prints its columns end to start.
+        assertThat(html).contains(".bidi-ltr { direction: ltr; }")
+                .contains("<td>إيجار</td><td><div class=\"bidi-ltr\">101 (TWR)</div></td>")
+                .contains("<td><div class=\"bidi-ltr\">x</div></td><td></td>");
+    }
+
+    /** An English narration on an Arabic page keeps its brackets: "Rent (Feb)" printed as "(Rent (Feb". */
+    @Test
+    void latinTextOnAnArabicPageIsItsOwnLeftToRightBlock() {
+        var t = new ReportPdf.Table(null, List.of("البيان", "المبلغ"), List.of(false, true), List.of(
+                ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("Rent (Feb)", "1.00")),
+                ReportPdf.Row.of(ReportPdf.Style.PLAIN, List.of("A-02-02-001 — البنك", "2.00"))));
+        String ar = ReportPdf.html(new ReportPdf.Doc("ar", "T", List.of(), List.of(t), List.of(), false));
+        assertThat(ar).contains("<td><div class=\"bidi-ltr\">Rent (Feb)</div></td>")
+                .contains("<td>A-02-02-001 — البنك</td>")
+                .contains("<td class=\"num\"><span>1.00</span></td>");
+        String en = ReportPdf.html(new ReportPdf.Doc("en", "T", List.of(), List.of(t), List.of(), false));
+        assertThat(en).contains("<td>Rent (Feb)</td>").doesNotContain("<div class=\"bidi-ltr\">");
     }
 
     @Test
@@ -156,9 +171,10 @@ class ReportPdfTest {
                         + "<th class=\"num\">Debit</th><th>Particular</th><th>Doc Date</th></tr></thead>")
                 // a band spans the table as before
                 .contains("<tr class=\"BAND_PARTY\"><td colspan=\"6\">Tenant A</td></tr>")
-                .contains("<tr class=\"PLAIN\"><td>TCO-26/1</td><td class=\"num\"><span>10.00Dr</span></td>"
+                // Latin-only text is a left-to-right block on an Arabic page (PdfBidi)
+                .contains("<tr class=\"PLAIN\"><td><div class=\"bidi-ltr\">TCO-26/1</div></td><td class=\"num\"><span>10.00Dr</span></td>"
                         + "<td class=\"num\"><span></span></td><td class=\"num\"><span>10.00</span></td>"
-                        + "<td>Rent</td><td>16-09-2026</td></tr>")
+                        + "<td><div class=\"bidi-ltr\">Rent</div></td><td><div class=\"bidi-ltr\">16-09-2026</div></td></tr>")
                 // a label spanning the leading columns is the rightmost cell: the others come first, reversed
                 .contains("<tr class=\"OPENING\"><td></td><td class=\"num\"><span>0.00Dr</span></td>"
                         + "<td colspan=\"4\">Opening</td></tr>")
