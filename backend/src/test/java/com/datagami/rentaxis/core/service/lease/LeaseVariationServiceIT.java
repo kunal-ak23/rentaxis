@@ -451,13 +451,13 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
                 List.of(chequeRow("14000", LocalDate.of(2027, 3, 1))), true));
         assertThat(addendaOf(leaseId).getFirst().getAcceptedChequeDifference()).isEqualByComparingTo("10000");
 
+        posting.amendLines(leaseId, resend(leaseId, "Rent, as signed", null), "Narration corrected");
+        assertThat(leaseLines(leaseId)).hasSize(3);
+
         assertThatThrownBy(() -> posting.amendLines(leaseId, resend(leaseId, null, "52000"), "Rent corrected"))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Cheque grid totals 67,000.00 but the amount to collect is 58,000.00")
                 .hasMessageContaining("confirmed cheque difference of 10,000.00 makes the rows' total 68,000.00");
-
-        posting.amendLines(leaseId, resend(leaseId, "Rent, as signed", null), "Narration corrected");
-        assertThat(leaseLines(leaseId)).hasSize(3);
     }
 
     /** A matched addendum keeps no difference. */
