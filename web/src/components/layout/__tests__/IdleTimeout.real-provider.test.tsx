@@ -22,6 +22,8 @@ import { LAST_ACTIVITY_KEY } from "@/lib/session/idle";
 
 const session = { user: { id: "u1", role: "TENANT_ADMIN", tenantId: "t1" }, expires: "2999-01-01T00:00:00.000Z" };
 let posts = 0;
+let signouts = 0;
+const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
 let mounts = 0;
 
 function Page() {
@@ -31,26 +33,35 @@ function Page() {
 }
 
 beforeEach(() => {
+    // Real async timing: with microtask-fast fetches and batched act updates the
+    // "loading" flicker of update() never shows, and the loop this guards went unnoticed.
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
     posts = 0;
+    signouts = 0;
     mounts = 0;
     window.localStorage.clear();
     window.localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now() - 5 * 60 * 60_000));
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
         const u = String(url);
+        if (u.includes("/api/auth/signout")) { signouts += 1; return new Response("{}"); }
         if (u.includes("/api/auth/csrf")) return new Response(JSON.stringify({ csrfToken: "c" }));
         if (u.includes("/api/auth/session")) {
             if (init?.method === "POST") posts += 1;
+            await delay(20);
             return new Response(JSON.stringify(session));
         }
         return new Response("{}");
     }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
 
 describe("IdleTimeout inside AuthenticatedLayout with the real SessionProvider", () => {
     it("heartbeat does not loop or remount the page, and a stale stamp does not sign out", async () => {
         render(
-            <SessionProvider session={session as never}>
+            <SessionProvider>
                 <AuthenticatedLayout idleMs={15 * 60_000}><Page /></AuthenticatedLayout>
             </SessionProvider>,
         );
@@ -59,5 +70,6 @@ describe("IdleTimeout inside AuthenticatedLayout with the real SessionProvider",
         expect(mounts).toBe(1);
         expect(posts).toBeLessThanOrEqual(2);
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+        expect(signouts).toBe(0);
     });
 });

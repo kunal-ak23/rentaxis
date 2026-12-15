@@ -1,6 +1,6 @@
 "use client";
 
-import { clearLastActivity } from "@/lib/session/idle";
+import { touchLastActivity } from "@/lib/session/idle";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { signIn } from "next-auth/react";
@@ -47,8 +47,8 @@ export default function LoginPage() {
             ...(tenantId ? { tenantId } : {}),
             redirect: false,
         });
-        // A new session starts a new idle window; drop any stamp an earlier one left behind.
-        if (result?.ok && !result.error) clearLastActivity();
+        // A new session starts a new idle window; stamp now, so no stale value (and no missing one) ends it.
+        if (result?.ok && !result.error) touchLastActivity();
         return result;
     };
 

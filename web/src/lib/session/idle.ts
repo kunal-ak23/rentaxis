@@ -41,6 +41,15 @@ export function parseIdleMinutes(raw: string | undefined | null): number {
     return Math.max(1, Math.floor(n));
 }
 
+/** Start a fresh idle window for every tab (sign-in). Never removes the key: a missing stamp means no information. */
+export function touchLastActivity(): void {
+    try {
+        window.localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+    } catch {
+        // Storage blocked: each tab keeps its own clock.
+    }
+}
+
 /** Forget the shared last-activity time (sign-out, sign-in). */
 export function clearLastActivity(): void {
     try {

@@ -168,9 +168,11 @@ export default function AuthenticatedLayout({
         : children;
 
     return (
-        <SessionGuards role={session.user?.role} homeTenantId={session.user?.tenantId}>
-        {/* Shell level: survives denied/select-org/redirect states and workspace tab remounts. */}
+        <>
+        {/* Shell level, outside SessionGuards' inert wrapper: survives denied/select-org/redirect
+            states and workspace tab remounts, and "Stay signed in" stays clickable under an org notice. */}
         <IdleTimeout idleMs={idleMs} role={role} />
+        <SessionGuards role={session.user?.role} homeTenantId={session.user?.tenantId}>
         <TourProvider role={role} autoStart={decision === "allow"}>
             <NavShellProvider>
             <div className="flex h-screen overflow-hidden bg-background">
@@ -205,5 +207,6 @@ export default function AuthenticatedLayout({
             <HelpFAB />
         </TourProvider>
         </SessionGuards>
+        </>
     );
 }

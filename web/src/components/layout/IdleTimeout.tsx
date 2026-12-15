@@ -18,12 +18,15 @@ const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "touchstart", "scr
 const WRITE_THROTTLE_MS = 1000;
 const TICK_MS = 1000;
 
-function readLast(): number {
+/** The shared stamp, or null when it is missing or unreadable ("no information", never "idle forever"). */
+function readLast(): number | null {
     try {
-        const n = Number(window.localStorage.getItem(LAST_ACTIVITY_KEY));
-        return Number.isFinite(n) ? n : 0;
+        const raw = window.localStorage.getItem(LAST_ACTIVITY_KEY);
+        if (raw === null) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : null;
     } catch {
-        return 0;
+        return null;
     }
 }
 
@@ -49,6 +52,8 @@ export default function IdleTimeout({ idleMs, role }: { idleMs: number; role?: s
     const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
     const warningRef = useRef(false);
     const lastWrite = useRef(0);
+    /** This tab's own latest activity: the fallback when the shared stamp is missing or storage throws. */
+    const ownLast = useRef(0);
     const lastReport = useRef(0);
     const endedRef = useRef(false);
 
@@ -73,6 +78,7 @@ export default function IdleTimeout({ idleMs, role }: { idleMs: number; role?: s
         const now = Date.now();
         if (!force && (warningRef.current || now - lastWrite.current < WRITE_THROTTLE_MS)) return;
         lastWrite.current = now;
+        ownLast.current = now;
         writeLast(now);
         if (force || now - lastReport.current >= ACTIVITY_REPORT_INTERVAL_MS) report(now);
         if (force) {
@@ -83,7 +89,8 @@ export default function IdleTimeout({ idleMs, role }: { idleMs: number; role?: s
 
     useEffect(() => {
         if (!active) return;
-                const start = Date.now();
+        const start = Date.now();
+        ownLast.current = start;
         // Mounting is activity: the user just loaded a page. A stale stamp from an
         // earlier session must not end this one; the server ends truly idle sessions.
         lastWrite.current = start;
@@ -95,7 +102,14 @@ export default function IdleTimeout({ idleMs, role }: { idleMs: number; role?: s
 
         const tick = window.setInterval(() => {
             if (endedRef.current) return;
-            const left = idleMs - (Date.now() - Math.max(readLast(), 0));
+            let last = readLast();
+            if (last === null) {
+                // Stamp removed (another tab signed in) or storage blocked: use this tab's own
+                // activity, and put it back so other tabs have it too.
+                last = ownLast.current;
+                writeLast(last);
+            }
+            const left = idleMs - (Date.now() - last);
             if (left <= 0) {
                 endedRef.current = true;
                 clearLastActivity();

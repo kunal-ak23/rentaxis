@@ -57,6 +57,27 @@ describe("IdleTimeout", () => {
         expect(Number(window.localStorage.getItem(LAST_ACTIVITY_KEY))).toBeGreaterThan(Date.now() - 10_000);
     });
 
+    it("a stamp removed while mounted (another tab signed in) does not sign out", () => {
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        advance(2000);
+        window.localStorage.removeItem(LAST_ACTIVITY_KEY);
+        advance(5000);
+        expect(signOut).not.toHaveBeenCalled();
+        expect(window.localStorage.getItem(LAST_ACTIVITY_KEY)).not.toBeNull();
+    });
+
+    it("unreadable storage does not loop sign-outs; the tab times out on its own clock", () => {
+        const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+        const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        advance(5 * MIN);
+        expect(signOut).not.toHaveBeenCalled();
+        advance(IDLE);
+        expect(signOut).toHaveBeenCalledTimes(1);
+        get.mockRestore();
+        set.mockRestore();
+    });
+
     it("clears the shared stamp before signing out", () => {
         render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE);
