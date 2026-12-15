@@ -10,19 +10,21 @@ import type { TerminationFigures } from "@/lib/api/leasing";
  * Client feedback, 14 Dec 2026: a terminated contract's settlement figures, laid out
  * the way the client checks them by hand.
  *
- * Every figure is the server's (`SettlementStatementDTO.TerminationFigures`); the card
- * only adds them up, and the sum is the server's `receivableBalance` by construction:
- * earned + charges − collected − held = the tenant's account (+ve due, −ve refundable).
+ * Every figure is the server's (`SettlementStatementDTO.TerminationFigures`), each read
+ * from the ledger on its own; only "adjustments" is what is left over (credit notes,
+ * write-offs, receipts off the register), and it has its own line (review #550):
+ *
+ *   earned + charges − fees reversed + VAT charged − VAT reversed − collected − held
+ *     + adjustments = the tenant's account (+ve due, −ve refundable)
+ *
  * The deposit held sits on top of that, before any deduction the draft adds below.
+ * A FINALIZED settlement passes the figures it was finalised with, not the live ones.
  */
-export default function TerminationFiguresCard({ figures, receivableBalance, depositsHeld }: {
-    figures: TerminationFigures;
-    receivableBalance: number;
-    depositsHeld: number;
-}) {
+export default function TerminationFiguresCard({ figures }: { figures: TerminationFigures }) {
     const t = useTranslations("Settlement");
     const locale = useLocale();
-    const net = Math.round((depositsHeld - receivableBalance) * 100) / 100;
+    const account = figures.tenantAccount;
+    const net = Math.round((figures.depositHeld - account) * 100) / 100;
 
     return (
         <section
@@ -32,12 +34,12 @@ export default function TerminationFiguresCard({ figures, receivableBalance, dep
             <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">{t("figuresTitle")}</h3>
             <dl className="text-xs space-y-1.5">
                 <Line label={t("figuresContractRent", { days: figures.termDays })}
-                    value={fmtAmount(figures.contractRent)} testId="tf-contract-rent" />
-                <Line label={t("figuresAdvanceReversed")} value={fmtAmount(figures.advanceReversed)}
+                    amount={figures.contractRent} testId="tf-contract-rent" />
+                <Line label={t("figuresAdvanceReversed")} amount={figures.advanceReversed}
                     testId="tf-advance-reversed" />
                 {figures.pdcsReturnedCount > 0 && (
                     <Line label={t("figuresPdcsReturned", { count: figures.pdcsReturnedCount })}
-                        value={fmtAmount(figures.pdcsReturned)} testId="tf-pdcs-returned" />
+                        amount={figures.pdcsReturned} testId="tf-pdcs-returned" />
                 )}
             </dl>
             <dl className="text-xs space-y-1.5 border-t border-border pt-3">
@@ -47,28 +49,42 @@ export default function TerminationFiguresCard({ figures, receivableBalance, dep
                         occupied: figures.daysOccupied,
                         days: figures.termDays,
                     })}
-                    value={fmtAmount(figures.earnedToTermination)}
+                    amount={figures.earnedToTermination}
                     testId="tf-earned"
                 />
-                <Line label={t("figuresOtherCharges")} value={`+ ${fmtAmount(figures.otherCharges)}`}
-                    testId="tf-other-charges" />
-                <Line label={t("figuresCollected")} value={`− ${fmtAmount(figures.collected)}`}
-                    testId="tf-collected" />
+                <Line label={t("figuresCharges")} amount={figures.charges} sign={1} testId="tf-charges" />
+                {figures.feesReversed !== 0 && (
+                    <Line label={t("figuresFeesReversed")} amount={figures.feesReversed} sign={-1}
+                        testId="tf-fees-reversed" />
+                )}
+                {figures.vatCharged !== 0 && (
+                    <Line label={t("figuresVatCharged")} amount={figures.vatCharged} sign={1}
+                        testId="tf-vat-charged" />
+                )}
+                {figures.vatReversed !== 0 && (
+                    <Line label={t("figuresVatReversed")} amount={figures.vatReversed} sign={-1}
+                        testId="tf-vat-reversed" />
+                )}
+                <Line label={t("figuresCollected")} amount={figures.collected} sign={-1} testId="tf-collected" />
                 {figures.stillHeld !== 0 && (
-                    <Line label={t("figuresStillHeld")} value={`− ${fmtAmount(figures.stillHeld)}`}
+                    <Line label={t("figuresStillHeld")} amount={figures.stillHeld} sign={-1}
                         testId="tf-still-held" />
                 )}
+                {figures.adjustments !== 0 && (
+                    <Line label={t("figuresAdjustments")} amount={figures.adjustments} sign={1}
+                        testId="tf-adjustments" />
+                )}
                 <Line
-                    label={`${t("figuresTenantAccount")}: ${receivableBalance > 0 ? t("figuresDue") : t("figuresRefundable")}`}
-                    value={fmtAmount(Math.abs(receivableBalance))}
+                    label={`${t("figuresTenantAccount")}: ${account > 0 ? t("figuresDue") : t("figuresRefundable")}`}
+                    amount={Math.abs(account)}
                     testId="tf-tenant-account"
                     strong
-                    tone={receivableBalance > 0 ? "error" : "success"}
+                    tone={account > 0 ? "error" : "success"}
                 />
-                <Line label={t("figuresDepositHeld")} value={fmtAmount(depositsHeld)} testId="tf-deposit" />
+                <Line label={t("figuresDepositHeld")} amount={figures.depositHeld} testId="tf-deposit" />
                 <Line
                     label={net >= 0 ? t("figuresNetRefundable") : t("figuresNetDue")}
-                    value={fmtAmount(Math.abs(net))}
+                    amount={Math.abs(net)}
                     testId="tf-net"
                     strong
                     tone={net >= 0 ? "success" : "error"}
@@ -79,19 +95,27 @@ export default function TerminationFiguresCard({ figures, receivableBalance, dep
     );
 }
 
-function Line({ label, value, testId, strong, tone }: {
+/**
+ * One figure. With `sign`, the line is a term of the sum: its effect is sign × amount,
+ * and the "+" / "−" shown is the sign of that effect, so a negative adjustment reads
+ * "− 500.00", never "+ -500.00". The amount and its sign are one LTR run inside `<bdi>`,
+ * so an Arabic page does not move the minus to the other end.
+ */
+function Line({ label, amount, sign, testId, strong, tone }: {
     label: string;
-    value: string;
+    amount: number;
+    sign?: 1 | -1;
     testId: string;
     strong?: boolean;
     tone?: "error" | "success";
 }) {
+    const effect = sign === undefined ? amount : sign * amount;
+    const prefix = sign === undefined ? (amount < 0 ? "− " : "") : effect < 0 ? "− " : "+ ";
     return (
         <div className="flex items-baseline justify-between gap-4">
             <dt className={cn("text-muted", strong && "font-semibold text-foreground")}>{label}</dt>
             <dd
                 data-testid={testId}
-                dir="ltr"
                 className={cn(
                     "tabular-nums",
                     strong && "font-bold",
@@ -99,7 +123,7 @@ function Line({ label, value, testId, strong, tone }: {
                     tone === "success" && "text-success",
                 )}
             >
-                {value}
+                <bdi dir="ltr">{`${prefix}${fmtAmount(Math.abs(effect))}`}</bdi>
             </dd>
         </div>
     );

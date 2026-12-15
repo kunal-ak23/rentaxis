@@ -4,6 +4,10 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest;
 import com.datagami.rentaxis.api.dto.lease.TerminationPreviewDTO;
+import com.datagami.rentaxis.api.dto.SaveSettlementDTO;
+import com.datagami.rentaxis.api.dto.SettlementResponseDTO;
+import com.datagami.rentaxis.api.dto.creditnote.TenantCreditNoteRequest;
+import com.datagami.rentaxis.api.dto.settlement.FinalizeSettlementRequest;
 import com.datagami.rentaxis.api.dto.settlement.SettlementStatementDTO;
 import com.datagami.rentaxis.core.service.cheque.ChequeService;
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
@@ -96,6 +100,7 @@ class TerminationSettlementFiguresIT extends AbstractPostgresIT {
     @Autowired RenterRepository renterRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
+    @Autowired com.datagami.rentaxis.core.service.creditnote.TenantCreditNoteService creditNotes;
 
     private LeaseTestFixtures fixtures;
 
@@ -239,20 +244,161 @@ class TerminationSettlementFiguresIT extends AbstractPostgresIT {
         assertThat(f.contractRent()).isEqualByComparingTo("60000.00");
         assertThat(f.earnedToTermination()).isEqualByComparingTo("5095.89");
         assertThat(f.advanceReversed()).isEqualByComparingTo("54904.11");
+        assertThat(f.feesReversed()).isEqualByComparingTo("0.00");
+        assertThat(f.vatCharged()).isEqualByComparingTo("0.00");
+        assertThat(f.vatReversed()).isEqualByComparingTo("0.00");
         assertThat(f.pdcsReturned()).isEqualByComparingTo("45000.00");
         assertThat(f.pdcsReturnedCount()).isEqualTo(3);
         assertThat(f.collected()).as("rent 15,000, deposit 3,000, admin fee 1,500").isEqualByComparingTo("19500.00");
         assertThat(f.stillHeld()).isEqualByComparingTo("0.00");
-        assertThat(f.otherCharges()).as("the deposit and the admin fee").isEqualByComparingTo("4500.00");
+        // Review #550: read from the TCO on their own, not worked back from the balance.
+        assertThat(f.charges()).as("the deposit and the admin fee").isEqualByComparingTo("4500.00");
+        assertThat(f.adjustments()).as("no credit note, write-off or off-register receipt").isEqualByComparingTo("0.00");
+        assertThat(f.tenantAccount()).isEqualByComparingTo("-9904.11");
+        assertThat(f.depositHeld()).isEqualByComparingTo("3000.00");
         assertThat(f.contractRent().subtract(f.earnedToTermination())).as("contract − earned = reversed")
                 .isEqualByComparingTo(f.advanceReversed());
-        assertThat(f.earnedToTermination().add(f.otherCharges()).subtract(f.collected()).subtract(f.stillHeld()))
-                .as("the figures add up to the tenant's account").isEqualByComparingTo(s.receivableBalance());
+        assertAddsUp(f);
 
         // --- the tenant ledger --------------------------------------------------
         TenantLedgerResult tl = tx.execute(st -> tenantLedger.page(new TenantLedgerFilter(LocalDate.of(2026, 11, 1),
                 LocalDate.of(2027, 1, 31), null, List.of(), null, leaseId, false, false, "en"), 0, 500, "test"));
         BigDecimal closing = tl.reportTotals().closing();
         assertThat(closing).as("the tenant's account: 9,904.11 to the tenant").isEqualByComparingTo("-9904.11");
+    }
+
+    /** The card's sum: every figure, adjustments included, adds up to the tenant's account. */
+    private static void assertAddsUp(SettlementStatementDTO.TerminationFigures f) {
+        assertThat(f.earnedToTermination().add(f.charges()).subtract(f.feesReversed())
+                .add(f.vatCharged()).subtract(f.vatReversed())
+                .subtract(f.collected()).subtract(f.stillHeld()).add(f.adjustments()))
+                .as("the figures add up to the tenant's account").isEqualByComparingTo(f.tenantAccount());
+    }
+
+    private UUID terminatedOnThe31st(UUID leaseId) {
+        recognition.runTo(T, false);
+        termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Tenant left"), null);
+        return leaseId;
+    }
+
+    /**
+     * Review #550: the STL zeroes the tenant's account and the deposit, so the live
+     * statement's figures move after finalising. The settlement keeps the ones it was
+     * finalised with, and those are the ones the page shows.
+     */
+    @Test
+    void aFinalisedSettlementKeepsTheFiguresItWasFinalisedWith() {
+        UUID leaseId = terminatedOnThe31st(oneYearContract());
+        SettlementStatementDTO.TerminationFigures before = settlement.statement(leaseId).terminationFigures();
+
+        settlement.saveDraft(leaseId, new SaveSettlementDTO(), null);
+        UUID bank = leaf(AccountRole.BANK);
+        SettlementResponseDTO done = settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(LocalDate.of(2027, 1, 5), bank, false), null);
+        assertThat(done.getStatus()).isEqualTo("FINALIZED");
+
+        SettlementStatementDTO.TerminationFigures frozen = tx.execute(st ->
+                settlement.buildSettlementResponse(leaseId).getTerminationFigures());
+        assertThat(frozen).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class).isEqualTo(before);
+        assertThat(frozen.charges()).isEqualByComparingTo("4500.00");
+        assertThat(frozen.adjustments()).isEqualByComparingTo("0.00");
+        assertThat(frozen.tenantAccount()).isEqualByComparingTo("-9904.11");
+        assertThat(frozen.depositHeld()).isEqualByComparingTo("3000.00");
+        assertAddsUp(frozen);
+
+        // What the live statement would have shown instead: the STL cleared the account.
+        SettlementStatementDTO.TerminationFigures live = settlement.statement(leaseId).terminationFigures();
+        assertThat(live.tenantAccount()).isEqualByComparingTo("0.00");
+        assertThat(live.adjustments()).as("the STL, on the live statement").isNotEqualByComparingTo("0.00");
+    }
+
+    /**
+     * Review #550: a credit note is not a charge. It shows on its own line, and the
+     * charges stay what the contract billed.
+     */
+    @Test
+    void aCreditNoteIsAnAdjustmentNotACharge() {
+        UUID leaseId = oneYearContract();
+        UUID income = leaf(AccountRole.RENTAL_INCOME);
+        creditNotes.post(leaseId, new TenantCreditNoteRequest(LocalDate.of(2026, 12, 20), income,
+                new BigDecimal("500"), null, "Goodwill for the broken lift"));
+        terminatedOnThe31st(leaseId);
+
+        SettlementStatementDTO.TerminationFigures f = settlement.statement(leaseId).terminationFigures();
+        assertThat(f.charges()).isEqualByComparingTo("4500.00");
+        assertThat(f.adjustments()).as("the 500 credit note").isEqualByComparingTo("-500.00");
+        assertThat(f.tenantAccount()).isEqualByComparingTo("-10404.11");
+        assertThat(f.earnedToTermination()).isEqualByComparingTo("5095.89");
+        assertAddsUp(f);
+    }
+
+    /**
+     * Review #550: on a VAT lease the termination hands back the advance and the VAT on
+     * it; they are two figures, and "Rent Received in Advance" is the rent alone.
+     */
+    @Test
+    void onAVatLeaseTheVatHandedBackIsAFigureOfItsOwn() {
+        UUID leaseId = fixtures.draftLease(LocalDate.of(2026, 11, 25), START, END,
+                List.of(LeaseTestFixtures.vatLine("RENT", "60000"), line("SECURITY_DEPOSIT", "3000"),
+                        line("ADMIN_FEE", "1500")));
+        chequeGeneration.saveRows(leaseId, List.of(
+                vatRow("310001", START, "1500", "0"),
+                vatRow("310002", START, "3000", "0"),
+                vatRow("310003", START, "15750", "750"),
+                vatRow("310004", LocalDate.of(2027, 3, 1), "15750", "750"),
+                vatRow("310005", LocalDate.of(2027, 6, 1), "15750", "750"),
+                vatRow("310006", LocalDate.of(2027, 9, 1), "15750", "750")));
+        posting.post(leaseId);
+        for (Cheque c : register(leaseId)) {
+            if (c.getChequeDate().equals(START)) {
+                chequeService.deposit(c.getId(), ChequeActionRequest.on(START));
+                chequeService.clear(c.getId(), ChequeActionRequest.on(START));
+            }
+        }
+        terminatedOnThe31st(leaseId);
+
+        SettlementStatementDTO.TerminationFigures f = settlement.statement(leaseId).terminationFigures();
+        assertThat(f.contractRent()).isEqualByComparingTo("60000.00");
+        assertThat(f.earnedToTermination()).isEqualByComparingTo("5095.89");
+        assertThat(f.advanceReversed()).as("the rent alone").isEqualByComparingTo("54904.11");
+        assertThat(f.vatCharged()).isEqualByComparingTo("3000.00");
+        assertThat(f.vatReversed()).as("5% of 54,904.11").isEqualByComparingTo("2745.21");
+        assertThat(f.charges()).isEqualByComparingTo("4500.00");
+        assertThat(f.collected()).isEqualByComparingTo("20250.00");
+        assertThat(f.pdcsReturned()).isEqualByComparingTo("47250.00");
+        assertThat(f.adjustments()).isEqualByComparingTo("0.00");
+        assertThat(f.tenantAccount()).as("15,750 paid − (5,095.89 + 254.79 VAT) earned").isEqualByComparingTo("-10399.32");
+        assertAddsUp(f);
+    }
+
+    /**
+     * Review #550: "PDCs returned" is what this termination handed back. A cheque handed
+     * back earlier (as a credit addendum does, through the same returnToTenant) is not
+     * counted. The ledger is the same either way — the September PDC is reversed once,
+     * before or at the termination — so the tenant's account and the other figures are
+     * the base case's, with nothing left over.
+     */
+    @Test
+    void aChequeHandedBackBeforeTheTerminationIsNotCountedAsReturnedByIt() {
+        UUID leaseId = oneYearContract();
+        Cheque september = register(leaseId).stream()
+                .filter(c -> c.getChequeDate().equals(LocalDate.of(2027, 9, 1))).findFirst().orElseThrow();
+        chequeService.returnToTenant(september.getId(), LocalDate.of(2026, 12, 15), "Handed back under credit addendum ADD-TEST");
+        terminatedOnThe31st(leaseId);
+
+        SettlementStatementDTO.TerminationFigures f = settlement.statement(leaseId).terminationFigures();
+        assertThat(f.pdcsReturnedCount()).isEqualTo(2);
+        assertThat(f.pdcsReturned()).isEqualByComparingTo("30000.00");
+        assertThat(f.charges()).isEqualByComparingTo("4500.00");
+        assertThat(f.adjustments()).isEqualByComparingTo("0.00");
+        assertThat(f.tenantAccount()).isEqualByComparingTo("-9904.11");
+        assertAddsUp(f);
+    }
+
+    private static ChequeRowInput vatRow(String number, LocalDate chequeDate, String amount, String vat) {
+        return new ChequeRowInput(null, null, LocalDate.of(2026, 11, 25), number, chequeDate, "Emirates NBD",
+                null, null, new BigDecimal(amount), null, null, new BigDecimal(vat))
+                .withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 }

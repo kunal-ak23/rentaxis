@@ -1183,8 +1183,11 @@ export type SettlementStatement = {
 };
 
 /**
- * SettlementStatementDTO.TerminationFigures. They add up:
- * earnedToTermination + otherCharges − collected − stillHeld = receivableBalance.
+ * SettlementStatementDTO.TerminationFigures. Each is read from the ledger on its own;
+ * `adjustments` is what is left over (credit notes, write-offs, receipts off the
+ * register). They add up:
+ * earnedToTermination + charges − feesReversed + vatCharged − vatReversed
+ *   − collected − stillHeld + adjustments = tenantAccount.
  */
 export type TerminationFigures = {
   terminationDate: string;
@@ -1192,12 +1195,20 @@ export type TerminationFigures = {
   daysOccupied: number;
   contractRent: number;
   earnedToTermination: number;
+  /** The rent alone, net of VAT. */
   advanceReversed: number;
+  feesReversed: number;
+  vatCharged: number;
+  vatReversed: number;
+  /** Only the cheques this termination handed back. */
   pdcsReturned: number;
   pdcsReturnedCount: number;
+  charges: number;
   collected: number;
   stillHeld: number;
-  otherCharges: number;
+  adjustments: number;
+  tenantAccount: number;
+  depositHeld: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */
@@ -1288,6 +1299,12 @@ export type SettlementResponse = {
   forfeitAmount?: number | null;
   /** #15: credited to forfeited income (once FINALIZED, by the STL). */
   depositForfeited?: number | null;
+  /**
+   * Review #550: the terminated contract's figures frozen with this row. A FINALIZED
+   * settlement shows these, never the live statement's (the STL zeroes the account).
+   * Null before they were stored: the page then shows no breakdown.
+   */
+  terminationFigures?: TerminationFigures | null;
   deductions: SettlementLine[];
 };
 

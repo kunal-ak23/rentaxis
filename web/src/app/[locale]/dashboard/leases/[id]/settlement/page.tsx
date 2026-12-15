@@ -396,6 +396,8 @@ export default function SettlementPage() {
      * A FINALIZED settlement shows its own snapshot; a draft shows the live
      * statement re-priced against whatever is currently in the grid.
      */
+    const figures = finalized ? storedRow?.terminationFigures ?? null : statement?.terminationFigures ?? null;
+
     const shown = useMemo(() => {
         if (finalized && storedRow) {
             // A settlement finalised before plan A7 netted the deposit.
@@ -913,14 +915,13 @@ export default function SettlementPage() {
                 </div>
             )}
 
-            {/* 14 Dec 2026: a terminated contract's figures, the way the client adds them up. */}
-            {statement?.terminationFigures && (
-                <TerminationFiguresCard
-                    figures={statement.terminationFigures}
-                    receivableBalance={statement.receivableBalance}
-                    depositsHeld={statement.depositsHeld}
-                />
-            )}
+            {/*
+              14 Dec 2026: a terminated contract's figures, the way the client adds them up.
+              Review #550: once FINALIZED, the copy frozen with the row (the live statement
+              moves after the STL); a settlement finalised before they were stored has none,
+              and then no card is shown.
+            */}
+            {figures && <TerminationFiguresCard figures={figures} />}
 
             {/* #100-d: why a transferred-out lease holds no deposit. Display only — not refundable here. */}
             {statement?.depositCarriedTo && (

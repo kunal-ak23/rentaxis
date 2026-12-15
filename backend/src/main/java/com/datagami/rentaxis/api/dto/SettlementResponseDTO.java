@@ -88,6 +88,12 @@ public class SettlementResponseDTO {
     private BigDecimal forfeitAmount;
     /** #15: what the settlement credits (credited, once FINALIZED) to forfeited income. */
     private BigDecimal depositForfeited;
+    /**
+     * Review #550: the terminated contract's figures frozen with this row (finalised, or
+     * last saved). Null on a contract that was not terminated and on a settlement
+     * finalised before they were stored — the page then shows no breakdown.
+     */
+    private com.datagami.rentaxis.api.dto.settlement.SettlementStatementDTO.TerminationFigures terminationFigures;
 
     private List<DeductionDTO> deductions;
 

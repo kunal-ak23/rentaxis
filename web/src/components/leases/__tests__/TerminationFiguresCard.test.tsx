@@ -15,13 +15,15 @@ import type { TerminationFigures } from "@/lib/api/leasing";
 const FIGURES: TerminationFigures = {
     terminationDate: "2026-12-31", termDays: 365, daysOccupied: 31,
     contractRent: 60000, earnedToTermination: 5095.89, advanceReversed: 54904.11,
-    pdcsReturned: 45000, pdcsReturnedCount: 3, collected: 19500, stillHeld: 0, otherCharges: 4500,
+    feesReversed: 0, vatCharged: 0, vatReversed: 0,
+    pdcsReturned: 45000, pdcsReturnedCount: 3, charges: 4500, collected: 19500, stillHeld: 0,
+    adjustments: 0, tenantAccount: -9904.11, depositHeld: 3000,
 };
 
-function renderCard(locale: "en" | "ar" = "en", receivableBalance = -9904.11, depositsHeld = 3000) {
+function renderCard(figures: TerminationFigures = FIGURES, locale: "en" | "ar" = "en") {
     return render(
         <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : ar}>
-            <TerminationFiguresCard figures={FIGURES} receivableBalance={receivableBalance} depositsHeld={depositsHeld} />
+            <TerminationFiguresCard figures={figures} />
         </NextIntlClientProvider>,
     );
 }
@@ -37,9 +39,11 @@ describe("TerminationFiguresCard", () => {
         expect(screen.getByTestId("tf-advance-reversed")).toHaveTextContent("54,904.11");
         expect(screen.getByTestId("tf-pdcs-returned")).toHaveTextContent("45,000.00");
         expect(screen.getByTestId("tf-pdcs-returned").parentElement!).toHaveTextContent("(3)");
-        expect(screen.getByTestId("tf-other-charges")).toHaveTextContent("4,500.00");
-        expect(screen.getByTestId("tf-collected")).toHaveTextContent("19,500.00");
+        expect(screen.getByTestId("tf-charges")).toHaveTextContent("+ 4,500.00");
+        expect(screen.getByTestId("tf-collected")).toHaveTextContent("− 19,500.00");
         expect(screen.queryByTestId("tf-still-held")).toBeNull();
+        expect(screen.queryByTestId("tf-adjustments")).toBeNull();
+        expect(screen.queryByTestId("tf-vat-charged")).toBeNull();
         expect(screen.getByTestId("tf-tenant-account")).toHaveTextContent("9,904.11");
         expect(screen.getByTestId("tf-tenant-account").parentElement!).toHaveTextContent(en.Settlement.figuresRefundable);
         expect(screen.getByTestId("tf-deposit")).toHaveTextContent("3,000.00");
@@ -48,16 +52,39 @@ describe("TerminationFiguresCard", () => {
     });
 
     it("says due, not refundable, when the tenant owes more than the deposit", () => {
-        renderCard("en", 5000, 3000);
+        renderCard({ ...FIGURES, tenantAccount: 5000, depositHeld: 3000 });
         expect(screen.getByTestId("tf-tenant-account").parentElement!).toHaveTextContent(en.Settlement.figuresDue);
         expect(screen.getByTestId("tf-net")).toHaveTextContent("2,000.00");
         expect(screen.getByTestId("tf-net").parentElement!).toHaveTextContent(en.Settlement.figuresNetDue);
     });
 
-    it("has Arabic labels and keeps the amounts left-to-right", () => {
-        renderCard("ar");
+    it("shows a credit note as a minus adjustment, never '+ -'", () => {
+        renderCard({ ...FIGURES, adjustments: -500, tenantAccount: -10404.11 });
+        const adj = screen.getByTestId("tf-adjustments");
+        expect(adj).toHaveTextContent("− 500.00");
+        expect(adj.textContent).not.toContain("+");
+        expect(adj.textContent).not.toContain("-500");
+        expect(adj.parentElement!).toHaveTextContent(en.Settlement.figuresAdjustments);
+    });
+
+    it("on a VAT lease shows the VAT charged and handed back as lines of their own", () => {
+        renderCard({ ...FIGURES, vatCharged: 3000, vatReversed: 2745.21, tenantAccount: -10399.32 });
+        expect(screen.getByTestId("tf-vat-charged")).toHaveTextContent("+ 3,000.00");
+        expect(screen.getByTestId("tf-vat-reversed")).toHaveTextContent("− 2,745.21");
+        expect(screen.getByTestId("tf-advance-reversed")).toHaveTextContent("54,904.11");
+        expect(screen.getByTestId("tf-advance-reversed").parentElement!).toHaveTextContent(/net of VAT/);
+    });
+
+    it("has Arabic labels and keeps each amount and its sign one left-to-right run", () => {
+        renderCard({ ...FIGURES, adjustments: -500 }, "ar");
         expect(screen.getByTestId("settlement-termination-figures")).toHaveTextContent(ar.Settlement.figuresTitle);
         expect(ar.Settlement.figuresTitle).not.toEqual(en.Settlement.figuresTitle);
-        expect(screen.getByTestId("tf-net")).toHaveAttribute("dir", "ltr");
+        for (const id of ["tf-net", "tf-collected", "tf-adjustments"]) {
+            const bdi = screen.getByTestId(id).querySelector("bdi");
+            expect(bdi).not.toBeNull();
+            expect(bdi).toHaveAttribute("dir", "ltr");
+        }
+        expect(screen.getByTestId("tf-adjustments").querySelector("bdi")!.textContent).toBe("− 500.00");
+        expect(screen.getByTestId("tf-collected").querySelector("bdi")!.textContent).toBe("− 19,500.00");
     });
 });

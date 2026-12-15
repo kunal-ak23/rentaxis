@@ -901,7 +901,8 @@ public class RecognitionService {
                 log.debug("Segment {} ended {} on or before termination date {}; left as is",
                         segment.getId(), segment.getToDate(), t);
             } else {
-                truncateSegment(segment, t, on, reason);
+                // Review #550: only a termination re-posts a cut month inside the lock on the floor.
+                truncateSegment(segment, t, on, reason, true);
             }
         }
         return summary;
@@ -1147,6 +1148,16 @@ public class RecognitionService {
      * @param reason the narration on the reversals
      */
     private void truncateSegment(RentSegment segment, LocalDate t, LocalDate floor, String reason) {
+        truncateSegment(segment, t, floor, reason, false);
+    }
+
+    /**
+     * @param repostOnFloor 14 Dec 2026: a termination back-dated into the period lock
+     *                      re-posts the cut month on {@code floor}. Amendments and credit
+     *                      addenda keep the rule they had (review #550).
+     */
+    private void truncateSegment(RentSegment segment, LocalDate t, LocalDate floor, String reason,
+                                 boolean repostOnFloor) {
         // Built from the rows that are actually on the schedule rather than
         // re-sliced from the segment: these are the amounts the ledger has seen, and
         // the cut amount is defined against them.
@@ -1170,7 +1181,7 @@ public class RecognitionService {
         for (int i = cutIndex + 1; i < live.size(); i++) {
             retire(live.get(i).getId(), floor, reason);
         }
-        recut(live.get(cutIndex).getId(), kept.get(cutIndex), segment, floor, reason);
+        recut(live.get(cutIndex).getId(), kept.get(cutIndex), segment, floor, reason, repostOnFloor);
 
         // Read before anything moves: earnedThrough is defined over the segment's
         // ORIGINAL window, and the next four lines are about to shorten it.
@@ -1313,7 +1324,8 @@ public class RecognitionService {
      * <p>See the method note on {@link #truncateForTermination} for why the
      * comparison is on amount as well as period.</p>
      */
-    private void recut(UUID entryId, ProrationEngine.Slice cut, RentSegment segment, LocalDate t, String reason) {
+    private void recut(UUID entryId, ProrationEngine.Slice cut, RentSegment segment, LocalDate t, String reason,
+                       boolean repostOnFloor) {
         RecognitionEntry entry = lock(entryId);
         if (entry.getStatus() == RecognitionStatus.PLANNED) {
             entry.setPeriodEnd(cut.periodEnd());
@@ -1352,8 +1364,9 @@ public class RecognitionService {
         replacement = entries.saveAndFlush(replacement);
         // Client feedback, 14 Dec 2026: a cut month inside the period lock cannot be
         // re-posted on its own period end; it is re-posted on the floor (the first open
-        // day), beside the reversal it replaces. Outside the lock nothing changes.
-        LocalDate locked = booksLockedThrough();
+        // day), beside the reversal it replaces. Outside the lock, and for anything but
+        // a termination, nothing changes.
+        LocalDate locked = repostOnFloor ? booksLockedThrough() : null;
         boolean inLock = locked != null && !cut.periodEnd().isAfter(locked);
         poster.postJoining(replacement.getId(), null, inLock && t.isAfter(locked) ? t : null);
     }

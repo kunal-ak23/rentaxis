@@ -111,6 +111,16 @@ public class LeaseSettlement extends BaseTenantEntity {
     @Column(name = "deposit_forfeited", nullable = false, precision = 14, scale = 2)
     private BigDecimal depositForfeited = BigDecimal.ZERO;
 
+    /**
+     * Review #550 (changeset 226): the terminated contract's figures as they were when
+     * the settlement was saved or finalised — JSON of
+     * {@code SettlementStatementDTO.TerminationFigures}. A FINALIZED row's copy is what
+     * the settlement page shows; null before the column existed.
+     */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "termination_figures", columnDefinition = "jsonb")
+    private String terminationFigures;
+
     /** The last settlement-payment row on the register (plan A7); before A7, the CASH row finalise raised. */
     @Column(name = "collection_cheque_id")
     private UUID collectionChequeId;

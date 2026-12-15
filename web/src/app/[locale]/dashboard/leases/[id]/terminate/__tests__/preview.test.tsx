@@ -444,7 +444,8 @@ describe("Back-dated termination", () => {
     it("translates the server's coded refusal of a closed-period date (Arabic)", async () => {
         const { ApiError } = await import("@/lib/api/leasing");
         api.preview.mockRejectedValue(new ApiError(422, "Cannot terminate on 2026-11-15: books are locked through 2026-11-30.",
-            JSON.stringify({ code: "termination.backdatedNeedsAdmin", args: { date: "15/11/2026" } })));
+            // dd/MM/yyyy, as the server sends it (BackdatedTerminationIT pins the arguments).
+            JSON.stringify({ code: "termination.backdatedNeedsAdmin", args: { date: "15/11/2026", lockedThrough: "30/11/2026" } })));
         render(
             <NextIntlClientProvider locale="ar" messages={ar}>
                 <TerminateLeasePage />

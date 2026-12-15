@@ -98,6 +98,8 @@ class BackdatedTerminationIT extends AbstractPostgresIT {
     @Autowired RenterRepository renterRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
+    @Autowired com.datagami.rentaxis.core.service.vat.VatReturnService vatReturns;
+    @Autowired com.datagami.rentaxis.core.service.vat.VatTaxPointService vatTaxPoints;
 
     private LeaseTestFixtures fixtures;
 
@@ -330,7 +332,10 @@ class BackdatedTerminationIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, null), null))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
-                        .isEqualTo(LeaseTerminationService.BACKDATED_NEEDS_ADMIN));
+                        .isEqualTo(LeaseTerminationService.BACKDATED_NEEDS_ADMIN))
+                // Review #550: dd/MM/yyyy, as every other serverText argument.
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getArgs())
+                        .containsEntry("date", "15/11/2026").containsEntry("lastRecognised", "30/11/2026"));
         assertThat(linesSince(before)).as("nothing written").isEmpty();
         assertThat(tx.execute(s -> leaseRepo.findById(leaseId).orElseThrow()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
 
@@ -351,7 +356,58 @@ class BackdatedTerminationIT extends AbstractPostgresIT {
                 .hasMessage("Cannot terminate on 2026-11-15: books are locked through 2026-11-30. Only an"
                         + " organisation admin can end a contract on a date inside a closed period.")
                 .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getCode())
-                        .isEqualTo(LeaseTerminationService.BACKDATED_NEEDS_ADMIN));
+                        .isEqualTo(LeaseTerminationService.BACKDATED_NEEDS_ADMIN))
+                .satisfies(e -> assertThat(((BusinessRuleViolationException) e).getArgs())
+                        .containsEntry("date", "15/11/2026").containsEntry("lockedThrough", "30/11/2026"));
         assertThat(tx.execute(s -> leaseRepo.findById(leaseId).orElseThrow()).getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+    }
+
+    /**
+     * Review #550: the first open day after the lock can sit inside a filed VAT return,
+     * and a VAT lease's TCR credits VAT back. It then posts on the first day after that
+     * return, which the preview shows, instead of being refused with vat.periodFiled.
+     *
+     * <p>Its own timeline, earlier than the other tests': a VAT return can only be filed
+     * once its period has ended on the real clock. 1 Jun 2026 – 31 May 2027, recognised
+     * and locked through 31 Aug, the Sep–Nov return filed, terminated 15 Aug: the first
+     * open day, 1 Sep, is inside the filed return, so everything posts on 1 Dec.</p>
+     */
+    @Test
+    void onAVatLeaseTheFirstOpenDayIsAlsoOutsideAFiledVatReturn() {
+        LocalDate start = LocalDate.of(2026, 6, 1);
+        LocalDate augEnd = LocalDate.of(2026, 8, 31);
+        LocalDate t = LocalDate.of(2026, 8, 15);
+        UUID leaseId = fixtures.draftLease(LocalDate.of(2026, 5, 25), start, LocalDate.of(2027, 5, 31),
+                List.of(com.datagami.rentaxis.testsupport.LeaseTestFixtures.vatLine("RENT", "73000")));
+        chequeGeneration.saveRows(leaseId, List.of(
+                vatRow("410001", start), vatRow("410002", LocalDate.of(2026, 9, 1)),
+                vatRow("410003", LocalDate.of(2026, 12, 1)), vatRow("410004", LocalDate.of(2027, 3, 1))));
+        posting.post(leaseId);
+        Cheque first = register(leaseId).get(0);
+        chequeService.deposit(first.getId(), ChequeActionRequest.on(start));
+        chequeService.clear(first.getId(), ChequeActionRequest.on(start));
+        recognition.runTo(augEnd, false);
+        vatTaxPoints.runTo(LocalDate.of(2026, 11, 30), false); // through the quarter about to be filed
+        fiscal.lockThrough(augEnd);
+        vatReturns.file(LocalDate.of(2026, 9, 1), "FTA-TEST-SEP-NOV");
+        LocalDate afterTheReturn = LocalDate.of(2026, 12, 1);
+
+        TerminationPreviewDTO preview = termination.preview(leaseId, t);
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.backdating().periodClosed()).isTrue();
+        assertThat(preview.backdating().postingDate()).isEqualTo(afterTheReturn);
+
+        Set<UUID> before = journalIds();
+        termination.terminate(leaseId, new TerminateLeaseRequest(t, null, null, null), null);
+        List<String> lines = linesSince(before);
+        assertThat(lines).isNotEmpty().allSatisfy(l -> assertThat(l).contains(" " + afterTheReturn + " "));
+        assertThat(lines).filteredOn(l -> l.startsWith("TCR")).as("the advance and the VAT handed back")
+                .hasSizeGreaterThanOrEqualTo(4);
+    }
+
+    private static ChequeRowInput vatRow(String number, LocalDate chequeDate) {
+        return new ChequeRowInput(null, null, LocalDate.of(2026, 5, 25), number, chequeDate, "Emirates NBD",
+                null, null, new BigDecimal("19162.50"), null, null, new BigDecimal("912.50"))
+                .withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT);
     }
 }
