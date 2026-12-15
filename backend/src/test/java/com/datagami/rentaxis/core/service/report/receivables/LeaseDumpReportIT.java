@@ -16,6 +16,7 @@ import com.datagami.rentaxis.core.service.ledger.PropertyAccountService;
 import com.datagami.rentaxis.core.service.report.grid.ExportFormat;
 import com.datagami.rentaxis.core.service.report.grid.ReportLabels;
 import com.datagami.rentaxis.core.service.report.receivables.LeaseDumpReportService.Filter;
+import com.datagami.rentaxis.core.service.report.receivables.LeaseDumpReportService.State;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Renter;
@@ -28,6 +29,7 @@ import com.datagami.rentaxis.domain.repository.UserRepository;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
 import com.datagami.rentaxis.testsupport.LaterBusinessDayConfig;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
+import com.datagami.rentaxis.testsupport.XlsxText;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
@@ -307,6 +309,58 @@ class LeaseDumpReportIT extends AbstractPostgresIT {
         TenantContextHolder.setTenantId(ours);
     }
 
+    /**
+     * The 14 Dec 2026 filters: {@code asOf} keeps the contracts made on or before the day (contract date, else
+     * agreement, else start), and the state is where each stood on it, from its dates (the stored status is today's).
+     * Drafts have no state.
+     */
+    @Test
+    void asOfKeepsTheContractsMadeByThenAndTheStateIsWhereEachStoodThatDay() {
+        // Till 31 Aug 2027: the renewal draft (contract date 1 Sep) is not made yet; before 16 Sep 2026 nothing is.
+        assertThat(leases(new Filter(null, null, LocalDate.parse("2027-08-31"), null, "en")))
+                .containsExactlyInAnyOrder(active, terminated, draftVat, towersDraft);
+        assertThat(leases(new Filter(null, null, LocalDate.parse("2026-09-15"), null, "en"))).isEmpty();
+
+        // Both posted contracts run on 1 Feb and on the termination day itself; on 1 Mar one is terminated.
+        assertThat(leases(on("2027-02-01", State.ACTIVE))).containsExactlyInAnyOrder(active, terminated);
+        assertThat(leases(on("2027-02-15", State.ACTIVE))).containsExactlyInAnyOrder(active, terminated);
+        assertThat(leases(on("2027-03-01", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-03-01", State.TERMINATED))).containsExactly(terminated);
+        assertThat(leases(on("2027-03-01", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2026-10-01", State.ACTIVE))).as("not started yet").isEmpty();
+
+        // Past its end with its renewal still a draft: expired, not renewed.
+        assertThat(leases(on("2027-11-01", State.EXPIRED))).containsExactly(active);
+        assertThat(leases(on("2027-11-01", State.RENEWED))).isEmpty();
+
+        // Once the renewal is on the books: renewed (expired and replaced), and the renewal is the active one.
+        fx.generateGrid(renewalDraft, 4, LocalDate.parse("2027-10-02"));
+        leasePosting.post(renewalDraft);
+        assertThat(leases(on("2027-11-01", State.RENEWED))).containsExactly(active);
+        assertThat(leases(on("2027-11-01", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2027-11-01", State.ACTIVE))).containsExactly(renewalDraft);
+        // On its last day it is still active, whatever its stored status says today.
+        assertThat(leases(on("2027-10-01", State.ACTIVE))).containsExactly(active);
+        // The state and the stored status filter together.
+        assertThat(leases(new Filter(null, Set.of(LeaseStatus.TERMINATED), LocalDate.parse("2027-03-01"),
+                State.ACTIVE, "en"))).isEmpty();
+
+        ReportSheet s = service.leaseDump(on("2027-11-01", State.RENEWED), "it");
+        assertThat(XlsxText.of(s.file(ExportFormat.XLSX, labels, 50_000, List.of())))
+                .contains("Status on the day", "Renewed");
+        assertThat(s.filename(ExportFormat.XLSX)).isEqualTo("lease-dump-2027-11-01.xlsx");
+        String ar = XlsxText.of(service.leaseDump(new Filter(null, null, LocalDate.parse("2027-11-01"), State.RENEWED,
+                "ar"), "it").file(ExportFormat.XLSX, labels, 50_000, List.of()));
+        assertThat(ar).contains("وضع العقد في التاريخ", "منتهي ومجدد");
+    }
+
+    /** No day and no state: every contract, as before the filters existed. */
+    @Test
+    void withoutTheNewFiltersEveryContractStillShows() {
+        assertThat(leases(new Filter(null, null, null, null, "en")))
+                .containsExactlyInAnyOrder(active, renewalDraft, terminated, draftVat, towersDraft);
+    }
+
     @Test
     void xlsxAndCsvCarryTheSameRowsInEnglishAndArabic() throws IOException {
         for (String lang : List.of("en", "ar")) {
@@ -357,6 +411,46 @@ class LeaseDumpReportIT extends AbstractPostgresIT {
     private static List<String> cells(XSSFSheet sheet, int row) {
         return java.util.stream.IntStream.range(0, sheet.getRow(row).getLastCellNum())
                 .mapToObj(i -> sheet.getRow(row).getCell(i).getStringCellValue()).toList();
+    }
+
+    /**
+     * The state follows {@code LeaseRepository.coveringOn}: a contract terminated after its end date runs to its
+     * termination day, a contract on hold keeps running past its end, and a terminated contract with no termination
+     * date has no state.
+     */
+    @Test
+    void theStateFollowsTheOccupancyRuleForLateTerminationsHoldoversAndUndatedTerminations() {
+        // Terminated on 20 Oct 2027, after its 1 Oct end: active until then, terminated after.
+        jdbc.update("update leases set status = 'TERMINATED', terminated_on = '2027-10-20' where id = ?", active);
+        assertThat(leases(on("2027-10-10", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-10-10", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2027-10-20", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-10-21", State.TERMINATED))).containsExactlyInAnyOrder(active, terminated);
+        assertThat(leases(on("2027-10-21", State.ACTIVE))).isEmpty();
+
+        // On hold: still running a month after its end, never expired.
+        jdbc.update("update leases set status = 'ON_HOLD', terminated_on = null where id = ?", active);
+        assertThat(leases(on("2027-11-01", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-11-01", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2027-11-01", State.RENEWED))).isEmpty();
+
+        // Terminated with no date: no state on any day, still listed without the filter.
+        jdbc.update("update leases set status = 'TERMINATED', terminated_on = null where id = ?", terminated);
+        assertThat(leases(on("2027-02-01", State.ACTIVE))).containsExactly(active);
+        for (State st : State.values()) {
+            assertThat(leases(on("2027-11-01", st))).as("%s", st).doesNotContain(terminated);
+        }
+        assertThat(leases(new Filter(null, null, "en"))).contains(terminated);
+    }
+
+    private static Filter on(String day, State state) {
+        return new Filter(null, null, LocalDate.parse(day), state, "en");
+    }
+
+    /** The contracts a filter lists, by their drill-down ids. */
+    private List<UUID> leases(Filter f) {
+        return json(service.leaseDump(f, "it")).items().stream().filter(i -> i.type().equals("row"))
+                .map(i -> UUID.fromString(i.refs().get("leaseId"))).toList();
     }
 
     private LeaseTestFixtures fixtures() {

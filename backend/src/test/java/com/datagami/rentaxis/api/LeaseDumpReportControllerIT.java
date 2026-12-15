@@ -18,6 +18,7 @@ import com.datagami.rentaxis.domain.repository.RenterRepository;
 import com.datagami.rentaxis.domain.repository.UnitRepository;
 import com.datagami.rentaxis.domain.repository.UserPropertyAssignmentRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
+import com.datagami.rentaxis.testsupport.XlsxText;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
 import com.datagami.rentaxis.testsupport.CrossTenantHttp;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
@@ -187,6 +188,23 @@ class LeaseDumpReportControllerIT extends AbstractPostgresIT {
         assertThat(json(accountant, "?status=ACTIVE").page().totalRows()).isEqualTo(1);
         assertThat(json(accountant, "?status=DRAFT&status=ACTIVE").page().totalRows()).isEqualTo(2);
         assertThat(json(accountant, "?status=TERMINATED").page().totalRows()).isZero();
+    }
+
+    /** The 14 Dec 2026 filters: the as-of day and where each contract stood on it; the defaults change nothing. */
+    @Test
+    void theAsOfDayAndTheStateNarrowAndAnUnknownStateIsABadRequest() {
+        assertThat(http.status(accountant, GET, BASE + "?state=NOPE")).isEqualTo(400);
+        assertThat(http.status(accountant, GET, BASE + "?asOf=not-a-day")).isEqualTo(400);
+        assertThat(json(accountant, "").page().totalRows()).isEqualTo(2);
+        assertThat(json(accountant, "?asOf=2026-09-01").page().totalRows()).isZero();
+        assertThat(tenants(json(accountant, "?asOf=2026-12-01&state=ACTIVE"))).containsExactly("Test Renter");
+        assertThat(tenants(json(accountant, "?asOf=2027-12-01&state=EXPIRED"))).containsExactly("Test Renter");
+        assertThat(json(accountant, "?asOf=2027-12-01&state=RENEWED").page().totalRows()).isZero();
+        ResponseEntity<byte[]> x = file(accountant, ".xlsx?asOf=2026-12-01&state=ACTIVE");
+        assertThat(x.getStatusCode().value()).isEqualTo(200);
+        assertThat(x.getHeaders().getFirst("Content-Disposition")).contains("lease-dump-2026-12-01.xlsx");
+        assertThat(rowsOf(x)).isEqualTo(1);
+        assertThat(XlsxText.of(x.getBody())).contains("Status on the day", "Active").doesNotContain("Palm Tenant");
     }
 
     @Test

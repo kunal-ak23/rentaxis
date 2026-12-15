@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, ArrowRight, BadgeCheck, CheckCheck, Download, Link2, Lock, MoreHorizontal, RotateCcw, Sparkles, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, BadgeCheck, CheckCheck, Download, Link2, ListChecks, Lock, MoreHorizontal, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError } from "@/lib/api/facilities";
@@ -178,6 +178,9 @@ export function BankReconciliationWorkspace({ bankAccountId }: { bankAccountId: 
                                 const r = await bankRecApi.clearSuggested(bankAccountId, { from, to, confidence: "HIGH" });
                                 return t("clearingsPosted", { count: r.posted, numbers: r.entryNumbers.join(", ") });
                             })}><BadgeCheck size={13} />{t("postHighClearings", { count: highClears.length })}</button>
+                    <Link className={button} href={`/dashboard/finance/bank-reconciliation/${bankAccountId}/clearings`} data-testid="open-clear-review">
+                        <ListChecks size={13} />{t("reviewOpen")}
+                    </Link>
                     <a className={button} href={bankRecApi.linesCsvUrl(bankAccountId, { from, to, lang: locale })} download><Download size={13} />{t("exportCsv")}</a>
                 </div>
             </div>

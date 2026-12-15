@@ -77,9 +77,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (client, 10 Dec 2026), on synthetic postings, as of 31 Dec 2027:
  * <ul>
  *   <li><b>Tenant Invoice</b> (unit IA1): a contract of 12,000 in four cheques of 3,000 (2 Oct, 2 Jan, 2 Apr, 2 Jul).
- *       The 2 Jan cheque was banked late and returned on 20 Mar 2027: an instalment is invoiced on its cheque's
- *       date, so the bounce is invoiced and due 2 Jan, 363 days, as it was while it sat past due. The other three
- *       cleared. Charges of 800 (15 Oct 2026, over a year), 1,000 (20 Nov 2027) and 500
+ *       The 2 Jan cheque was banked late and returned on 20 Mar 2027: by invoice day a bounce re-opens the
+ *       receivable on its bounce day (client, 14 Dec 2026), 286 days; by due day it is due 2 Jan, 363 days. The
+ *       other three cleared. Charges of 800 (15 Oct 2026, over a year), 1,000 (20 Nov 2027) and 500
  *       (15 Dec 2027); a part payment of 300 on 20 Dec 2027 settles the oldest open debit first, so 500 of the 800
  *       is still open. Net due 5,000.</li>
  *   <li><b>Tenant Credit</b> (unit IB1): a contract of 6,000 in two cheques of 3,000; the first cleared, the second
@@ -181,10 +181,11 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         List<Map<String, String>> rows = rows(g);
         assertThat(rows).extracting(r -> r.get("tenant")).containsExactly("Tenant Credit", "Tenant Invoice");
 
-        // 500 (16 days), 1,000 (41 days); the bounce invoiced on its cheque's date, 2 Jan (363 days), and 500 of the
-        // 800 of 15 Oct 2026 (442 days): both over a year.
+        // 500 (16 days), 1,000 (41 days); the bounce re-opened on its bounce day, 20 Mar (286 days), and 500 of the
+        // 800 of 15 Oct 2026 (442 days): over a year.
         assertThat(nonZero(rows.get(1))).containsExactly(Map.entry("m0to30", "500.00"), Map.entry("m31to60", "1000.00"),
-                Map.entry("m360plus", "3500.00"), Map.entry("netDue", "5000.00"), Map.entry("total", "5000.00"));
+                Map.entry("m271to300", "3000.00"), Map.entry("m360plus", "500.00"), Map.entry("netDue", "5000.00"),
+                Map.entry("total", "5000.00"));
         // The credit balance sits in the first bucket, negative; the instalment past due from its own day (107 days).
         assertThat(nonZero(rows.get(0))).containsExactly(Map.entry("m0to30", "-750.00"),
                 Map.entry("m91to120", "3000.00"), Map.entry("netDue", "-750.00"), Map.entry("pastDue", "3000.00"),
@@ -207,8 +208,8 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         assertThat(nonZero(rows(due).get(0))).containsEntry("current", "-750.00").containsEntry("d90plus", "3000.00");
         assertThat(rows(json(service.ageing(filter(AS_OF), "it")))).isEqualTo(rows(due));
 
-        // The standard buckets by invoice day: everything late is over 90 days either way. By invoice day the first
-        // bucket is what is invoiced today or later, not "Current" (not due yet).
+        // The standard buckets by invoice day: everything late is over 90 days either way (the bounce from 20 Mar).
+        // By invoice day the first bucket is what is invoiced today or later, not "Current" (not due yet).
         ReportGridDTO byInvoice = json(service.ageing(filter(AS_OF), INVOICE_STANDARD_CONTRACT, "it"));
         assertThat(byInvoice.columns()).filteredOn(c -> c.key().equals("current"))
                 .extracting(ReportGridDTO.Column::label).containsExactly("Today or later");
@@ -224,24 +225,24 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
     @Test
     void aPartPaymentSettlesTheOldestOpenDebitFirst() {
         Map<String, String> before = rows(json(service.ageing(filter(D("2027-12-19")), INVOICE_MONTHLY_TENANT, "it"))).get(1);
-        // On 19 Dec the 1,000 of 20 Nov is 29 days old: 0-30 holds it and the 500.
-        assertThat(before).containsEntry("m0to30", "1500.00").containsEntry("m331to360", "3000.00")
+        // On 19 Dec the 1,000 of 20 Nov is 29 days old: 0-30 holds it and the 500. The bounce of 20 Mar: 274 days.
+        assertThat(before).containsEntry("m0to30", "1500.00").containsEntry("m271to300", "3000.00")
                 .containsEntry("m360plus", "800.00").containsEntry("total", "5300.00");
         Map<String, String> after = rows(json(service.ageing(filter(D("2027-12-20")), INVOICE_MONTHLY_TENANT, "it"))).get(1);
         // The 300 paid on 20 Dec takes 300 of the 800 (the oldest); the newer debits keep their buckets.
-        assertThat(after).containsEntry("m0to30", "1500.00").containsEntry("m331to360", "3000.00")
+        assertThat(after).containsEntry("m0to30", "1500.00").containsEntry("m271to300", "3000.00")
                 .containsEntry("m360plus", "500.00").containsEntry("total", "5000.00");
     }
 
     /**
-     * A cheque keeps its age when it bounces: an instalment is invoiced on its cheque's date, so the bounce never
-     * makes the debt younger. A one-cheque contract, the cheque dated 15 Nov 2027 and never banked: past due 45 days
-     * on 30 Dec. Banked and returned on 31 Dec, it is a debit on the ledger, 46 days old, and 47 on 1 Jan: 31-60 on
-     * each day, by invoice day and by due day. (The report reads a cheque's status today, so the day before is read
-     * before the bounce is posted.)
+     * By invoice day a bounce re-opens the receivable on the day the cheque came back (client, 14 Dec 2026); by due
+     * day it keeps its cheque's date. A one-cheque contract, the cheque dated 15 Nov 2027 and never banked: past due
+     * 45 days on 30 Dec. Banked and returned on 31 Dec, it is a debit on the ledger: by invoice day 0 days old that
+     * day and 1 on 1 Jan (0-30); by due day 46 and 47 days (31-60). (The report reads a cheque's status today, so the
+     * day before is read before the bounce is posted.)
      */
     @Test
-    void aBouncedChequeKeepsItsBucketTheDayBeforeAndTheDayAfterTheBounce() {
+    void aBouncedChequeAgesFromItsBounceDayByInvoiceAndFromItsDateByDue() {
         Renter r = fx.createRenter("Tenant Bounce");
         Unit u = fx.createUnit(fx.property(), "IC1");
         UUID lease = fx.draftLease(u, r, D("2027-10-01"), D("2027-10-15"), D("2028-10-14"), List.of(line("RENT", "3000")));
@@ -261,14 +262,17 @@ class ReceivablesInvoiceAgeingIT extends AbstractPostgresIT {
         cheques.deposit(c.id(), ChequeActionRequest.on(D("2027-12-31")));
         cheques.bounce(c.id(), new ChequeActionRequest(D("2027-12-31"), null, ChequeFailureReason.BOUNCE, null));
         for (AgeingOptions o : both) {
+            String bucket = o.basis() == Basis.INVOICE ? "m0to30" : "m31to60";
             for (String day : List.of("2027-12-31", "2028-01-01")) {
                 assertThat(nonZero(row(service.ageing(filter(D(day)), o, "it"), "Tenant Bounce")))
-                        .as("%s, bounced, on %s", o, day).containsExactly(Map.entry("m31to60", "3000.00"),
+                        .as("%s, bounced, on %s", o, day).containsExactly(Map.entry(bucket, "3000.00"),
                                 Map.entry("netDue", "3000.00"), Map.entry("total", "3000.00"));
             }
         }
+        assertThat(row(service.ageing(filter(D("2027-12-31")), INVOICE_STANDARD_CONTRACT, "it"), "Tenant Bounce"))
+                .containsEntry("current", "3000.00").containsEntry("d31to60", "0.00");
         assertThat(row(service.ageing(filter(D("2028-01-01")), INVOICE_STANDARD_CONTRACT, "it"), "Tenant Bounce"))
-                .containsEntry("d31to60", "3000.00").containsEntry("current", "0.00");
+                .containsEntry("d1to30", "3000.00").containsEntry("current", "0.00");
     }
 
     /** Every option gives the same net due, instalments past due and total; per tenant = Σ its contracts. */
