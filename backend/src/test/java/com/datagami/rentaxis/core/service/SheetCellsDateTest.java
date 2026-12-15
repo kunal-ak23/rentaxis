@@ -39,7 +39,6 @@ class SheetCellsDateTest {
         assertThat(SheetCells.parseDateOrNull(null)).isNull();
         assertThat(SheetCells.parseDateOrNull("  ")).isNull();
         assertThat(SheetCells.parseDateOrNull("11/31/2026")).isNull();
-        assertThat(SheetCells.parseDateOrNull("46296")).isNull();
     }
 
     /** 7 Dec 2026 meeting: what a person types in Excel — no leading zeros, a two-digit year. */
@@ -98,5 +97,114 @@ class SheetCellsDateTest {
     @Test
     void theHelpSaysATwoDigitYearIs20YY() {
         assertThat(SheetCells.DATE_FORMATS_HELP).contains("DD/MM/YY").contains("20YY");
+    }
+
+    // ------------------------------------------------------------------
+    // 15 Dec 2026: a client's AI-formatted workbooks were refused for dates in
+    // year/month/day and other unambiguous orders.
+
+    private static final LocalDate JAN_15 = LocalDate.of(2026, 1, 15);
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // year first, any of the three separators, padded or not
+            "2026/01/15", "2026.01.15", "2026-01-15", "2026/1/15", "2026.1.15", "2026-1-15",
+            // day first with dots
+            "15.01.2026", "15.1.2026",
+            // English month names, short and full, any case
+            "15-Jan-2026", "15 Jan 2026", "Jan 15, 2026", "January 15, 2026", "15 January 2026",
+            "15-JAN-2026", "15-january-2026", "jan 15 2026", "JANUARY 15, 2026", "15 Jan. 2026", "Jan. 15, 2026",
+            // an ISO date-time pasted as text
+            "2026-01-15 00:00:00", "2026-01-15T10:30", "2026-01-15 00:00:00.000",
+            // an Excel date serial: a date column that lost its format, a formula's result, a date-time
+            "46037", "46037.0", "46037.75"})
+    void unambiguousFormsAreRead(String raw) {
+        assertThat(SheetCells.parseDateOrNull(raw)).as(raw).isEqualTo(JAN_15);
+    }
+
+    @Test
+    void monthNamesCoverEveryMonthShortAndFull() {
+        String[] full = {"January", "February", "March", "April", "May", "June", "July", "August", "September",
+                "October", "November", "December"};
+        for (int m = 1; m <= 12; m++) {
+            LocalDate first = LocalDate.of(2026, m, 1);
+            assertThat(SheetCells.parseDateOrNull("1 " + full[m - 1] + " 2026")).as(full[m - 1]).isEqualTo(first);
+            assertThat(SheetCells.parseDateOrNull("1-" + full[m - 1].substring(0, 3) + "-2026")).isEqualTo(first);
+            assertThat(SheetCells.parseDateOrNull(full[m - 1] + " 1, 2026")).isEqualTo(first);
+        }
+        assertThat(SheetCells.parseDateOrNull("1 Sept 2026")).isEqualTo(LocalDate.of(2026, 9, 1));
+    }
+
+    @Test
+    void anExcelDateCellAndANumberStoredDateReadTheSame() throws Exception {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            org.apache.poi.ss.usermodel.Row row = wb.createSheet("S").createRow(0);
+            org.apache.poi.ss.usermodel.CellStyle dateStyle = wb.createCellStyle();
+            dateStyle.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat("dd-mmm-yyyy"));
+            org.apache.poi.ss.usermodel.Cell dated = row.createCell(0);
+            dated.setCellValue(JAN_15);
+            dated.setCellStyle(dateStyle);
+            row.createCell(1).setCellValue(46037d); // the same date with its format lost
+            row.createCell(2).setCellFormula("DATE(2026,1,15)");
+            wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            assertThat(SheetCells.getCellString(row, 0)).isEqualTo("2026-01-15");
+            assertThat(SheetCells.getCellString(row, 1)).isEqualTo("46037");
+            assertThat(SheetCells.getCellString(row, 2)).isEqualTo("46037.0");
+            for (int c = 0; c <= 2; c++) {
+                assertThat(SheetCells.parseDateOrNull(SheetCells.getCellString(row, c))).as("col " + c).isEqualTo(JAN_15);
+            }
+        }
+    }
+
+    /** A number is a date only as a five-digit serial inside the window: never a year, a day count or an amount. */
+    @ParameterizedTest
+    @ValueSource(strings = {"2026", "12", "0", "1", "365", "1234", "20000", "80000", "99999", "123456", "250000",
+            "-46037", "46037abc", "4603.7", "46,037", "1E5"})
+    void otherNumbersAreNotDates(String raw) {
+        assertThat(SheetCells.parseDateOrNull(raw)).as(raw).isNull();
+    }
+
+    @Test
+    void theSerialWindowEdgesAreDates() {
+        assertThat(SheetCells.parseDateOrNull("20001")).isEqualTo(LocalDate.of(1954, 10, 4));
+        assertThat(SheetCells.parseDateOrNull("79999")).isEqualTo(LocalDate.of(2119, 1, 10));
+        assertThat(SheetCells.parseDateOrNull("46296")).isEqualTo(LocalDate.of(2026, 10, 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026/02/30", "2026.02.30", "2026/2/29", "2026-2-30", "2026/13/01", "2026/00/10",
+            "30.02.2026", "31.04.2026", "30-Feb-2026", "Feb 30, 2026", "31 April 2026", "29 February 2027",
+            "2026-02-30 00:00:00"})
+    void impossibleDatesInTheNewFormsAreRefused(String raw) {
+        assertThat(SheetCells.parseDateOrNull(raw)).as(raw).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hello", "TBC", "N/A", "Janx 15, 2026", "15 Foo 2026", "15 Ja 2026", "Jan 2026",
+            "January 2026", "15 January", "15th January 2026", "15-Jan-26", "2026/01", "15/01", "2026/15/01",
+            "01/15/2026", "2026/01/15/01", "15..01.2026", "01.02.26", "15 - Jan - 2026x", "Jan 15 2026 extra",
+            "2026 Jan 15"})
+    void junkAndMonthFirstAreStillRefused(String raw) {
+        assertThat(SheetCells.parseDateOrNull(raw)).as(raw).isNull();
+    }
+
+    /** Ambiguous numbers stay day-first and keep their warning; the new forms are never ambiguous. */
+    @Test
+    void dayFirstStaysTheReadingOfAnAmbiguousDate() {
+        assertThat(SheetCells.parseDateOrNull("03/04/2026")).isEqualTo(LocalDate.of(2026, 4, 3));
+        assertThat(SheetCells.parseDateOrNull("03-04-2026")).isEqualTo(LocalDate.of(2026, 4, 3));
+        assertThat(SheetCells.parseDateOrNull("03.04.2026")).isEqualTo(LocalDate.of(2026, 4, 3));
+        assertThat(SheetCells.parseDateOrNull("2026/03/04")).as("year first is y/m/d").isEqualTo(LocalDate.of(2026, 3, 4));
+        assertThat(SheetCells.ambiguousDateWarningOrNull("3/4/2026")).startsWith("3/4/2026 read as 3 April 2026");
+        for (String raw : new String[]{"2026/3/4", "2026.3.4", "2026-3-4", "3 Apr 2026", "Apr 3, 2026", "46115"}) {
+            assertThat(SheetCells.ambiguousDateWarningOrNull(raw)).as(raw).isNull();
+        }
+    }
+
+    @Test
+    void theHelpListsTheNewForms() {
+        assertThat(SheetCells.DATE_FORMATS_HELP).contains("YYYY/MM/DD").contains("YYYY.MM.DD")
+                .contains("15-Jan-2026").contains("Jan 15, 2026").contains("15 January 2026")
+                .contains("Excel date");
     }
 }

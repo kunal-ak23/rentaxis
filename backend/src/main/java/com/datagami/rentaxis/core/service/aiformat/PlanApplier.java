@@ -274,8 +274,10 @@ public final class PlanApplier {
                     break;
                 }
             }
+            // 15 Dec 2026: a date is written DD/MM/YYYY, the form the importer's messages lead
+            // with; one the formatter cannot read keeps its text for the validator to report.
             ValueTransforms.Result t = switch (m.transform()) {
-                case DATE -> ValueTransforms.date(v, m.dateOrder());
+                case DATE -> ValueTransforms.templateDate(v, m.dateOrder());
                 case AMOUNT -> ValueTransforms.amount(v);
                 case INTEGER -> ValueTransforms.integer(v);
                 case EMAIL -> ValueTransforms.email(v);
@@ -299,7 +301,7 @@ public final class PlanApplier {
                 if (c.isPresent()) v = c.get();
                 else problem = "\"" + v + "\" is not one of " + col.allowedValues();
             } else if (col.kind() == TemplateSchema.Kind.DATE && m.transform() != MappingPlan.Transform.DATE) {
-                ValueTransforms.Result d = ValueTransforms.date(v, DateOrder.AUTO);
+                ValueTransforms.Result d = ValueTransforms.templateDate(v, DateOrder.AUTO);
                 v = d.value();
                 problem = d.problem();
             }

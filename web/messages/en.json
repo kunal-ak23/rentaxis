@@ -332,6 +332,11 @@
     "validationFailed": "Validation Failed",
     "importFailed": "Import Failed",
     "fixErrorsReupload": "Please fix the errors below and re-upload.",
+    "portfolioImportedPartial": "The valid rows were imported. Some rows were not added; they are listed below.",
+    "notAddedTitle": "{count, plural, one {# row was} other {# rows were}} not added",
+    "notAddedExplain": "Download these rows, fix them and upload the file again. What was already imported is reused, not created twice.",
+    "notAddedDownload": "Download these rows",
+    "notAddedDownloadFailed": "The rows could not be downloaded. The file is kept for 24 hours after upload; if it has expired, upload the workbook again.",
     "unexpectedImportError": "An unexpected error occurred during import.",
     "errorCount": "{count, plural, one {# error} other {# errors}}",
     "tryAgain": "Try Again",
@@ -6242,7 +6247,19 @@
     "differenceFilled": "{field}: was blank, filled in from the sheet ({sheet})",
     "sheetRow": "{sheet} row {row}",
     "cancel": "Cancel",
-    "approve": "Approve and import"
+    "approve": "Approve and import",
+    "willBeAdded": "Will be added",
+    "willBeAddedNone": "Nothing in this file will be added.",
+    "willBeAddedCounts": "{create} new · {reuse} existing",
+    "willBeAddedTotal": "{count, plural, one {# row} other {# rows}} will be added",
+    "alreadyInSystem": "{count, plural, one {# row is} other {# rows are}} already in the system and will not be added again. Nothing to fix.",
+    "willNotBeAdded": "Will not be added (fix and re-upload)",
+    "willNotBeAddedCount": "{count, plural, =0 {Every row can be added.} one {# row will not be added} other {# rows will not be added}}",
+    "dependentHint": "Greyed rows have no error of their own: they need a row that is not added. Fixing that row fixes them too.",
+    "downloadNotAdded": "Download these rows",
+    "downloadFailed": "The rows could not be downloaded. The file is kept for 24 hours after upload; if it has expired, upload the workbook again.",
+    "approvePartial": "Import {add, plural, one {# row} other {# rows}} · skip {skip}",
+    "nothingToImport": "Nothing valid is left to import. Fix the rows under \"Will not be added\" and upload the file again."
   },
   "ImportErrors": {
     "import_previewStale": "The data changed since the preview; run the preview again.",
@@ -6260,7 +6277,9 @@
     "preview_failedRef": "The preview could not be completed. Upload the file again; if it fails again, send support the reference {reference}.",
     "post_alreadyRunning": "This is already being posted — refresh to see the result",
     "post_failedRef": "Posting failed — reference {reference}",
-    "import_roleFromTemplate": "{role} is not named for ''{property}''; it will be taken from the account template if one covers it."
+    "import_roleFromTemplate": "{role} is not named for ''{property}''; it will be taken from the account template if one covers it.",
+    "import_notAddedCheque": "Not added: its cheque on {parentSheet} row {parentRow} is not added, and a contract is imported with all its cheques or not at all.",
+    "import_notAdded": "Not added: it needs {parentSheet} row {parentRow}, which is not added."
   },
   "ContractDocuments": {
     "noc": "No objection certificate",
