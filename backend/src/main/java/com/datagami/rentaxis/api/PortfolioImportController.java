@@ -248,6 +248,39 @@ public class PortfolioImportController {
         return cancelPreview(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
     }
 
+    /**
+     * 15 Dec 2026 (partial import): the rows the preview does not add (or the approved
+     * import did not add), as a workbook to fix and upload again: only those rows and the
+     * rows they need, with a Reason column. 404 when there are none or the file is gone.
+     */
+    @GetMapping("/preview/{previewId}/not-added")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<?> notAddedRows(@PathVariable UUID previewId) {
+        ResponseEntity<?> noTenant = tenantMissing();
+        if (noTenant != null) return noTenant;
+        com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.FileAndPlan fp =
+                previewService.fileAndPlan(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
+        Map<com.datagami.rentaxis.core.service.PartialImport.Ref, String> rows = new LinkedHashMap<>();
+        for (com.datagami.rentaxis.core.service.importpreview.ImportPlan.Row r : fp.plan().rows()) {
+            if (r.action() != com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.ERROR || r.row() == null) continue;
+            rows.merge(new com.datagami.rentaxis.core.service.PartialImport.Ref(r.sheet(), r.row()),
+                    String.join(" ", r.errors()), (a, b) -> a.equals(b) || b.isEmpty() ? a : a + " " + b);
+        }
+        if (rows.isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("error", "Every row of this file is imported; there is nothing to download."));
+        }
+        try (org.apache.poi.ss.usermodel.Workbook wb = WorkbookGuard.open(fp.file())) {
+            byte[] out = com.datagami.rentaxis.core.service.PartialImport.notAddedWorkbook(wb, rows);
+            return ResponseEntity.ok()
+                    .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"not-added-rows.xlsx\"")
+                    .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .body(out);
+        } catch (java.io.IOException e) {
+            log.warn("Not-added download of import preview {} failed", previewId, e);
+            return ResponseEntity.status(500).body(Map.of("error", "The download could not be built; try again."));
+        }
+    }
+
     @PostMapping(path = "/cutover/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(CUTOVER_ROLES)
     public ResponseEntity<?> previewCutOver(@RequestParam("file") MultipartFile file) {
@@ -444,6 +477,9 @@ public class PortfolioImportController {
                     PortfolioImportJobDetailsDTO details = objectMapper.readValue(raw, PortfolioImportJobDetailsDTO.class);
                     dto.setErrors(stamped(details.getErrors(), ImportErrorDTO.Severity.ERROR));
                     dto.setWarnings(stamped(details.getWarnings(), ImportErrorDTO.Severity.WARNING));
+                    if (details.getNotAdded() != null && !details.getNotAdded().isEmpty()) {
+                        dto.setNotAdded(stamped(details.getNotAdded(), ImportErrorDTO.Severity.ERROR));
+                    }
                     if (details.getChequesFromSheet() != null) dto.setChequesFromSheet(details.getChequesFromSheet());
                     if (details.getBookingDepositsCreated() != null) dto.setBookingDepositsCreated(details.getBookingDepositsCreated());
                     if (details.getContractsCreated() != null) dto.setContractsCreated(details.getContractsCreated());

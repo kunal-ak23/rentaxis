@@ -170,6 +170,11 @@ public class WorkbookPlanner {
             String property = SheetCells.cell(row, hi, "PropertyName");
             String unitNumber = SheetCells.cell(row, hi, "UnitNumber");
             String email = SheetCells.cell(row, hi, "RenterEmail");
+            if (PortfolioSheets.vacantContract(row, hi)) {
+                plan.add(contractsSheet.getSheetName(), i + 1, ImportPlan.Kind.CONTRACT, "Unit " + unitNumber,
+                        ImportPlan.Action.SKIP, PortfolioSheets.VACANT_CONTRACT);
+                continue;
+            }
             String label = "Unit " + unitNumber + " / " + email;
             LocalDate start = SheetCells.parseDateOrNull(SheetCells.cell(row, hi, "StartDate"));
             LocalDate end = SheetCells.parseDateOrNull(SheetCells.cell(row, hi, "EndDate"));
@@ -193,6 +198,11 @@ public class WorkbookPlanner {
             for (int i = 1; i <= cheques.getLastRowNum(); i++) {
                 Row row = cheques.getRow(i);
                 if (row == null || SheetCells.isRowEmpty(row)) continue;
+                if (PortfolioSheets.vacantCheque(row, ch)) {
+                    plan.add("Cheques", i + 1, ImportPlan.Kind.CHEQUE, "Unit " + SheetCells.cell(row, ch, "UnitNumber"),
+                            ImportPlan.Action.SKIP, PortfolioSheets.VACANT_CHEQUE);
+                    continue;
+                }
                 String key = leaseKey(SheetCells.cell(row, ch, "PropertyName"), SheetCells.cell(row, ch, "UnitNumber"),
                         SheetCells.cell(row, ch, "RenterEmail"));
                 boolean skip = skippedLeases.contains(key);
@@ -368,7 +378,7 @@ public class WorkbookPlanner {
     }
 
     private static String lower(String s) {
-        return s == null ? "" : s.trim().toLowerCase(Locale.ROOT);
+        return SheetCells.nameKey(s);
     }
 
     private static void requireTenant(UUID tenantId) {

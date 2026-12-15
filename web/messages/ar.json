@@ -332,6 +332,11 @@
     "validationFailed": "فشل التحقق",
     "importFailed": "فشل الاستيراد",
     "fixErrorsReupload": "يُرجى تصحيح الأخطاء أدناه ثم إعادة الرفع.",
+    "portfolioImportedPartial": "استُوردت الأسطر الصالحة. بعض الأسطر لم تُضف، وهي مذكورة أدناه.",
+    "notAddedTitle": "{count, plural, one {سطر واحد لم يُضف} two {سطران لم يُضافا} few {# أسطر لم تُضف} many {# سطرًا لم يُضف} other {# سطر لم يُضف}}",
+    "notAddedExplain": "نزّل هذه الأسطر وصحّحها ثم ارفع الملف مرة أخرى. ما استُورد بالفعل يُعاد استخدامه ولا يُنشأ مرتين.",
+    "notAddedDownload": "تنزيل هذه الأسطر",
+    "notAddedDownloadFailed": "تعذّر تنزيل الأسطر. يُحفظ الملف 24 ساعة بعد الرفع؛ إذا انتهت المدة فارفع المصنف مرة أخرى.",
     "unexpectedImportError": "حدث خطأ غير متوقع أثناء الاستيراد.",
     "errorCount": "{count, plural, zero {لا أخطاء} one {خطأ واحد} two {خطآن} few {# أخطاء} many {# خطأً} other {# خطأ}}",
     "tryAgain": "حاول مرة أخرى",
@@ -6242,7 +6247,19 @@
     "differenceFilled": "{field}: كان فارغًا، ومُلئ من الملف ({sheet})",
     "sheetRow": "{sheet} السطر {row}",
     "cancel": "إلغاء",
-    "approve": "الموافقة والاستيراد"
+    "approve": "الموافقة والاستيراد",
+    "willBeAdded": "سيُضاف",
+    "willBeAddedNone": "لن يُضاف أي شيء من هذا الملف.",
+    "willBeAddedCounts": "{create} جديد · {reuse} موجود",
+    "willBeAddedTotal": "{count, plural, =0 {لن يُضاف أي سطر} one {سيُضاف سطر واحد} two {سيُضاف سطران} few {ستُضاف # أسطر} many {سيُضاف # سطرًا} other {سيُضاف # سطر}}",
+    "alreadyInSystem": "موجود بالفعل في النظام ولن يُضاف مرة أخرى: {count, plural, one {سطر واحد} two {سطران} few {# أسطر} many {# سطرًا} other {# سطر}}. لا حاجة لتصحيح شيء.",
+    "willNotBeAdded": "لن يُضاف (صحّحه وأعد الرفع)",
+    "willNotBeAddedCount": "{count, plural, =0 {يمكن إضافة كل الأسطر.} one {سطر واحد لن يُضاف} two {سطران لن يُضافا} few {# أسطر لن تُضاف} many {# سطرًا لن يُضاف} other {# سطر لن يُضاف}}",
+    "dependentHint": "الأسطر الباهتة ليس فيها خطأ خاص بها: إنها تحتاج إلى سطر لن يُضاف. تصحيح ذلك السطر يصحّحها أيضًا.",
+    "downloadNotAdded": "تنزيل هذه الأسطر",
+    "downloadFailed": "تعذّر تنزيل الأسطر. يُحفظ الملف 24 ساعة بعد الرفع؛ إذا انتهت المدة فارفع المصنف مرة أخرى.",
+    "approvePartial": "استيراد {add, plural, =0 {لا أسطر} one {سطر واحد} two {سطرين} few {# أسطر} many {# سطرًا} other {# سطر}} · تخطّي {skip}",
+    "nothingToImport": "لم يبقَ شيء صالح للاستيراد. صحّح الأسطر تحت «لن يُضاف» وارفع الملف مرة أخرى."
   },
   "ImportErrors": {
     "import_previewStale": "تغيّرت البيانات منذ المعاينة؛ شغّل المعاينة مرة أخرى.",
@@ -6260,7 +6277,9 @@
     "preview_failedRef": "تعذّر إكمال المعاينة. ارفع الملف مرة أخرى؛ وإذا تكرر الفشل فأرسل إلى الدعم المرجع {reference}.",
     "post_alreadyRunning": "يجري ترحيل هذا بالفعل — حدّث الصفحة لرؤية النتيجة",
     "post_failedRef": "فشل الترحيل — المرجع {reference}",
-    "import_roleFromTemplate": "لم يُحدَّد حساب {role} للعقار «{property}»؛ سيُؤخذ من قالب الحسابات إن كان يغطيه."
+    "import_roleFromTemplate": "لم يُحدَّد حساب {role} للعقار «{property}»؛ سيُؤخذ من قالب الحسابات إن كان يغطيه.",
+    "import_notAddedCheque": "لم يُضف: الشيك الخاص به في السطر {parentRow} من {parentSheet} لم يُضف، والعقد يُستورد مع جميع شيكاته أو لا يُستورد.",
+    "import_notAdded": "لم يُضف: يحتاج إلى السطر {parentRow} من {parentSheet}، وهذا السطر لم يُضف."
   },
   "ContractDocuments": {
     "noc": "شهادة عدم ممانعة",

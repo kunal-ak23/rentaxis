@@ -74,10 +74,11 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
 
     /**
      * The same, matching names case-insensitively and ignoring spaces around the stored
-     * name ("Marina Heights " is "marina heights"); {@code lowerNames} must already be
-     * trimmed and lower-cased.
+     * name ("Marina Heights " is "marina heights"), a non-breaking space among them
+     * (15 Dec 2026); {@code lowerNames} must already be trimmed and lower-cased
+     * ({@code SheetCells.nameKey}).
      */
-    @Query("select p from Property p where p.tenantId = :tenantId and lower(trim(p.nameEn)) in :lowerNames")
+    @Query("select p from Property p where p.tenantId = :tenantId and lower(trim(replace(p.nameEn, '\u00A0', ' '))) in :lowerNames")
     List<Property> findByTenantIdAndNameEnLowerIn(@Param("tenantId") UUID tenantId,
                                                   @Param("lowerNames") Collection<String> lowerNames);
 

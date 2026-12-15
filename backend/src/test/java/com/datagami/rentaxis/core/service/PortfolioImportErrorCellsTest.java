@@ -179,6 +179,41 @@ class PortfolioImportErrorCellsTest {
                 "Tenancy Contracts row 2, DepositAmount: the cell shows an Excel error (#DIV/0!). Fix the formula or type the value.");
     }
 
+    /** Review of #553: an error in a column no importer reads blocks nothing. */
+    @Test
+    void anErrorInAHelperColumnIsIgnored_butTheSameErrorInAmountIsARowError() throws Exception {
+        Workbook wb = withCheque();
+        Sheet cheques = wb.getSheet("Cheques");
+        int helper = cheques.getRow(0).getLastCellNum();
+        cheques.getRow(0).createCell(helper).setCellValue("Lookup");
+        cheques.getRow(1).createCell(helper).setCellErrorValue(FormulaError.NA.getCode());
+        Sheet units = wb.getSheet("Units");
+        // Past column G: a headed Units sheet without a DewaPremiseNo header still reads
+        // column G (index 6) as the DEWA number (UnitsSheetColumns.legacy), so a helper
+        // column there is a read column, not an unused one.
+        int unitsHelper = Math.max(units.getRow(0).getLastCellNum(), 7) + 1;
+        units.getRow(0).createCell(unitsHelper).setCellValue("Check");
+        formulaErrorCell(wb, "Units", 1, "Check", "NA()");
+        // A row below the data whose only content is the helper column's #N/A (a formula
+        // dragged down too far): the blank-row check looks at it, but does not record it.
+        // The row has no tenant and no cheque, so it is skipped with a note (the vacant
+        // row rule), not refused, and never as an Excel error.
+        cheques.createRow(2).createCell(helper).setCellErrorValue(FormulaError.NA.getCode());
+
+        PortfolioImportService.ValidationOutcome helperOnly = service.validateAll(roundTrip(wb));
+        assertThat(helperOnly.errors()).isEmpty();
+        assertThat(helperOnly.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Cheques");
+            assertThat(w.getRow()).isEqualTo(3);
+            assertThat(w.getMessage()).isEqualTo(PortfolioSheets.VACANT_CHEQUE);
+        });
+
+        errorCell(wb, "Cheques", 1, "Amount", FormulaError.NA);
+        assertThat(errors(roundTrip(wb))).extracting(ImportErrorDTO::getMessage)
+                .contains("Cheques row 2, Amount: the cell shows an Excel error (#N/A). Fix the formula or type the value.")
+                .noneMatch(m -> m.contains(", Lookup:") || m.contains(", Check:"));
+    }
+
     @Test
     void aWorkbookWithoutErrorCellsIsUntouched() {
         assertThat(errors(withCheque())).noneSatisfy(e -> assertThat(e.getMessage()).contains("Excel error"));

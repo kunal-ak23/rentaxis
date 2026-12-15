@@ -254,7 +254,7 @@ public class PortfolioImportPersistService {
             if (!heldPropertyIds.contains(e.getValue().getId())) continue;
             for (Building b : buildingRepository.findByPropertyId(e.getValue().getId())) {
                 if (b.getNameEn() == null) continue;
-                buildingMap.putIfAbsent(e.getKey() + "|" + b.getNameEn().trim().toLowerCase(), b);
+                buildingMap.putIfAbsent(e.getKey() + "|" + SheetCells.nameKey(b.getNameEn()), b);
             }
         }
         int buildingsCreated = 0;
@@ -388,9 +388,12 @@ public class PortfolioImportPersistService {
         // admin asked for these instruments and did not get them.
         List<ImportErrorDTO> allErrors = new ArrayList<>();
         List<PendingPost> toPost = new ArrayList<>();
+        SheetCells.HeaderIndex vacantCols = new SheetCells.HeaderIndex(leasesSheet);
         for (int i = 1; i <= leasesSheet.getLastRowNum(); i++) {
             Row row = leasesSheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
+            // 15 Dec 2026: a vacant unit's row (no tenant, no terms); the validator said so.
+            if (PortfolioSheets.vacantContract(row, vacantCols)) continue;
 
             String propertyName = cell(row, leaseHi, "PropertyName");
             String buildingName = cell(row, leaseHi, "BuildingName");
@@ -907,10 +910,12 @@ public class PortfolioImportPersistService {
         Sheet sheet = workbook.getSheet("Cheques");
         if (sheet == null) return Collections.emptyMap();
         HeaderIndex hi = new HeaderIndex(sheet);
+        SheetCells.HeaderIndex vacantCols = new SheetCells.HeaderIndex(sheet);
         Map<String, List<ChequeRow>> byKey = new HashMap<>();
         for (int r = 1; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
             if (row == null || isRowEmpty(row)) continue;
+            if (PortfolioSheets.vacantCheque(row, vacantCols)) continue;
             String pname = cell(row, hi, "PropertyName");
             String unum = cell(row, hi, "UnitNumber");
             String email = cell(row, hi, "RenterEmail");
@@ -1129,7 +1134,7 @@ public class PortfolioImportPersistService {
                     Cell cell = header.getCell(c);
                     if (cell == null) continue;
                     String v = cell.getCellType() == CellType.STRING
-                            ? cell.getStringCellValue().trim()
+                            ? SheetCells.clean(cell.getStringCellValue())
                             : "";
                     if (!v.isEmpty()) m.put(v.toLowerCase(Locale.ROOT), c);
                 }

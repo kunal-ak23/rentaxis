@@ -37,4 +37,6 @@ public class PortfolioImportResultDTO {
     private Integer parkingBaysUpdated;
     private List<ImportErrorDTO> errors;
     private List<ImportErrorDTO> warnings;
+    /** 15 Dec 2026 (partial import): the rows not added and why; null when none. */
+    private List<ImportErrorDTO> notAdded;
 }

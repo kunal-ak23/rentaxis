@@ -347,8 +347,10 @@ class PortfolioImportServiceTest {
         List<ImportErrorDTO> errors = service.validateAll(wb).errors();
 
         assertThat(errors).anySatisfy(e -> {
-            assertThat(e.getSheet()).isEqualTo("Cheques");
-            assertThat(e.getField()).isEqualTo("Amount");
+            // On the contract's row (partial import drops the contract with its cheques).
+            assertThat(e.getSheet()).isEqualTo("Leases");
+            assertThat(e.getRow()).isEqualTo(2);
+            assertThat(e.getField()).isEqualTo("Cheques");
             assertThat(e.getMessage()).contains("do not match its rent")
                     .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short");
         });
@@ -722,6 +724,71 @@ class PortfolioImportServiceTest {
     // ----- Test helpers -----
 
     /** Builds the original 4-sheet, 10-column Leases workbook (no new columns, no Cheques sheet). */
+    // ---- vacant units (client, 15 Dec 2026) ----
+
+    @Test
+    void aContractRowWithNoTenantAndNoTerms_isAVacantUnit_skippedWithANote() {
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "STUDIO", "450", "40000");
+        writeRow(wb.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "", "", "", "", "", "12", "CHEQUE");
+
+        PortfolioImportService.ValidationOutcome o = service.validateAll(wb);
+
+        assertThat(o.errors()).isEmpty();
+        assertThat(o.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(3);
+            assertThat(w.getMessage()).isEqualTo(PortfolioSheets.VACANT_CONTRACT);
+            assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+        });
+    }
+
+    @Test
+    void aContractRowWithRentAndDatesButNoTenant_isStillRefused() {
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "STUDIO", "450", "40000");
+        writeRow(wb.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "", "2026-01-01", "2026-12-31", "40000");
+
+        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> {
+            assertThat(e.getRow()).isEqualTo(3);
+            assertThat(e.getMessage()).isEqualTo("Renter email is required");
+        });
+    }
+
+    @Test
+    void aContractRowWithATenantNameButNoEmail_isStillRefused() {
+        Workbook wb = buildLegacyWorkbook();
+        Sheet leases = wb.getSheet("Leases");
+        int nameCol = leases.getRow(0).getLastCellNum();
+        leases.getRow(0).createCell(nameCol).setCellValue("RenterName");
+        writeRow(wb.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "STUDIO", "450", "40000");
+        writeRow(leases, 2, "Marina Heights", "Tower A", "102");
+        leases.getRow(2).createCell(nameCol).setCellValue("Test Tenant");
+
+        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> {
+            assertThat(e.getRow()).isEqualTo(3);
+            assertThat(e.getMessage()).isEqualTo("Renter email is required");
+        });
+    }
+
+    @Test
+    void aChequesRowWithNoTenantAndNoCheque_isSkippedWithANote() {
+        Workbook wb = buildLegacyWorkbook();
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+        writeRow(wb.getSheet("Cheques"), 2, "Marina Heights", "102", "", "1");
+
+        PortfolioImportService.ValidationOutcome o = service.validateAll(wb);
+
+        assertThat(o.errors()).isEmpty();
+        assertThat(o.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Cheques");
+            assertThat(w.getRow()).isEqualTo(3);
+            assertThat(w.getMessage()).isEqualTo(PortfolioSheets.VACANT_CHEQUE);
+        });
+    }
+
     static Workbook buildLegacyWorkbook() {
         Workbook wb = new XSSFWorkbook();
 

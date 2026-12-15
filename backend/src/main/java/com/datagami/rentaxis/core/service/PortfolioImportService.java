@@ -493,6 +493,10 @@ public class PortfolioImportService {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
             int rowNum = i + 1;
+            if (PortfolioSheets.vacantContract(row, hi)) {
+                warnings.add(ImportErrorDTO.warning("Leases", rowNum, "RenterEmail", PortfolioSheets.VACANT_CONTRACT));
+                continue;
+            }
 
             String propertyName = cell(row, hi, "PropertyName");
             String buildingName = cell(row, hi, "BuildingName");
@@ -846,6 +850,10 @@ public class PortfolioImportService {
             Row row = sheet.getRow(r);
             if (row == null || isRowEmpty(row)) continue;
             int rowNum = r + 1;
+            if (PortfolioSheets.vacantCheque(row, hi)) {
+                warnings.add(ImportErrorDTO.warning("Cheques", rowNum, "RenterEmail", PortfolioSheets.VACANT_CHEQUE));
+                continue;
+            }
 
             String pname = cell(row, hi, "PropertyName");
             String unum = cell(row, hi, "UnitNumber");
@@ -972,9 +980,14 @@ public class PortfolioImportService {
         // PortfolioImportPersistService.contractRent).
         for (String key : chequedLeases) {
             BigDecimal sum = sumByLease.getOrDefault(key, BigDecimal.ZERO);
-            String problem = sheetTotalProblem(sum, leaseIndex.get(key));
+            LeaseRowSummary lease = leaseIndex.get(key);
+            String problem = sheetTotalProblem(sum, lease);
             if (problem != null) {
-                errors.add(ImportErrorDTO.file("Cheques", "Amount", problem));
+                // 15 Dec 2026 (partial import): on the contract's own row, which is what
+                // is not imported (with all its cheques) until the rows add up.
+                errors.add(lease.leaseRow() > 0
+                        ? new ImportErrorDTO("Leases", lease.leaseRow(), "Cheques", problem)
+                        : ImportErrorDTO.file("Cheques", "Amount", problem));
             }
         }
     }
@@ -1111,13 +1124,63 @@ public class PortfolioImportService {
                 return plan.finish(cells.errorsWith(errors), outcome.warnings());
             }
             ValidationOutcome outcome = validateAll(workbook);
-            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planner.planPortfolio(workbook, tenantId);
-            Sheet tenants = PortfolioSheets.tenants(workbook);
-            Sheet contracts = PortfolioSheets.contracts(workbook);
-            if (tenants != null) plan.relabel(PortfolioSheets.TENANTS_OLD, tenants.getSheetName());
-            if (contracts != null) plan.relabel(PortfolioSheets.CONTRACTS_OLD, contracts.getSheetName());
-            return plan.finish(cells.errorsWith(outcome.errors()), outcome.warnings());
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planPortfolio(workbook, tenantId);
+            // 15 Dec 2026 (partial import): the rows in error, and the rows that need them,
+            // are left out of the workbook; Approve imports the rest.
+            List<ImportErrorDTO> errors = new ArrayList<>(cells.errorsWith(outcome.errors()));
+            Set<PartialImport.Ref> leftOut = new LinkedHashSet<>();
+            boolean wholeFile = leaveOut(workbook, errors, leftOut);
+            if (!wholeFile && !leftOut.isEmpty()) {
+                plan = com.datagami.rentaxis.core.service.importpreview.ImportPlan.partial(plan,
+                        planPortfolio(workbook, tenantId),
+                        (sheet, row) -> row != null && leftOut.contains(new PartialImport.Ref(sheet, row)));
+            }
+            return plan.finishPartial(errors, outcome.warnings(), wholeFile);
         }
+    }
+
+    private com.datagami.rentaxis.core.service.importpreview.ImportPlan planPortfolio(Workbook workbook, UUID tenantId) {
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planner.planPortfolio(workbook, tenantId);
+        Sheet tenants = PortfolioSheets.tenants(workbook);
+        Sheet contracts = PortfolioSheets.contracts(workbook);
+        if (tenants != null) plan.relabel(PortfolioSheets.TENANTS_OLD, tenants.getSheetName());
+        if (contracts != null) plan.relabel(PortfolioSheets.CONTRACTS_OLD, contracts.getSheetName());
+        return plan;
+    }
+
+    /**
+     * 15 Dec 2026 (partial import, {@link PartialImport}): takes out of {@code workbook}
+     * every row {@code errors} names and every row that needs one of them, then validates
+     * what is left again, until nothing more is refused. Every row taken out is added to
+     * {@code leftOut}; a "Not added: …" error for each row taken out for another row's
+     * sake, and what the later rounds refuse, are added to {@code errors}.
+     *
+     * @return true when an error names no row that can be left out on its own (a missing
+     *         sheet, a whole-file problem): then nothing is imported, and the workbook is
+     *         as it was
+     */
+    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut) {
+        PartialImport.Graph graph = PartialImport.graph(workbook);
+        List<ImportErrorDTO> pending = List.copyOf(errors);
+        for (int round = 0; round < 20; round++) {
+            List<PartialImport.Ref> roots = new ArrayList<>();
+            for (ImportErrorDTO e : pending) {
+                if (e.getRow() == null || e.getRow() < 2 || !graph.knows(e.getSheet())) {
+                    return true;
+                }
+                PartialImport.Ref r = new PartialImport.Ref(e.getSheet(), e.getRow());
+                if (leftOut.add(r)) roots.add(r);
+            }
+            if (roots.isEmpty()) return false;
+            errors.addAll(PartialImport.spread(graph, leftOut, roots));
+            PartialImport.remove(workbook, leftOut);
+            pending = validateAll(workbook).errors().stream()
+                    .filter(e -> e.getRow() == null || !leftOut.contains(new PartialImport.Ref(e.getSheet(), e.getRow())))
+                    .toList();
+            errors.addAll(pending);
+        }
+        // Never settled: refuse the file rather than import a guess.
+        return true;
     }
 
     /** The preview of a staged workbook, on the import executor. Writes nothing but the preview row. */
@@ -1227,6 +1290,8 @@ public class PortfolioImportService {
 
             long started = System.nanoTime();
             ValidationOutcome outcome;
+            // The rows a partial import left out, and why (15 Dec 2026).
+            List<ImportErrorDTO> notAdded = List.of();
             if (approval != null) {
                 // Ruling 10 Dec 2026: the plan again, of the same bytes against the
                 // database as it is now. Anything the import would do differently from
@@ -1244,7 +1309,25 @@ public class PortfolioImportService {
                     previews.finished(approval.previewId(), tenantId, true);
                     return;
                 }
-                outcome = new ValidationOutcome(again.errors(), again.warnings());
+                if (again.partial()) {
+                    // 15 Dec 2026: preview() has left the not-added rows out of `workbook`;
+                    // the rest is imported. Refused only when nothing is left.
+                    if (!again.canApprove()) {
+                        outcome = new ValidationOutcome(again.errors(), again.warnings());
+                    } else {
+                        notAdded = again.errors();
+                        Set<String> notAddedRows = new HashSet<>();
+                        for (com.datagami.rentaxis.core.service.importpreview.ImportPlan.Row r : again.rows()) {
+                            if (r.action() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.ERROR) {
+                                notAddedRows.add(r.sheet() + "#" + r.row());
+                            }
+                        }
+                        outcome = new ValidationOutcome(List.of(), new ArrayList<>(again.warnings().stream()
+                                .filter(w -> !notAddedRows.contains(w.getSheet() + "#" + w.getRow())).toList()));
+                    }
+                } else {
+                    outcome = new ValidationOutcome(again.errors(), again.warnings());
+                }
             } else {
                 if (forceCutover) {
                     // The cut-over door without a preview: the same checks the preview
@@ -1288,12 +1371,17 @@ public class PortfolioImportService {
                 long postStarted = System.nanoTime();
                 postRequestedLeases(persisted, job, auth);
                 postedMs = (System.nanoTime() - postStarted) / 1_000_000;
+                if (!notAdded.isEmpty()) {
+                    persisted.details().setNotAdded(new ArrayList<>(notAdded));
+                    job.setErrors(objectMapper.writeValueAsString(persisted.details()));
+                }
             }
 
             job.setStatus("COMPLETED");
             job.setCompletedAt(Instant.now());
             importJobRepository.save(job);
-            if (approval != null) previews.finished(approval.previewId(), tenantId, false);
+            // The file is kept (until the preview expires) while there are rows to download.
+            if (approval != null) previews.finished(approval.previewId(), tenantId, false, !notAdded.isEmpty());
 
             // The phase split is there so a slow import says which half was slow (S19-01).
             log.info("Portfolio import completed: jobId={}, properties={}, units={}, leases={}, schedules={},"

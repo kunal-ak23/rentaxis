@@ -2,13 +2,19 @@
 
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Pagination } from "@/components/ui/Pagination";
+import { importErrorText } from "@/lib/importErrorText";
 import {
+    NOT_ADDED_CODE,
+    NOT_ADDED_PREFIX,
     PREVIEW_ACTIONS,
     PREVIEW_KINDS,
+    downloadNotAddedRows,
+    partialCounts,
     type PreviewAction,
+    type PreviewIssue,
     type PreviewPlan,
     type PreviewRow,
 } from "@/lib/api/importPreview";
@@ -17,6 +23,10 @@ import {
  * The dry run's screen (ruling 10 Dec 2026), shared by the three imports: summary
  * cards per kind (Create / Reuse / Skip / Error), the per-row table filterable by
  * action, and Approve / Cancel. Errors block Approve; warnings do not.
+ *
+ * Partial mode (`plan.partial`, portfolio workbook, 15 Dec 2026): the preview is the
+ * dry run. Two panels at the top say what will be added and what will not (and why);
+ * error rows no longer block Approve, which imports only the rows that will be added.
  *
  * Direction-neutral: logical spacing (`ms-`/`me-`, `text-start`) only, so it reads
  * the same way round in Arabic.
@@ -37,12 +47,15 @@ export type ImportPreviewPanelProps = {
     approving?: boolean;
     /** A refusal or failure to show above the buttons (already in the viewer's language). */
     error?: string | null;
+    /** Partial mode: the preview whose not-added rows "Download these rows" fetches. */
+    previewId?: string | null;
     onApprove: () => void;
     onCancel: () => void;
 };
 
-export function ImportPreviewPanel({ plan, fileName, approving = false, error, onApprove, onCancel }: ImportPreviewPanelProps) {
+export function ImportPreviewPanel({ plan, fileName, approving = false, error, previewId, onApprove, onCancel }: ImportPreviewPanelProps) {
     const t = useTranslations("ImportPreview");
+    const partial = plan.partial === true;
     const [filter, setFilter] = useState<PreviewAction | "ALL">("ALL");
     const [page, setPage] = useState(0);
 
@@ -70,6 +83,8 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
                 // 15 Dec 2026: a reused row is not a duplicate and a warning is not an error.
                 <p className="text-xs text-sky-700 dark:text-sky-300" data-testid="import-preview-reuse-hint">{t("reuseHint")}</p>
             )}
+
+            {partial && <PartialPanels plan={plan} previewId={previewId ?? null} />}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2" data-testid="import-preview-summary">
                 {kinds.map(k => {
@@ -146,7 +161,7 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
             {!plan.canApprove && (
                 <p className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300" data-testid="import-preview-blocked">
                     <AlertTriangle size={14} className="shrink-0" />
-                    {t("blocked", { count: plan.errorCount })}
+                    {partial ? t("nothingToImport") : t("blocked", { count: plan.errorCount })}
                 </p>
             )}
             {error && (
@@ -172,9 +187,141 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
                     className="bg-primary text-primary-foreground px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 disabled:opacity-50"
                 >
                     {approving ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-                    {t("approve")}
+                    {partial ? t("approvePartial", partialCounts(plan)) : t("approve")}
                 </button>
             </div>
+        </div>
+    );
+}
+
+/** A row-level error the server also sent coded in `plan.errors`, in the viewer's language. */
+function useIssueText(plan: PreviewPlan) {
+    const tErr = useTranslations("ImportErrors");
+    const coded = useMemo(() => {
+        const m = new Map<string, PreviewIssue>();
+        for (const e of plan.errors) if (e.code && e.row != null) m.set(`${e.sheet}|${e.row}|${e.message}`, e);
+        return m;
+    }, [plan.errors]);
+    return (row: PreviewRow, message: string) => {
+        const issue = coded.get(`${row.sheet}|${row.row}|${message}`);
+        return {
+            text: issue ? importErrorText(tErr, issue) : message,
+            dependent: issue?.code === NOT_ADDED_CODE || message.startsWith(NOT_ADDED_PREFIX),
+        };
+    };
+}
+
+/** Partial mode: "Will be added" and "Will not be added (fix and re-upload)", side by side. */
+function PartialPanels({ plan, previewId }: { plan: PreviewPlan; previewId: string | null }) {
+    const t = useTranslations("ImportPreview");
+    const issueText = useIssueText(plan);
+    const [downloading, setDownloading] = useState(false);
+    const [downloadError, setDownloadError] = useState<string | null>(null);
+
+    const adding = PREVIEW_KINDS.flatMap(k => {
+        const c = plan.summary[k];
+        return c && c.create + c.reuse > 0 ? [{ kind: k, create: c.create, reuse: c.reuse }] : [];
+    });
+    const { add } = partialCounts(plan);
+    const already = Object.values(plan.summary).reduce((n, c) => n + (c?.skip ?? 0), 0);
+    const notAdded = plan.rows.filter(r => r.action === "ERROR");
+
+    const download = async () => {
+        if (!previewId || downloading) return;
+        setDownloading(true);
+        setDownloadError(null);
+        try {
+            await downloadNotAddedRows(previewId);
+        } catch {
+            setDownloadError(t("downloadFailed"));
+        } finally {
+            setDownloading(false);
+        }
+    };
+
+    return (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="import-preview-partial">
+            <section className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2" data-testid="import-preview-will-add">
+                <h4 className="flex items-center gap-2 text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 size={16} className="shrink-0" />
+                    {t("willBeAdded")}
+                </h4>
+                {adding.length === 0 ? (
+                    <p className="text-xs text-muted">{t("willBeAddedNone")}</p>
+                ) : (
+                    <ul className="space-y-1 text-xs">
+                        {adding.map(a => (
+                            <li key={a.kind} className="flex items-baseline justify-between gap-2" data-testid={`will-add-${a.kind}`}>
+                                <span className="font-semibold text-foreground">{t(`kind.${a.kind}`)}</span>
+                                <span className="text-muted text-end">{t("willBeAddedCounts", { create: a.create, reuse: a.reuse })}</span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                <p className="border-t border-emerald-500/20 pt-2 text-xs font-bold text-foreground" data-testid="import-preview-will-add-total">
+                    {t("willBeAddedTotal", { count: add })}
+                </p>
+                {already > 0 && (
+                    <p className="text-[11px] text-muted" data-testid="import-preview-already">{t("alreadyInSystem", { count: already })}</p>
+                )}
+            </section>
+
+            <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-2" data-testid="import-preview-will-not-add">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-300">
+                        <AlertTriangle size={16} className="shrink-0" />
+                        {t("willNotBeAdded")}
+                    </h4>
+                    {notAdded.length > 0 && previewId && (
+                        <button
+                            type="button"
+                            data-testid="import-preview-download-not-added"
+                            onClick={download}
+                            disabled={downloading}
+                            className="border border-amber-500/40 px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 text-amber-700 dark:text-amber-300 disabled:opacity-50"
+                        >
+                            {downloading ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                            {t("downloadNotAdded")}
+                        </button>
+                    )}
+                </div>
+                <p className="text-xs font-bold text-foreground" data-testid="import-preview-not-added-count">
+                    {t("willNotBeAddedCount", { count: notAdded.length })}
+                </p>
+                {notAdded.length > 0 && (
+                    <>
+                        <ul className="max-h-64 overflow-y-auto space-y-1.5 text-xs">
+                            {notAdded.map((r, i) => {
+                                const lines = r.errors.map(e => issueText(r, e));
+                                const dependent = lines.length > 0 && lines.every(l => l.dependent);
+                                return (
+                                    <li key={`${r.sheet}-${r.row}-${r.kind}-${i}`} data-testid="import-preview-not-added-row"
+                                        data-dependent={dependent ? "true" : undefined}
+                                        className={cn("rounded-md border px-2 py-1.5",
+                                            dependent ? "border-border bg-surface/50 opacity-80" : "border-amber-500/30 bg-surface")}>
+                                        <div className="flex flex-wrap items-baseline gap-x-2">
+                                            <span className="text-[11px] text-muted whitespace-nowrap">
+                                                {r.row != null ? t("sheetRow", { sheet: r.sheet, row: r.row }) : r.sheet}
+                                            </span>
+                                            <span className="font-semibold text-foreground" dir="auto">{r.label}</span>
+                                        </div>
+                                        {lines.map((l, j) => (
+                                            <div key={j} dir="auto"
+                                                className={l.dependent ? "text-muted" : "text-red-700 dark:text-red-300"}>{l.text}</div>
+                                        ))}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                        {notAdded.some(r => r.errors.some(e => issueText(r, e).dependent)) && (
+                            <p className="text-[11px] text-muted" data-testid="import-preview-dependent-hint">{t("dependentHint")}</p>
+                        )}
+                    </>
+                )}
+                {downloadError && (
+                    <p className="text-xs text-red-700 dark:text-red-300" role="alert" data-testid="import-preview-download-error">{downloadError}</p>
+                )}
+            </section>
         </div>
     );
 }

@@ -83,9 +83,23 @@ public final class ImportPlan {
     /** Per kind: how many rows of each action. */
     public record Counts(int create, int reuse, int skip, int error) {}
 
-    /** The preview as the screen and the fingerprint see it. */
+    /**
+     * The preview as the screen and the fingerprint see it.
+     *
+     * @param partial    15 Dec 2026: Approve imports the rows that are not ERROR and leaves the
+     *                   ERROR rows out (the portfolio workbook, {@code PartialImport}); false is
+     *                   the all-or-nothing rule, where any error blocks Approve
+     * @param canApprove all-or-nothing: no errors; partial: no whole-file problem and at least
+     *                   one row is imported
+     */
     public record Preview(Map<Kind, Counts> summary, int warningCount, int errorCount, List<Row> rows,
-                          List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean canApprove) {}
+                          List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean canApprove,
+                          boolean partial) {
+        public Preview(Map<Kind, Counts> summary, int warningCount, int errorCount, List<Row> rows,
+                       List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean canApprove) {
+            this(summary, warningCount, errorCount, rows, errors, warnings, canApprove, false);
+        }
+    }
 
     private final List<Row> rows = new ArrayList<>();
 
@@ -112,6 +126,33 @@ public final class ImportPlan {
         return List.copyOf(rows);
     }
 
+    /**
+     * 15 Dec 2026 (partial import): the plan of what Approve does when some rows are left
+     * out. A row left out is as {@code whole} planned it (the validation's errors then make
+     * it ERROR); every other row is as {@code kept} planned it, from the workbook without
+     * the rows left out, so a building or a reused property planned on a row left out moves
+     * to the first row that is imported. In {@code whole}'s order.
+     */
+    public static ImportPlan partial(ImportPlan whole, ImportPlan kept,
+                                     java.util.function.BiPredicate<String, Integer> leftOut) {
+        Map<String, List<Row>> keptRows = new LinkedHashMap<>();
+        for (Row r : kept.rows) keptRows.computeIfAbsent(key(r.sheet(), r.row()), k -> new ArrayList<>()).add(r);
+        ImportPlan out = new ImportPlan();
+        java.util.Set<String> done = new java.util.HashSet<>();
+        for (Row r : whole.rows) {
+            String k = key(r.sheet(), r.row());
+            if (leftOut.test(r.sheet(), r.row())) {
+                out.rows.add(r);
+            } else if (done.add(k)) {
+                out.rows.addAll(keptRows.getOrDefault(k, List.of()));
+            }
+        }
+        for (Map.Entry<String, List<Row>> e : keptRows.entrySet()) {
+            if (done.add(e.getKey())) out.rows.addAll(e.getValue());
+        }
+        return out;
+    }
+
     /** Rename a sheet on every row (the v1 workbook's "Renters" / "Leases" read back as the file names them). */
     public void relabel(String from, String to) {
         if (from == null || to == null || from.equals(to)) return;
@@ -130,6 +171,20 @@ public final class ImportPlan {
      * becomes a row of its own. Warnings land the same way and change no action.</p>
      */
     public Preview finish(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        return finish(errors, warnings, false, false);
+    }
+
+    /**
+     * {@link #finish(List, List)} for a partial import (15 Dec 2026): the ERROR rows are
+     * left out and the rest imported, so Approve is blocked only by a whole-file problem
+     * or by there being nothing left to import.
+     */
+    public Preview finishPartial(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean wholeFile) {
+        return finish(errors, warnings, true, wholeFile);
+    }
+
+    private Preview finish(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings, boolean partial,
+                           boolean wholeFile) {
         ImportErrorDTO.markWarnings(warnings);
         List<Row> out = new ArrayList<>();
         Map<String, List<Integer>> bySheetRow = new LinkedHashMap<>();
@@ -177,7 +232,10 @@ public final class ImportPlan {
         }
         List<ImportErrorDTO> errs = errors == null ? List.of() : List.copyOf(errors);
         List<ImportErrorDTO> warns = warnings == null ? List.of() : List.copyOf(warnings);
-        return new Preview(summary, warns.size(), errs.size(), List.copyOf(out), errs, warns, errs.isEmpty());
+        boolean canApprove = partial
+                ? !wholeFile && out.stream().anyMatch(r -> r.kind() != null && r.action() != Action.ERROR)
+                : errs.isEmpty();
+        return new Preview(summary, warns.size(), errs.size(), List.copyOf(out), errs, warns, canApprove, partial);
     }
 
     private static String key(String sheet, Integer row) {
@@ -225,6 +283,7 @@ public final class ImportPlan {
                 sb.append("|e:").append(r.errors().size());
             }
             for (ImportErrorDTO e : preview.errors()) sb.append("\nE:").append(where(e));
+            if (preview.partial()) sb.append("\npartial");
             md.update(sb.toString().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(md.digest());
         } catch (java.security.NoSuchAlgorithmException e) {
