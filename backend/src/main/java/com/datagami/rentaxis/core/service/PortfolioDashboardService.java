@@ -169,9 +169,9 @@ public class PortfolioDashboardService {
 
     /**
      * Home's "Non Renewal Buildings" card: each building the caller may see with at least one non-renewal unit whose
-     * contract ends between today and {@code months} (null: {@link NonRenewalRule#DASHBOARD_MONTHS}; 1 to 12) months
-     * on, by {@link NonRenewalRule}: a live contract carrying a "Not renewing" mark, a notice to vacate or the
-     * renter's "Move out" answer, with no renewal drafted or posted from it. Buildings by name.
+     * contract leaves between today and {@code months} (null: {@link NonRenewalRule#DASHBOARD_MONTHS}; 1 to 12) months
+     * on, or is a holdover, by {@link NonRenewalRule#DASHBOARD}: a contract carrying a "Not renewing" mark, a notice to
+     * vacate or the renter's "Move out" answer, with no renewal drafted or posted from it. Buildings by name.
      */
     @Transactional(readOnly = true)
     public NonRenewalBuildingsDTO nonRenewals(Integer months) {
@@ -187,12 +187,16 @@ public class PortfolioDashboardService {
         MapSqlParameterSource params = scoped(tenant, scope).addValue("nrFrom", today).addValue("nrTo", to);
         List<NonRenewalBuildingsDTO.Building> out = new ArrayList<>();
         jdbc.query("""
-                select u.property_id, count(distinct l.unit_id) as units, max(l.end_date) as last_end
+                select u.property_id, count(distinct l.unit_id) as units,
+                       count(distinct l.unit_id) filter (where """ + NonRenewalRule.HOLDOVER + """
+                ) as holdovers,
+                       max(""" + NonRenewalRule.LEAVES + ") filter (where not " + NonRenewalRule.HOLDOVER + """
+                ) as last_end
                 from leases l
                 join units u on u.id = l.unit_id and u.tenant_id = l.tenant_id
                 where (:allTenants or l.tenant_id = :t)
                   and (:unrestricted or u.property_id in (:propertyIds))
-                  and """ + NonRenewalRule.WHERE + """
+                  and """ + NonRenewalRule.DASHBOARD + """
                 group by u.property_id
                 """, params, rs -> {
             PortfolioPropertyDTO tile = tiles.get(rs.getObject("property_id", UUID.class));
@@ -200,10 +204,11 @@ public class PortfolioDashboardService {
                 return;
             }
             int units = rs.getInt("units");
-            LocalDate lastEnd = rs.getDate("last_end").toLocalDate();
+            java.sql.Date last = rs.getDate("last_end");
+            LocalDate lastEnd = last == null ? null : last.toLocalDate();
             out.add(new NonRenewalBuildingsDTO.Building(tile.getId(), tile.getNameEn(), tile.getNameAr(),
-                    tile.getTotalUnits(), units, rate(units, tile.getTotalUnits()), lastEnd,
-                    NonRenewalRule.monthsAhead(today, lastEnd)));
+                    tile.getTotalUnits(), units, rate(units, tile.getTotalUnits()), rs.getInt("holdovers"), lastEnd,
+                    lastEnd == null ? 0 : NonRenewalRule.monthsAhead(today, lastEnd)));
         });
         out.sort(Comparator.comparing(NonRenewalBuildingsDTO.Building::nameEn, PortfolioDashboardService::naturalNullsLast)
                 .thenComparing(NonRenewalBuildingsDTO.Building::propertyId));
@@ -219,9 +224,11 @@ public class PortfolioDashboardService {
      * <p>The source is the contract's own posting stamp, {@code leases.posted_at} and {@code leases.posted_by}, which
      * {@code LeasePostingService} writes when the contract is posted: the moment it became a contract, and the user who
      * posted it. A contract renewing another ({@code renewed_from_lease_id}) is a RENEWAL; any other posted contract
-     * (a transfer to another unit included) a NEW_CONTRACT. A cut-over or acquisition import (its posting journal
-     * carries an import batch) is not an activity of the day and is left out, as is a contract reverted to draft
-     * (its stamp is cleared).</p>
+     * (a transfer to another unit included) a NEW_CONTRACT. Imports are not the day's activity and are left out: a
+     * cut-over or acquisition contract (any of its posting journals carries an import batch, amendments included, or
+     * the batch lists it) and a portfolio-workbook contract (it has no "drafted" event, which every contract drafted in
+     * the app records and neither importer writes; a workbook of hundreds would otherwise flood the list). So is a
+     * contract reverted to draft (its stamp is cleared).</p>
      *
      * @param from first day (Dubai) of the posting time, or null
      * @param to   last day (Dubai), inclusive, or null
@@ -247,13 +254,23 @@ public class PortfolioDashboardService {
                 from leases l
                 join units u on u.id = l.unit_id and u.tenant_id = l.tenant_id
                 join properties p on p.id = u.property_id and p.tenant_id = l.tenant_id
-                left join journal_entries je on je.id = l.posting_journal_id and je.tenant_id = l.tenant_id
                 """;
+        // Imports are not the day's activity. A cut-over contract: any of its posting journals (not only the one
+        // posting_journal_id names now: an amendment reposts without the batch and repoints it) carries the batch,
+        // or the batch lists it. A cut-over or portfolio-workbook contract: it has no "drafted" event, which every
+        // contract drafted in the app (new, renewal, transfer) records and neither importer writes.
         StringBuilder where = new StringBuilder("""
                 where (:allTenants or l.tenant_id = :t)
                   and (:unrestricted or u.property_id in (:propertyIds))
                   and l.posted_at is not null
-                  and je.import_batch_id is null
+                  and not exists (select 1 from journal_entries je
+                                  where je.tenant_id = l.tenant_id and je.source_type = 'LEASE' and je.source_id = l.id
+                                    and je.import_batch_id is not null)
+                  and not exists (select 1 from import_batch_leases bl
+                                  join import_batches b on b.id = bl.batch_id and b.tenant_id = l.tenant_id
+                                  where bl.lease_id = l.id)
+                  and exists (select 1 from lease_events e
+                              where e.lease_id = l.id and e.tenant_id = l.tenant_id and e.previous_state is null)
                 """);
         ZoneId zone = ZoneId.systemDefault();
         if (from != null) {

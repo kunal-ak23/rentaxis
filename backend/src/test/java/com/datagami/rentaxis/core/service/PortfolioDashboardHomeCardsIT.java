@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.dto.DashboardActivityPageDTO;
 import com.datagami.rentaxis.api.dto.DashboardSummaryDTO;
 import com.datagami.rentaxis.api.dto.DashboardVacancyDTO;
 import com.datagami.rentaxis.api.dto.NonRenewalBuildingsDTO;
+import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.lease.RenewLeaseRequest;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.lease.ChargeTypeService;
@@ -37,6 +38,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -51,11 +53,13 @@ import static org.assertj.core.api.Assertions.within;
  * Home's lower cards (client request, 15 Dec 2026): Building-wise Vacancy, Non Renewal Buildings and Daily
  * Activities, on synthetic data relative to today.
  *
- * <p>Tower A (the fixture's property): 101 occupied (put on the books by a cut-over batch), 102 vacant, 103 reserved (starts next
- * month), 104 under maintenance, 105 held over (ON_HOLD, end date passed), 106 terminated three days ago, 107
- * expired; 108 marked "not renewing" (ends in 2 months), 109 under notice (1 month), 110 the renter answered "Move
+ * <p>Tower A (the fixture's property): 101 occupied (put on the books by a cut-over batch, then amended), 102 vacant,
+ * 103 reserved (starts next month), 104 under maintenance, 105 held over (ON_HOLD, end date passed) and marked "not
+ * renewing", 106 terminated three days ago, 107 expired ten days ago and marked (put on the books by the portfolio
+ * workbook); 108 marked "not renewing" (ends in 2 months), 109 under notice (1 month), 110 the renter answered "Move
  * out" (2 months), 111 marked but with a renewal drafted (2 months), 112 marked but ending in 4 months, 113 renewed
- * and the renewal posted by a named user. Tower B: 201 under notice (2 months, posted by the named user), 202 vacant.
+ * and the renewal posted by a named user. Tower B: 201 under notice, the contract running 2 months but the renter
+ * leaving in 20 days (posted by the named user), 202 vacant.
  * A second organisation has a marked contract ending in 2 months and must never show.</p>
  */
 @SpringBootTest
@@ -86,6 +90,8 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
     private UUID theirProperty;
     private UUID theirLease;
     private UUID importedLease;
+    private List<UUID> amendedJournalBatch;
+    private UUID workbookLease;
     private UUID draftRenewal;
     private UUID renewal113;
     private UUID lease201;
@@ -114,17 +120,28 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
         UUID batch = UUID.randomUUID();
         jdbc.update("insert into import_batches (id, tenant_id, status) values (?, ?, 'POSTED')", batch, fx.tenantId());
         posting.post(importedLease, batch);
+        // Amended after go-live: the repost carries no batch, and posting_journal_id now names it.
+        posting.amendLines(importedLease, List.of(new LeaseLineInput(null, "RENT", new BigDecimal("60000"),
+                BigDecimal.ZERO, "Rent (corrected)", null, null, null, null)), "Narration correction");
+        amendedJournalBatch = jdbc.queryForList("""
+                select je.import_batch_id from journal_entries je join leases l on l.posting_journal_id = je.id
+                where l.id = ?""", UUID.class, importedLease);
         fx.createUnit(towerA, "102");
         post(towerA, "103", today, today.plusMonths(1), today.plusMonths(13).minusDays(1));
         Unit down = fx.createUnit(towerA, "104");
         down.setStatus(UnitStatus.MAINTENANCE);
         unitRepo.save(down);
         UUID held = post(towerA, "105", today.minusMonths(12), today.minusMonths(12), today.plusMonths(1));
-        jdbc.update("update leases set status = 'ON_HOLD', end_date = ? where id = ?", today.minusDays(5), held);
+        jdbc.update("update leases set status = 'ON_HOLD', end_date = ?, not_renewing_at = now() where id = ?",
+                today.minusDays(5), held);
         UUID terminated = post(towerA, "106", today.minusMonths(6), today.minusMonths(6), today.plusMonths(6));
         jdbc.update("update leases set status = 'TERMINATED', terminated_on = ? where id = ?", today.minusDays(3), terminated);
         UUID expired = post(towerA, "107", today.minusMonths(12), today.minusMonths(12), today.plusMonths(1));
-        jdbc.update("update leases set status = 'EXPIRED', end_date = ? where id = ?", today.minusDays(10), expired);
+        jdbc.update("update leases set status = 'EXPIRED', end_date = ?, not_renewing_at = now() where id = ?",
+                today.minusDays(10), expired);
+        // As the portfolio workbook leaves a contract: posted, but never drafted in the app (no "drafted" event).
+        workbookLease = expired;
+        jdbc.update("delete from lease_events where lease_id = ? and previous_state is null", expired);
 
         UUID marked = post(towerA, "108", today.minusMonths(10), today.minusMonths(10), today.plusMonths(2));
         jdbc.update("update leases set not_renewing_at = now() where id = ?", marked);
@@ -151,7 +168,9 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
         posterId = namedAdmin("Test Poster");
         postedFrom = Instant.now();
         lease201 = post(towerB, "201", today.minusMonths(11), today.minusMonths(11), today.plusMonths(2));
-        jdbc.update("update leases set status = 'NOTICE_GIVEN' where id = ?", lease201);
+        // Under notice, leaving in 20 days although the contract runs two months.
+        jdbc.update("update leases set status = 'NOTICE_GIVEN', intended_move_out_date = ? where id = ?",
+                today.plusDays(20), lease201);
         renewal113 = renewal.renew(toRenew, new RenewLeaseRequest(today, today.plusMonths(1).plusDays(1),
                 today.plusMonths(13), null, false)).getId();
         fx.generateGrid(renewal113, 2, today.plusMonths(1).plusDays(1));
@@ -199,7 +218,7 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
     // ------------------------------------------------------------------ non-renewal
 
     @Test
-    void nonRenewalCountsTheThreeSignalsAndLeavesOutARenewalDraftedAndAnEndPastTheWindow() {
+    void nonRenewalCountsTheThreeSignalsAndHoldoversAndLeavesOutARenewalDraftedAndAnEndPastTheWindow() {
         NonRenewalBuildingsDTO three = portfolio.nonRenewals(null);
         assertThat(three.months()).isEqualTo(NonRenewalRule.DASHBOARD_MONTHS);
         assertThat(three.from()).isEqualTo(today);
@@ -207,25 +226,30 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
         assertThat(three.buildings()).extracting(NonRenewalBuildingsDTO.Building::propertyId)
                 .containsExactly(towerA.getId(), towerB.getId());
 
-        // 108 (marked), 109 (notice), 110 (move out). Not 111 (renewal drafted), 112 (4 months), 105 (no signal).
+        // 108 (marked), 109 (notice), 110 (move out) and 105, a marked holdover. Not 111 (renewal drafted), 112
+        // (4 months), 107 (marked, but expired ten days ago: before the window).
         NonRenewalBuildingsDTO.Building a = three.buildings().get(0);
         assertThat(a.totalUnits()).isEqualTo(13);
-        assertThat(a.nonRenewalUnits()).isEqualTo(3);
-        assertThat(a.percent()).isCloseTo(3 * 100.0 / 13, within(1e-9));
+        assertThat(a.nonRenewalUnits()).isEqualTo(4);
+        assertThat(a.holdoverUnits()).isEqualTo(1);
+        assertThat(a.percent()).isCloseTo(4 * 100.0 / 13, within(1e-9));
+        // The latest leaving among the non-holdovers.
         assertThat(a.lastEnd()).isEqualTo(today.plusMonths(2));
         assertThat(a.monthsAhead()).isEqualTo(2);
+        // 201's contract runs two months, but its renter leaves in 20 days: "next 1 month".
         NonRenewalBuildingsDTO.Building b = three.buildings().get(1);
-        assertThat(List.of(b.totalUnits(), b.nonRenewalUnits(), b.monthsAhead())).containsExactly(2, 1, 2);
+        assertThat(List.of(b.totalUnits(), b.nonRenewalUnits(), b.holdoverUnits(), b.monthsAhead())).containsExactly(2, 1, 0, 1);
+        assertThat(b.lastEnd()).isEqualTo(today.plusDays(20));
         assertThat(b.percent()).isEqualTo(50.0);
 
         // Six months reach 112 (4 months and 5 days: "next 5 months").
         NonRenewalBuildingsDTO.Building a6 = portfolio.nonRenewals(6).buildings().get(0);
-        assertThat(a6.nonRenewalUnits()).isEqualTo(4);
+        assertThat(a6.nonRenewalUnits()).isEqualTo(5);
         assertThat(a6.monthsAhead()).isEqualTo(5);
 
         // Deleting the drafted renewal puts 111 back.
         leaseService.deleteDraftLease(draftRenewal);
-        assertThat(portfolio.nonRenewals(null).buildings().get(0).nonRenewalUnits()).isEqualTo(4);
+        assertThat(portfolio.nonRenewals(null).buildings().get(0).nonRenewalUnits()).isEqualTo(5);
     }
 
     @Test
@@ -242,15 +266,18 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
 
     /**
      * Only postings: new contracts and renewals, newest first, with the posting user and time. A cut-over batch's
-     * contract and a renewal still in draft are not activities.
+     * contract (amended since, so the journal posting_journal_id names carries no batch), a portfolio-workbook contract
+     * and a renewal still in draft are not activities.
      */
     @Test
     void activitiesAreNewContractsAndRenewalsWithThePostingUserAndTime() {
         DashboardActivityPageDTO all = portfolio.activities(null, null, null, 0, 50);
-        // 103, 105-113 and 201 new; 113's renewal.
-        assertThat(all.totalElements()).isEqualTo(12);
+        // The amendment really did repoint the cut-over contract at a journal without the batch.
+        assertThat(amendedJournalBatch).hasSize(1).containsOnlyNulls();
+        // 103, 105, 106, 108-113 and 201 new; 113's renewal.
+        assertThat(all.totalElements()).isEqualTo(11);
         assertThat(all.content()).extracting(DashboardActivityPageDTO.Item::leaseId)
-                .doesNotContain(importedLease, draftRenewal);
+                .doesNotContain(importedLease, workbookLease, draftRenewal);
         assertThat(all.content()).filteredOn(i -> DashboardActivityPageDTO.RENEWAL.equals(i.type()))
                 .extracting(DashboardActivityPageDTO.Item::leaseId).containsExactly(renewal113);
         assertThat(all.content()).extracting(DashboardActivityPageDTO.Item::type)
@@ -283,13 +310,13 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
     @Test
     void activitiesFilterByTypeAndDayAndPage() {
         assertThat(portfolio.activities(null, null, "renewal", 0, 50).totalElements()).isEqualTo(1);
-        assertThat(portfolio.activities(null, null, "NEW_CONTRACT", 0, 50).totalElements()).isEqualTo(11);
-        assertThat(portfolio.activities(today, today, null, 0, 50).totalElements()).isEqualTo(12);
+        assertThat(portfolio.activities(null, null, "NEW_CONTRACT", 0, 50).totalElements()).isEqualTo(10);
+        assertThat(portfolio.activities(today, today, null, 0, 50).totalElements()).isEqualTo(11);
         assertThat(portfolio.activities(today.plusDays(1), null, null, 0, 50).totalElements()).isZero();
         assertThat(portfolio.activities(null, today.minusDays(1), null, 0, 50).totalElements()).isZero();
 
         DashboardActivityPageDTO third = portfolio.activities(null, null, null, 2, 5);
-        assertThat(third.content()).hasSize(2);
+        assertThat(third.content()).hasSize(1);
         assertThat(third.totalPages()).isEqualTo(3);
         assertThatThrownBy(() -> portfolio.activities(null, null, "PAYMENT", 0, 10))
                 .isInstanceOf(BusinessRuleViolationException.class);
@@ -306,7 +333,7 @@ class PortfolioDashboardHomeCardsIT extends AbstractPostgresIT {
         DashboardActivityPageDTO all = portfolio.activities(null, null, null, 0, 100);
         assertThat(all.content()).extracting(DashboardActivityPageDTO.Item::leaseId).doesNotContain(theirLease);
         assertThat(all.content()).extracting(DashboardActivityPageDTO.Item::propertyId).doesNotContain(theirProperty);
-        assertThat(all.totalElements()).isEqualTo(12);
+        assertThat(all.totalElements()).isEqualTo(11);
     }
 
     /** A manager assigned to Tower B sees Tower B only, on every card; one assigned to nothing sees nothing. */

@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowLeft, ArrowRight, RefreshCcw } from "lucide-react";
 import { Link } from "@/i18n/routing";
-import type { NonRenewalBuildings } from "@/lib/api/portfolioDashboard";
+import type { NonRenewalBuilding, NonRenewalBuildings } from "@/lib/api/portfolioDashboard";
 import { pct1, propertyName } from "@/lib/dashboard/portfolio";
 import SectionCard, { barLinkClass, tableClass, tdClass, thClass } from "./SectionCard";
 
@@ -11,13 +11,19 @@ const NUM = new Intl.NumberFormat("en-US");
 
 /**
  * "Non Renewal Buildings" (client mockup, 15 Dec 2026): the buildings with at least one
- * non-renewal unit whose contract ends in the next three months (`GET /dashboard/non-renewals`,
- * backend NonRenewalRule), with the share of the building and how far ahead the last one ends.
+ * non-renewal unit whose contract leaves in the next three months, or is held over past its end
+ * (`GET /dashboard/non-renewals`, backend NonRenewalRule), with the share of the building and how
+ * far ahead the last one leaves ("Holdover" for one already past its end).
  */
 export default function NonRenewalCard({ data, canOpenReport }: { data: NonRenewalBuildings | null | "failed"; canOpenReport: boolean }) {
     const t = useTranslations("HomeCards");
     const locale = useLocale();
     const Arrow = locale === "ar" ? ArrowLeft : ArrowRight;
+    // A holdover has already passed its end date; the others say how far ahead the last one leaves.
+    const remark = (b: NonRenewalBuilding) => [
+        b.holdoverUnits > 0 ? t("holdover") : null,
+        b.nonRenewalUnits > b.holdoverUnits && b.monthsAhead > 0 ? t("expiringInNext", { months: b.monthsAhead }) : null,
+    ].filter(Boolean).join(" · ");
     return (
         <SectionCard testId="home-non-renewal" icon={RefreshCcw} title={t("nonRenewalTitle")}
             help={t("nonRenewalHelp", { months: data && data !== "failed" ? data.months : 3 })} bodyClassName="p-0"
@@ -53,7 +59,7 @@ export default function NonRenewalCard({ data, canOpenReport }: { data: NonRenew
                                     <td className={tdClass}><bdi dir="ltr">{NUM.format(b.totalUnits)}</bdi></td>
                                     <td className={tdClass}><bdi dir="ltr">{NUM.format(b.nonRenewalUnits)}</bdi></td>
                                     <td className={tdClass}><bdi dir="ltr">{pct1(b.percent)}</bdi></td>
-                                    <td className={tdClass}>{t("expiringInNext", { months: b.monthsAhead })}</td>
+                                    <td className={tdClass}>{remark(b)}</td>
                                 </tr>
                             ))}
                         </tbody>

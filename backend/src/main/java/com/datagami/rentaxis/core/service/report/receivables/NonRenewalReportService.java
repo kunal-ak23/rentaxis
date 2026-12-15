@@ -53,9 +53,13 @@ import java.util.stream.Collectors;
  * by the month the contract ends. Each row is a unit with its tenant, contract number, end date, annual rent and why
  * it counts; each month and each building closes with a Sub Total of its count and annual rent, then the REPORT TOTAL.
  *
- * <p><b>Non-renewal</b> is {@link NonRenewalRule}, the dashboard card's rule: a contract that went on the books and
- * was neither renewed nor terminated, ending in the months picked, carrying a "Not renewing" mark, a notice to vacate
- * or the renter's "Move out" answer, from which no renewal has been drafted or posted.</p>
+ * <p><b>Non-renewal</b> is {@link NonRenewalRule#REPORT}, the dashboard card's rule over the months picked: a contract
+ * that went on the books and was not terminated early (ACTIVE, NOTICE_GIVEN, ON_HOLD, EXPIRED, or CLOSED after its
+ * expiry, so a past month is complete whether or not its contracts have been closed since), leaving in the months
+ * picked, carrying a "Not renewing" mark, a notice to vacate or the renter's "Move out" answer, from which no renewal
+ * has been drafted or posted. The <b>end date</b> shown, and the month a row falls in, is the day it leaves
+ * ({@link NonRenewalRule#LEAVES}): the intended move-out date of a contract under notice when one is on file, else
+ * the contract's end date.</p>
  *
  * <p><b>Annual rent</b> is the Rent Roll's: the rent charged now ({@code current_rent_amount}, else
  * {@code rent_amount}) over one year ({@link RentRollReportService#annual}).</p>
@@ -194,7 +198,8 @@ public class NonRenewalReportService {
                 .addValue("unrestricted", selection.unrestricted())
                 .addValue("propertyIds", selection.sqlIds());
         return jdbc.query("""
-                select l.id as lease_id, l.end_date, l.contract_number, l.external_contract_ref, l.total_days,
+                select l.id as lease_id, """ + NonRenewalRule.LEAVES + """
+                 as end_date, l.contract_number, l.external_contract_ref, l.total_days,
                        coalesce(l.current_rent_amount, l.rent_amount) as rent,
                        (l.status = 'NOTICE_GIVEN' or l.notice_date is not null) as notice,
                        (l.not_renewing_at is not null) as marked,
@@ -210,7 +215,7 @@ public class NonRenewalReportService {
                 where l.tenant_id = :t
                   and (:unrestricted or u.property_id in (:propertyIds))
                   and (cast(:buildingId as uuid) is null or u.building_id = :buildingId)
-                  and """ + NonRenewalRule.WHERE, p, (rs, i) -> raw(rs));
+                  and """ + NonRenewalRule.REPORT, p, (rs, i) -> raw(rs));
     }
 
     private static Raw raw(ResultSet rs) throws SQLException {

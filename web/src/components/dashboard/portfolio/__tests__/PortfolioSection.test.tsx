@@ -122,6 +122,20 @@ describe("PortfolioSection — building tiles", () => {
         expect(screen.queryByTestId("portfolio-view-all")).toBeNull();
     });
 
+    it("opens the first building's units when the sidebar's Unit Status brings the user here", async () => {
+        window.history.replaceState(null, "", "#unit-status");
+        try {
+            renderSection([property(1), property(2)]);
+            expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "true");
+            await waitFor(() => expect(calls.at(-1)).toContain("/dashboard/properties/p1/units"));
+            // Closed again, it stays closed.
+            fireEvent.click(screen.getByTestId("portfolio-close"));
+            expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+        } finally {
+            window.history.replaceState(null, "", window.location.pathname);
+        }
+    });
+
     it("offers a search box only past 30 buildings, and it narrows the tiles", () => {
         const { unmount } = renderSection(Array.from({ length: 30 }, (_, i) => property(i + 1)));
         expect(screen.queryByTestId("portfolio-search")).toBeNull();

@@ -6,6 +6,7 @@ import ar from "../../../../../messages/ar.json";
 import en from "../../../../../messages/en.json";
 import type { DashboardActivity, DashboardVacancy, NonRenewalBuildings } from "@/lib/api/portfolioDashboard";
 import { activityStamp } from "@/lib/dashboard/portfolio";
+import { vacancyAxis } from "../VacancyCard";
 
 vi.mock("@/i18n/routing", () => ({
     Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
@@ -35,8 +36,10 @@ const VACANCY: DashboardVacancy = {
 const NON_RENEWALS: NonRenewalBuildings = {
     months: 3, from: "2026-12-15", to: "2027-03-15",
     buildings: [
-        { propertyId: "a", nameEn: "Tower A", nameAr: "البرج أ", totalUnits: 22, nonRenewalUnits: 3, percent: 13.636, lastEnd: "2027-03-01", monthsAhead: 3 },
-        { propertyId: "c", nameEn: "Tower C", nameAr: null, totalUnits: 24, nonRenewalUnits: 1, percent: 4.1667, lastEnd: "2027-01-01", monthsAhead: 1 },
+        { propertyId: "a", nameEn: "Tower A", nameAr: "البرج أ", totalUnits: 22, nonRenewalUnits: 3, percent: 13.636, holdoverUnits: 0, lastEnd: "2027-03-01", monthsAhead: 3 },
+        { propertyId: "c", nameEn: "Tower C", nameAr: null, totalUnits: 24, nonRenewalUnits: 1, percent: 4.1667, holdoverUnits: 0, lastEnd: "2027-01-01", monthsAhead: 1 },
+        { propertyId: "d", nameEn: "Tower D", nameAr: null, totalUnits: 10, nonRenewalUnits: 1, percent: 10, holdoverUnits: 1, lastEnd: null, monthsAhead: 0 },
+        { propertyId: "e", nameEn: "Tower E", nameAr: null, totalUnits: 10, nonRenewalUnits: 2, percent: 20, holdoverUnits: 1, lastEnd: "2027-01-10", monthsAhead: 1 },
     ],
 };
 
@@ -84,9 +87,12 @@ describe("Non Renewal Buildings", () => {
             ["Building", "Total Units", "Non-Renewal Units", "%", "Remarks"],
             ["Tower A", "22", "3", "13.6%", "Expiring in next 3 months"],
             ["Tower C", "24", "1", "4.2%", "Expiring in next 1 month"],
+            // A holdover is already past its end; a building with both says both.
+            ["Tower D", "10", "1", "10.0%", "Holdover"],
+            ["Tower E", "10", "2", "20.0%", "Holdover · Expiring in next 1 month"],
         ]);
         expect(screen.getByTestId("home-non-renewal-report")).toHaveAttribute("href", "/dashboard/finance/reports/non-renewal");
-        expect(screen.getByTestId("home-non-renewal-help")).toHaveTextContent(/next 3 months/);
+        expect(screen.getByTestId("home-non-renewal-help")).toHaveTextContent(/leaves in the next 3 months/);
         expect(screen.getByTestId("home-non-renewal-help")).toHaveTextContent(/no renewal drafted or posted/);
     });
 
@@ -120,6 +126,16 @@ describe("Daily Activities", () => {
     });
 });
 
+describe("vacancyAxis", () => {
+    it("steps in whole numbers, four to the top, so every label is exact", () => {
+        expect(vacancyAxis([2.08, 0, 8])).toEqual({ top: 8, ticks: [8, 6, 4, 2, 0] });
+        expect(vacancyAxis([0])).toEqual({ top: 4, ticks: [4, 3, 2, 1, 0] });
+        expect(vacancyAxis([33.3])).toEqual({ top: 40, ticks: [40, 30, 20, 10, 0] });
+        expect(vacancyAxis([100])).toEqual({ top: 100, ticks: [100, 75, 50, 25, 0] });
+        expect(vacancyAxis([])).toEqual({ top: 4, ticks: [4, 3, 2, 1, 0] });
+    });
+});
+
 describe("activityStamp", () => {
     it("formats in the business zone with a 12-hour clock", () => {
         expect(activityStamp("2026-12-15T06:45:00Z", "en")).toBe("15-Dec-2026 10:45 AM");
@@ -140,7 +156,7 @@ describe("Home cards in Arabic", () => {
         expect(screen.getByTestId("home-non-renewal")).toHaveTextContent(ar.HomeCards.nonRenewalTitle);
         expect(screen.getByTestId("home-activities")).toHaveTextContent(ar.HomeCards.activitiesTitle);
         expect(screen.getByTestId("home-non-renewal-table")).toHaveTextContent("البرج أ");
-        expect(screen.getByTestId("home-non-renewal-table")).toHaveTextContent("ينتهي خلال 3 أشهر القادمة");
+        expect(screen.getByTestId("home-non-renewal-table")).toHaveTextContent("ينتهي خلال الأشهر 3 القادمة");
         expect(screen.getByTestId("home-activities-table")).toHaveTextContent("تم تجديد الوحدة 101 – البرج أ");
         expect(screen.getByTestId("home-vacancy-rate").querySelector("bdi[dir='ltr']")).not.toBeNull();
         const html = container.innerHTML;

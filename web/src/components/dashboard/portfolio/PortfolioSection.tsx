@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowLeft, ArrowRight, Building2, Filter, RefreshCw, Search, X } from "lucide-react";
 import { Link } from "@/i18n/routing";
@@ -67,6 +67,21 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
             })
             .catch(err => { if (!isAbortError(err) && isCurrent()) setUnits({ key: unitsKey, data: null, failed: true }); });
     }, [begin, selectedId, tower, floor, status, page, unitsKey]);
+
+    // The sidebar's Unit Status (/dashboard#unit-status) opens the first building's units, as it did
+    // before Home started with the tiles only. Once per arrival: closing it again stays closed.
+    const hashOpened = useRef(false);
+    useEffect(() => {
+        const open = () => {
+            if (hashOpened.current || window.location.hash !== "#unit-status" || properties.length === 0) return;
+            hashOpened.current = true;
+            setPicked(cur => cur || properties[0].id);
+        };
+        const arrive = () => { hashOpened.current = false; open(); };
+        open();
+        window.addEventListener("hashchange", arrive);
+        return () => window.removeEventListener("hashchange", arrive);
+    }, [properties]);
 
     const pick = (id: string) => {
         setPicked(id);

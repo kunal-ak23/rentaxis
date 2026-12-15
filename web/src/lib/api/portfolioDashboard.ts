@@ -128,8 +128,11 @@ export interface NonRenewalBuilding {
     totalUnits: number;
     nonRenewalUnits: number;
     percent: number;
-    lastEnd: string;
-    /** The latest end in whole months from today, rounded up: "Expiring in next N months". */
+    /** How many of them are holdovers (still in after their end date): "Holdover". */
+    holdoverUnits: number;
+    /** The latest day a non-holdover one leaves; null when every one is a holdover. */
+    lastEnd: string | null;
+    /** That day in whole months from today, rounded up: "Expiring in next N months"; 0 with no such unit. */
     monthsAhead: number;
 }
 

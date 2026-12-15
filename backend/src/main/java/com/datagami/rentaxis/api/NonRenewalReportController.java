@@ -57,7 +57,6 @@ public class NonRenewalReportController {
             @RequestParam(required = false) String to,
             @RequestParam(required = false) UUID propertyId,
             @RequestParam(required = false) UUID buildingId,
-            @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "en") String lang) {
         return service.nonRenewal(new Filter(month(from), month(to), propertyId, buildingId, lang), callerName())
                 .json(labels);

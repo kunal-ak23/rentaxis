@@ -75,7 +75,7 @@ const VACANCY = {
 const NON_RENEWALS = {
     months: 3, from: "2026-12-15", to: "2027-03-15",
     buildings: [{ propertyId: "p1", nameEn: "Tower A", nameAr: "البرج أ", totalUnits: 3, nonRenewalUnits: 1, percent: 33.3,
-        lastEnd: "2027-01-31", monthsAhead: 2 }],
+        holdoverUnits: 0, lastEnd: "2027-01-31", monthsAhead: 2 }],
 };
 const ACTIVITIES = {
     content: [{ leaseId: "l1", at: "2026-12-15T06:45:00Z", userId: "u1", userName: "Test User", type: "RENEWAL",
@@ -161,7 +161,7 @@ describe("dashboard home localization", () => {
             "Monthly collection", "Building overview", "Showing", "Portfolio Dashboard", "Performance", "vs last month",
             // Home's lower cards (15 Dec 2026).
             "Building-wise Vacancy", "Non Renewal Buildings", "Daily Activities", "Remarks", "Expiring in next",
-            "Contract Renewal", "Renewal processed", "View All", "View report",
+            "Contract Renewal", "Renewal processed", "View All", "View report", "Holdover",
         ]) {
             expect(text, `"${literal}" should not appear on the Arabic dashboard`).not.toContain(literal);
         }

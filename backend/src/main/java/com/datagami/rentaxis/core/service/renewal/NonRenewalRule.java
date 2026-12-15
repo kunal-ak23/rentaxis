@@ -8,10 +8,12 @@ import java.time.LocalDate;
  *
  * <p><b>The definition.</b> A unit is a non-renewal unit when a contract on it
  * <ol>
- *   <li>went on the books and was neither renewed nor terminated: status ACTIVE, NOTICE_GIVEN, ON_HOLD or EXPIRED,
- *       with no termination date;</li>
- *   <li>ends (its end date) inside the window asked for: today to three months ahead on the dashboard, the months
- *       picked on the report;</li>
+ *   <li>went on the books and was not terminated early: status ACTIVE, NOTICE_GIVEN, ON_HOLD (a holdover) or
+ *       EXPIRED, with no termination date; the report also takes CLOSED (an expiry settled and closed), so a past
+ *       month lists the contracts that ran out in it whether or not they have been closed since;</li>
+ *   <li>leaves inside the window asked for, where the day it leaves ({@link #LEAVES}) is the intended move-out date
+ *       of a contract under notice when one is on file, and its end date otherwise. The window is today to three
+ *       months ahead on the dashboard, the months picked on the report (past months allowed);</li>
  *   <li>carries an explicit signal that it will not be renewed, any one of:
  *     <ul>
  *       <li>the staff "Not renewing" mark ({@code leases.not_renewing_at}, changeset 174);</li>
@@ -22,27 +24,33 @@ import java.time.LocalDate;
  *   <li>and no renewal has been drafted or posted from it: no contract names it as {@code renewed_from_lease_id}
  *       (the same test {@code RenewalMarkService} applies before it lets a contract be marked).</li>
  * </ol>
+ * On the dashboard a <b>holdover</b> (ON_HOLD, its end date already past) with a signal is counted too, whenever it
+ * ended: the renter is still in the unit and has said they will not renew. Its remark is "Holdover". An EXPIRED
+ * contract counts on the dashboard only when its end date is today or later (the window), and a CLOSED one never.
  * A contract ending in the window with none of the three signals is not counted: nobody has said it will not be
  * renewed. A transfer to another unit is not a renewal, so a contract under notice whose renter is moving to another
  * unit still counts for the unit it leaves.</p>
  *
- * <p>{@link #WHERE} is the rule as a where clause over {@code leases l}; it binds {@code :nrFrom} and {@code :nrTo}
- * (the window, both inclusive). The caller adds the organisation ({@code l.tenant_id}) and the property scope.</p>
+ * <p>{@link #DASHBOARD} and {@link #REPORT} are the rule as where clauses over {@code leases l}; both bind
+ * {@code :nrFrom} and {@code :nrTo} (the window, both inclusive). The caller adds the organisation
+ * ({@code l.tenant_id}) and the property scope.</p>
  */
 public final class NonRenewalRule {
 
     /** The dashboard card's window: contracts ending within this many months from today. */
     public static final int DASHBOARD_MONTHS = 3;
 
-    /**
-     * The rule over {@code leases l}; the subqueries bind the organisation to the lease's own. Wrapped in brackets
-     * with a space either side, so it follows an {@code and} safely (a text block drops the trailing space).
-     */
-    public static final String WHERE = " (" + """
-            l.status in ('ACTIVE', 'NOTICE_GIVEN', 'ON_HOLD', 'EXPIRED')
+    /** The day the contract leaves: the intended move-out date under notice when on file, else the end date. */
+    public static final String LEAVES =
+            "(case when l.status = 'NOTICE_GIVEN' and l.intended_move_out_date is not null"
+                    + " then l.intended_move_out_date else l.end_date end)";
+
+    /** A holdover: ON_HOLD with its end date before the window's first day. */
+    public static final String HOLDOVER = "(l.status = 'ON_HOLD' and l.end_date < :nrFrom)";
+
+    private static final String SIGNAL_AND_NO_RENEWAL = """
               and l.unit_id is not null
               and l.terminated_on is null
-              and l.end_date >= :nrFrom and l.end_date <= :nrTo
               and (l.not_renewing_at is not null
                    or l.status = 'NOTICE_GIVEN'
                    or l.notice_date is not null
@@ -50,7 +58,20 @@ public final class NonRenewalRule {
                               where ro.lease_id = l.id and ro.tenant_id = l.tenant_id and ro.intent = 'MOVE_OUT'))
               and not exists (select 1 from leases s
                               where s.renewed_from_lease_id = l.id and s.tenant_id = l.tenant_id)
-            """ + ") ";
+            """;
+
+    /**
+     * The dashboard's rule: leaving in the window, or a holdover. Wrapped in brackets with a space either side, so it
+     * follows an {@code and} safely (a text block drops the trailing space).
+     */
+    public static final String DASHBOARD = " (l.status in ('ACTIVE', 'NOTICE_GIVEN', 'ON_HOLD', 'EXPIRED')"
+            + " and ((" + LEAVES + " >= :nrFrom and " + LEAVES + " <= :nrTo) or " + HOLDOVER + ")\n"
+            + SIGNAL_AND_NO_RENEWAL + ") ";
+
+    /** The report's rule: leaving in the months picked, past months included, closed expiries included. */
+    public static final String REPORT = " (l.status in ('ACTIVE', 'NOTICE_GIVEN', 'ON_HOLD', 'EXPIRED', 'CLOSED')"
+            + " and " + LEAVES + " >= :nrFrom and " + LEAVES + " <= :nrTo\n"
+            + SIGNAL_AND_NO_RENEWAL + ") ";
 
     private NonRenewalRule() {
     }

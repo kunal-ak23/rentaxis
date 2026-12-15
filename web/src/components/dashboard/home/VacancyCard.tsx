@@ -92,9 +92,7 @@ function Donut({ data, label, legend }: {
 }
 
 function Bars({ data, locale, label }: { data: DashboardVacancy; locale: string; label: string }) {
-    const max = Math.max(5, ...data.buildings.map(b => b.vacancyRate));
-    const top = Math.ceil(max / 5) * 5;
-    const ticks = [top, (top * 2) / 3, top / 3, 0].map(v => Math.round(v));
+    const { top, ticks } = vacancyAxis(data.buildings.map(b => b.vacancyRate));
     return (
         <div className="flex gap-2 min-w-0" role="img" aria-label={label}>
             <div className="flex flex-col justify-between h-[118px] pb-[18px] text-[10px] text-[var(--ink-400)] shrink-0 text-end" aria-hidden>
@@ -118,4 +116,17 @@ function Bars({ data, locale, label }: { data: DashboardVacancy; locale: string;
             </div>
         </div>
     );
+}
+
+/** Whole-number steps: four of the last reach 100%, so every tick sits exactly where its label says. */
+const AXIS_STEPS = [1, 2, 5, 10, 15, 20, 25];
+
+/**
+ * The bars' axis: four equal whole-number steps from 0 to the first top at or above the highest
+ * rate (100% at most), so the labels are exact rather than rounded fractions of the top.
+ */
+export function vacancyAxis(rates: number[]): { top: number; ticks: number[] } {
+    const max = Math.max(0, ...rates.filter(r => Number.isFinite(r)));
+    const step = AXIS_STEPS.find(s => s * 4 >= max) ?? 25;
+    return { top: step * 4, ticks: [4, 3, 2, 1, 0].map(i => i * step) };
 }

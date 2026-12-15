@@ -211,6 +211,29 @@ class NonRenewalReportIT extends AbstractPostgresIT {
         assertThat(d.meta().to()).isEqualTo(now.plusMonths(5).atEndOfMonth());
     }
 
+    /**
+     * A past month is complete: an expiry closed since still shows, a termination does not. A contract under notice
+     * falls in the month its renter leaves (the intended move-out date), not the month the contract would have ended.
+     */
+    @Test
+    void pastMonthsKeepClosedExpiriesAndANoticeFallsInItsMoveOutMonth() {
+        YearMonth nov = YearMonth.of(2026, 11);
+        UUID closed = posted(fx, fx.createUnit(b, "202"), "Test Tenant 202", LocalDate.parse("2026-11-20"), "9000");
+        jdbc.update("update leases set status = 'CLOSED', not_renewing_at = now() where id = ?", closed);
+        UUID terminated = posted(fx, fx.createUnit(b, "203"), "Test Tenant 203", LocalDate.parse("2026-11-25"), "9000");
+        jdbc.update("update leases set status = 'CLOSED', terminated_on = '2026-10-31', not_renewing_at = now() where id = ?",
+                terminated);
+        UUID leaving = posted(fx, fx.createUnit(b, "204"), "Test Tenant 204", LocalDate.parse("2027-06-30"), "9000");
+        jdbc.update("update leases set status = 'NOTICE_GIVEN', intended_move_out_date = '2027-02-14' where id = ?", leaving);
+
+        assertThat(rows(json(new Filter(nov, nov, null, null, "en")))).extracting(r -> r.get("unit"))
+                .containsExactly("202");
+        ReportGridDTO feb = json(new Filter(FEB, FEB, b.getId(), null, "en"));
+        assertThat(rows(feb)).extracting(r -> r.get("unit")).containsExactly("204");
+        assertThat(rows(feb).get(0)).containsEntry("endDate", "2027-02-14").containsEntry("reason", "Notice to vacate");
+        assertThat(rows(json(new Filter(YearMonth.of(2027, 6), YearMonth.of(2027, 6), b.getId(), null, "en")))).isEmpty();
+    }
+
     @Test
     void theBuildingAndTowerFiltersNarrowAndAnotherOrganisationNeverShows() {
         assertThat(rows(json(new Filter(FEB, MAR, fx.property().getId(), null, "en")))).extracting(r -> r.get("unit"))
