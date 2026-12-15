@@ -101,6 +101,7 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
     @Autowired LeaseVariationService variations;
     @Autowired com.datagami.rentaxis.core.service.cheque.RenterBankDetailsService renterBank;
     @Autowired LeasePostingService posting;
+    @Autowired LeaseAssignmentService assignmentService;
     @Autowired ChequeGenerationService cheques;
     @Autowired ChequeService chequeService;
     @Autowired LeaseService leaseService;
@@ -504,17 +505,29 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
     }
 
     /**
-     * Review r1 M1: after an assignment the lease's renter is someone else, and the old
-     * renter's account is not offered to them. The rows keep their own payer.
+     * Review r1 M1 / r2 M1: a posted assignment moves the open cheques to the assignee,
+     * but the paper and its MICR line are still the outgoing renter's, so the assignee is
+     * not offered that account. A cheque the assignee hands over afterwards is offered.
      */
     @Test
     void anAssigneeIsNotOfferedTheOutgoingRentersAccount() {
         UUID leaseId = postedWithFee();
         assertThat(renterBank.lastForLease(leaseId)).isPresent();
         UUID assignee = fixtures.createRenter("Assignee").getId();
-        jdbc.update("update leases set renter_id = ? where id = ?", assignee, leaseId);
+        var draft = assignmentService.draft(leaseId, new com.datagami.rentaxis.api.dto.lease.AssignLeaseRequest(
+                assignee, LocalDate.of(2026, 10, 10), "Novation", true));
+        assignmentService.post(leaseId, draft.id(), null);
+        // The posting moved the open rows to the assignee: what the old query read.
+        assertThat(jdbc.queryForObject("select count(*) from cheques where lease_id = ? and renter_id = ?",
+                Long.class, leaseId, assignee)).isPositive();
 
         assertThat(renterBank.lastForLease(leaseId)).isEmpty();
+
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")),
+                List.of(new ChequeRowInput(null, null, null, "880002", LocalDate.of(2027, 3, 1), "Mashreq", null, null,
+                        new BigDecimal("6000"), null, null).withMicr("033120017", "1987654321"))));
+        assertThat(renterBank.lastForLease(leaseId).orElseThrow().draweeAccountNo()).isEqualTo("1987654321");
     }
 
     /**

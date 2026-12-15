@@ -155,7 +155,10 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
      * from. By the row's own payer (review r1): after an assignment the lease's renter
      * is the new one, and the old renter's account must not be offered to them. A
      * draft, a bounced and a cancelled cheque are left out: not paper in hand, or an
-     * account that did not pay. The caller filters what it may read and takes the first.
+     * account that did not pay. Nor a cheque written before the lease was assigned to
+     * this renter (review r2 M1): posting an assignment moves the open rows' renter to
+     * the assignee, but the paper, and its MICR line, is still the outgoing renter's.
+     * The caller filters what it may read and takes the first.
      */
     @Query("""
         select c from Cheque c
@@ -165,6 +168,10 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.BOUNCED,
                                com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED)
           and c.routingNumber is not null and c.draweeAccountNo is not null
+          and not exists (
+              select 1 from LeaseAssignment a
+              where a.tenantId = c.tenantId and a.leaseId = c.lease.id and a.toRenterId = :renterId
+                and a.status = 'POSTED' and a.postedAt > c.createdAt)
         order by c.createdAt desc, c.seqNo desc
         """)
     List<Cheque> findRecentWithMicr(@Param("tenantId") UUID tenantId, @Param("renterId") UUID renterId,
