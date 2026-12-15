@@ -150,6 +150,22 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                     @Param("oldName") String oldName, @Param("newName") String newName);
 
     /**
+     * Client ask 14 Dec 2026: the renter's cheques that carry both MICR numbers, newest
+     * first, so the next contract or charge can offer the bank details they last paid
+     * from. Through the lease's renter, which every row has; the caller filters what it
+     * may read and takes the first.
+     */
+    @Query("""
+        select c from Cheque c
+        where c.tenantId = :tenantId and c.lease.renter.id = :renterId
+          and c.mode = com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC
+          and c.routingNumber is not null and c.draweeAccountNo is not null
+        order by c.createdAt desc, c.seqNo desc
+        """)
+    List<Cheque> findRecentWithMicr(@Param("tenantId") UUID tenantId, @Param("renterId") UUID renterId,
+                                    Pageable pageable);
+
+    /**
      * How many of the lease's cheques have moved past {@code DRAFT}. Deleting a
      * draft lease refuses on a non-zero count: those rows are paper in hand or
      * money in transit, and the FK on {@code cheques.lease_id} would otherwise

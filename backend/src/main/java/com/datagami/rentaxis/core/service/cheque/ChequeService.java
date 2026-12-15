@@ -391,8 +391,13 @@ public class ChequeService {
             // Owner 1 Dec 2026: cheques may be banked before their date. The client
             // sends post-dated cheques to the bank by scan ahead of time; the bank
             // holds them until the date, so the deposit date is not a control.
-            // F14-64: the slip cannot predate the row, the same rule clearing applies.
-            requireNotDepositedBeforeBooked(cheque, bookedOn(cheque), r.dateOrToday());
+            // Client ask 14 Dec 2026: nor is the day the row was put on the books. A
+            // deposit posts nothing, so a slip dated before the PDR moves no balance,
+            // and cut-over entry types cheques today that went to the bank last week.
+            // What stays: not after today (above), not inside a closed period, and the
+            // clearing still waits for the PDR (requireNotBeforeBooked), because the CRT
+            // credits the PDC receivable the PDR debited.
+            requireDepositOutsideLockedPeriod(cheque, r.dateOrToday());
         }
 
         applyDeposit(cheque, r.dateOrToday(), r.debitAccountId(), r.notes());
@@ -462,10 +467,10 @@ public class ChequeService {
                 // banking it today would be the early presentation below.
                 problems.add(label(c) + " is dated " + c.getChequeDate()
                         + ", which has not arrived yet — it cannot have been banked on its own date.");
-            } else if (bookedOn(c) != null && request.dateFor(c.getChequeDate()).isBefore(bookedOn(c))) {
-                // F14-64: nor a replacement booked after the slip's date.
-                problems.add(label(c) + " was put on the books on " + bookedOn(c).format(DMY)
-                        + "; it cannot be deposited on " + request.dateFor(c.getChequeDate()).format(DMY));
+            } else if (depositLockProblem(c, request.dateFor(c.getChequeDate())) != null) {
+                // Client ask 14 Dec 2026: a slip may predate the row's PDR (nothing posts),
+                // but not fall inside a closed period.
+                problems.add(depositLockProblem(c, request.dateFor(c.getChequeDate())));
             }
         }
         if (!problems.isEmpty()) {
@@ -1969,20 +1974,36 @@ public class ChequeService {
     }
 
     /**
-     * F14-64: a deposit slip cannot be dated before the row was put on the books —
-     * the register would show a cheque banked weeks before it existed, and the
-     * clearing (which {@link #requireNotBeforeBooked} guards) could then never
-     * follow on the deposit's date. Live actions only; a cut-over replay records
-     * what PACT did.
+     * Client ask 14 Dec 2026, replacing F14-64's "not before the row was booked": a
+     * deposit slip may not be dated inside a closed period. The deposit itself posts
+     * nothing; the lock is the accountant's statement that those months are final,
+     * the register's banking dates included.
      */
-    static void requireNotDepositedBeforeBooked(Cheque cheque, LocalDate booked, LocalDate date) {
-        if (booked != null && date != null && date.isBefore(booked)) {
-            throw new BusinessRuleViolationException(label(cheque) + " was put on the books on "
-                    + booked.format(DMY) + "; it cannot be deposited on " + date.format(DMY)
-                    + ", before that date. Deposit it on or after " + booked.format(DMY) + ".",
-                    "cheque.depositBeforeBooked",
-                    Map.of("row", label(cheque), "booked", booked.format(DMY), "date", date.format(DMY)));
+    private void requireDepositOutsideLockedPeriod(Cheque cheque, LocalDate date) {
+        String problem = depositLockProblem(cheque, date);
+        if (problem != null) {
+            LocalDate locked = booksLockedThrough();
+            throw new BusinessRuleViolationException(problem + ". Deposit it after " + locked.format(DMY) + ".",
+                    "cheque.depositInLockedPeriod",
+                    Map.of("row", label(cheque), "date", date.format(DMY), "locked", locked.format(DMY)));
         }
+    }
+
+    /** Why this deposit date is refused by the period lock, or null when it is not. */
+    private String depositLockProblem(Cheque cheque, LocalDate date) {
+        LocalDate locked = booksLockedThrough();
+        if (locked == null || date == null || date.isAfter(locked)) return null;
+        return label(cheque) + " cannot be deposited on " + date.format(DMY)
+                + ": the books are locked through " + locked.format(DMY);
+    }
+
+    /** The tenant's period lock, or null. */
+    private LocalDate booksLockedThrough() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) return null;
+        com.datagami.rentaxis.domain.entity.TenantFiscalSettings settings =
+                entityManager.find(com.datagami.rentaxis.domain.entity.TenantFiscalSettings.class, tenantId);
+        return settings == null ? null : settings.getBooksLockedThrough();
     }
 
     /**

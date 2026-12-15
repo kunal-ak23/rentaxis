@@ -7,6 +7,8 @@ import ChequeScanLink from "@/components/cheques/ChequeScanLink";
 import SettlementAccountPicker from "@/components/finance/SettlementAccountPicker";
 import { NumberInput } from "@/components/ui/NumberInput";
 import { chequeGridHandlers, pasteIntoRows, type GridField, type PasteRequest } from "@/components/cheques/chequeGridKeys";
+import LastBankDetailsOffer from "@/components/cheques/LastBankDetailsOffer";
+import { applyWithBankPrefill } from "@/lib/cheques/bankPrefill";
 import PasteReport, { usePasteReport } from "@/components/cheques/PasteReport";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
@@ -90,6 +92,8 @@ export function blankGenerateForm(
 
 type Props = {
     cheques: Cheque[];
+    /** The lease: offers its renter's last-used bank details on an editable grid (client ask 14 Dec 2026). */
+    leaseId?: string;
     /** Draft rows are typed in place; a posted lease's register is read-only here. */
     editable: boolean;
     onChange?: (rows: Cheque[]) => void;
@@ -217,6 +221,7 @@ export function leftTheContract(c: Pick<Cheque, "status" | "penaltyAssessmentId"
 
 export default function ChequeGrid({
     cheques,
+    leaseId,
     editable,
     onChange,
     onGenerate,
@@ -293,8 +298,9 @@ export default function ChequeGrid({
     const contractVatNet = round2(contractVat - leftRows.reduce((s, c) => round2(s + (c.vatAmount ?? 0)), 0));
     const vatMatches = Math.abs(round2(vatTotal - contractVatNet)) < 0.005;
 
+    // Client ask 14 Dec 2026: the first cheque's bank and MICR numbers fill the draft rows after it.
     const patch = (id: string, next: Partial<Cheque>) =>
-        onChange?.(cheques.map(c => (c.id === id ? { ...c, ...next } : c)));
+        onChange?.(applyWithBankPrefill(cheques, cheques.findIndex(c => c.id === id), next, c => c.status === "DRAFT"));
 
     // Keyboard-first entry (scale #19): Enter/arrows move, Ctrl/⌘+D fills down,
     // rows pasted from Excel fill the grid from the focused cell. What a paste
@@ -452,6 +458,12 @@ export default function ChequeGrid({
                 )}
             </div>
 
+            {editable && onChange && leaseId && cheques.length > 0 && (
+                <div className="px-4 pt-2">
+                    <LastBankDetailsOffer leaseId={leaseId} rows={cheques} testIdPrefix="cheque-grid"
+                        onChange={next => onChange(next.map((r, i) => (cheques[i]?.status === "DRAFT" ? r : cheques[i])))} />
+                </div>
+            )}
             {notice && (
                 <p className="px-4 py-2 text-[11px] text-warning bg-warning/10 border-b border-warning/20" data-testid="cheque-grid-notice">
                     {notice}

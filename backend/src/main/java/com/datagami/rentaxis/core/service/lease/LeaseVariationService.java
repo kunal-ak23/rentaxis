@@ -170,7 +170,16 @@ public class LeaseVariationService {
                 AdditionalCharges.Act.ADDENDUM);
         BigDecimal charged = charges.valueOf(inputs, lease);
         List<ChequeRowInput> rows = r.cheques() == null ? List.of() : r.cheques();
-        charges.requireCovered(rows, charged, AdditionalCharges.Act.ADDENDUM);
+        // Client ask (14 Dec 2026): a parking charge of 4,000 paid by a 14,000 cheque is
+        // allowed once the user has seen the difference and confirmed it. The ledger
+        // needs nothing special: the TCO debits the receivable with the charge and each
+        // PDR credits it with its cheque, so a shortfall stays on the renter's receivable
+        // and an excess sits on it as a credit (an advance), as a transfer's surplus does.
+        BigDecimal mismatch = AdditionalCharges.collectedBy(rows).subtract(charged);
+        boolean mismatchAccepted = Boolean.TRUE.equals(r.acceptChequeMismatch()) && mismatch.signum() != 0;
+        if (!mismatchAccepted) {
+            charges.requireCovered(rows, charged, AdditionalCharges.Act.ADDENDUM);
+        }
 
         List<String> lockErrors = postingService.periodLockErrors(entryDate, List.of());
         if (!lockErrors.isEmpty()) {
@@ -265,7 +274,11 @@ public class LeaseVariationService {
 
         leaseService.recordLeaseEvent(lease, LeaseStatus.ACTIVE, LeaseStatus.ACTIVE,
                 "Addendum " + number + " from " + effectiveFrom + ", posted as " + tco.getEntryNumber()
-                        + (addendum.getEjariNumber() == null ? "; Ejari re-registration pending" : ""));
+                        + (addendum.getEjariNumber() == null ? "; Ejari re-registration pending" : "")
+                        + (mismatchAccepted ? "; cheques " + LeasePostingService.money(mismatch.abs())
+                                + (mismatch.signum() > 0 ? " more than the charge, held as the renter's credit"
+                                        : " less than the charge, left on the renter's receivable")
+                                + " (confirmed by the user)" : ""));
         events.publishEvent(new LeaseVariedEvent(lease.getTenantId(), lease.getId(), addendum.getId(),
                 newLines.stream().map(LeaseLine::getId).toList()));
 

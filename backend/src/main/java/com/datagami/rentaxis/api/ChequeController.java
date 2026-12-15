@@ -6,6 +6,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeSummaryDTO;
 import com.datagami.rentaxis.api.dto.cheque.ClearBatchRequest;
 import com.datagami.rentaxis.api.dto.cheque.DepositBatchRequest;
+import com.datagami.rentaxis.api.dto.cheque.LastBankDetailsDTO;
 import com.datagami.rentaxis.api.dto.cheque.LeaseChequeStatsDTO;
 import com.datagami.rentaxis.api.dto.cheque.ReplaceChequeRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
@@ -16,6 +17,7 @@ import com.datagami.rentaxis.core.service.RentReceiptService;
 import com.datagami.rentaxis.core.service.cheque.ChequeDetailsService;
 import com.datagami.rentaxis.core.service.cheque.ChequeQueryService;
 import com.datagami.rentaxis.core.service.cheque.ChequeService;
+import com.datagami.rentaxis.core.service.cheque.RenterBankDetailsService;
 import com.datagami.rentaxis.domain.entity.enums.ChequeMode;
 import com.datagami.rentaxis.domain.entity.enums.ChequeStatus;
 import lombok.RequiredArgsConstructor;
@@ -78,6 +80,7 @@ public class ChequeController {
     private final ChequeQueryService queryService;
     private final ChequeService chequeService;
     private final ChequeDetailsService detailsService;
+    private final RenterBankDetailsService renterBankDetails;
     private final RentReceiptService rentReceiptService;
     /** Plan A6: the contract's set of instruments on one receipt. */
     private final com.datagami.rentaxis.core.service.ContractReceiptService contractReceiptService;
@@ -223,6 +226,19 @@ public class ChequeController {
     @PreAuthorize(STAFF)
     public ChequeDTO get(@PathVariable UUID id) {
         return queryService.get(id);
+    }
+
+    /**
+     * Client ask 14 Dec 2026: the bank, routing and account numbers this lease's renter
+     * last paid from, for the cheque rows of their next contract or charge to offer.
+     * 204 when no cheque of theirs carries them.
+     */
+    @GetMapping("/lease/{leaseId}/last-bank-details")
+    @PreAuthorize(STAFF)
+    public ResponseEntity<LastBankDetailsDTO> lastBankDetails(@PathVariable UUID leaseId) {
+        return renterBankDetails.lastForLease(leaseId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     // ------------------------------------------------------------------

@@ -38,7 +38,7 @@ import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 import { saveResponse } from "@/lib/download";
 
-const openInNewTab = (href: string) => window.open(href, "_blank", "noopener");
+import { linkClickThrough, rowNavHandlers } from "@/lib/rowNav";
 
 type Lease = LeaseDetail;
 
@@ -633,6 +633,13 @@ function LeasesList() {
             </span>
         ) : null;
 
+    /** Client ask 14 Dec 2026: a terminated contract shows its termination date beside its status. */
+    const terminatedNote = (lease: Lease) => lease.terminatedOn ? (
+        <span className="block mt-0.5 text-[10px] font-medium text-error tabular-nums" data-testid={`lease-terminated-on-${lease.id}`}>
+            {tl(lease.terminatedOn > businessTodayIso() ? "terminatesOnChip" : "terminatedOnChip", { date: fmtIsoDate(lease.terminatedOn, locale) })}
+        </span>
+    ) : null;
+
     const getStatusColor = (status: string) => {
         switch (status) {
             case 'ACTIVE': return 'bg-success/10 text-success border border-success/20';
@@ -749,10 +756,10 @@ function LeasesList() {
             role="button"
             tabIndex={0}
             aria-label={`${t("unit")} ${lease.unitIdentifier} — ${lease.renterName}`}
-            // Workspace tabs Phase 0: Ctrl/Cmd-click and middle-click open the contract in a
-            // new browser tab, as a link would. The card holds buttons, so it cannot be an <a>.
-            onClick={(e) => (e.ctrlKey || e.metaKey ? openInNewTab(`/${locale}/dashboard/leases/${lease.id}`) : openContract(lease.id))}
-            onAuxClick={(e) => { if (e.button === 1) openInNewTab(`/${locale}/dashboard/leases/${lease.id}`); }}
+            // Workspace tabs Phase 0 / client ask 14 Dec 2026: Ctrl/Cmd/Shift-click and middle-click
+            // open the contract in a new browser tab, as a link would. The card holds buttons, so
+            // it cannot be an <a>; its heading is one (lib/rowNav).
+            {...rowNavHandlers(`/${locale}/dashboard/leases/${lease.id}`, () => openContract(lease.id))}
             onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
@@ -767,7 +774,10 @@ function LeasesList() {
                             <FileText size={compact ? 14 : 18} />
                         </div>
                         <div>
-                            <h3 className={cn("font-bold text-foreground tracking-tight", compact ? "text-xs" : "text-sm")}>{t("unit")} {lease.unitIdentifier}</h3>
+                            <h3 className={cn("font-bold text-foreground tracking-tight", compact ? "text-xs" : "text-sm")}>
+                                <Link href={`/dashboard/leases/${lease.id}`} tabIndex={-1} className="hover:underline"
+                                    onClick={linkClickThrough(() => openContract(lease.id))}>{t("unit")} {lease.unitIdentifier}</Link>
+                            </h3>
                             <p className="text-[10px] font-bold text-muted">{lease.renterName}</p>
                         </div>
                     </div>
@@ -776,6 +786,7 @@ function LeasesList() {
                             <span className={cn("inline-flex items-center px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-widest border", getStatusColor(lease.status))}>
                                 {tl(`leaseStatus.${lease.status}`)}
                             </span>
+                            {terminatedNote(lease)}
                             {acceptedBadge(lease)}
                         </div>
                     )}
@@ -1090,8 +1101,7 @@ function LeasesList() {
                                             <tr
                                                 key={lease.id}
                                                 data-testid={`lease-row-${lease.id}`}
-                                                onClick={(e) => (e.ctrlKey || e.metaKey ? openInNewTab(`/${locale}/dashboard/leases/${lease.id}`) : openContract(lease.id))}
-                                                onAuxClick={(e) => { if (e.button === 1) openInNewTab(`/${locale}/dashboard/leases/${lease.id}`); }}
+                                                {...rowNavHandlers(`/${locale}/dashboard/leases/${lease.id}`, () => openContract(lease.id))}
                                                 className="border-b border-border hover:bg-input/30 transition-colors cursor-pointer"
                                             >
                                                 {canPostLeases && (
@@ -1107,7 +1117,14 @@ function LeasesList() {
                                                         )}
                                                     </td>
                                                 )}
-                                                <td className="px-4 py-3 text-xs font-medium text-foreground">{lease.unitIdentifier}</td>
+                                                <td className="px-4 py-3 text-xs font-medium text-foreground">
+                                                    {/* A real link: the browser opens it in a new tab natively (client ask 14 Dec 2026). */}
+                                                    <Link href={`/dashboard/leases/${lease.id}`} data-testid={`lease-row-link-${lease.id}`}
+                                                        className="hover:text-primary hover:underline"
+                                                        onClick={linkClickThrough(() => openContract(lease.id))}>
+                                                        {lease.unitIdentifier}
+                                                    </Link>
+                                                </td>
                                                 <td className="px-4 py-3 text-xs text-foreground">{lease.renterName}</td>
                                                 <td className="px-4 py-3 text-xs text-muted">{lease.propertyName}</td>
                                                 <td className="px-4 py-3 text-xs text-foreground tabular-nums">{fmtIsoDate(lease.startDate, locale)}</td>
@@ -1123,6 +1140,7 @@ function LeasesList() {
                                                     <span className={cn("inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold", getStatusColor(lease.status))}>
                                                         {tl(`leaseStatus.${lease.status}`)}
                                                     </span>
+                                                    {terminatedNote(lease)}
                                                     {acceptedBadge(lease)}
                                                 </td>
                                                 <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>

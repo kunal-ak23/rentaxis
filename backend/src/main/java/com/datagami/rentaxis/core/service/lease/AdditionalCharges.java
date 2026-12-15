@@ -127,13 +127,19 @@ class AdditionalCharges {
 
     /** Σ rows must equal what the lines charge; refused before anything is written. */
     void requireCovered(List<ChequeRowInput> rows, BigDecimal charged, Act act) {
-        BigDecimal collected = BigDecimal.ZERO;
-        for (ChequeRowInput row : rows) {
-            if (row != null && row.amount() != null) collected = collected.add(row.amount());
-        }
+        BigDecimal collected = collectedBy(rows);
         if (collected.compareTo(charged) != 0) {
             throw new BusinessRuleViolationException("Cheque rows total " + LeasePostingService.money(collected)
                     + " but " + act.definite + " charges " + LeasePostingService.money(charged) + ".");
         }
+    }
+
+    /** What the rows collect: Σ of their amounts. */
+    static BigDecimal collectedBy(List<ChequeRowInput> rows) {
+        BigDecimal collected = BigDecimal.ZERO;
+        for (ChequeRowInput row : rows) {
+            if (row != null && row.amount() != null) collected = collected.add(row.amount());
+        }
+        return collected;
     }
 }

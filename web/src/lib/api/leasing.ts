@@ -518,6 +518,8 @@ export type AddChargeInput = {
   reason?: string | null;
   lines: LeaseLineInput[];
   cheques: ChequeRowInput[];
+  /** Client ask 14 Dec 2026: the user confirmed cheques that do not total the charge. */
+  acceptChequeMismatch?: boolean;
 };
 
 /** LeaseAddendumDTO. `ejariPending` is true until an Ejari number is recorded. */
