@@ -382,9 +382,9 @@ class PortfolioImportIT extends AbstractPostgresIT {
         PortfolioImportJobDetailsDTO details = new ObjectMapper().readValue(second.getErrors(), PortfolioImportJobDetailsDTO.class);
         List<String> messages = details.getWarnings().stream()
                 .map(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage).toList();
-        assertThat(messages).anySatisfy(m -> assertThat(m).contains("uses existing property 'Marina Heights'"));
-        assertThat(messages).filteredOn(m -> m.contains("uses existing unit")).hasSize(5);
-        assertThat(messages).filteredOn(m -> m.contains("uses existing tenant")).hasSize(5);
+        assertThat(messages).anySatisfy(m -> assertThat(m).contains("Property 'Marina Heights' already exists"));
+        assertThat(messages).filteredOn(m -> m.startsWith("Unit ") && m.contains("already exists")).hasSize(5);
+        assertThat(messages).filteredOn(m -> m.startsWith("Tenant '") && m.contains("already exists")).hasSize(5);
         assertThat(messages).filteredOn(m -> m.contains("already has a contract from 01/01/2026 to 31/12/2026")
                 && m.contains("not imported again")).hasSize(5);
     }

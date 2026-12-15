@@ -291,10 +291,11 @@ public class UnitCsvImportService {
         boolean valid = true;
         String type = cell(parts, cols, "type");
         if (!type.isEmpty()) {
-            try {
-                u.setType(UnitType.valueOf(type.toUpperCase(Locale.ROOT)));
-            } catch (IllegalArgumentException e) {
-                errors.add("Row " + rowNum + ": Invalid unit type '" + type + "'");
+            UnitType parsed = UnitType.parseOrNull(type);
+            if (parsed != null) {
+                u.setType(parsed);
+            } else {
+                errors.add("Row " + rowNum + ": Invalid unit type '" + type + "'. Accepted: " + UnitType.ACCEPTED_SPELLINGS);
                 valid = false;
             }
         }

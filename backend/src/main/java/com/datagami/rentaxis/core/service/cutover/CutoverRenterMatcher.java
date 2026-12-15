@@ -87,9 +87,9 @@ public class CutoverRenterMatcher {
         boolean phoneMissing = r.getPhone() == null || r.getPhone().isBlank();
         if (sheetName != null && !sheetName.isBlank() && !sameName(r.getNameEn(), sheetName)) {
             return new Match(r.getId(), r.getNameEn(), null, false, "The email '" + shown
-                    + "' belongs to the existing tenant '" + r.getNameEn() + "', but this row names '"
-                    + sheetName.trim() + "'. The existing tenant is used and is not renamed;"
-                    + " if this is somebody else, give them an email of their own.", phoneMissing);
+                    + "' belongs to the existing tenant '" + r.getNameEn() + "', so that tenant is used, not"
+                    + " created again, and is not renamed. This row names '" + sheetName.trim()
+                    + "': if that is somebody else, give them an email of their own.", phoneMissing);
         }
         return new Match(r.getId(), r.getNameEn(), null, false, null, phoneMissing);
     }

@@ -127,7 +127,7 @@ class PortfolioImportCrossTenantIT extends AbstractPostgresIT {
         assertThat(a.getRentersCreated()).isEqualTo(1);
         assertThat(a.getLeasesCreated()).isEqualTo(1);
         assertThat(warnings(a)).noneSatisfy(m -> assertThat(m)
-                .containsAnyOf("uses existing", "already has a contract", "is marked"));
+                .containsAnyOf("already exists", "already has a contract", "is marked"));
         assertThat(count("properties", tenantA)).isEqualTo(1);
         assertThat(count("renters", tenantA)).isEqualTo(1);
         assertThat(count("leases", tenantA)).isEqualTo(1);
@@ -176,7 +176,7 @@ class PortfolioImportCrossTenantIT extends AbstractPostgresIT {
         assertThat(a.getStatus()).as(a.getErrors()).isEqualTo("COMPLETED");
         assertThat(a.getUnitsCreated()).as("B's unit is not A's unit 102").isEqualTo(1);
         assertThat(a.getLeasesCreated()).as("B's lease is not on A's books").isEqualTo(1);
-        assertThat(warnings(a)).noneSatisfy(m -> assertThat(m).containsAnyOf("uses existing unit 102",
+        assertThat(warnings(a)).noneSatisfy(m -> assertThat(m).containsAnyOf("Unit 102 already exists",
                 "already has a contract from 01/01/2027"));
         assertThat(count("units", tenantA)).isEqualTo(2);
         assertThat(count("leases", tenantA)).isEqualTo(2);
@@ -204,7 +204,7 @@ class PortfolioImportCrossTenantIT extends AbstractPostgresIT {
         assertThat(again.getStatus()).as(again.getErrors()).isEqualTo("COMPLETED");
         assertThat(again.getPropertiesCreated()).isZero();
         assertThat(again.getUnitsCreated()).isEqualTo(1);
-        assertThat(warnings(again)).anySatisfy(m -> assertThat(m).contains("uses existing property 'Marina Heights '"));
+        assertThat(warnings(again)).anySatisfy(m -> assertThat(m).contains("Property 'Marina Heights ' already exists"));
         assertThat(count("properties", tenantA)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select property_id from units where tenant_id = ? and unit_number = '102'",
                 UUID.class, tenantA)).isEqualTo(propertyA);

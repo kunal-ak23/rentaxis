@@ -120,6 +120,140 @@ class PortfolioImportExistingDataTest {
         return l;
     }
 
+    // ---- 15 Dec 2026: what is reused is a WARNING, never an ERROR ----
+
+    @Test
+    void reuseWarningsAreWarnings_andNeverBlockApprove() {
+        Property p = existingProperty("Marina Heights");
+        existingUnit(p, "Tower A", "101");
+        lenient().when(renterRepository.findByTenantIdAndEmailNormalisedIn(any(), anyCollection()))
+                .thenReturn(List.of(renter("Test Tenant", "ahmed@email.com")));
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(buildLegacyWorkbook());
+
+        assertThat(out.errors()).isEmpty();
+        assertThat(out.warnings()).extracting(ImportErrorDTO::getMessage).contains(
+                "Property 'Marina Heights' already exists, so it is used, not created again."
+                        + " Its details are not changed; the sheet's units are added to it.",
+                "Unit 101 already exists, so it is used, not created again."
+                        + " Its details (type, size, rent, DEWA number) are not changed.");
+        assertThat(out.warnings()).anySatisfy(w -> assertThat(w.getMessage())
+                .contains("belongs to the existing tenant 'Test Tenant', so that tenant is used, not created again"));
+        assertThat(out.warnings()).hasSizeGreaterThanOrEqualTo(3)
+                .allSatisfy(w -> assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING));
+
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview plan =
+                new com.datagami.rentaxis.core.service.importpreview.ImportPlan().finish(out.errors(), out.warnings());
+        assertThat(plan.canApprove()).isTrue();
+        assertThat(plan.warnings()).allSatisfy(w -> assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING));
+    }
+
+    @Test
+    void aWarningBuiltAsAnErrorIsStampedWhereverAWarningListIsKept() {
+        ImportErrorDTO w = new ImportErrorDTO("Properties", 2, "PropertyName", "four-argument, so ERROR");
+        assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.ERROR);
+        com.datagami.rentaxis.api.dto.PortfolioImportJobDetailsDTO details =
+                new com.datagami.rentaxis.api.dto.PortfolioImportJobDetailsDTO();
+        details.setWarnings(new java.util.ArrayList<>(List.of(w)));
+        assertThat(details.getWarnings().get(0).getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+
+        ImportErrorDTO w2 = new ImportErrorDTO("Units", 3, "UnitNumber", "also ERROR");
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview plan =
+                new com.datagami.rentaxis.core.service.importpreview.ImportPlan().finish(List.of(), List.of(w2));
+        assertThat(plan.canApprove()).isTrue();
+        assertThat(plan.warnings().get(0).getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+    }
+
+    // ---- 15 Dec 2026: an existing property left off the Properties sheet ----
+
+    private static Workbook withoutPropertiesRow() {
+        Workbook wb = buildLegacyWorkbook();
+        wb.getSheet("Properties").removeRow(wb.getSheet("Properties").getRow(1));
+        return wb;
+    }
+
+    @Test
+    void anExistingPropertyOnlyTheUnitsAndContractsRowsName_isUsedWithOneWarning() {
+        existingProperty("Marina Heights");
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(withoutPropertiesRow());
+
+        assertThat(out.errors()).isEmpty();
+        assertThat(out.warnings()).filteredOn(w -> "PropertyName".equals(w.getField()))
+                .singleElement().satisfies(w -> {
+                    assertThat(w.getSheet()).isEqualTo("Units");
+                    assertThat(w.getRow()).isEqualTo(2);
+                    assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+                    assertThat(w.getMessage()).isEqualTo(
+                            com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedProperty("Marina Heights"));
+                });
+        // Looked up in this organisation only.
+        org.mockito.Mockito.verify(propertyRepository, org.mockito.Mockito.atLeastOnce())
+                .findByTenantIdAndNameEnLowerIn(org.mockito.ArgumentMatchers.eq(tenantId),
+                        org.mockito.ArgumentMatchers.argThat(c -> c.contains("marina heights")));
+    }
+
+    @Test
+    void aPropertyOnNeitherTheSheetNorTheOrganisation_isRefusedSayingWhatToDo() {
+        List<ImportErrorDTO> errors = service.validateAll(withoutPropertiesRow()).errors();
+        String msg = "Property 'Marina Heights' is not on the Properties sheet and does not exist yet."
+                + " Add it to the Properties sheet.";
+        assertThat(errors).anySatisfy(e -> {
+            assertThat(e.getSheet()).isEqualTo("Units");
+            assertThat(e.getMessage()).isEqualTo(msg);
+        });
+        assertThat(errors).anySatisfy(e -> {
+            assertThat(e.getSheet()).isEqualTo("Leases");
+            assertThat(e.getMessage()).isEqualTo(msg);
+        });
+    }
+
+    @Test
+    void aNameTwoExistingPropertiesShare_isRefusedOffTheSheetToo() {
+        Property a = existingProperty("Marina Heights");
+        Property b = new Property();
+        b.setId(UUID.randomUUID());
+        b.setNameEn("marina heights");
+        b.setTenantId(tenantId);
+        lenient().when(propertyRepository.findByTenantIdAndNameEnLowerIn(any(), anyCollection())).thenReturn(List.of(a, b));
+        assertThat(service.validateAll(withoutPropertiesRow()).errors())
+                .anySatisfy(e -> assertThat(e.getMessage()).contains("2 properties of this organisation are named"));
+    }
+
+    @Test
+    void aPropertiesRowOfOnlyNonBreakingSpacesIsSkipped_andTheUnitsUseTheExistingProperty() {
+        existingProperty("Marina Heights");
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Properties"), 1, "\u00A0", "\u2007", "\u00A0 \u202F", "", "\uFEFF", "\u200B");
+        setCell(wb, "Units", 1, "PropertyName", "\u00A0Marina Heights\u00A0");
+        setCell(wb, "Leases", 1, "PropertyName", "Marina Heights\u00A0");
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(wb);
+
+        assertThat(out.errors()).isEmpty();
+        assertThat(out.warnings()).filteredOn(w -> "PropertyName".equals(w.getField())).singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).isEqualTo(
+                        com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedProperty("Marina Heights")));
+        assertThat(SheetCells.clean("\u00A0 Tower A\u00A0\u202F")).isEqualTo("Tower A");
+        assertThat(SheetCells.clean("Tower\u00A0A")).as("inner spaces are kept").isEqualTo("Tower\u00A0A");
+        assertThat(SheetCells.isRowEmpty(wb.getSheet("Properties").getRow(1))).isTrue();
+    }
+
+    @Test
+    void aBlankPropertiesRowIsSkipped_butARowWithCellsAndNoNameIsStillAnError() {
+        existingProperty("Marina Heights");
+        Workbook blank = buildLegacyWorkbook();
+        writeRow(blank.getSheet("Properties"), 1, "", "", "", "", "", "");
+        assertThat(service.validateAll(blank).errors()).isEmpty();
+
+        Workbook named = buildLegacyWorkbook();
+        writeRow(named.getSheet("Properties"), 1, "", "", "DUBAI", "", "RESIDENTIAL", "");
+        assertThat(service.validateAll(named).errors()).anySatisfy(e -> {
+            assertThat(e.getSheet()).isEqualTo("Properties");
+            assertThat(e.getMessage()).isEqualTo("Property name is required");
+        });
+    }
+
     // ---- 1. existing property ----
 
     @Test
@@ -132,7 +266,7 @@ class PortfolioImportExistingDataTest {
         assertThat(out.warnings()).anySatisfy(w -> {
             assertThat(w.getSheet()).isEqualTo("Properties");
             assertThat(w.getRow()).isEqualTo(2);
-            assertThat(w.getMessage()).contains("uses existing property").contains("Marina Heights")
+            assertThat(w.getMessage()).contains("Property 'Marina Heights' already exists")
                     .contains("not changed");
         });
     }
@@ -141,7 +275,7 @@ class PortfolioImportExistingDataTest {
     void anExistingPropertyMatchesWhateverTheCase() {
         existingProperty("MARINA HEIGHTS");
         assertThat(service.validateAll(buildLegacyWorkbook()).warnings())
-                .anySatisfy(w -> assertThat(w.getMessage()).contains("uses existing property"));
+                .anySatisfy(w -> assertThat(w.getMessage()).contains("Property '").contains("already exists"));
     }
 
     @Test
@@ -183,7 +317,7 @@ class PortfolioImportExistingDataTest {
         assertThat(out.warnings()).anySatisfy(w -> {
             assertThat(w.getSheet()).isEqualTo("Units");
             assertThat(w.getRow()).isEqualTo(2);
-            assertThat(w.getMessage()).contains("uses existing unit 101").contains("not changed");
+            assertThat(w.getMessage()).contains("Unit 101 already exists").contains("not changed");
         });
     }
 
@@ -205,7 +339,7 @@ class PortfolioImportExistingDataTest {
         existingUnit(p, "Tower B", "101");
 
         assertThat(service.validateAll(buildLegacyWorkbook()).warnings())
-                .noneSatisfy(w -> assertThat(w.getMessage()).contains("uses existing unit"));
+                .noneSatisfy(w -> assertThat(w.getMessage()).startsWith("Unit ").contains("already exists"));
     }
 
     // PR #524 review: a reused unit marked anything but VACANT, with no open contract, is warned about.
@@ -292,7 +426,7 @@ class PortfolioImportExistingDataTest {
         assertThat(out.warnings()).anySatisfy(w -> {
             assertThat(w.getSheet()).isEqualTo("Renters");
             assertThat(w.getRow()).isEqualTo(2);
-            assertThat(w.getMessage()).contains("uses existing tenant").contains("ahmed@email.com");
+            assertThat(w.getMessage()).contains("Tenant '").contains("already exists with this email");
         });
         assertThat(out.warnings()).noneSatisfy(w -> assertThat(w.getMessage()).contains("names '"));
     }
@@ -449,8 +583,9 @@ class PortfolioImportExistingDataTest {
         List<ImportErrorDTO> errors = service.validateAll(wb).errors();
 
         assertThat(errors).anySatisfy(e -> {
-            assertThat(e.getSheet()).isEqualTo("Cheques");
-            assertThat(e.getField()).isEqualTo("Amount");
+            assertThat(e.getSheet()).isEqualTo("Leases");
+            assertThat(e.getRow()).isEqualTo(2);
+            assertThat(e.getField()).isEqualTo("Cheques");
             assertThat(e.getMessage())
                     .contains("unit 101 / ahmed@email.com (Leases row 2)")
                     .contains("rent total 60,000.00")

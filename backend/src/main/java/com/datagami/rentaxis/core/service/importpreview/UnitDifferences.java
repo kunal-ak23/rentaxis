@@ -36,7 +36,10 @@ public final class UnitDifferences {
                                                  String typedSize, BigDecimal rent, String dewa) {
         List<ImportPlan.Difference> out = new ArrayList<>();
         if (type != null && !type.isBlank()) {
-            String sheet = type.trim().toUpperCase(Locale.ROOT).replace(" ", "_");
+            // 15 Dec 2026: "1BHK" on the sheet is the BHK1 the unit holds, not a difference.
+            com.datagami.rentaxis.domain.entity.enums.UnitType parsed =
+                    com.datagami.rentaxis.domain.entity.enums.UnitType.parseOrNull(type);
+            String sheet = parsed != null ? parsed.name() : type.trim().toUpperCase(Locale.ROOT).replace(" ", "_");
             String held = stored.getType() == null ? "" : stored.getType().name();
             if (!sheet.equals(held)) out.add(new ImportPlan.Difference("UnitType", sheet, orNone(held)));
         }

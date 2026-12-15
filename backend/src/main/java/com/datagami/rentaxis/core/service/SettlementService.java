@@ -443,7 +443,119 @@ public class SettlementService {
                 forfeit.on(),
                 forfeitable,
                 money(forfeited),
-                money(penaltyAssessmentService.proposedOverstay(lease.getId())));
+                money(penaltyAssessmentService.proposedOverstay(lease.getId())),
+                terminationFigures(lease, schedule, register, receivedTotal, receivableBalance,
+                        instrumentsOutstanding, depositsHeld));
+    }
+
+    /**
+     * Client feedback, 14 Dec 2026: the figures of a terminated contract the way the
+     * client checks them by hand (see {@code SettlementStatementDTO.TerminationFigures}).
+     * Null for a contract that was not terminated.
+     *
+     * <p>Review #550: each figure is taken from the ledger on its own — the contract's
+     * {@code TCO}s (rent, VAT, other charges), the termination's {@code TCR} (advance,
+     * fees and VAT taken back), penalties ({@code PEN}) — and whatever else moved the
+     * tenant's account (a credit note, a write-off, a receipt off the register) is the
+     * {@code adjustments} line, not folded into the charges.</p>
+     */
+    private SettlementStatementDTO.TerminationFigures terminationFigures(
+            Lease lease, List<RecognitionEntryDTO> schedule, List<Cheque> register, BigDecimal collected,
+            BigDecimal receivableBalance, BigDecimal stillHeld, BigDecimal depositsHeld) {
+        LocalDate t = lease.getTerminatedOn();
+        if (t == null || lease.getStartDate() == null || lease.getEndDate() == null) return null;
+        UUID propertyId = propertyIdOf(lease);
+        UUID receivable = receivableAccountOf(lease);
+        // What the rent is worth to T: the schedule the termination cut, posted or still to post.
+        BigDecimal earned = money(schedule.stream()
+                .filter(r -> r.rent() && (r.status() == RecognitionStatus.POSTED || r.status() == RecognitionStatus.PLANNED))
+                .map(RecognitionEntryDTO::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+
+        // The accounts the contract's own postings name: where rent is deferred, and output VAT.
+        Set<UUID> rentAccounts = new HashSet<>();
+        if (leaseLines != null) {
+            leaseLines.findByLease_IdOrderBySeqNoAsc(lease.getId()).stream()
+                    .filter(l -> l.getChargeType() != null
+                            && l.getChargeType().getBehaviour() == com.datagami.rentaxis.domain.entity.enums.ChargeBehaviour.RENT
+                            && l.getCreditAccount() != null)
+                    .forEach(l -> rentAccounts.add(l.getCreditAccount().getId()));
+        }
+        addResolved(rentAccounts, AccountRole.ADVANCE_RENT, propertyId);
+        Set<UUID> vatAccounts = new HashSet<>();
+        addResolved(vatAccounts, AccountRole.OUTPUT_VAT, propertyId);
+        addResolved(vatAccounts, AccountRole.OUTPUT_VAT_DEFERRED, propertyId);
+        Set<UUID> vendorVat = new HashSet<>();
+        addResolved(vendorVat, AccountRole.ACQUISITION_CLEARING, propertyId);
+
+        List<com.datagami.rentaxis.api.dto.ledger.LedgerRowDTO> rows = ledgerQueryService.accountLedger(receivable,
+                new LedgerQueryService.LedgerFilter(null, null, null, null, lease.getId(), null)).rows();
+        BigDecimal contractRent = BigDecimal.ZERO, vatCharged = BigDecimal.ZERO, charges = BigDecimal.ZERO;
+        BigDecimal advanceReversed = BigDecimal.ZERO, vatReversed = BigDecimal.ZERO, feesReversed = BigDecimal.ZERO;
+        Map<UUID, BigDecimal> onReceivable = new java.util.LinkedHashMap<>();
+        for (var row : rows) {
+            BigDecimal net = nz(row.debit()).subtract(nz(row.credit()));
+            if (JournalDocType.PEN.name().equals(String.valueOf(row.docType()))) {
+                charges = charges.add(net);
+            } else if (JournalDocType.TCO.name().equals(String.valueOf(row.docType()))
+                    || row.entryId().equals(lease.getTerminationJournalId())) {
+                onReceivable.merge(row.entryId(), net, BigDecimal::add);
+            }
+        }
+        for (JournalEntry j : journalEntryRepository.findAllById(onReceivable.keySet())) {
+            BigDecimal toReceivable = onReceivable.get(j.getId());
+            BigDecimal rent = BigDecimal.ZERO, vat = BigDecimal.ZERO, vendor = BigDecimal.ZERO;
+            for (com.datagami.rentaxis.domain.entity.JournalLine l : j.getLines()) {
+                BigDecimal crMinusDr = nz(l.getCredit()).subtract(nz(l.getDebit()));
+                if (rentAccounts.contains(l.getAccountId())) rent = rent.add(crMinusDr);
+                else if (vatAccounts.contains(l.getAccountId())) vat = vat.add(crMinusDr);
+                else if (vendorVat.contains(l.getAccountId())) vendor = vendor.add(crMinusDr);
+            }
+            if (j.getId().equals(lease.getTerminationJournalId())) {
+                // The TCR debits what it takes back and credits the tenant's account.
+                advanceReversed = advanceReversed.add(rent.negate());
+                vatReversed = vatReversed.add(vat.negate()).add(vendor.negate());
+                feesReversed = feesReversed.add(toReceivable.negate().add(rent).add(vat).add(vendor));
+            } else {
+                // A TCO (or its reversal, sides swapped): rent, VAT, and everything else it billed.
+                contractRent = contractRent.add(rent);
+                vatCharged = vatCharged.add(vat);
+                charges = charges.add(toReceivable.subtract(rent).subtract(vat));
+            }
+        }
+
+        // Only the cheques this termination handed back: a credit addendum returns its own earlier.
+        String reason = com.datagami.rentaxis.core.service.lease.LeaseTerminationService.chequeReturnReason(t);
+        List<Cheque> returned = register.stream()
+                .filter(c -> c.getStatus() == ChequeStatus.RETURNED && c.getNotes() != null && c.getNotes().contains(reason))
+                .toList();
+        BigDecimal pdcsReturned = returned.stream().map(Cheque::getAmount).filter(a -> a != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal adjustments = money(receivableBalance).subtract(earned).subtract(charges).add(feesReversed)
+                .subtract(vatCharged).add(vatReversed).add(money(collected)).add(money(stillHeld));
+        return new SettlementStatementDTO.TerminationFigures(t,
+                (int) com.datagami.rentaxis.core.service.recognition.ProrationEngine.daysInclusive(
+                        lease.getStartDate(), lease.getEndDate()),
+                (int) com.datagami.rentaxis.core.service.recognition.ProrationEngine.daysInclusive(
+                        lease.getStartDate(), t.isAfter(lease.getEndDate()) ? lease.getEndDate() : t),
+                money(contractRent), earned, money(advanceReversed), money(feesReversed),
+                money(vatCharged), money(vatReversed), money(pdcsReturned), returned.size(),
+                money(charges), money(collected), money(stillHeld), money(adjustments),
+                money(receivableBalance), money(depositsHeld));
+    }
+
+    /**
+     * A role's leaf for the property, when the role is mapped. {@code resolveOrNull},
+     * never {@code resolve} in a try/catch: the proxied throw would mark this read's
+     * transaction rollback-only (see {@code AccountResolver.resolveOrNull}).
+     */
+    private void addResolved(Set<UUID> into, AccountRole role, UUID propertyId) {
+        Account a = accountResolver.resolveOrNull(role, propertyId);
+        if (a != null) into.add(a.getId());
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
     }
 
     /** Review #534 I1: the 422 code for a finalise while an overstay charge waits for approval. */
@@ -1305,6 +1417,7 @@ public class SettlementService {
         response.setForfeitDeposit(settlement.isForfeitDeposit());
         response.setForfeitAmount(settlement.getForfeitAmount());
         response.setDepositForfeited(settlement.getDepositForfeited());
+        response.setTerminationFigures(readFigures(settlement.getTerminationFigures()));
 
         // F14-61: the VAT on the recharges, by the statement's own rule. On a FINALIZED
         // row it is what the STL booked (a settlement finalized before VAT existed
@@ -1707,6 +1820,31 @@ public class SettlementService {
         settlement.setRefundAmount(statement.refundPayable());
         settlement.setBalanceDue(net.signum() < 0 ? net.negate() : BigDecimal.ZERO);
         settlement.setDepositForfeited(statement.depositForfeited());
+        // Review #550: frozen with the rest, so a finalised settlement keeps them.
+        settlement.setTerminationFigures(writeFigures(statement.terminationFigures()));
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper FIGURES_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                    .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                    .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+
+    private static String writeFigures(SettlementStatementDTO.TerminationFigures figures) {
+        if (figures == null) return null;
+        try {
+            return FIGURES_JSON.writeValueAsString(figures);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Could not store the termination figures", e);
+        }
+    }
+
+    private static SettlementStatementDTO.TerminationFigures readFigures(String json) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            return FIGURES_JSON.readValue(json, SettlementStatementDTO.TerminationFigures.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
     }
 
     private static String narration(DeductionLineDTO line) {

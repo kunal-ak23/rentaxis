@@ -1,5 +1,6 @@
 package com.datagami.rentaxis.core.service.importpreview;
 
+import com.datagami.rentaxis.api.dto.ImportErrorDTO;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.ImportJob;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -163,9 +165,20 @@ public class ImportPreviewService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void failed(UUID previewId, UUID tenantId) {
+        failed(previewId, tenantId, null);
+    }
+
+    /**
+     * {@link #failed(UUID, UUID)}, saying why (15 Dec 2026): {@code reason} is stored as
+     * the preview's one error (a plan that cannot be approved) and as the job's errors,
+     * so the screen shows a sentence rather than an empty FAILED.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void failed(UUID previewId, UUID tenantId, ImportErrorDTO reason) {
         previews.findByIdAndTenantId(previewId, tenantId).ifPresent(p -> {
             p.setStatus(ImportPreview.Status.FAILED);
             p.setFileBytes(null);
+            if (reason != null) p.setPreview(write(new ImportPlan().finish(List.of(reason), List.of())));
             previews.save(p);
             if (p.getImportJobId() != null) {
                 jobs.findById(p.getImportJobId()).filter(j -> tenantId.equals(j.getTenantId()))
@@ -173,6 +186,7 @@ public class ImportPreviewService {
                         .ifPresent(j -> {
                             j.setStatus("FAILED");
                             j.setCompletedAt(Instant.now());
+                            if (reason != null) j.setErrors(write(List.of(reason)));
                             jobs.save(j);
                         });
             }
@@ -233,12 +247,37 @@ public class ImportPreviewService {
     /** The approved import ran, or was refused as stale: either way the file is no longer kept. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finished(UUID previewId, UUID tenantId, boolean stale) {
+        finished(previewId, tenantId, stale, false);
+    }
+
+    /**
+     * The same; with {@code keepFile} (15 Dec 2026, partial import) the file stays until
+     * the preview expires, for the download of the rows that were not added.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void finished(UUID previewId, UUID tenantId, boolean stale, boolean keepFile) {
         previews.findByIdAndTenantId(previewId, tenantId).ifPresent(p -> {
             if (stale) p.setStatus(ImportPreview.Status.STALE);
-            p.setFileBytes(null);
+            if (!keepFile || stale) p.setFileBytes(null);
             previews.save(p);
         });
     }
+
+    /** A workbook preview's file and plan, for the not-added download; 404 once the file is gone. */
+    @Transactional(readOnly = true)
+    public FileAndPlan fileAndPlan(UUID previewId, ImportPreview.Kind kind) {
+        UUID tenantId = requireTenant();
+        ImportPreview p = previews.findByIdAndTenantId(previewId, tenantId)
+                .filter(x -> x.getKind() == kind)
+                .orElseThrow(() -> new NotFoundException("Import preview not found"));
+        ImportPlan.Preview plan = read(p.getPreview());
+        if (p.getFileBytes() == null || plan == null) {
+            throw new NotFoundException("The file of this import is no longer kept; upload it again.");
+        }
+        return new FileAndPlan(p.getFileBytes(), plan);
+    }
+
+    public record FileAndPlan(byte[] file, ImportPlan.Preview plan) {}
 
     // ------------------------------------------------------------------
     // the Units CSV: synchronous, no job

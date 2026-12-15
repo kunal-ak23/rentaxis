@@ -53,8 +53,19 @@ public class PortfolioImportService {
      * same async executor, same {@link ImportErrorDTO} shape and the same polling
      * endpoint — only the sheet set and the persist target differ. There is one
      * importer, with two sheet dialects, rather than two importers.</p>
+     *
+     * <p>15 Dec 2026: an Excel error cell ({@code #REF!}, or a formula whose result is
+     * one) anywhere the validators read is a row error naming its sheet, row and
+     * column ({@link SheetCells#recordErrorCells}), never an exception.</p>
      */
     public ValidationOutcome validateAll(Workbook workbook) {
+        try (SheetCells.ErrorCellRecorder cells = SheetCells.recordErrorCells()) {
+            ValidationOutcome outcome = validateReading(workbook);
+            return new ValidationOutcome(cells.errorsWith(outcome.errors()), outcome.warnings());
+        }
+    }
+
+    private ValidationOutcome validateReading(Workbook workbook) {
         if (ContractImportValidator.isV2Workbook(workbook)) {
             return withParkingSheet(workbook, contractValidator.validate(workbook));
         }
@@ -87,14 +98,17 @@ public class PortfolioImportService {
 
         // 7 Dec 2026 meeting: what the organisation already holds of the properties this
         // sheet names — used, not refused (PortfolioExisting).
+        // 15 Dec 2026: and the properties only the Units / Contracts / Cheques rows name,
+        // which the organisation may already have (knownProperty).
         PortfolioExisting existing = PortfolioExisting.load(TenantContextHolder.getTenantId(),
-                propertyRepository, unitRepository, sheetPropertyNames(propertiesSheet));
+                propertyRepository, unitRepository, PortfolioSheets.referencedPropertyNames(workbook));
+        Set<String> reusedOffSheet = new HashSet<>();
 
         // Validate Properties sheet
         validatePropertiesSheet(propertiesSheet, errors, warnings, propertyNames, existing);
 
         // Validate Units sheet
-        validateUnitsSheet(unitsSheet, errors, warnings, propertyNames, unitsByProperty, existing);
+        validateUnitsSheet(unitsSheet, errors, warnings, propertyNames, unitsByProperty, existing, reusedOffSheet);
 
         // Validate Renters sheet
         validateRentersSheet(rentersSheet, errors, renterEmails, renterNames, renterRows);
@@ -102,7 +116,8 @@ public class PortfolioImportService {
 
         // Validate Leases sheet (cross-sheet refs)
         validateLeasesSheet(leasesSheet, errors, warnings, propertyNames, unitsByProperty, renterEmails, leaseIndex,
-                commercialProperties(propertiesSheet, existing), existing);
+                commercialProperties(propertiesSheet, existing, PortfolioSheets.referencedPropertyNames(workbook)),
+                existing, reusedOffSheet);
 
         // Validate optional Cheques sheet against the lease index
         Sheet chequesSheet = workbook.getSheet("Cheques");
@@ -118,7 +133,17 @@ public class PortfolioImportService {
         return new ValidationOutcome(errors, warnings);
     }
 
-    public record ValidationOutcome(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {}
+    /**
+     * Errors block the import; warnings never do. Everything in {@code warnings} is
+     * stamped {@link ImportErrorDTO.Severity#WARNING} here (15 Dec 2026): a warning
+     * built with the four-argument constructor defaulted to ERROR, was stored that way
+     * in the job's result, and read to the client as an error.
+     */
+    public record ValidationOutcome(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        public ValidationOutcome {
+            ImportErrorDTO.markWarnings(warnings);
+        }
+    }
 
     private ParkingSheetResolver parkingSheetResolver;
 
@@ -180,8 +205,13 @@ public class PortfolioImportService {
      * Lower-cased names of the sheet's COMMERCIAL properties — where
      * RentVatApplicable defaults to true, as the persist phase reads it.
      */
-    private Set<String> commercialProperties(Sheet sheet, PortfolioExisting existing) {
+    private Set<String> commercialProperties(Sheet sheet, PortfolioExisting existing, Set<String> referenced) {
         Set<String> out = new HashSet<>();
+        // 15 Dec 2026: an existing property named only on the Units / Contracts rows.
+        for (String name : referenced) {
+            Property held = existing.property(name);
+            if (held != null && held.getType() == PropertyType.COMMERCIAL) out.add(name.toLowerCase());
+        }
         for (int i = 1; i <= sheet.getLastRowNum(); i++) {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
@@ -199,16 +229,42 @@ public class PortfolioImportService {
         return out;
     }
 
-    /** The non-blank names in the Properties sheet's first column. */
-    private static Set<String> sheetPropertyNames(Sheet sheet) {
-        Set<String> out = new LinkedHashSet<>();
-        for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-            Row row = sheet.getRow(i);
-            if (row == null || SheetCells.isRowEmpty(row)) continue;
-            String name = SheetCells.getCellString(row, 0);
-            if (!name.isEmpty()) out.add(name);
+    /**
+     * 15 Dec 2026: whether a Units or Tenancy Contracts row's property is one the import
+     * knows. On the Properties sheet, it is; otherwise the organisation's one property
+     * of that name (case ignored; tenant-scoped through {@link PortfolioExisting}) is
+     * used, with the same reassuring warning a Properties row gets, once per property.
+     * A property that is on neither is refused, and so is a name two of the
+     * organisation's properties share.
+     */
+    private static boolean knownProperty(String sheet, int rowNum, String propertyName, Set<String> propertyNames,
+                                         PortfolioExisting existing, Set<String> reusedOffSheet,
+                                         List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        if (propertyNames.contains(propertyName)) return true;
+        int named = existing.propertiesNamed(propertyName);
+        if (named > 1) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, "PropertyName", named
+                    + " properties of this organisation are named '" + propertyName + "', so the sheet cannot say which"
+                    + " one it adds to. Rename one of them first."));
+            return false;
         }
-        return out;
+        Property held = existing.property(propertyName);
+        if (held == null) {
+            errors.add(new ImportErrorDTO(sheet, rowNum, "PropertyName", notOnSheet(propertyName)));
+            return false;
+        }
+        propertyNames.add(propertyName);
+        if (reusedOffSheet.add(propertyName.trim().toLowerCase(Locale.ROOT))) {
+            warnings.add(ImportErrorDTO.warning(sheet, rowNum, "PropertyName",
+                    com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedProperty(held.getNameEn())));
+        }
+        return true;
+    }
+
+    /** A property neither on the Properties sheet nor in the organisation. */
+    static String notOnSheet(String propertyName) {
+        return "Property '" + propertyName + "' is not on the Properties sheet and does not exist yet."
+                + " Add it to the Properties sheet.";
     }
 
     private void validatePropertiesSheet(Sheet sheet, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings,
@@ -237,9 +293,9 @@ public class PortfolioImportService {
             } else if (existing.property(nameEn) != null) {
                 // 7 Dec 2026 meeting: used, not refused. Its own fields are not touched, so
                 // its Emirate and Type need not be on the row at all.
-                warnings.add(new ImportErrorDTO("Properties", rowNum, "PropertyName",
-                        "'" + nameEn + "' uses existing property '" + existing.property(nameEn).getNameEn()
-                                + "': the sheet's units are added to it, and its details are not changed"));
+                warnings.add(ImportErrorDTO.warning("Properties", rowNum, "PropertyName",
+                        com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedProperty(
+                                existing.property(nameEn).getNameEn())));
                 continue;
             }
 
@@ -259,8 +315,7 @@ public class PortfolioImportService {
 
     private void validateUnitsSheet(Sheet sheet, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings,
                                     Set<String> propertyNames, Map<String, Set<String>> unitsByProperty,
-                                    PortfolioExisting existing) {
-        Set<String> validUnitTypes = Arrays.stream(UnitType.values()).map(Enum::name).collect(Collectors.toSet());
+                                    PortfolioExisting existing, Set<String> reusedOffSheet) {
         Set<String> seenDewa = new HashSet<>();
         Map<String, Integer> dewaRows = new LinkedHashMap<>();
         Map<Integer, UUID> reusedUnitByRow = new HashMap<>();
@@ -283,8 +338,8 @@ public class PortfolioImportService {
 
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName", "Property name is required"));
-            } else if (!propertyNames.contains(propertyName)) {
-                errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName", "Property '" + propertyName + "' not found in Properties sheet"));
+            } else {
+                knownProperty("Units", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings);
             }
 
             if (unitNumber.isEmpty()) {
@@ -303,16 +358,14 @@ public class PortfolioImportService {
                         // 7 Dec 2026 meeting: the same unit, used rather than duplicated.
                         reusedUnitByRow.put(rowNum, held.getId());
                         reusedUnits.put(rowNum, held);
-                        warnings.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", "Unit " + unitNumber
-                                + (buildingName.isEmpty() ? "" : " (" + buildingName + ")") + " of '" + propertyName
-                                + "' uses existing unit " + held.getUnitNumber()
-                                + ": its details (type, size, rent, DEWA number) are not changed"));
+                        warnings.add(ImportErrorDTO.warning("Units", rowNum, "UnitNumber",
+                                com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedUnit(held.getUnitNumber())));
                     }
                 }
             }
 
-            if (!unitType.isEmpty() && !validUnitTypes.contains(unitType.toUpperCase())) {
-                errors.add(new ImportErrorDTO("Units", rowNum, "UnitType", "Invalid unit type: " + unitType + ". Valid: " + validUnitTypes));
+            if (!unitType.isEmpty() && UnitType.parseOrNull(unitType) == null) {
+                errors.add(new ImportErrorDTO("Units", rowNum, "UnitType", UnitType.invalidMessage(unitType)));
             }
 
             // Size and AreaUnit (changeset 209): numeric, positive, and the square feet it
@@ -432,7 +485,7 @@ public class PortfolioImportService {
                                      Set<String> renterEmails,
                                      Map<String, LeaseRowSummary> leaseIndex,
                                      Set<String> commercialProperties,
-                                     PortfolioExisting existing) {
+                                     PortfolioExisting existing, Set<String> reusedOffSheet) {
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
         ContractClashes clashes = new ContractClashes(existing, sheet, hi);
 
@@ -440,6 +493,10 @@ public class PortfolioImportService {
             Row row = sheet.getRow(i);
             if (row == null || isRowEmpty(row)) continue;
             int rowNum = i + 1;
+            if (PortfolioSheets.vacantContract(row, hi)) {
+                warnings.add(ImportErrorDTO.warning("Leases", rowNum, "RenterEmail", PortfolioSheets.VACANT_CONTRACT));
+                continue;
+            }
 
             String propertyName = cell(row, hi, "PropertyName");
             String buildingName = cell(row, hi, "BuildingName");
@@ -455,8 +512,8 @@ public class PortfolioImportService {
             // Cross-sheet: property+unit
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Leases", rowNum, "PropertyName", "Property name is required"));
-            } else if (!propertyNames.contains(propertyName)) {
-                errors.add(new ImportErrorDTO("Leases", rowNum, "PropertyName", "Property '" + propertyName + "' not found in Properties sheet"));
+            } else {
+                knownProperty("Leases", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings);
             }
 
             if (unitNumber.isEmpty()) {
@@ -793,6 +850,10 @@ public class PortfolioImportService {
             Row row = sheet.getRow(r);
             if (row == null || isRowEmpty(row)) continue;
             int rowNum = r + 1;
+            if (PortfolioSheets.vacantCheque(row, hi)) {
+                warnings.add(ImportErrorDTO.warning("Cheques", rowNum, "RenterEmail", PortfolioSheets.VACANT_CHEQUE));
+                continue;
+            }
 
             String pname = cell(row, hi, "PropertyName");
             String unum = cell(row, hi, "UnitNumber");
@@ -919,9 +980,14 @@ public class PortfolioImportService {
         // PortfolioImportPersistService.contractRent).
         for (String key : chequedLeases) {
             BigDecimal sum = sumByLease.getOrDefault(key, BigDecimal.ZERO);
-            String problem = sheetTotalProblem(sum, leaseIndex.get(key));
+            LeaseRowSummary lease = leaseIndex.get(key);
+            String problem = sheetTotalProblem(sum, lease);
             if (problem != null) {
-                errors.add(ImportErrorDTO.file("Cheques", "Amount", problem));
+                // 15 Dec 2026 (partial import): on the contract's own row, which is what
+                // is not imported (with all its cheques) until the rows add up.
+                errors.add(lease.leaseRow() > 0
+                        ? new ImportErrorDTO("Leases", lease.leaseRow(), "Cheques", problem)
+                        : ImportErrorDTO.file("Cheques", "Amount", problem));
             }
         }
     }
@@ -1012,13 +1078,13 @@ public class PortfolioImportService {
             String sheetName = e.getValue();
             if (sheetName != null && !sheetName.isBlank()
                     && !com.datagami.rentaxis.core.service.cutover.CutoverRenterMatcher.sameName(r.getNameEn(), sheetName)) {
-                warnings.add(new ImportErrorDTO("Renters", rowNum, "Name", "The email '" + e.getKey()
-                        + "' belongs to the existing tenant '" + r.getNameEn() + "', but this row names '"
-                        + sheetName.trim() + "'. The existing tenant is used and is not changed;"
-                        + " if this is somebody else, give them an email of their own."));
+                warnings.add(ImportErrorDTO.warning("Renters", rowNum, "Name", "The email '" + e.getKey()
+                        + "' belongs to the existing tenant '" + r.getNameEn() + "', so that tenant is used, not"
+                        + " created again, and their details are not changed. This row names '" + sheetName.trim()
+                        + "': if that is somebody else, give them an email of their own."));
             } else {
-                warnings.add(new ImportErrorDTO("Renters", rowNum, "Email", "'" + e.getKey()
-                        + "' uses existing tenant '" + r.getNameEn() + "': their details are not changed"));
+                warnings.add(ImportErrorDTO.warning("Renters", rowNum, "Email",
+                        com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedTenant(r.getNameEn())));
             }
         }
     }
@@ -1046,21 +1112,75 @@ public class PortfolioImportService {
         if (tenantId == null) {
             throw new IllegalStateException("Import preview ran without a tenant context; refusing unscoped reads");
         }
-        if (cutover || ContractImportValidator.isV2Workbook(workbook)) {
-            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
-                    new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
-            ValidationOutcome outcome = withParkingSheet(workbook, contractValidator.validate(workbook, plan));
-            List<ImportErrorDTO> errors = new ArrayList<>(outcome.errors());
-            planner.planParking(plan, workbook, tenantId, errors);
-            return plan.finish(errors, outcome.warnings());
+        // 15 Dec 2026: Excel error cells read by the validators or the planner become
+        // row errors (SheetCells.recordErrorCells), so the preview is READY and blocked.
+        try (SheetCells.ErrorCellRecorder cells = SheetCells.recordErrorCells()) {
+            if (cutover || ContractImportValidator.isV2Workbook(workbook)) {
+                com.datagami.rentaxis.core.service.importpreview.ImportPlan plan =
+                        new com.datagami.rentaxis.core.service.importpreview.ImportPlan();
+                ValidationOutcome outcome = withParkingSheet(workbook, contractValidator.validate(workbook, plan));
+                List<ImportErrorDTO> errors = new ArrayList<>(outcome.errors());
+                planner.planParking(plan, workbook, tenantId, errors);
+                return plan.finish(cells.errorsWith(errors), outcome.warnings());
+            }
+            ValidationOutcome outcome = validateAll(workbook);
+            com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planPortfolio(workbook, tenantId);
+            // 15 Dec 2026 (partial import): the rows in error, and the rows that need them,
+            // are left out of the workbook; Approve imports the rest.
+            List<ImportErrorDTO> errors = new ArrayList<>(cells.errorsWith(outcome.errors()));
+            Set<PartialImport.Ref> leftOut = new LinkedHashSet<>();
+            boolean wholeFile = leaveOut(workbook, errors, leftOut);
+            if (!wholeFile && !leftOut.isEmpty()) {
+                plan = com.datagami.rentaxis.core.service.importpreview.ImportPlan.partial(plan,
+                        planPortfolio(workbook, tenantId),
+                        (sheet, row) -> row != null && leftOut.contains(new PartialImport.Ref(sheet, row)));
+            }
+            return plan.finishPartial(errors, outcome.warnings(), wholeFile);
         }
-        ValidationOutcome outcome = validateAll(workbook);
+    }
+
+    private com.datagami.rentaxis.core.service.importpreview.ImportPlan planPortfolio(Workbook workbook, UUID tenantId) {
         com.datagami.rentaxis.core.service.importpreview.ImportPlan plan = planner.planPortfolio(workbook, tenantId);
         Sheet tenants = PortfolioSheets.tenants(workbook);
         Sheet contracts = PortfolioSheets.contracts(workbook);
         if (tenants != null) plan.relabel(PortfolioSheets.TENANTS_OLD, tenants.getSheetName());
         if (contracts != null) plan.relabel(PortfolioSheets.CONTRACTS_OLD, contracts.getSheetName());
-        return plan.finish(outcome.errors(), outcome.warnings());
+        return plan;
+    }
+
+    /**
+     * 15 Dec 2026 (partial import, {@link PartialImport}): takes out of {@code workbook}
+     * every row {@code errors} names and every row that needs one of them, then validates
+     * what is left again, until nothing more is refused. Every row taken out is added to
+     * {@code leftOut}; a "Not added: …" error for each row taken out for another row's
+     * sake, and what the later rounds refuse, are added to {@code errors}.
+     *
+     * @return true when an error names no row that can be left out on its own (a missing
+     *         sheet, a whole-file problem): then nothing is imported, and the workbook is
+     *         as it was
+     */
+    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut) {
+        PartialImport.Graph graph = PartialImport.graph(workbook);
+        List<ImportErrorDTO> pending = List.copyOf(errors);
+        for (int round = 0; round < 20; round++) {
+            List<PartialImport.Ref> roots = new ArrayList<>();
+            for (ImportErrorDTO e : pending) {
+                if (e.getRow() == null || e.getRow() < 2 || !graph.knows(e.getSheet())) {
+                    return true;
+                }
+                PartialImport.Ref r = new PartialImport.Ref(e.getSheet(), e.getRow());
+                if (leftOut.add(r)) roots.add(r);
+            }
+            if (roots.isEmpty()) return false;
+            errors.addAll(PartialImport.spread(graph, leftOut, roots));
+            PartialImport.remove(workbook, leftOut);
+            pending = validateAll(workbook).errors().stream()
+                    .filter(e -> e.getRow() == null || !leftOut.contains(new PartialImport.Ref(e.getSheet(), e.getRow())))
+                    .toList();
+            errors.addAll(pending);
+        }
+        // Never settled: refuse the file rather than import a guess.
+        return true;
     }
 
     /** The preview of a staged workbook, on the import executor. Writes nothing but the preview row. */
@@ -1081,8 +1201,11 @@ public class PortfolioImportService {
             previews.ready(previewId, tenantId, plan,
                     com.datagami.rentaxis.core.service.importpreview.ImportPlan.fingerprint(bytes, plan));
         } catch (Exception e) {
+            // 15 Dec 2026: never silent. The preview and its job carry a sentence the
+            // screen shows (with a reference the log holds the detail under).
             log.warn("Import preview {} failed", previewId, e);
-            previews.failed(previewId, tenantId);
+            previews.failed(previewId, tenantId, ImportFailures.fileError(e, ImportFailures.Kind.PREVIEW, log,
+                    "Import preview " + previewId, "General", "File"));
         } finally {
             TenantContextHolder.clear();
         }
@@ -1167,6 +1290,8 @@ public class PortfolioImportService {
 
             long started = System.nanoTime();
             ValidationOutcome outcome;
+            // The rows a partial import left out, and why (15 Dec 2026).
+            List<ImportErrorDTO> notAdded = List.of();
             if (approval != null) {
                 // Ruling 10 Dec 2026: the plan again, of the same bytes against the
                 // database as it is now. Anything the import would do differently from
@@ -1184,7 +1309,25 @@ public class PortfolioImportService {
                     previews.finished(approval.previewId(), tenantId, true);
                     return;
                 }
-                outcome = new ValidationOutcome(again.errors(), again.warnings());
+                if (again.partial()) {
+                    // 15 Dec 2026: preview() has left the not-added rows out of `workbook`;
+                    // the rest is imported. Refused only when nothing is left.
+                    if (!again.canApprove()) {
+                        outcome = new ValidationOutcome(again.errors(), again.warnings());
+                    } else {
+                        notAdded = again.errors();
+                        Set<String> notAddedRows = new HashSet<>();
+                        for (com.datagami.rentaxis.core.service.importpreview.ImportPlan.Row r : again.rows()) {
+                            if (r.action() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.ERROR) {
+                                notAddedRows.add(r.sheet() + "#" + r.row());
+                            }
+                        }
+                        outcome = new ValidationOutcome(List.of(), new ArrayList<>(again.warnings().stream()
+                                .filter(w -> !notAddedRows.contains(w.getSheet() + "#" + w.getRow())).toList()));
+                    }
+                } else {
+                    outcome = new ValidationOutcome(again.errors(), again.warnings());
+                }
             } else {
                 if (forceCutover) {
                     // The cut-over door without a preview: the same checks the preview
@@ -1228,12 +1371,17 @@ public class PortfolioImportService {
                 long postStarted = System.nanoTime();
                 postRequestedLeases(persisted, job, auth);
                 postedMs = (System.nanoTime() - postStarted) / 1_000_000;
+                if (!notAdded.isEmpty()) {
+                    persisted.details().setNotAdded(new ArrayList<>(notAdded));
+                    job.setErrors(objectMapper.writeValueAsString(persisted.details()));
+                }
             }
 
             job.setStatus("COMPLETED");
             job.setCompletedAt(Instant.now());
             importJobRepository.save(job);
-            if (approval != null) previews.finished(approval.previewId(), tenantId, false);
+            // The file is kept (until the preview expires) while there are rows to download.
+            if (approval != null) previews.finished(approval.previewId(), tenantId, false, !notAdded.isEmpty());
 
             // The phase split is there so a slow import says which half was slow (S19-01).
             log.info("Portfolio import completed: jobId={}, properties={}, units={}, leases={}, schedules={},"

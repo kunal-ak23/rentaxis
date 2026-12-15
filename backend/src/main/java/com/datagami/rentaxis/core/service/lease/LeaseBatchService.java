@@ -235,7 +235,8 @@ public class LeaseBatchService {
         for (UUID leaseId : distinct(r.leaseIds())) {
             rows.add(run(readRowTx, leaseId, id -> {
                 LocalDate t = dateFor(id, r.terminationDate());
-                TerminationPreviewDTO preview = terminationService.preview(id, t);
+                // 14 Dec 2026: back-dating into a closed period is one contract at a time, not in bulk.
+                TerminationPreviewDTO preview = terminationService.preview(id, t, false);
                 return new LeaseBatch.TerminatePreviewRow(id, true, t, preview, null, null, null);
             }, (code, args, message) ->
                     new LeaseBatch.TerminatePreviewRow(leaseId, false, null, null, code, args, message)));
@@ -256,7 +257,7 @@ public class LeaseBatchService {
                 LeaseBatch.ChequeSplit split = r.splits() == null ? null : r.splits().get(id);
                 LeaseDTO ended = terminationService.terminate(id, new TerminateLeaseRequest(t,
                         split == null ? null : split.returnChequeIds(), split == null ? null : split.keepChequeIds(),
-                        r.notes() == null || r.notes().isBlank() ? null : r.notes().trim()), byUser);
+                        r.notes() == null || r.notes().isBlank() ? null : r.notes().trim()), byUser, false);
                 return new LeaseBatch.TerminateRow(id, true, t, ended.getStatus() == null ? null : ended.getStatus().name(),
                         ended.getTerminationJournalId(), null, null, null);
             }, (code, args, message) ->

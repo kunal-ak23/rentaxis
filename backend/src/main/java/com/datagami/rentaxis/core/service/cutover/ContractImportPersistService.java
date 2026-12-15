@@ -472,7 +472,7 @@ public class ContractImportPersistService {
             // VACANT, and it stays that way until the batch posts: a DRAFT lease
             // reserves nothing, exactly as a lease drafted in the wizard does not.
             u.setStatus(UnitStatus.VACANT);
-            if (!unitType.isEmpty()) u.setType(enumOf(UnitType.class, unitType));
+            if (!unitType.isEmpty()) u.setType(UnitType.parseOrNull(unitType));
             // Always square feet in size_sqft; the unit it was typed in kept for display.
             // Rounded to 0.01 the way the validator rounded it (PR #524 review), not dropped.
             u.setSizeSqft(cols.sizeSqft(cells, "Units", i + 1, new ArrayList<>(), new ArrayList<>()));

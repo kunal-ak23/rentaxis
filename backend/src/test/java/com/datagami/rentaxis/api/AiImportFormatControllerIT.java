@@ -126,13 +126,13 @@ class AiImportFormatControllerIT extends AbstractPostgresIT {
         // Since #524 (7 Dec meeting) an existing property is reused, not refused: the
         // organisation that holds the name sees the reuse warning, the other does not.
         assertThat(inA.path("valid").asBoolean()).as(inA.toString()).isTrue();
-        assertThat(inA.path("warnings").toString()).contains("uses existing property");
+        assertThat(inA.path("warnings").toString()).contains("already exists, so it is used");
 
         long before = propertyRepo.findAll().stream().filter(p -> orgB.equals(p.getTenantId())).count();
         JsonNode inB = body(call("POST", BASE + "/validate", user(UserRole.TENANT_ADMIN, orgB),
                 file("formatted.xlsx", workbook)), HttpStatus.OK);
         assertThat(inB.path("errors").toString()).doesNotContain("already exists");
-        assertThat(inB.path("warnings").toString()).doesNotContain("uses existing property");
+        assertThat(inB.path("warnings").toString()).doesNotContain("already exists, so it is used");
         assertThat(inB.path("valid").asBoolean()).as(inB.toString()).isTrue();
         assertThat(propertyRepo.findAll().stream().filter(p -> orgB.equals(p.getTenantId())).count())
                 .as("a dry run persists nothing").isEqualTo(before);

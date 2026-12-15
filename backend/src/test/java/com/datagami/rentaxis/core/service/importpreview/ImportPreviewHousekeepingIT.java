@@ -109,6 +109,29 @@ class ImportPreviewHousekeepingIT extends AbstractPostgresIT {
         assertThat(jobs.findById(p.getImportJobId()).orElseThrow().getStatus()).isEqualTo("FAILED");
     }
 
+    /** 15 Dec 2026: a preview that failed says why, on the preview and on its job. */
+    @Test
+    void aFailedPreviewKeepsItsReason() {
+        UUID t = tenant("Failed-");
+        ImportPreview p = start();
+        com.datagami.rentaxis.api.dto.ImportErrorDTO reason = com.datagami.rentaxis.api.dto.ImportErrorDTO.file(
+                "General", "File", "The preview could not be completed — reference ABCD1234");
+        reason.setCode("preview.failedRef");
+        reason.setArgs(java.util.Map.of("reference", "ABCD1234"));
+        previews.failed(p.getId(), t, reason);
+        ImportPreview after = previewRepo.findByIdAndTenantId(p.getId(), t).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(ImportPreview.Status.FAILED);
+        ImportPlan.Preview plan = ImportPreviewService.read(after.getPreview());
+        assertThat(plan.canApprove()).isFalse();
+        assertThat(plan.errors()).singleElement().satisfies(e -> {
+            assertThat(e.getMessage()).isEqualTo("The preview could not be completed — reference ABCD1234");
+            assertThat(e.getCode()).isEqualTo("preview.failedRef");
+        });
+        com.datagami.rentaxis.domain.entity.ImportJob job = jobs.findById(p.getImportJobId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo("FAILED");
+        assertThat(job.getErrors()).contains("reference ABCD1234").contains("preview.failedRef");
+    }
+
     @Test
     void anApproveTheExecutorRefusedCanBePressedAgain() {
         UUID t = tenant("Retry-");

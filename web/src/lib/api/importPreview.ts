@@ -48,6 +48,7 @@ export type PreviewIssue = {
     message: string;
     severity?: string | null;
     code?: string | null;
+    args?: Record<string, string> | null;
 };
 
 export type PreviewPlan = {
@@ -58,6 +59,12 @@ export type PreviewPlan = {
     errors: PreviewIssue[];
     warnings: PreviewIssue[];
     canApprove: boolean;
+    /**
+     * Partial import (15 Dec 2026), portfolio workbook only: Approve imports the rows
+     * that will be added and leaves the ERROR rows (and the rows that need them) out.
+     * Missing or false: every error blocks Approve, as before.
+     */
+    partial?: boolean;
 };
 
 export type PreviewStatus = "PREVIEWING" | "READY" | "APPROVED" | "CANCELLED" | "STALE" | "FAILED";
@@ -74,6 +81,15 @@ export type ImportPreview = {
     result: Record<string, unknown> | null;
 };
 
+/**
+ * Why a preview FAILED (15 Dec 2026): the server stores the reason as the plan's one
+ * error (`preview.failedRef` with a `reference`). Null when it stored none.
+ */
+export function previewFailure(p: ImportPreview): PreviewIssue | null {
+    if (p.status !== "FAILED") return null;
+    return p.plan?.errors?.[0] ?? null;
+}
+
 /** The stable code of a refusal (`import.previewStale`, …), when the body carries one. */
 export function refusalCode(e: unknown): string | null {
     if (!(e instanceof ApiError) || !e.body) return null;
@@ -86,6 +102,61 @@ export function refusalCode(e: unknown): string | null {
 }
 
 export const STALE_CODE = "import.previewStale";
+
+/** The issue code of a row left out because a row it needs is not added. */
+export const NOT_ADDED_CODE = "import.notAdded";
+
+/** Cascade sentences in `row.errors` start with this (the server's English). */
+export const NOT_ADDED_PREFIX = "Not added:";
+
+/** A row the import left out (job status `notAdded`, 15 Dec 2026). */
+export type NotAddedRow = {
+    sheet: string;
+    row: number | null;
+    field: string | null;
+    message: string;
+    code?: string | null;
+    args?: Record<string, string> | null;
+};
+
+/**
+ * What a partial Approve does, from the plan's summary: `add` rows created or reused,
+ * `skip` rows left out (errors) or already in the system.
+ */
+export function partialCounts(plan: PreviewPlan): { add: number; skip: number } {
+    let add = 0;
+    let skip = 0;
+    for (const c of Object.values(plan.summary)) {
+        if (!c) continue;
+        add += c.create + c.reuse;
+        skip += c.error + c.skip;
+    }
+    return { add, skip };
+}
+
+/** The not-added rows of a portfolio preview, as a workbook with a Reason column. */
+export function notAddedUrl(previewId: string): string {
+    return `${BASE}/import/portfolio/preview/${encodeURIComponent(previewId)}/not-added`;
+}
+
+export const NOT_ADDED_FILE_NAME = "not-added-rows.xlsx";
+
+/**
+ * Fetches the not-added rows and saves them as `not-added-rows.xlsx`. Throws an
+ * {@link ApiError} on a refusal: 404 when there is nothing to download or the
+ * preview's file is no longer kept (24 h).
+ */
+export async function downloadNotAddedRows(previewId: string): Promise<void> {
+    const res = await fetch(notAddedUrl(previewId));
+    await throwIfNotOk(res);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = NOT_ADDED_FILE_NAME;
+    a.click();
+    URL.revokeObjectURL(url);
+}
 
 async function postFile<T>(path: string, fields: Record<string, string | undefined>, file: File): Promise<T> {
     const fd = new FormData();

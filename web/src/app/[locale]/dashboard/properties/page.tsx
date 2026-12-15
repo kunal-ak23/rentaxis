@@ -13,7 +13,7 @@ import { hasPermission, type UserRole } from "@/lib/rbac";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
 import { AiFormatPanel } from "@/components/import/AiFormatPanel";
 import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
-import { importPreviewApi, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
+import { downloadNotAddedRows, importPreviewApi, previewFailure, refusalCode, waitForPreview, type ImportPreview, type NotAddedRow } from "@/lib/api/importPreview";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
@@ -164,6 +164,9 @@ function PropertiesPageInner() {
     const [portfolioResult, setPortfolioResult] = useState<any>(null);
     const [portfolioUploading, setPortfolioUploading] = useState(false);
     const [portfolioTemplateError, setPortfolioTemplateError] = useState<string | null>(null);
+    // Partial import (15 Dec 2026): the not-added rows' download, after Approve.
+    const [notAddedDownloading, setNotAddedDownloading] = useState(false);
+    const [notAddedDownloadError, setNotAddedDownloadError] = useState<string | null>(null);
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
     useEffect(() => {
@@ -289,7 +292,11 @@ function PropertiesPageInner() {
                 setPortfolioStep("previewing");
                 const ready = await waitForPreview(importPreviewApi.portfolio.get, data.previewId);
                 if (ready.status !== "READY" || !ready.plan) {
-                    setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message: t("uploadFailed") }] });
+                    // 15 Dec 2026: a FAILED preview says why (with a reference), not just "Upload failed".
+                    const why = previewFailure(ready);
+                    const key = why?.code ? why.code.replace(/\./g, "_") : null;
+                    const message = key && tImportErr.has(key) ? tImportErr(key, why?.args ?? {}) : why?.message || t("uploadFailed");
+                    setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message }] });
                     setPortfolioStep("result");
                     return;
                 }
@@ -401,6 +408,20 @@ function PropertiesPageInner() {
         }
     };
 
+    // The preview stays in state after Approve, so the result step can fetch its not-added rows.
+    const downloadPortfolioNotAdded = async () => {
+        if (!portfolioPreview || notAddedDownloading) return;
+        setNotAddedDownloading(true);
+        setNotAddedDownloadError(null);
+        try {
+            await downloadNotAddedRows(portfolioPreview.previewId);
+        } catch {
+            setNotAddedDownloadError(t("notAddedDownloadFailed"));
+        } finally {
+            setNotAddedDownloading(false);
+        }
+    };
+
     const resetPortfolioImport = () => {
         if (pollingRef.current) {
             clearInterval(pollingRef.current);
@@ -415,7 +436,12 @@ function PropertiesPageInner() {
         setPortfolioTemplateError(null);
         setPortfolioPreview(null);
         setPortfolioPreviewError(null);
+        setNotAddedDownloadError(null);
     };
+
+    // Partial import (15 Dec 2026): rows a COMPLETED job left out; missing on older servers.
+    const portfolioNotAdded: NotAddedRow[] =
+        portfolioResult?.status === "COMPLETED" && Array.isArray(portfolioResult.notAdded) ? portfolioResult.notAdded : [];
 
     const filteredStats = stats.filter(s => {
         // A whitespace-only search (typed and not yet cleared, or a stray
@@ -855,6 +881,7 @@ function PropertiesPageInner() {
                                 fileName={portfolioPreview.fileName}
                                 approving={portfolioApproving}
                                 error={portfolioPreviewError}
+                                previewId={portfolioPreview.previewId}
                                 onApprove={approvePortfolioPreview}
                                 onCancel={cancelPortfolioPreview}
                             />
@@ -881,7 +908,9 @@ function PropertiesPageInner() {
                                             </div>
                                             <div>
                                                 <h2 className="text-lg font-bold text-success">{t("importSuccessful")}</h2>
-                                                <p className="text-xs text-muted font-medium">{t("portfolioImported")}</p>
+                                                <p className="text-xs text-muted font-medium">
+                                                    {portfolioNotAdded.length > 0 ? t("portfolioImportedPartial") : t("portfolioImported")}
+                                                </p>
                                             </div>
                                         </div>
 
@@ -916,6 +945,60 @@ function PropertiesPageInner() {
                                                 </div>
                                             ))}
                                         </div>
+
+                                        {portfolioNotAdded.length > 0 && (
+                                            <div className="mb-6 rounded-xl border border-warning/40 bg-warning/5 p-4" data-testid="portfolio-not-added">
+                                                <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
+                                                    <div>
+                                                        <h4 className="text-sm font-bold text-warning flex items-center gap-1.5">
+                                                            <AlertCircle size={14} className="shrink-0" />
+                                                            {t("notAddedTitle", { count: portfolioNotAdded.length })}
+                                                        </h4>
+                                                        <p className="text-xs text-muted mt-1">{t("notAddedExplain")}</p>
+                                                    </div>
+                                                    {portfolioPreview && (
+                                                        <button
+                                                            type="button"
+                                                            data-testid="portfolio-not-added-download"
+                                                            onClick={downloadPortfolioNotAdded}
+                                                            disabled={notAddedDownloading}
+                                                            className="cursor-pointer flex items-center gap-1.5 px-3 py-2 rounded-lg border border-warning/40 text-xs font-bold text-warning disabled:opacity-50"
+                                                        >
+                                                            {notAddedDownloading ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                                                            {t("notAddedDownload")}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {notAddedDownloadError && (
+                                                    <p className="text-xs text-error mb-2" role="alert" data-testid="portfolio-not-added-download-error">{notAddedDownloadError}</p>
+                                                )}
+                                                <div className="max-h-64 overflow-y-auto">
+                                                    {Object.entries(
+                                                        portfolioNotAdded.reduce((acc: Record<string, NotAddedRow[]>, r) => {
+                                                            (acc[r.sheet] = acc[r.sheet] || []).push(r);
+                                                            return acc;
+                                                        }, {})
+                                                    ).map(([sheet, rows]) => (
+                                                        <div key={sheet} className="mb-3" data-testid="portfolio-not-added-sheet">
+                                                            <h5 className="text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
+                                                                <FileSpreadsheet size={12} className="text-muted" />
+                                                                {sheetLabel(sheet)}
+                                                                <span className="text-[10px] text-warning font-medium">({rows.length})</span>
+                                                            </h5>
+                                                            <div className="space-y-1">
+                                                                {rows.map((r, i) => (
+                                                                    <div key={i} className="flex items-start gap-2 text-xs bg-surface border border-warning/20 rounded-lg px-3 py-2" data-testid="portfolio-not-added-row">
+                                                                        <span className="text-[10px] font-mono text-muted shrink-0">{rowLabel(r.row)}</span>
+                                                                        {r.field && <span className="text-[10px] font-semibold text-warning shrink-0">{r.field}:</span>}
+                                                                        <span className="text-foreground" dir="auto">{importErrorText(tImportErr, r as CodedMessage)}</span>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
 
                                         {portfolioResult.warnings && portfolioResult.warnings.length > 0 && (
                                             <div className="mb-6 max-h-64 overflow-y-auto">

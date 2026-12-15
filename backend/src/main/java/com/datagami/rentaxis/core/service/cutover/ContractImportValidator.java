@@ -559,8 +559,10 @@ public class ContractImportValidator {
                         building == null ? null : "Uses existing building '" + buildingName + "'", List.of(), building);
             }
             List<ImportErrorDTO> rowErrors = new ArrayList<>();
-            enumCell(cells.unitType(), UnitType.class, false,
-                    "Units", rowNum, "UnitType", rowErrors);
+            // 15 Dec 2026: the shared normaliser (1BHK, 1 Bedroom, PH, Shop, …), not the enum name only.
+            if (!cells.unitType().isBlank() && UnitType.parseOrNull(cells.unitType()) == null) {
+                rowErrors.add(new ImportErrorDTO("Units", rowNum, "UnitType", UnitType.invalidMessage(cells.unitType())));
+            }
             // PR #524 review: more than two decimals is rounded, with a warning, not refused.
             BigDecimal sizeSqft = cols.sizeSqft(cells, "Units", rowNum, rowErrors, warnings);
             numericCell(cells.expectedRent(), "Units", rowNum, "ExpectedRent", rowErrors);

@@ -141,6 +141,18 @@ public class RecognitionPoster {
      */
     @Transactional(propagation = Propagation.REQUIRED)
     public RecognitionEntryDTO postJoining(UUID entryId, UUID importBatchId) {
+        return postJoining(entryId, importBatchId, null);
+    }
+
+    /**
+     * The same posting, dated {@code entryDate} instead of the row's period end.
+     *
+     * <p>Client feedback, 14 Dec 2026: a termination back-dated into a closed month
+     * re-posts that month's cut amount on the first open day, since its own period end
+     * is inside the lock. Null keeps the period end (spec D13).</p>
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public RecognitionEntryDTO postJoining(UUID entryId, UUID importBatchId, java.time.LocalDate entryDate) {
         RecognitionEntry entry = lock(entryId);
         // Checked under the lock, which is the whole point: the loser of a race
         // blocks on the SELECT above and re-reads the winner's committed status here.
@@ -154,7 +166,7 @@ public class RecognitionPoster {
         boolean fee = segment.getIncomeAccountId() != null;
         JournalEntry cil = postingService.post(PostingRequest.ofPairs(
                 JournalDocType.CIL,
-                entry.getPeriodEnd(),
+                entryDate != null ? entryDate : entry.getPeriodEnd(),
                 (fee ? "Unearned charges adjustment – " : "Advance rent adjustment – ")
                         + MONTH.format(entry.getPeriodEnd()),
                 LeaseChequeRegistrar.dimensions(lease, null),

@@ -222,13 +222,10 @@ public class PropertyService {
                     continue;
                 }
 
-                if (!unitTypeStr.isEmpty()) {
-                    try {
-                        UnitType.valueOf(unitTypeStr);
-                    } catch (IllegalArgumentException e) {
-                        errors.add("Row " + rowNum + ": Invalid unit type '" + unitTypeStr + "'");
-                        continue;
-                    }
+                if (!unitTypeStr.isEmpty() && UnitType.parseOrNull(unitTypeStr) == null) {
+                    errors.add("Row " + rowNum + ": Invalid unit type '" + unitTypeStr + "'. Accepted: "
+                            + UnitType.ACCEPTED_SPELLINGS);
+                    continue;
                 }
 
                 String areaStr = areaCol >= 0 && parts.length > areaCol ? parts[areaCol].trim() : "";
@@ -392,7 +389,7 @@ public class PropertyService {
                 unit.setBuilding(buildingMap.get(row[0]));
             }
             unit.setUnitNumber(UnitRules.display(row[1]));
-            if (!row[2].isEmpty()) unit.setType(UnitType.valueOf(row[2]));
+            if (!row[2].isEmpty()) unit.setType(UnitType.parseOrNull(row[2]));
             if (!row[3].isEmpty()) unit.setSizeSqft(new BigDecimal(row[3]));
             if (!row[4].isEmpty()) unit.setExpectedRent(new BigDecimal(row[4]));
             if (!row[5].isEmpty()) {

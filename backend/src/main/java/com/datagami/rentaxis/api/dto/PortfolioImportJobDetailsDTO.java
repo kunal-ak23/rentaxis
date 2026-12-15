@@ -22,6 +22,17 @@ import java.util.List;
 public class PortfolioImportJobDetailsDTO {
     private List<ImportErrorDTO> errors = new ArrayList<>();
     private List<ImportErrorDTO> warnings = new ArrayList<>();
+
+    /** 15 Dec 2026: whatever is put in {@code warnings} is stored as a WARNING. */
+    public void setWarnings(List<ImportErrorDTO> warnings) {
+        ImportErrorDTO.markWarnings(warnings);
+        this.warnings = warnings;
+    }
+    /**
+     * 15 Dec 2026 (partial import): the rows Approve left out, each with why (its own
+     * error, or "Not added: …" for a row that needed one of them). Null when none.
+     */
+    private List<ImportErrorDTO> notAdded;
     private Integer chequesFromSheet;
     private Integer bookingDepositsCreated;
 

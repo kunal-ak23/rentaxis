@@ -1057,6 +1057,14 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
         assertTrialBalanceBalances();
     }
 
+    /** 14 Dec 2026: a finance role that is not an organisation admin. */
+    private static void asAccountant() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        UUID.randomUUID().toString(), null, List.of(
+                        new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ACCOUNTANT"))));
+    }
+
     /** A date outside the term, or inside a month somebody has signed off, is not a termination date. */
     @Test
     void rejectsDateOutsideTermOrLocked() {
@@ -1071,12 +1079,16 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
                 .hasMessageContaining("outside the lease term");
 
         com.datagami.rentaxis.testsupport.LockedBooks.lockOverPlanned(jdbc, LocalDate.of(2027, 2, 28));
+        // 14 Dec 2026: an organisation admin may back-date into a closed period
+        // (BackdatedTerminationIT); every other finance role is refused, as before.
+        asAccountant();
         // The exact wording matters, and this is the assertion a weaker one would
         // hide: without the guard here the refusal still mentions the lock — it
         // just arrives from PostingService, after the first cheque has been handed
         // back inside the transaction, and the preview below would have offered the
         // date as perfectly fine. Both refusals have to be *this* one.
-        String refusal = "Cannot terminate on 2027-02-15: books are locked through 2027-02-28.";
+        String refusal = "Cannot terminate on 2027-02-15: books are locked through 2027-02-28. Only an"
+                + " organisation admin can end a contract on a date inside a closed period.";
         assertThatThrownBy(() -> termination.terminate(leaseId,
                 new TerminateLeaseRequest(T, null, null, null), null))
                 .isInstanceOf(BusinessRuleViolationException.class)
@@ -1107,12 +1119,14 @@ class LeaseTerminationServiceIT extends AbstractPostgresIT {
                 .hasMessageContaining("outside the lease term");
 
         com.datagami.rentaxis.testsupport.LockedBooks.lockAfterRecognising(recognitionForLock, vatForLock, fiscalForLock, LocalDate.of(2027, 2, 28));
+        asAccountant();
         // The exact wording matters, and this is the assertion a weaker one would
         // hide: without the guard here the refusal still mentions the lock — it
         // just arrives from PostingService, after the first cheque has been handed
         // back inside the transaction, and the preview below would have offered the
         // date as perfectly fine. Both refusals have to be *this* one.
-        String refusal = "Cannot terminate on 2027-02-15: books are locked through 2027-02-28.";
+        String refusal = "Cannot terminate on 2027-02-15: books are locked through 2027-02-28. Only an"
+                + " organisation admin can end a contract on a date inside a closed period.";
         assertThatThrownBy(() -> termination.terminate(leaseId,
                 new TerminateLeaseRequest(T, null, null, null), null))
                 .isInstanceOf(BusinessRuleViolationException.class)
