@@ -47,7 +47,14 @@ export type VoucherLine = {
     vatAmount: number;
     propertyId: string | null;
     unitId: string | null;
+    /** AP item 2: a "Common" line, spread over `splits`; null / absent on an ordinary line. */
+    splitMode?: SplitMode | null;
+    /** A Common line's per-property shares of its net amount, summing to `amount`. */
+    splits?: { propertyId: string; amount: number; vatAmount?: number }[] | null;
 };
+
+/** How a Common line spreads across properties: equal shares, or amounts typed per property. */
+export type SplitMode = "EQUAL" | "AMOUNT";
 
 /**
  * `VoucherAttachmentDTO`. `uploadedAt` is an ISO-8601 instant.
@@ -146,6 +153,13 @@ export type VoucherLineInput = {
     unitId?: string | null;
     /** "Shared / head office": no property on purpose. Not persisted; it answers the server's property check. */
     shared?: boolean;
+    /**
+     * AP item 2, `VoucherLineInputDTO.splitMode` / `splits`: a Common line names no
+     * property of its own; its net amount is spread over these properties. In
+     * AMOUNT mode the last property's amount is left null and takes the remainder.
+     */
+    splitMode?: SplitMode;
+    splits?: { propertyId: string; amount: number | null }[];
 };
 
 /** `VoucherInputDTO`. `docType`, `docDate` and a non-empty `lines` are required. */

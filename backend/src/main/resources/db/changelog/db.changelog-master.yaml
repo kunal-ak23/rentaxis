@@ -434,6 +434,8 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/221-import-batch-cutoff-date.yaml
   - include:
+      file: db/changelog/changesets/222-voucher-line-property-splits.yaml
+  - include:
       file: db/changelog/changesets/224-bank-clear-rejections.yaml
   - include:
       file: db/changelog/changesets/225-addendum-accepted-cheque-difference.yaml
