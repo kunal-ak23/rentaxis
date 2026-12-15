@@ -195,6 +195,8 @@ function ReviewRow({ r, checked, chosen, busy, onToggle, onChoose }: {
     const l = r.line;
     const date = l.valueDate ?? l.txnDate;
     const ambiguous = r.proposedChequeIds.length === 0;
+    // PR #546 review M-1: an ambiguous deposit-day total cannot be one radio choice; it is matched by hand.
+    const manual = ambiguous && r.method === "GROUP";
     const shown = ambiguous ? r.candidates : r.candidates.filter(c => r.proposedChequeIds.includes(c.id));
     const tone = r.confidence === "HIGH" ? "bg-success/15 text-success" : r.confidence === "MEDIUM" ? "bg-warning/20" : "bg-error/10 text-error";
     return (
@@ -218,9 +220,13 @@ function ReviewRow({ r, checked, chosen, busy, onToggle, onChoose }: {
             </td>
             <td className={`${td} text-muted`}><ArrowRight size={12} className="rtl:rotate-180 mt-1" aria-hidden /></td>
             <td className={td}>
-                {ambiguous && <div className="text-[11px] text-error mb-1" data-testid={`review-choose-${l.id}`}>{t("reviewChoose")}</div>}
+                {ambiguous && (
+                    <div className="text-[11px] text-error mb-1" data-testid={`review-choose-${l.id}`}>
+                        {t(manual ? "reviewGroupManual" : "reviewChoose")}
+                    </div>
+                )}
                 <div className="space-y-1.5">
-                    {shown.map(c => ambiguous ? (
+                    {shown.map(c => ambiguous && !manual ? (
                         <label key={c.id} className="flex items-start gap-2 cursor-pointer">
                             <input type="radio" name={`choose-${l.id}`} checked={chosen === c.id} disabled={busy}
                                    onChange={() => onChoose(c.id)} data-testid={`review-candidate-${l.id}-${c.id}`}

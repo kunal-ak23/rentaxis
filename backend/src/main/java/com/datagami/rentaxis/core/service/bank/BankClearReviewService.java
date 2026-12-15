@@ -77,7 +77,7 @@ public class BankClearReviewService {
 
     private static BankRecDTOs.ClearReviewRow row(BankMatchService.Proposal p) {
         BankMatchService.SLine l = p.line();
-        String text = (Objects.toString(l.description(), "") + " " + Objects.toString(l.reference(), "")).toUpperCase(Locale.ROOT);
+        String text = BankMatchService.narration(l);
         List<BankRecDTOs.ClearReviewCheque> cs = p.candidates().stream().map(c -> {
             DraweeAccount.Verdict v = DraweeAccount.compare(l.drawee(), c.drawee());
             return new BankRecDTOs.ClearReviewCheque(c.id(), c.chequeNo(), c.amount(), c.chequeDate(), c.depositedAt(),
@@ -93,9 +93,11 @@ public class BankClearReviewService {
     }
 
     /**
-     * Clear the approved rows. Each row's cheques must be among the cheques the
-     * review proposes for that line now (for an AMBIGUOUS row, the one the user
-     * chose); a cheque is approved for one line only.
+     * Clear the approved rows, against the proposals worked out now over every
+     * unmatched line of the account (PR #546 review I-1): a row that names its
+     * cheques is approved with exactly those; an AMBIGUOUS row with the one cheque
+     * the user chose among its candidates, except an ambiguous deposit-day group,
+     * which is matched by hand. A cheque is approved for one line only.
      */
     @Transactional
     public BankRecDTOs.ClearSuggestedResult approve(UUID bankAccountId, BankRecDTOs.ApproveClearingsInput in) {
@@ -122,9 +124,23 @@ public class BankClearReviewService {
             if (ids.isEmpty()) {
                 throw BankRecRefusal.refuse("chooseCheque", "Choose the cheque the line of " + line + " clears", "line", line);
             }
-            Set<UUID> offered = new HashSet<>();
-            p.candidates().forEach(c -> offered.add(c.id()));
-            if (!offered.containsAll(ids)) {
+            boolean fits;
+            if (!p.picked().isEmpty()) {
+                Set<UUID> picked = new HashSet<>();
+                p.picked().forEach(c -> picked.add(c.id()));
+                fits = picked.equals(new HashSet<>(ids));
+            } else {
+                if ("GROUP".equals(p.method())) {
+                    // PR #546 review M-1: one deposit day's cheques that another line also fits;
+                    // a single choice cannot add up to the line, so it is matched by hand.
+                    throw BankRecRefusal.refuse("groupNeedsManual", "The line of " + line + " is a deposit day's total "
+                            + "that another line also fits; match it by hand in the workspace", "line", line);
+                }
+                Set<UUID> offered = new HashSet<>();
+                p.candidates().forEach(c -> offered.add(c.id()));
+                fits = ids.size() == 1 && offered.containsAll(ids);
+            }
+            if (!fits) {
                 throw BankRecRefusal.refuse("chequeNotProposed", "A cheque approved for the line of " + line
                         + " is not one the review proposes for it", "line", line);
             }
@@ -155,6 +171,23 @@ public class BankClearReviewService {
                 select count(*) from bank_match_statement_lines where tenant_id = :t and statement_line_id in (:ids) and not released""",
                 new MapSqlParameterSource("t", t).addValue("ids", ids), Integer.class);
         if (live != null && live > 0) throw BankRecRefusal.refuse("lineAlreadyMatched", "The statement line is already matched");
+        // PR #546 review M-5: only a credit line the review proposes a clearing for (or one
+        // already rejected, again) is rejected.
+        Set<UUID> already = new HashSet<>(jdbc.queryForList(
+                "select statement_line_id from bank_clear_rejections where tenant_id = :t and statement_line_id in (:ids)",
+                new MapSqlParameterSource("t", t).addValue("ids", ids), UUID.class));
+        Integer debits = jdbc.queryForObject("select count(*) from bank_statement_lines where tenant_id = :t and id in (:ids) and amount <= 0",
+                new MapSqlParameterSource("t", t).addValue("ids", ids), Integer.class);
+        if (debits != null && debits > 0) {
+            throw BankRecRefusal.refuse("rejectCreditOnly", "Only a credit line's proposed clearing can be rejected");
+        }
+        Set<UUID> proposed = new HashSet<>();
+        matches.proposals(bankAccountId, null, null).forEach(p -> proposed.add(p.line().id()));
+        for (UUID id : ids) {
+            if (!already.contains(id) && !proposed.contains(id)) {
+                throw BankRecRefusal.refuse("lineNotProposed", "The line has no proposed clearing to reject");
+            }
+        }
         int n = 0;
         for (UUID id : ids) {
             n += jdbc.update("""

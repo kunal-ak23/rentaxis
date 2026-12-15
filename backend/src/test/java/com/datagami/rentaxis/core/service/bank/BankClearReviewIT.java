@@ -87,6 +87,7 @@ class BankClearReviewIT extends AbstractPostgresIT {
 
     static final LocalDate AUG_1 = LocalDate.of(2026, 8, 1);
     static final LocalDate SEP_1 = LocalDate.of(2026, 9, 1);
+    static final java.time.format.DateTimeFormatter DMY = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
     static final LocalDate SEP_16 = LocalDate.of(2026, 9, 16);
 
     LeaseTestFixtures fx;
@@ -301,6 +302,108 @@ class BankClearReviewIT extends AbstractPostgresIT {
         assertThat(status(a)).isEqualTo("DEPOSITED");
     }
 
+    /** PR #546 review I-1: a window holding one of the two lines still sees the other. */
+    @Test
+    void aWindowHoldingOneOfTwoLinesStillSeesTheChequeFitsBoth() {
+        imports.saveProfile(bank.getId(), withChequeColumn());
+        ChequeDTO a = deposited("5000", "000010", "A");
+        importText("""
+                Date,Narration,Cheque No,Debit,Credit
+                15/09/2026,CLG CHQ 10 FIRST,10,,"5,000.00"
+                20/09/2026,CLG CHQ 10 SECOND,10,,"5,000.00"
+                """);
+        LocalDate sep15 = LocalDate.of(2026, 9, 15);
+        BankRecDTOs.ClearReview windowed = review.review(bank.getId(), sep15, sep15);
+        assertThat(windowed.rows()).singleElement().satisfies(x -> {
+            assertThat(x.line().description()).isEqualTo("CLG CHQ 10 FIRST");
+            assertThat(x.confidence()).isEqualTo("AMBIGUOUS");
+            assertThat(x.proposedChequeIds()).isEmpty();
+            assertThat(x.reasons()).contains("chequeOnTwoLines");
+        });
+        assertThat(matches.clearSuggestions(bank.getId(), sep15, sep15)).isEmpty();
+        assertThat(matches.workspace(bank.getId(), sep15, sep15, "ALL").clearSuggestions()).isEmpty();
+        assertThat(actions.clearSuggested(bank.getId(), "HIGH", sep15, sep15).posted()).isZero();
+        assertThat(status(a)).isEqualTo("DEPOSITED");
+    }
+
+    /**
+     * PR #548 review: a cheque deposited (on the row) before it was put on the books is not
+     * proposed for a line between the two dates, which ChequeService refuses to clear on;
+     * one such HIGH suggestion would roll back every clearing of "post HIGH".
+     */
+    @Test
+    void aLineBeforeTheChequeWasBookedIsNotProposedAndTheOthersStillClear() {
+        imports.saveProfile(bank.getId(), withChequeColumn());
+        ChequeDTO early = deposited("5000", "000010", "A");
+        ChequeDTO good = deposited("7000", "000020", "B");
+        LocalDate booked = jdbc.queryForObject("""
+                select je.entry_date from cheques c join journal_entries je on je.id = c.pdr_journal_id and je.tenant_id = c.tenant_id
+                where c.id = ?""", LocalDate.class, early.id());
+        LocalDate before = booked.minusDays(10);
+        jdbc.update("update cheques set deposited_at = ?, cheque_date = ? where id = ?", before, before, early.id());
+        LocalDate between = booked.minusDays(5);
+        importText("""
+                Date,Narration,Cheque No,Debit,Credit
+                %s,CLG CHQ 10,10,,"5,000.00"
+                15/09/2026,CLG CHQ 20,20,,"7,000.00"
+                """.formatted(DMY.format(between)));
+        assertThat(rev().rows()).extracting(x -> x.line().description()).containsExactly("CLG CHQ 20");
+        assertThat(matches.clearSuggestions(bank.getId(), between, SEP_1.plusDays(30)))
+                .noneMatch(x -> x.chequeIds().contains(early.id()));
+        assertThat(actions.clearSuggested(bank.getId(), "HIGH", between, SEP_1.plusDays(30)).posted()).isEqualTo(1);
+        assertThat(status(good)).isEqualTo("CLEARED");
+        assertThat(status(early)).isEqualTo("DEPOSITED");
+    }
+
+    /** PR #546 review M-3: a deposited cheque of the line's amount but another number; only the approve guard refuses it. */
+    @Test
+    void aChequeTheRowDoesNotNameIsRefusedEvenWhenItsAmountFits() {
+        imports.saveProfile(bank.getId(), withChequeColumn());
+        ChequeDTO ten = deposited("5000", "000010", "A");
+        ChequeDTO other = deposited("5000", "000077", "B");
+        importText("""
+                Date,Narration,Cheque No,Debit,Credit
+                15/09/2026,CLG CHQ 10,10,,"5,000.00"
+                """);
+        BankRecDTOs.ClearReviewRow x = row("CLG CHQ 10");
+        assertThat(x.proposedChequeIds()).containsExactly(ten.id());
+        refused(catchThrowable(() -> review.approve(bank.getId(), approve(x.line().id(), other.id()))), "chequeNotProposed");
+        refused(catchThrowable(() -> review.approve(bank.getId(), approve(x.line().id(), ten.id(), other.id()))), "chequeNotProposed");
+        assertThat(status(other)).isEqualTo("DEPOSITED");
+        assertThat(status(ten)).isEqualTo("DEPOSITED");
+        review.approve(bank.getId(), approve(x.line().id(), ten.id()));
+        assertThat(status(ten)).isEqualTo("CLEARED");
+        assertThat(status(other)).isEqualTo("DEPOSITED");
+    }
+
+    /** PR #546 review M-1: a deposit day's total that another line also fits is matched by hand, never by one radio choice. */
+    @Test
+    void anAmbiguousDepositDayGroupIsNotApprovedFromTheReview() {
+        imports.saveProfile(bank.getId(), withChequeColumn());
+        ChequeDTO a = deposited("5000", "000010", "A");
+        ChequeDTO b = deposited("10000", "000020", "B");
+        importText("""
+                Date,Narration,Cheque No,Debit,Credit
+                02/09/2026,INWARD CLEARING,,,"15,000.00"
+                15/09/2026,CLG CHQ 10,10,,"5,000.00"
+                """);
+        BankRecDTOs.ClearReviewRow group = row("INWARD CLEARING");
+        assertThat(group.method()).isEqualTo("GROUP");
+        assertThat(group.confidence()).isEqualTo("AMBIGUOUS");
+        assertThat(group.candidates()).extracting(BankRecDTOs.ClearReviewCheque::id).containsExactlyInAnyOrder(a.id(), b.id());
+        BankRecDTOs.ClearReviewRow ten = row("CLG CHQ 10");
+        assertThat(ten.confidence()).isEqualTo("AMBIGUOUS");
+        // All or none: the group row's refusal clears nothing, not even the other row.
+        refused(catchThrowable(() -> review.approve(bank.getId(), new BankRecDTOs.ApproveClearingsInput(List.of(
+                new BankRecDTOs.ApproveClearing(ten.line().id(), List.of(a.id())),
+                new BankRecDTOs.ApproveClearing(group.line().id(), List.of(a.id(), b.id())))))), "groupNeedsManual");
+        assertThat(status(a)).isEqualTo("DEPOSITED");
+        assertThat(status(b)).isEqualTo("DEPOSITED");
+        review.approve(bank.getId(), approve(ten.line().id(), a.id()));
+        assertThat(status(a)).isEqualTo("CLEARED");
+        assertThat(status(b)).isEqualTo("DEPOSITED");
+    }
+
     @Test
     void oneChequeThatTwoLinesFitIsProposedForNeither() {
         imports.saveProfile(bank.getId(), withChequeColumn());
@@ -404,8 +507,13 @@ class BankClearReviewIT extends AbstractPostgresIT {
         importText("""
                 Date,Narration,Cheque No,Debit,Credit
                 15/09/2026,CLG CHQ 10,10,,"20,000.00"
+                16/09/2026,TRANSFER IN,,,"3,333.00"
+                16/09/2026,BANK CHARGE,,52.50,
                 """);
         UUID l = row("CLG CHQ 10").line().id();
+        // PR #546 review M-5: only a credit line with a proposal is rejected.
+        refused(catchThrowable(() -> review.reject(bank.getId(), List.of(lineId("BANK CHARGE")))), "rejectCreditOnly");
+        refused(catchThrowable(() -> review.reject(bank.getId(), List.of(lineId("TRANSFER IN")))), "lineNotProposed");
         assertThat(review.reject(bank.getId(), List.of(l))).isEqualTo(1);
         assertThat(review.reject(bank.getId(), List.of(l))).isZero();
         BankRecDTOs.ClearReview r = rev();

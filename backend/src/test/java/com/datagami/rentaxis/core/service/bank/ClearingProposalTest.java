@@ -26,7 +26,7 @@ class ClearingProposalTest {
     static BankMatchService.Deposited cheque(String no, String amount, LocalDate deposited, LocalDate dated,
                                              String routing, String bank, String drawee) {
         return new BankMatchService.Deposited(UUID.randomUUID(), no, new BigDecimal(amount), deposited, drawee, no,
-                dated, routing, bank, "Payer " + no, "U-1", "Palm Court");
+                dated, routing, bank, "Payer " + no, "U-1", "Palm Court", null);
     }
 
     static BankMatchService.Deposited cheque(String no, String amount) {
@@ -99,6 +99,36 @@ class ClearingProposalTest {
         assertThat(window.method()).isEqualTo("CHEQUE_WINDOW");
         assertThat(window.confidence()).isEqualTo("MEDIUM");
         assertThat(window.picked()).containsExactly(recent);
+    }
+
+    @Test
+    void aLineBeforeTheChequeWasBookedIsNotProposed() {
+        BankMatchService.Deposited c = cheque("000010", "5000");
+        BankMatchService.Deposited booked = new BankMatchService.Deposited(c.id(), c.chequeNo(), c.amount(), c.depositedAt(),
+                null, c.label(), c.chequeDate(), null, null, c.payer(), c.unit(), c.property(), SEP_16.plusDays(1));
+        assertThat(propose(line("10", "5000", SEP_16, "CLG", null), booked)).isNull();
+        assertThat(propose(line("10", "5000", SEP_16.plusDays(1), "CLG", null), booked).confidence()).isEqualTo("HIGH");
+    }
+
+    @Test
+    void aBankNameIsFoundWhateverTheSpacesInTheNarration() {
+        BankMatchService.Deposited a = cheque("000010", "5000", SEP_1, SEP_1, null, "Gulf  Coast Bank", null);
+        BankMatchService.Deposited b = cheque("000010", "5000", SEP_1, SEP_1, null, "Desert Bank", null);
+        BankMatchService.Proposal p = propose(line("10", "5000", SEP_16, "CLG CHQ 10   GULF\tCOAST  BANK", null), a, b);
+        assertThat(p.method()).isEqualTo("CHEQUE_BANK");
+        assertThat(p.picked()).containsExactly(a);
+    }
+
+    @Test
+    void aNumberMatchWithoutADraweeOnFileSaysWhenItIsOutsideTheWindow() {
+        BankMatchService.Deposited c = cheque("000010", "5000");
+        BankMatchService.Proposal in = propose(line("10", "5000", SEP_16, "CLG", "0111222333"), c);
+        assertThat(in.method()).isEqualTo("CHEQUE_NO_DRAWEE");
+        assertThat(in.reasons()).containsExactly("noDraweeOnFile");
+        BankMatchService.Proposal late = propose(line("10", "5000", SEP_1.plusDays(BankMatchService.CLEARING_WINDOW_DAYS + 1),
+                "CLG", "0111222333"), c);
+        assertThat(late.confidence()).isEqualTo("MEDIUM");
+        assertThat(late.reasons()).containsExactly("noDraweeOnFile", "outsideWindow");
     }
 
     @Test

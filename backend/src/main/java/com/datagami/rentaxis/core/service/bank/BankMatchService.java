@@ -195,7 +195,7 @@ public class BankMatchService {
                 matchesWithOpening(t, matchIds, openingItems(t, bankAccountId), keep),
                 openingItems(t, bankAccountId).stream().filter(o -> keep.test(o.matchStatus())).toList(),
                 bankLock.reconciledThrough(bankAccountId).orElse(null),
-                clearSuggestions(t, bankAccountId, leafIds, all));
+                clearSuggestions(t, bankAccountId, leafIds, from, to));
     }
 
     /** The workspace's matches, plus those that hold only opening items (spec §4). */
@@ -434,7 +434,7 @@ public class BankMatchService {
                     && Math.abs(ChronoUnit.DAYS.between(a.txn(), x.txn())) <= 3).findFirst();
             b.ifPresent(x -> propose(t, bankAccountId, Method.CONTRA, "HIGH", List.of(a, x), List.of(), pool, books, count));
         }
-        int clears = clearSuggestions(t, bankAccountId, leaves, lines(t, bankAccountId, from, to)).size();
+        int clears = clearSuggestions(t, bankAccountId, leaves, from, to).size();
         return new BankRecDTOs.AutoMatchResult(count.values().stream().mapToInt(Integer::intValue).sum(), count, clears);
     }
 
@@ -450,10 +450,16 @@ public class BankMatchService {
 
     /** A DEPOSITED cheque banked into the account's ledger set: what a credit line may be the clearing of. */
     record Deposited(UUID id, String chequeNo, BigDecimal amount, LocalDate depositedAt, String drawee, String label,
-                     LocalDate chequeDate, String routing, String bank, String payer, String unit, String property) {
-        /** The first day the bank can pay it: deposited, and not before the date written on it. */
+                     LocalDate chequeDate, String routing, String bank, String payer, String unit, String property,
+                     LocalDate booked) {
+        /**
+         * The first day it can be cleared on: deposited, not before the date written on it,
+         * and not before it was put on the books (the PDR entry's date, as
+         * ChequeService.requireNotBeforeBooked refuses an earlier clearing; PR #548 review).
+         */
         LocalDate earliest() {
-            return chequeDate != null && chequeDate.isAfter(depositedAt) ? chequeDate : depositedAt;
+            LocalDate e = chequeDate != null && chequeDate.isAfter(depositedAt) ? chequeDate : depositedAt;
+            return booked != null && booked.isAfter(e) ? booked : e;
         }
 
         /** {@code day} is inside the clearing window that opens on {@link #earliest()}. */
@@ -477,8 +483,9 @@ public class BankMatchService {
     static final String DEPOSITED_SQL = """
             select c.id, c.cheque_number, c.amount, c.deposited_at, c.drawee_account_no, c.cheque_date,
                    c.routing_number, c.payee_bank, coalesce(r.name_en, c.payer_name) as name_en,
-                   u.unit_number, p.name_en as property_name
+                   u.unit_number, p.name_en as property_name, coalesce(je.entry_date, c.posting_date) as booked_on
             from cheques c left join renters r on r.id = c.renter_id
+            left join journal_entries je on je.id = c.pdr_journal_id and je.tenant_id = c.tenant_id
             left join units u on u.id = c.unit_id and u.tenant_id = c.tenant_id
             left join properties p on p.id = c.property_id and p.tenant_id = c.tenant_id
             where c.tenant_id = :t and c.status = 'DEPOSITED' and c.deposited_at is not null
@@ -495,7 +502,7 @@ public class BankMatchService {
     public List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID bankAccountId, LocalDate from, LocalDate to) {
         UUID t = BankAccountLedgerService.requireTenant();
         ledgers.requireBankAccount(bankAccountId);
-        return clearSuggestions(t, bankAccountId, ledgers.leafSet(bankAccountId), lines(t, bankAccountId, from, to));
+        return clearSuggestions(t, bankAccountId, ledgers.leafSet(bankAccountId), from, to);
     }
 
     /**
@@ -503,8 +510,8 @@ public class BankMatchService {
      * AMBIGUOUS one names none, so it is left to the review screen, where the user
      * chooses; as before, a cheque two lines could clear is offered to neither here.
      */
-    List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID t, UUID bankAccountId, Set<UUID> leaves, List<SLine> all) {
-        return proposals(t, bankAccountId, leaves, all).stream().filter(p -> !p.picked().isEmpty())
+    List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID t, UUID bankAccountId, Set<UUID> leaves, LocalDate from, LocalDate to) {
+        return proposals(t, bankAccountId, leaves, from, to).stream().filter(p -> !p.picked().isEmpty())
                 .map(p -> new BankRecDTOs.ClearSuggestion(p.line().id(), p.picked().stream().map(Deposited::id).toList(),
                         p.picked().stream().map(Deposited::label).toList(), p.line().amount(), p.method(), p.confidence()))
                 .toList();
@@ -515,7 +522,7 @@ public class BankMatchService {
     public List<Proposal> proposals(UUID bankAccountId, LocalDate from, LocalDate to) {
         UUID t = BankAccountLedgerService.requireTenant();
         ledgers.requireBankAccount(bankAccountId);
-        return proposals(t, bankAccountId, ledgers.leafSet(bankAccountId), lines(t, bankAccountId, from, to));
+        return proposals(t, bankAccountId, ledgers.leafSet(bankAccountId), from, to);
     }
 
     /**
@@ -546,8 +553,12 @@ public class BankMatchService {
      * A HIGH pick outside the cheque's clearing window ({@link #CLEARING_WINDOW_DAYS})
      * is MEDIUM. A cheque picked for two lines is picked for neither: both are AMBIGUOUS.
      */
-    List<Proposal> proposals(UUID t, UUID bankAccountId, Set<UUID> leaves, List<SLine> all) {
+    List<Proposal> proposals(UUID t, UUID bankAccountId, Set<UUID> leaves, LocalDate from, LocalDate to) {
         if (leaves.isEmpty()) return List.of();
+        // PR #546 review I-1: every unmatched line of the account takes part, whatever the
+        // window asked for, so a cheque two lines fit is seen as such even when only one of
+        // them is inside the window; from/to only choose which proposals are returned.
+        List<SLine> all = lines(t, bankAccountId, null, null);
         LocalDate locked = bankLock.reconciledThrough(bankAccountId).orElse(null);
         Set<UUID> rejected = new HashSet<>(jdbc.queryForList(
                 "select statement_line_id from bank_clear_rejections where tenant_id = :t and bank_account_id = :b",
@@ -565,7 +576,8 @@ public class BankMatchService {
                             rs.getObject("deposited_at", LocalDate.class), rs.getString("drawee_account_no"),
                             ((no == null ? "" : no + " ") + (name == null ? "" : name)).trim(),
                             rs.getObject("cheque_date", LocalDate.class), rs.getString("routing_number"),
-                            rs.getString("payee_bank"), name, rs.getString("unit_number"), rs.getString("property_name"));
+                            rs.getString("payee_bank"), name, rs.getString("unit_number"), rs.getString("property_name"),
+                            rs.getObject("booked_on", LocalDate.class));
                 });
         if (deposited.isEmpty()) return List.of();
         List<Proposal> out = new ArrayList<>();
@@ -577,8 +589,9 @@ public class BankMatchService {
         Map<UUID, Integer> uses = new HashMap<>();
         out.forEach(p -> p.picked().forEach(c -> uses.merge(c.id(), 1, Integer::sum)));
         return out.stream().map(p -> p.picked().stream().allMatch(c -> uses.get(c.id()) == 1) ? p
-                : new Proposal(p.line(), p.candidates(), List.of(), p.method(), "AMBIGUOUS",
-                        concat(p.reasons(), "chequeOnTwoLines"))).toList();
+                        : new Proposal(p.line(), p.candidates(), List.of(), p.method(), "AMBIGUOUS",
+                        concat(p.reasons(), "chequeOnTwoLines")))
+                .filter(p -> inRange(p.line().txn(), from, to)).toList();
     }
 
     /** One line's proposal, or null when nothing in the books fits it. */
@@ -595,7 +608,7 @@ public class BankMatchService {
                         .filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
                 if (same.size() == 1) return windowed(l, numbered, same, "CHEQUE_DRAWEE", List.of());
                 if (same.size() > 1) return tieBreak(l, same, List.of("severalSameDrawee"));
-                if (numbered.size() == 1) return new Proposal(l, numbered, numbered, "CHEQUE_NO_DRAWEE", "MEDIUM", List.of("noDraweeOnFile"));
+                if (numbered.size() == 1) return windowedMedium(l, numbered, numbered, "CHEQUE_NO_DRAWEE", List.of("noDraweeOnFile"));
                 return tieBreak(l, numbered, List.of("severalSameNumber"));
             }
             if (numbered.size() == 1) return windowed(l, numbered, numbered, "CHEQUE", List.of());
@@ -627,7 +640,7 @@ public class BankMatchService {
      * tells banks or dates apart, not payers); none does, AMBIGUOUS.
      */
     private static Proposal tieBreak(SLine l, List<Deposited> pool, List<String> reasons) {
-        String text = (Objects.toString(l.description(), "") + " " + Objects.toString(l.reference(), "")).toUpperCase(Locale.ROOT);
+        String text = narration(l);
         List<Deposited> byRouting = pool.stream().filter(c -> c.routing() != null && contains(text, c.routing())).toList();
         if (byRouting.size() == 1) return windowedMedium(l, pool, byRouting, "CHEQUE_ROUTING", reasons);
         List<Deposited> byBank = pool.stream().filter(c -> c.bank() != null && contains(text, c.bank().trim().replaceAll("\\s+", " "))).toList();
@@ -635,6 +648,12 @@ public class BankMatchService {
         List<Deposited> byWindow = pool.stream().filter(c -> c.inWindow(l.date())).toList();
         if (byWindow.size() == 1) return new Proposal(l, pool, byWindow, "CHEQUE_WINDOW", "MEDIUM", reasons);
         return new Proposal(l, pool, List.of(), "CHEQUE", "AMBIGUOUS", reasons);
+    }
+
+    /** The line's narration and reference, upper case, runs of white space made one (bank names compare on it). */
+    static String narration(SLine l) {
+        return (Objects.toString(l.description(), "") + " " + Objects.toString(l.reference(), ""))
+                .toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 
     private static Proposal windowedMedium(SLine l, List<Deposited> pool, List<Deposited> picked, String method, List<String> reasons) {

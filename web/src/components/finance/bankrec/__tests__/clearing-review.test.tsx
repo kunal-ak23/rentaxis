@@ -148,6 +148,22 @@ describe("the cheque clearing review", () => {
         expect(await screen.findByTestId("review-error")).toHaveTextContent(ar.BankRec.errors.bankrec.proposalGone);
     });
 
+    it("offers no choice on an ambiguous deposit-day group: it is matched by hand (PR #546 review M-1)", async () => {
+        const group = row(line("l7", "INWARD CLEARING", 15000, null), "AMBIGUOUS",
+            [cheque("c7", "000010", "Renter F", 5000), cheque("c8", "000020", "Renter G", 10000)], [], "GROUP",
+            ["noChequeNo", "chequeOnTwoLines"]);
+        stubFetch([{ match: "/clear-review", body: { ...REVIEW, rows: [group], rejected: [] } }]);
+        renderIn("en");
+        expect(await screen.findByTestId("review-choose-l7")).toHaveTextContent(en.BankRec.reviewGroupManual);
+        expect(screen.queryByTestId("review-candidate-l7-c7")).toBeNull();
+        expect(screen.getByTestId("review-cheque-c7")).toBeInTheDocument();
+        expect(screen.getByTestId("review-cheque-c8")).toBeInTheDocument();
+        // Tickable for a rejection, never approvable.
+        fireEvent.click(screen.getByTestId("review-select-l7"));
+        expect(screen.getByTestId("review-approve")).toBeDisabled();
+        expect(screen.getByTestId("review-reject")).toBeEnabled();
+    });
+
     it("says when nothing is waiting", async () => {
         stubFetch([{ match: "/clear-review", body: { ...REVIEW, rows: [], rejected: [] } }]);
         renderIn("en");
