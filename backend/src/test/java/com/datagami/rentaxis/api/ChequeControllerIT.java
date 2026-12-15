@@ -293,6 +293,25 @@ class ChequeControllerIT extends AbstractPostgresIT {
         assertThat(reread(chequeId).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
     }
 
+    /**
+     * Review r1 M2: the renter's last bank details are staff-only and follow the lease
+     * access policy. An accountant and the assigned manager read them; a manager of
+     * another property is told the lease does not exist; a renter is refused.
+     */
+    @Test
+    void lastBankDetailsFollowTheRolesAndTheLeaseScope() {
+        String path = "/api/v1/cheques/lease/" + leaseId + "/last-bank-details";
+        ResponseEntity<Map> byAccountant = map(accountant, HttpMethod.GET, path, null);
+        assertThat(byAccountant.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(byAccountant.getBody()).containsEntry("routingNumber", LeaseTestFixtures.ROUTING)
+                .containsEntry("draweeAccountNo", LeaseTestFixtures.ACCOUNT);
+        assertThat(status(propertyManager, HttpMethod.GET, path, null)).isEqualTo(HttpStatus.OK);
+
+        User otherManager = user(UserRole.PROPERTY_MANAGER);
+        assertThat(status(otherManager, HttpMethod.GET, path, null)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(status(renter, HttpMethod.GET, path, null)).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
     // ------------------------------------------------------------------
     // details, cash receipt, bounce
     // ------------------------------------------------------------------

@@ -1070,6 +1070,14 @@ public class LeasePostingService {
         BigDecimal chequeTotal = instruments;
         boolean noRows = cheques.isEmpty() && instruments.signum() == 0;
         BigDecimal expected = gross.add(balanceCarried);
+        // Client ask 14 Dec 2026 (PR #548 review r1 I4): an addendum may have been accepted
+        // with cheques that differ from its charge. The register keeps that difference, so
+        // an amendment's grid is expected to total the lines plus every confirmed one.
+        BigDecimal acceptedDifference = checks == Preconditions.FOR_AMEND && addendumRepository != null
+                && lease.getId() != null
+                ? addendumRepository.sumAcceptedChequeDifference(lease.getTenantId(), lease.getId())
+                : BigDecimal.ZERO;
+        expected = expected.add(acceptedDifference);
         // S16-11: a transfer successor the carried balance already pays in full (the
         // renter prepaid the old term) has nothing to collect, so it needs no grid of
         // its own. A surplus (the new term is worth less than the prepaid balance)
@@ -1165,7 +1173,9 @@ public class LeasePostingService {
                     // QA-16: gross includes the refundable deposit, which the screens no
                     // longer call "contract value"; it is the amount the cheques collect.
                     + " but the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
-                    + money(gross) + ".");
+                    + money(gross)
+                    + (acceptedDifference.signum() == 0 ? "." : ", and the addenda's confirmed cheque difference of "
+                            + money(acceptedDifference) + " makes the rows' total " + money(expected) + "."));
         }
         otherErrors.addAll(instalmentVatErrors(lease, lines, cheques, checks.periodLockApplies()));
         // F14-19: the same paper (drawer bank, number, renter) registered on another

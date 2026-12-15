@@ -36,6 +36,17 @@ public interface LeaseAddendumRepository extends JpaRepository<LeaseAddendum, UU
     List<Object[]> findRegisteredEjariLatestFirst(
             @org.springframework.data.repository.query.Param("leaseIds") java.util.Collection<UUID> leaseIds);
 
+    /**
+     * Client ask 14 Dec 2026 (changeset 225): the cheque-minus-charge differences the
+     * user confirmed on the lease's addenda, summed; zero when there are none.
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            select coalesce(sum(a.acceptedChequeDifference), 0) from LeaseAddendum a
+            where a.tenantId = :tenantId and a.lease.id = :leaseId""")
+    java.math.BigDecimal sumAcceptedChequeDifference(
+            @org.springframework.data.repository.query.Param("tenantId") UUID tenantId,
+            @org.springframework.data.repository.query.Param("leaseId") UUID leaseId);
+
     /** The leases of {@code leaseIds} carrying at least one addendum of {@code kind}. */
     @org.springframework.data.jpa.repository.Query("""
             select distinct a.lease.id from LeaseAddendum a where a.lease.id in :leaseIds and a.kind = :kind""")

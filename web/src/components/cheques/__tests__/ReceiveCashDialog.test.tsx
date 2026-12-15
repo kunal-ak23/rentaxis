@@ -189,3 +189,17 @@ describe("ReceiveCashDialog money guards", () => {
         expect(screen.queryByTestId("cash-receipt-above-outstanding")).not.toBeInTheDocument();
     });
 });
+
+/** 14 Dec 2026 meeting: "Record payment" looked like it offered Cash only. */
+describe("ReceiveCashDialog modes", () => {
+    it("is titled Record payment and offers cash and bank transfer, saying where a cheque goes", async () => {
+        renderDialog({ initialLeaseId: "l-active" });
+        // The title and the confirm button both say it (review r1 M4).
+        expect(screen.getAllByText("Record payment")).toHaveLength(2);
+        expect(screen.getByTestId("cash-receipt-confirm")).toHaveTextContent("Record payment");
+        const options = Array.from(screen.getByTestId("cash-receipt-mode").querySelectorAll("option")).map(o => o.textContent);
+        expect(options).toEqual(["Cash", "Bank Transfer"]);
+        expect(screen.getByTestId("cash-receipt-modes-hint")).toHaveTextContent("A cheque is added to the contract's cheques");
+    });
+});
+

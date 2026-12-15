@@ -92,4 +92,50 @@ describe("Leases list click-through", () => {
         fireEvent.click(screen.getByRole("menuitem", { name: /docs/i }));
         expect(push).not.toHaveBeenCalled();
     });
+
+    /** Client ask 14 Dec 2026: Ctrl/Cmd-click and middle-click open a new tab, as on a link. */
+    it("opens the contract in a new browser tab on Ctrl-click or middle-click of a TABLE row", async () => {
+        const windowOpen = vi.fn();
+        vi.stubGlobal("open", windowOpen);
+        try {
+            render(<LeasesPage />);
+            const cell = await screen.findByText("Jane Tenant");
+            fireEvent.click(cell, { ctrlKey: true });
+            fireEvent(cell, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+            expect(windowOpen).toHaveBeenCalledTimes(2);
+            expect(windowOpen).toHaveBeenCalledWith("/en" + DETAIL_PATH, "_blank", "noopener");
+            expect(push).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("gives each TABLE row a real link, so the browser can open it in a new tab itself", async () => {
+        render(<LeasesPage />);
+        await screen.findByText("Jane Tenant");
+        const link = screen.getByTestId("lease-link-lease-123");
+        expect(link.tagName).toBe("A");
+        expect(link).toHaveAttribute("href", DETAIL_PATH);
+        // A plain click on it still opens in place, once.
+        fireEvent.click(link);
+        expect(push).toHaveBeenCalledTimes(1);
+        expect(push).toHaveBeenCalledWith(DETAIL_PATH);
+    });
+
+    /** Client ask 14 Dec 2026: a terminated contract shows its termination date in the list. */
+    it("shows a terminated contract's termination date beside its status", async () => {
+        global.fetch = vi.fn(async (url: unknown) => {
+            const u = String(url);
+            if (u.includes("/leases/paged")) {
+                return { ok: true, json: async () => ({
+                    content: [{ ...LEASE, status: "TERMINATED", terminatedOn: "2026-06-30" }], totalElements: 1, totalPages: 1, number: 0,
+                }) } as Response;
+            }
+            return { ok: true, json: async () => [] } as Response;
+        }) as unknown as typeof fetch;
+        render(<LeasesPage />);
+        await screen.findByText("Jane Tenant");
+        // Passthrough t: the key, with the date beside the status.
+        expect(screen.getByTestId("lease-terminated-on-lease-123")).toHaveTextContent("terminatedOnChip");
+    });
 });
