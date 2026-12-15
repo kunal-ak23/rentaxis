@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import ar from "../../../../messages/ar.json";
 import { ImportPreviewPanel } from "../ImportPreviewPanel";
-import { previewFailure, refusalCode, waitForPreview, type ImportPreview, type PreviewPlan } from "@/lib/api/importPreview";
+import { partialCounts, previewFailure, refusalCode, waitForPreview, type ImportPreview, type PreviewPlan } from "@/lib/api/importPreview";
 import { ApiError } from "@/lib/api/facilities";
 
 /**
@@ -179,6 +179,145 @@ describe("ImportPreviewPanel", () => {
     });
 });
 
+/**
+ * Partial import (15 Dec 2026), portfolio workbook only: the preview is the dry run.
+ * Two panels say what will and will not be added; error rows do not block Approve.
+ */
+const PARTIAL: PreviewPlan = {
+    partial: true,
+    summary: {
+        PROPERTY: { create: 0, reuse: 1, skip: 0, error: 0 },
+        UNIT: { create: 1, reuse: 0, skip: 1, error: 0 },
+        CONTRACT: { create: 0, reuse: 0, skip: 0, error: 1 },
+        CHEQUE: { create: 0, reuse: 0, skip: 0, error: 1 },
+    },
+    warningCount: 0,
+    errorCount: 2,
+    canApprove: true,
+    warnings: [],
+    errors: [
+        { sheet: "Tenancy Contracts", row: 3, field: "EndDate", message: "end date is before the start date" },
+        { sheet: "Cheques", row: 4, field: null, code: "import.notAdded",
+          args: { sheet: "Cheques", row: "4", parentSheet: "Tenancy Contracts", parentRow: "3" },
+          message: "Not added: it needs Tenancy Contracts row 3, which is not added." },
+    ],
+    rows: [
+        { sheet: "Properties", row: 2, kind: "PROPERTY", label: "Tower A", action: "REUSE", reason: null, differences: [], errors: [], warnings: [], target: null },
+        { sheet: "Units", row: 2, kind: "UNIT", label: "Tower A / A-101", action: "CREATE", reason: null, differences: [], errors: [], warnings: [], target: null },
+        { sheet: "Units", row: 3, kind: "UNIT", label: "Tower A / A-102", action: "SKIP", reason: null, differences: [], errors: [], warnings: [], target: null },
+        { sheet: "Tenancy Contracts", row: 3, kind: "CONTRACT", label: "TEST-0003", action: "ERROR", reason: null, differences: [],
+          errors: ["end date is before the start date"], warnings: [], target: null },
+        { sheet: "Cheques", row: 4, kind: "CHEQUE", label: "TEST-0003 / 100001", action: "ERROR", reason: null, differences: [],
+          errors: ["Not added: it needs Tenancy Contracts row 3, which is not added."], warnings: [], target: null },
+    ],
+};
+
+describe("ImportPreviewPanel partial mode (15 Dec 2026)", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("shows 'Will be added' and 'Will not be added' with the right counts", () => {
+        renderPanel(PARTIAL, "en", { previewId: "pv-1" });
+        const add = screen.getByTestId("import-preview-will-add");
+        expect(add).toHaveTextContent("Will be added");
+        expect(within(add).getByTestId("will-add-PROPERTY")).toHaveTextContent("Properties");
+        expect(within(add).getByTestId("will-add-PROPERTY")).toHaveTextContent("0 new · 1 existing");
+        expect(within(add).getByTestId("will-add-UNIT")).toHaveTextContent("1 new · 0 existing");
+        expect(within(add).queryByTestId("will-add-CONTRACT")).toBeNull();
+        expect(screen.getByTestId("import-preview-will-add-total")).toHaveTextContent("2 rows will be added");
+        expect(screen.getByTestId("import-preview-already")).toHaveTextContent("1 row is already in the system");
+        const notAdd = screen.getByTestId("import-preview-will-not-add");
+        expect(notAdd).toHaveTextContent("Will not be added (fix and re-upload)");
+        expect(screen.getByTestId("import-preview-not-added-count")).toHaveTextContent("2 rows will not be added");
+        // The table stays below.
+        expect(screen.getAllByTestId("import-preview-row")).toHaveLength(5);
+    });
+
+    it("lists the error rows under 'Will not be added', a dependent one muted with its cascade reason", () => {
+        renderPanel(PARTIAL, "en", { previewId: "pv-1" });
+        const rows = screen.getAllByTestId("import-preview-not-added-row");
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toHaveTextContent("Tenancy Contracts row 3");
+        expect(rows[0]).toHaveTextContent("TEST-0003");
+        expect(rows[0]).toHaveTextContent("end date is before the start date");
+        expect(rows[0]).not.toHaveAttribute("data-dependent");
+        expect(rows[1]).toHaveTextContent("Cheques row 4");
+        expect(rows[1]).toHaveTextContent("Not added: it needs Tenancy Contracts row 3, which is not added.");
+        expect(rows[1]).toHaveAttribute("data-dependent", "true");
+        expect(screen.getByTestId("import-preview-dependent-hint")).toBeInTheDocument();
+    });
+
+    it("translates the coded cascade reason in Arabic", () => {
+        renderPanel(PARTIAL, "ar", { previewId: "pv-1" });
+        const rows = screen.getAllByTestId("import-preview-not-added-row");
+        expect(rows[1]).toHaveTextContent("لم يُضف: يحتاج إلى السطر 3 من Tenancy Contracts");
+        expect(screen.getByTestId("import-preview-approve")).toHaveTextContent("استيراد سطرين · تخطّي 3");
+    });
+
+    it("labels Approve 'Import 2 rows · skip 3' and leaves it enabled despite the error rows", () => {
+        const { onApprove } = renderPanel(PARTIAL, "en", { previewId: "pv-1" });
+        const approve = screen.getByTestId("import-preview-approve");
+        expect(approve).toHaveTextContent("Import 2 rows · skip 3");
+        expect(approve).toBeEnabled();
+        fireEvent.click(approve);
+        expect(onApprove).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId("import-preview-blocked")).toBeNull();
+    });
+
+    it("disables Approve and says nothing valid is left when nothing will be added", () => {
+        const plan: PreviewPlan = {
+            ...PARTIAL,
+            canApprove: false,
+            summary: { CONTRACT: { create: 0, reuse: 0, skip: 0, error: 1 }, CHEQUE: { create: 0, reuse: 0, skip: 0, error: 1 } },
+            rows: PARTIAL.rows.filter(r => r.action === "ERROR"),
+        };
+        const { onApprove } = renderPanel(plan, "en", { previewId: "pv-1" });
+        const approve = screen.getByTestId("import-preview-approve");
+        expect(approve).toBeDisabled();
+        expect(approve).toHaveTextContent("Import 0 rows · skip 2");
+        fireEvent.click(approve);
+        expect(onApprove).not.toHaveBeenCalled();
+        expect(screen.getByTestId("import-preview-blocked")).toHaveTextContent("Nothing valid is left to import");
+        expect(screen.getByTestId("import-preview-blocked")).not.toHaveTextContent("must be fixed");
+        expect(screen.getByTestId("import-preview-will-add")).toHaveTextContent("Nothing in this file will be added.");
+    });
+
+    it("downloads the not-added rows from the preview's endpoint as not-added-rows.xlsx", async () => {
+        const fetchMock = vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(["xlsx"]) }) as unknown as Response);
+        vi.stubGlobal("fetch", fetchMock);
+        URL.createObjectURL = vi.fn(() => "blob:not-added");
+        URL.revokeObjectURL = vi.fn();
+        let saved: string | null = null;
+        vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved = this.download; });
+        renderPanel(PARTIAL, "en", { previewId: "pv-1" });
+        fireEvent.click(screen.getByTestId("import-preview-download-not-added"));
+        await vi.waitFor(() => expect(saved).toBe("not-added-rows.xlsx"));
+        expect(fetchMock).toHaveBeenCalledWith("/api/proxy/v1/import/portfolio/preview/pv-1/not-added");
+        expect(screen.queryByTestId("import-preview-download-error")).toBeNull();
+        vi.unstubAllGlobals();
+    });
+
+    it("says so when the not-added rows can no longer be downloaded (404)", async () => {
+        vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, text: async () => "" }) as unknown as Response));
+        const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+        renderPanel(PARTIAL, "en", { previewId: "pv-1" });
+        fireEvent.click(screen.getByTestId("import-preview-download-not-added"));
+        expect(await screen.findByTestId("import-preview-download-error")).toHaveTextContent("could not be downloaded");
+        expect(click).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+
+    it("keeps today's behaviour without partial: an error still blocks Approve, with no partial panels", () => {
+        const plan: PreviewPlan = { ...PARTIAL, partial: undefined, canApprove: false };
+        renderPanel(plan, "en", { previewId: "pv-1" });
+        expect(screen.queryByTestId("import-preview-partial")).toBeNull();
+        expect(screen.queryByTestId("import-preview-download-not-added")).toBeNull();
+        const approve = screen.getByTestId("import-preview-approve");
+        expect(approve).toBeDisabled();
+        expect(approve).toHaveTextContent("Approve and import");
+        expect(screen.getByTestId("import-preview-blocked")).toHaveTextContent("2 errors must be fixed");
+    });
+});
+
 describe("importPreview client", () => {
     it("reads the refusal code from an API error body", () => {
         expect(refusalCode(new ApiError(409, "stale", JSON.stringify({ code: "import.previewStale" })))).toBe("import.previewStale");
@@ -195,6 +334,12 @@ describe("importPreview client", () => {
         expect(previewFailure({ status: "READY", plan: PLAN } as unknown as ImportPreview)).toBeNull();
         expect(en.ImportErrors.preview_failedRef).toContain("{reference}");
         expect(ar.ImportErrors.preview_failedRef).toContain("{reference}");
+    });
+
+    it("counts a partial Approve's rows: create + reuse added, error + skip skipped", () => {
+        expect(partialCounts(PARTIAL)).toEqual({ add: 2, skip: 3 });
+        expect(en.ImportErrors.import_notAdded).toContain("{parentSheet}");
+        expect(ar.ImportErrors.import_notAdded).toContain("{parentRow}");
     });
 
     it("polls a workbook preview until it leaves PREVIEWING", async () => {

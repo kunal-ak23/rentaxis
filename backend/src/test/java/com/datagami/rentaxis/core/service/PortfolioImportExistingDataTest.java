@@ -583,8 +583,9 @@ class PortfolioImportExistingDataTest {
         List<ImportErrorDTO> errors = service.validateAll(wb).errors();
 
         assertThat(errors).anySatisfy(e -> {
-            assertThat(e.getSheet()).isEqualTo("Cheques");
-            assertThat(e.getField()).isEqualTo("Amount");
+            assertThat(e.getSheet()).isEqualTo("Leases");
+            assertThat(e.getRow()).isEqualTo(2);
+            assertThat(e.getField()).isEqualTo("Cheques");
             assertThat(e.getMessage())
                     .contains("unit 101 / ahmed@email.com (Leases row 2)")
                     .contains("rent total 60,000.00")

@@ -44,6 +44,7 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
     @Autowired ImportJobRepository jobs;
     @Autowired LandlordOrgRepository orgs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.api.PortfolioImportController controller;
 
     UUID tenantId;
     final UUID userId = UUID.randomUUID();
@@ -174,9 +175,12 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         assertThat(previewRepo.findByIdAndTenantId(secondId, tenantId).orElseThrow().getFileBytes()).isNull();
     }
 
-    /** 15 Dec 2026, prod: an Excel error cell failed the whole preview with no message. */
+    /**
+     * 15 Dec 2026, prod: an Excel error cell failed the whole preview with no message. It is
+     * a row error, and (partial import, same day) its row is left out with what needs it.
+     */
     @Test
-    void excelErrorCellsMakeAReadyPreviewThatCannotBeApproved() throws Exception {
+    void excelErrorCellsMakeAReadyPreviewThatLeavesTheirRowsOut() throws Exception {
         Workbook wb = buildLegacyWorkbook();
         PortfolioImportServiceTest.addChequesSheet(wb);
         PortfolioImportServiceTest.addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
@@ -187,15 +191,16 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
 
         UUID previewId = preview(wb);   // READY, not FAILED
         ImportPlan.Preview p = plan(previewId);
-        assertThat(p.canApprove()).isFalse();
         assertThat(p.errors()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage).contains(
                 "Cheques row 2, Amount: the cell shows an Excel error (#DIV/0!). Fix the formula or type the value.",
                 "Units row 2, ExpectedRent: the cell shows an Excel error (#REF!). Fix the formula or type the value.");
-        assertThat(p.rows()).filteredOn(r -> "Cheques".equals(r.sheet()) && Integer.valueOf(2).equals(r.row()))
-                .isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
-        assertThatThrownBy(() -> previews.approveWorkbook(previewId, ImportPreview.Kind.PORTFOLIO, userId))
-                .isInstanceOfSatisfying(ImportPreviewService.PreviewRefusedException.class,
-                        e -> assertThat(e.code()).isEqualTo("import.previewHasErrors"));
+        for (String sheet : List.of("Cheques", "Units", "Leases")) {
+            assertThat(p.rows()).filteredOn(r -> sheet.equals(r.sheet()) && Integer.valueOf(2).equals(r.row()))
+                    .as(sheet).isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
+        }
+        // The property and the tenant have no error: they can still be imported.
+        assertThat(p.partial()).isTrue();
+        assertThat(p.canApprove()).isTrue();
         assertThat(counts()).isEqualTo(before);
     }
 
@@ -270,14 +275,26 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         Map<String, Long> before = counts();
         UUID previewId = preview(wb);
         ImportPlan.Preview p = plan(previewId);
-        assertThat(p.canApprove()).isFalse();
         assertThat(p.errors()).anySatisfy(e -> {
             assertThat(e.getSheet()).isEqualTo("Units");
             assertThat(e.getMessage()).isEqualTo(
                     "Property 'Marina Heights' is not on the Properties sheet and does not exist yet. Add it to the Properties sheet.");
         });
         assertThat(p.rows()).noneSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE));
+        assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.UNIT || r.kind() == ImportPlan.Kind.CONTRACT)
+                .isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
         assertThat(counts()).isEqualTo(before);
+
+        // Partial import (15 Dec 2026): only the tenant is imported; nothing lands on the
+        // other organisation's property.
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> after = counts();
+        assertThat(after.get("properties")).isZero();
+        assertThat(after.get("units")).isZero();
+        assertThat(after.get("leases")).isZero();
+        assertThat(after.get("renters")).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from units where tenant_id = ?", Long.class, otherId)).isZero();
     }
 
     @Test
@@ -300,7 +317,7 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
     }
 
     @Test
-    void anOverlappingLeaseIsAnErrorThatBlocksApprove() throws Exception {
+    void anOverlappingLeaseIsLeftOut_andTheRestIsImported() throws Exception {
         approve(preview(buildLegacyWorkbook()));
         Workbook wb = buildLegacyWorkbook();
         writeRow(wb.getSheet("Renters"), 2, "Other Renter", "", "other@email.com", "+971501234568");
@@ -308,12 +325,177 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         Map<String, Long> before = counts();
         UUID previewId = preview(wb);
         ImportPlan.Preview p = plan(previewId);
-        assertThat(p.canApprove()).isFalse();
+        assertThat(p.canApprove()).isTrue();
         assertThat(p.summary().get(ImportPlan.Kind.CONTRACT).error()).isOne();
+        assertThat(p.summary().get(ImportPlan.Kind.RENTER)).isEqualTo(new ImportPlan.Counts(1, 1, 0, 0));
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("\"notAdded\"").contains("overlaps it");
+        Map<String, Long> after = counts();
+        assertThat(after.get("leases")).isEqualTo(before.get("leases"));
+        assertThat(after.get("renters")).isEqualTo(before.get("renters") + 1);
+        assertThat(after.get("units")).isEqualTo(before.get("units"));
+    }
+
+    // ---- partial import (ruling 15 Dec 2026) ----
+
+    private byte[] downloadNotAdded(UUID previewId) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(userId.toString(), null,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT_ADMIN"))));
+        try {
+            org.springframework.http.ResponseEntity<?> r = controller.notAddedRows(previewId);
+            assertThat(r.getStatusCode().value()).as(String.valueOf(r.getBody())).isEqualTo(200);
+            return (byte[]) r.getBody();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    /**
+     * A unit of an unknown type, the contract on it, and a valid unit, tenant and
+     * contract: Approve imports the valid ones; the rest are listed and downloadable;
+     * the downloaded rows, fixed and uploaded, import with nothing created twice.
+     */
+    @Test
+    void aMixedWorkbookImportsTheValidRows_listsTheRest_andTheFixedRowsImportWithoutDuplicates() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "4BHK", "900", "70000");
+        writeRow(wb.getSheet("Renters"), 2, "Test Tenant", "", "test@example.com", "+971501234568");
+        writeRow(wb.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "test@example.com",
+                "2026-01-01", "2026-12-31", "70000", "5000", "12", "CHEQUE", "EJ-2026-002");
+        Map<String, Long> before = counts();
+
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.partial()).isTrue();
+        assertThat(p.canApprove()).isTrue();
+        assertThat(p.summary().get(ImportPlan.Kind.UNIT)).isEqualTo(new ImportPlan.Counts(1, 0, 0, 1));
+        assertThat(p.summary().get(ImportPlan.Kind.CONTRACT)).isEqualTo(new ImportPlan.Counts(1, 0, 0, 1));
+        assertThat(p.summary().get(ImportPlan.Kind.RENTER)).isEqualTo(new ImportPlan.Counts(2, 0, 0, 0));
+        assertThat(p.rows()).filteredOn(r -> "Leases".equals(r.sheet()) && Integer.valueOf(3).equals(r.row()))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR);
+                    assertThat(r.errors()).containsExactly("Not added: its unit (Units row 3) is not added.");
+                });
+        assertThat(counts()).isEqualTo(before);
+
+        // Approve plans the same bytes again; the fingerprint matches, so it imports.
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> after = counts();
+        assertThat(after.get("properties")).isOne();
+        assertThat(after.get("units")).isOne();
+        assertThat(after.get("renters")).isEqualTo(2);
+        assertThat(after.get("leases")).isOne();
+        com.datagami.rentaxis.api.dto.PortfolioImportJobDetailsDTO details = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue(job.getErrors(), com.datagami.rentaxis.api.dto.PortfolioImportJobDetailsDTO.class);
+        assertThat(details.getNotAdded()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getSheet,
+                        com.datagami.rentaxis.api.dto.ImportErrorDTO::getRow)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("Units", 3),
+                        org.assertj.core.groups.Tuple.tuple("Leases", 3));
+        assertThat(previewRepo.findByIdAndTenantId(previewId, tenantId).orElseThrow().getFileBytes())
+                .as("kept for the download").isNotNull();
+
+        byte[] file = downloadNotAdded(previewId);
+        Workbook fixed = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(file));
+        assertThat(fixed.getSheet("Units").getLastRowNum()).isOne();
+        assertThat(fixed.getSheet("Leases").getLastRowNum()).isOne();
+        PortfolioImportServiceTest.setCell(fixed, "Units", 1, "UnitType", "2BHK");
+
+        UUID again = preview(fixed);
+        ImportPlan.Preview p2 = plan(again);
+        assertThat(p2.errors()).isEmpty();
+        assertThat(p2.summary().get(ImportPlan.Kind.PROPERTY)).isEqualTo(new ImportPlan.Counts(0, 1, 0, 0));
+        assertThat(p2.summary().get(ImportPlan.Kind.UNIT)).isEqualTo(new ImportPlan.Counts(1, 0, 0, 0));
+        assertThat(p2.summary().get(ImportPlan.Kind.RENTER)).isEqualTo(new ImportPlan.Counts(0, 1, 0, 0));
+        assertThat(p2.summary().get(ImportPlan.Kind.CONTRACT)).isEqualTo(new ImportPlan.Counts(1, 0, 0, 0));
+        ImportJob job2 = approve(again);
+        assertThat(job2.getStatus()).as(job2.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> fixedUp = counts();
+        assertThat(fixedUp.get("properties")).isOne();
+        assertThat(fixedUp.get("units")).isEqualTo(2);
+        assertThat(fixedUp.get("renters")).isEqualTo(2);
+        assertThat(fixedUp.get("leases")).isEqualTo(2);
+    }
+
+    @Test
+    void aWholeFileProblemStillBlocksApprove() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        wb.removeSheetAt(wb.getSheetIndex("Leases"));
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.canApprove()).isFalse();
         assertThatThrownBy(() -> previews.approveWorkbook(previewId, ImportPreview.Kind.PORTFOLIO, userId))
                 .isInstanceOfSatisfying(ImportPreviewService.PreviewRefusedException.class,
                         e -> assertThat(e.code()).isEqualTo("import.previewHasErrors"));
+    }
+
+    @Test
+    void nothingValidLeftBlocksApprove() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        PortfolioImportServiceTest.setCell(wb, "Properties", 1, "Emirate", "ATLANTIS");
+        PortfolioImportServiceTest.setCell(wb, "Renters", 1, "Phone", "");
+        Map<String, Long> before = counts();
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.rows()).isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
+        assertThat(p.canApprove()).isFalse();
+        assertThatThrownBy(() -> previews.approveWorkbook(previewId, ImportPreview.Kind.PORTFOLIO, userId))
+                .isInstanceOf(ImportPreviewService.PreviewRefusedException.class);
         assertThat(counts()).isEqualTo(before);
+    }
+
+    /** Client, 15 Dec 2026: a vacant unit's contract row (no tenant, no terms) is skipped, not refused. */
+    @Test
+    void aVacantUnitsContractRowIsSkipped_andTheUnitImported() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Units"), 2, "Marina Heights", "Tower A", "102", "STUDIO", "450", "40000");
+        writeRow(wb.getSheet("Leases"), 2, "Marina Heights", "Tower A", "102", "", "", "", "", "", "", "CHEQUE", "");
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.errors()).isEmpty();
+        assertThat(p.rows()).filteredOn(r -> "Leases".equals(r.sheet()) && Integer.valueOf(3).equals(r.row()))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.action()).isEqualTo(ImportPlan.Action.SKIP);
+                    assertThat(r.reason()).isEqualTo(PortfolioSheets.VACANT_CONTRACT);
+                });
+        assertThat(p.warnings()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage)
+                .contains(PortfolioSheets.VACANT_CONTRACT);
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(counts().get("units")).isEqualTo(2);
+        assertThat(counts().get("leases")).isOne();
+        assertThat(jdbc.queryForObject("select status from units where tenant_id = ? and unit_number = '102'",
+                String.class, tenantId)).isEqualTo("VACANT");
+    }
+
+    /** Re-uploading a batch: a contract and its cheques already imported are skipped, never refused. */
+    @Test
+    void aContractAndChequesAlreadyImportedAreSkippedOnTheNextUpload() throws Exception {
+        java.util.function.Supplier<Workbook> withCheques = () -> {
+            Workbook wb = buildLegacyWorkbook();
+            PortfolioImportServiceTest.addChequesSheet(wb);
+            PortfolioImportServiceTest.addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                    "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "30000", "CHEQUE");
+            PortfolioImportServiceTest.addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
+                    "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "30000", "CHEQUE");
+            return wb;
+        };
+        ImportJob first = approve(preview(withCheques.get()));
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> afterFirst = counts();
+        assertThat(afterFirst.get("cheques")).isPositive();
+
+        UUID again = preview(withCheques.get());
+        ImportPlan.Preview p = plan(again);
+        assertThat(p.errors()).isEmpty();
+        assertThat(p.summary().get(ImportPlan.Kind.CONTRACT)).isEqualTo(new ImportPlan.Counts(0, 0, 1, 0));
+        assertThat(p.summary().get(ImportPlan.Kind.CHEQUE)).isEqualTo(new ImportPlan.Counts(0, 0, 2, 0));
+        ImportJob second = approve(again);
+        assertThat(second.getStatus()).as(second.getErrors()).isEqualTo("COMPLETED");
+        assertThat(counts()).isEqualTo(afterFirst);
     }
 
     @Test

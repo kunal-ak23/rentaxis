@@ -44,6 +44,36 @@ public final class PortfolioSheets {
         return s != null ? s : wb.getSheet(CONTRACTS_OLD);
     }
 
+    /**
+     * 15 Dec 2026 (client): a Tenancy Contracts row naming a unit but no tenant (no
+     * RenterEmail, no RenterName) and no terms (no StartDate, EndDate, RentAmount or
+     * MonthlyRent) is a vacant unit listed for completeness. It is skipped with this
+     * note, not refused: the client was deleting vacant units from the workbook to get
+     * past "Renter email is required". A row with a tenant but no email, or with rent or
+     * dates but no tenant, is still checked (and refused) as before.
+     */
+    public static final String VACANT_CONTRACT = "No tenant: the unit is imported as vacant";
+
+    /** The same for a Cheques row: no tenant, no amount, no cheque and no dates. */
+    public static final String VACANT_CHEQUE = "No tenant and no cheque on this row, so there is nothing to import";
+
+    /** See {@link #VACANT_CONTRACT}. */
+    public static boolean vacantContract(org.apache.poi.ss.usermodel.Row row, SheetCells.HeaderIndex hi) {
+        return allBlank(row, hi, "RenterEmail", "RenterName", "StartDate", "EndDate", "RentAmount", "MonthlyRent");
+    }
+
+    /** See {@link #VACANT_CHEQUE}. */
+    public static boolean vacantCheque(org.apache.poi.ss.usermodel.Row row, SheetCells.HeaderIndex hi) {
+        return allBlank(row, hi, "RenterEmail", "Amount", "UniqueId", "DueDate", "ChequeOrPaymentDate", "Bank");
+    }
+
+    private static boolean allBlank(org.apache.poi.ss.usermodel.Row row, SheetCells.HeaderIndex hi, String... headers) {
+        for (String h : headers) {
+            if (!SheetCells.cell(row, hi, h).isEmpty()) return false;
+        }
+        return true;
+    }
+
     /** The Parking sheet, or null when the workbook has none (it is optional). */
     public static Sheet parking(Workbook wb) {
         return wb.getSheet(PARKING);

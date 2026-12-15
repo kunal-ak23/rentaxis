@@ -196,15 +196,16 @@ class PortfolioImportErrorCellsTest {
         formulaErrorCell(wb, "Units", 1, "Check", "NA()");
         // A row below the data whose only content is the helper column's #N/A (a formula
         // dragged down too far): the blank-row check looks at it, but does not record it.
-        // The row counts as non-empty, so it is reported as an incomplete row, not as an
-        // Excel error.
+        // The row has no tenant and no cheque, so it is skipped with a note (the vacant
+        // row rule), not refused, and never as an Excel error.
         cheques.createRow(2).createCell(helper).setCellErrorValue(FormulaError.NA.getCode());
 
-        List<ImportErrorDTO> helperOnly = errors(roundTrip(wb));
-        assertThat(helperOnly).noneSatisfy(e -> assertThat(e.getMessage()).contains("Excel error"));
-        assertThat(helperOnly).anySatisfy(e -> {
-            assertThat(e.getSheet()).isEqualTo("Cheques");
-            assertThat(e.getRow()).isEqualTo(3);
+        PortfolioImportService.ValidationOutcome helperOnly = service.validateAll(roundTrip(wb));
+        assertThat(helperOnly.errors()).isEmpty();
+        assertThat(helperOnly.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Cheques");
+            assertThat(w.getRow()).isEqualTo(3);
+            assertThat(w.getMessage()).isEqualTo(PortfolioSheets.VACANT_CHEQUE);
         });
 
         errorCell(wb, "Cheques", 1, "Amount", FormulaError.NA);
