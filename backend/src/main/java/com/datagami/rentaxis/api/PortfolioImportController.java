@@ -255,22 +255,29 @@ public class PortfolioImportController {
      */
     @GetMapping("/preview/{previewId}/not-added")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
-    public ResponseEntity<?> notAddedRows(@PathVariable UUID previewId) {
+    public ResponseEntity<?> notAddedRows(@PathVariable UUID previewId,
+                                          @RequestParam(value = "locale", required = false) String locale) {
         ResponseEntity<?> noTenant = tenantMissing();
         if (noTenant != null) return noTenant;
         com.datagami.rentaxis.core.service.importpreview.ImportPreviewService.FileAndPlan fp =
                 previewService.fileAndPlan(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO);
+        // #555 review, minor 7: the Reason column in the caller's language, where it has one.
+        boolean arabic = locale != null && locale.trim().toLowerCase(java.util.Locale.ROOT).startsWith("ar");
         Map<com.datagami.rentaxis.core.service.PartialImport.Ref, String> rows = new LinkedHashMap<>();
         for (com.datagami.rentaxis.core.service.importpreview.ImportPlan.Row r : fp.plan().rows()) {
             if (r.action() != com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.ERROR || r.row() == null) continue;
+            String reason = String.join(" ", r.errors());
+            if (arabic) {
+                reason = String.join(" ", r.errors().stream().map(msg -> arabicReason(fp.plan().errors(), r, msg)).toList());
+            }
             rows.merge(new com.datagami.rentaxis.core.service.PartialImport.Ref(r.sheet(), r.row()),
-                    String.join(" ", r.errors()), (a, b) -> a.equals(b) || b.isEmpty() ? a : a + " " + b);
+                    reason, (a, b) -> a.equals(b) || b.isEmpty() ? a : a + " " + b);
         }
         if (rows.isEmpty()) {
             return ResponseEntity.status(404).body(Map.of("error", "Every row of this file is imported; there is nothing to download."));
         }
         try (org.apache.poi.ss.usermodel.Workbook wb = WorkbookGuard.open(fp.file())) {
-            byte[] out = com.datagami.rentaxis.core.service.PartialImport.notAddedWorkbook(wb, rows);
+            byte[] out = com.datagami.rentaxis.core.service.PartialImport.notAddedWorkbook(wb, rows, arabic);
             return ResponseEntity.ok()
                     .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"not-added-rows.xlsx\"")
                     .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -279,6 +286,20 @@ public class PortfolioImportController {
             log.warn("Not-added download of import preview {} failed", previewId, e);
             return ResponseEntity.status(500).body(Map.of("error", "The download could not be built; try again."));
         }
+    }
+
+    /** A plan row's error in Arabic when the preview's coded error of that row and text has Arabic. */
+    private static String arabicReason(List<com.datagami.rentaxis.api.dto.ImportErrorDTO> errors,
+                                       com.datagami.rentaxis.core.service.importpreview.ImportPlan.Row row, String message) {
+        if (errors != null) {
+            for (com.datagami.rentaxis.api.dto.ImportErrorDTO e : errors) {
+                if (e.getCode() != null && java.util.Objects.equals(e.getSheet(), row.sheet())
+                        && java.util.Objects.equals(e.getRow(), row.row()) && message.equals(e.getMessage())) {
+                    return com.datagami.rentaxis.core.service.PartialImport.reasonText(e, true);
+                }
+            }
+        }
+        return message;
     }
 
     @PostMapping(path = "/cutover/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

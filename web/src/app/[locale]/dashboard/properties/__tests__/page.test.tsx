@@ -232,6 +232,8 @@ describe("PropertiesPage portfolio import", () => {
             status: "COMPLETED", propertiesCreated: 1, buildingsCreated: 0, unitsCreated: 0, rentersCreated: 0, leasesCreated: 0,
             notAdded: [
                 { sheet: "Tenancy Contracts", row: 3, field: "EndDate", message: "end date is before the start date" },
+                // #555 review: a second reason on the same row is not a second row.
+                { sheet: "Tenancy Contracts", row: 3, field: "RentAmount", message: "Rent amount must be numeric" },
                 { sheet: "Cheques", row: 4, field: null, message: "stored text", code: "import.notAdded",
                   args: { sheet: "Cheques", row: "4", parentSheet: "Tenancy Contracts", parentRow: "3" } },
             ],
@@ -253,14 +255,15 @@ describe("PropertiesPage portfolio import", () => {
         const rows = screen.getAllByTestId("portfolio-not-added-row");
         expect(rows[0]).toHaveTextContent("Row 3");
         expect(rows[0]).toHaveTextContent("end date is before the start date");
-        expect(rows[1]).toHaveTextContent("Not added: it needs Tenancy Contracts row 3, which is not added.");
+        expect(rows[1]).toHaveTextContent("Rent amount must be numeric");
+        expect(rows[2]).toHaveTextContent("Not added: it needs Tenancy Contracts row 3, which is not added.");
         expect(screen.queryByText("stored text")).toBeNull();
 
         fireEvent.click(screen.getByTestId("portfolio-not-added-download"));
         await act(async () => { await vi.advanceTimersByTimeAsync(0); });
         expect(saved).toBe("not-added-rows.xlsx");
         expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.map(c => String(c[0])))
-            .toContain("/api/proxy/v1/import/portfolio/preview/pv-1/not-added");
+            .toContain("/api/proxy/v1/import/portfolio/preview/pv-1/not-added?locale=en");
         expect(screen.queryByTestId("portfolio-not-added-download-error")).toBeNull();
     });
 
@@ -270,7 +273,9 @@ describe("PropertiesPage portfolio import", () => {
             plan: {
                 ...READY_PREVIEW.plan, partial: true, errorCount: 1,
                 summary: { PROPERTY: { create: 1, reuse: 0, skip: 0, error: 0 }, UNIT: { create: 0, reuse: 0, skip: 0, error: 1 } },
-                rows: [{ sheet: "Units", row: 5, kind: "UNIT", label: "Tower A / A-105", action: "ERROR", reason: null, differences: [],
+                rows: [{ sheet: "Properties", row: 2, kind: "PROPERTY", label: "Tower A", action: "CREATE", reason: null, differences: [],
+                         errors: [], warnings: [], target: null },
+                       { sheet: "Units", row: 5, kind: "UNIT", label: "Tower A / A-105", action: "ERROR", reason: null, differences: [],
                          errors: ["unit number is blank"], warnings: [], target: null }],
             },
         };
@@ -288,7 +293,7 @@ describe("PropertiesPage portfolio import", () => {
         expect(screen.getByTestId("import-preview-approve")).toBeEnabled();
         fireEvent.click(screen.getByTestId("import-preview-download-not-added"));
         await vi.waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.map(c => String(c[0])))
-            .toContain("/api/proxy/v1/import/portfolio/preview/pv-1/not-added"));
+            .toContain("/api/proxy/v1/import/portfolio/preview/pv-1/not-added?locale=en"));
     });
 
     it("says the not-added rows are gone when their download answers 404", async () => {

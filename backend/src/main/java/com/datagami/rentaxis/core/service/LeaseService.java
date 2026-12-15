@@ -2866,6 +2866,7 @@ public class LeaseService {
         dto.setInstallmentDistribution(lease.getInstallmentDistribution());
         dto.setPaymentMethod(lease.getPaymentMethod());
         dto.setDepositPaymentMethod(lease.getDepositPaymentMethod());
+        dto.setAcceptedChequeDifference(lease.getAcceptedChequeDifference());
         dto.setPaymentReferenceNumber(lease.getPaymentReferenceNumber());
         Property property = lease.getUnit().getProperty();
         dto.setPropertyId(property.getId());

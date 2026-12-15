@@ -599,7 +599,7 @@ class PortfolioImportExistingDataTest {
         });
     }
 
-    /** The same rows when the row says the deposit is paid in cash: refused, and the message says why. */
+    /** The same rows when the row says the deposit is paid in cash: imported as given, and the warning says why. */
     @Test
     void aChequesTotalOverByACashDeposit_saysTheDepositMethodDisagrees() {
         Workbook wb = buildLegacyWorkbook();
@@ -612,7 +612,7 @@ class PortfolioImportExistingDataTest {
         addChequeRow(wb, 5, "Marina Heights", "101", "ahmed@email.com",
                 "5", "2026-01-01", "", "C-5", "ENBD", "5000", "CHEQUE");
 
-        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> {
+        assertThat(service.validateAll(wb).warnings()).anySatisfy(e -> {
             assertThat(e.getSheet()).isEqualTo("Leases");
             assertThat(e.getRow()).isEqualTo(2);
             assertThat(e.getField()).isEqualTo("Cheques");
@@ -633,7 +633,7 @@ class PortfolioImportExistingDataTest {
         addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
                 "1", "2026-01-01", "", "C-1", "ENBD", "59000", "CHEQUE");
 
-        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> assertThat(e.getMessage())
+        assertThat(service.validateAll(wb).warnings()).anySatisfy(e -> assertThat(e.getMessage())
                 .contains("difference 1,000.00 short").doesNotContain("security deposit"));
     }
 

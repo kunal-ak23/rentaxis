@@ -426,9 +426,12 @@ public final class SheetCells {
         }
     }
 
-    /** A text date with a one-digit day or month and a four-digit year: 3/4/2026, 3-04-2026. */
+    /**
+     * A text date with a one-digit day or month and a four-digit year: 3/4/2026,
+     * 3-04-2026, and (#555 review, minor 5) the dotted 3.4.2026 the parser also reads.
+     */
     private static final java.util.regex.Pattern UNPADDED_DAY_FIRST =
-            java.util.regex.Pattern.compile("(\\d{1,2})([/-])(\\d{1,2})\\2(\\d{4})");
+            java.util.regex.Pattern.compile("(\\d{1,2})([/.-])(\\d{1,2})\\2(\\d{4})");
 
     /**
      * PR #524 review: the warning a text date gets when it could have been meant

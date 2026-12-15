@@ -277,8 +277,10 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY || r.kind() == ImportPlan.Kind.UNIT)
                 .isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
 
-        ImportJob job = approve(previewId);
-        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        // #555 review, minor 2: every good row is already there, so there is nothing to approve.
+        assertThat(plan(previewId).canApprove()).isFalse();
+        assertThatThrownBy(() -> approve(previewId))
+                .isInstanceOf(ImportPreviewService.PreviewRefusedException.class);
         Map<String, Long> after = counts();
         assertThat(after.get("properties")).as("no duplicate property").isEqualTo(before.get("properties"));
         assertThat(after.get("buildings")).isEqualTo(before.get("buildings"));
@@ -304,8 +306,10 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY).singleElement()
                 .satisfies(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE));
 
-        ImportJob job = approve(previewId);
-        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        // #555 review, minor 2: every good row is already there, so there is nothing to approve.
+        assertThat(plan(previewId).canApprove()).isFalse();
+        assertThatThrownBy(() -> approve(previewId))
+                .isInstanceOf(ImportPreviewService.PreviewRefusedException.class);
         Map<String, Long> after = counts();
         assertThat(after.get("buildings")).as("no second 'Tower A'").isEqualTo(before.get("buildings"));
         assertThat(after.get("units")).isEqualTo(before.get("units"));
@@ -398,7 +402,7 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(userId.toString(), null,
                         List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT_ADMIN"))));
         try {
-            org.springframework.http.ResponseEntity<?> r = controller.notAddedRows(previewId);
+            org.springframework.http.ResponseEntity<?> r = controller.notAddedRows(previewId, null);
             assertThat(r.getStatusCode().value()).as(String.valueOf(r.getBody())).isEqualTo(200);
             return (byte[]) r.getBody();
         } finally {
@@ -471,6 +475,30 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         assertThat(fixedUp.get("units")).isEqualTo(2);
         assertThat(fixedUp.get("renters")).isEqualTo(2);
         assertThat(fixedUp.get("leases")).isEqualTo(2);
+
+        // #555 review, minor 4: past its expiry the file is not served, swept or not.
+        jdbc.update("update import_previews set expires_at = now() - interval '1 minute' where id = ?", previewId);
+        assertThatThrownBy(() -> previews.fileAndPlan(previewId, ImportPreview.Kind.PORTFOLIO))
+                .hasMessageContaining("no longer kept");
+    }
+
+    @Autowired com.datagami.rentaxis.domain.repository.PropertyRepository propertyRepository;
+
+    /**
+     * #555 review, minor 3: an existing property's name is matched as the sheet's
+     * names are (SheetCells.nameKey): blanks of any kind trimmed at both ends, nothing
+     * changed inside.
+     */
+    @Test
+    void anExistingPropertyNameIsMatchedAsTheSheetsNamesAre() throws Exception {
+        approve(preview(buildLegacyWorkbook()));
+        jdbc.update("update properties set name_en = ? where tenant_id = ?",
+                "\u2007\u00A0Marina Heights\u202F\u200B\t", tenantId);
+        assertThat(propertyRepository.findByTenantIdAndNameEnLowerIn(tenantId, List.of("marina heights"))).hasSize(1);
+        jdbc.update("update properties set name_en = ? where tenant_id = ?", "Marina\u00A0Heights", tenantId);
+        assertThat(propertyRepository.findByTenantIdAndNameEnLowerIn(tenantId, List.of("marina heights"))).isEmpty();
+        assertThat(propertyRepository.findByTenantIdAndNameEnLowerIn(tenantId,
+                List.of(SheetCells.nameKey("Marina\u00A0Heights")))).hasSize(1);
     }
 
     @Test

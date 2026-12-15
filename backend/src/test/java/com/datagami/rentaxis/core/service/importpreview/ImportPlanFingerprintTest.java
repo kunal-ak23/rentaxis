@@ -42,4 +42,31 @@ class ImportPlanFingerprintTest {
         assertThat(fp(plan("r", "w", ImportPlan.Action.REUSE, "attached=x", "21,000.00"))).isNotEqualTo(base);
         assertThat(fp(plan("r", "w", ImportPlan.Action.REUSE, "attached=null", "22,000.00"))).isNotEqualTo(base);
     }
+
+    /**
+     * #555 review, minor 2: a partial Approve is offered only when it would write
+     * something on a row that is not left out.
+     */
+    @Test
+    void aPartialApproveWritesSomethingOrIsNotOffered() {
+        ImportPlan.Row skip = row("Units", 2, ImportPlan.Kind.UNIT, ImportPlan.Action.SKIP, List.of());
+        ImportPlan.Row reuse = row("Properties", 2, ImportPlan.Kind.PROPERTY, ImportPlan.Action.REUSE,
+                List.of(new ImportPlan.Difference("Address", "a", "b", false)));
+        ImportPlan.Row filled = row("Tenants", 2, ImportPlan.Kind.RENTER, ImportPlan.Action.REUSE,
+                List.of(new ImportPlan.Difference("Phone", "+971501234567", "", true)));
+        ImportPlan.Row created = row("Units", 3, ImportPlan.Kind.UNIT, ImportPlan.Action.CREATE, List.of());
+        ImportPlan.Row buildingOfABadRow = row("Units", 4, ImportPlan.Kind.BUILDING, ImportPlan.Action.CREATE, List.of());
+        ImportPlan.Row badUnit = row("Units", 4, ImportPlan.Kind.UNIT, ImportPlan.Action.ERROR, List.of());
+
+        assertThat(ImportPlan.writesSomething(List.of(skip, reuse, badUnit))).as("all already there").isFalse();
+        assertThat(ImportPlan.writesSomething(List.of(skip, buildingOfABadRow, badUnit)))
+                .as("the building of a row that is left out is not created").isFalse();
+        assertThat(ImportPlan.writesSomething(List.of(skip, filled, badUnit))).as("a blank filled in").isTrue();
+        assertThat(ImportPlan.writesSomething(List.of(skip, created, badUnit))).isTrue();
+    }
+
+    private static ImportPlan.Row row(String sheet, int row, ImportPlan.Kind kind, ImportPlan.Action action,
+                                      List<ImportPlan.Difference> differences) {
+        return new ImportPlan.Row(sheet, row, kind, "x", action, null, differences, List.of(), List.of(), null, null);
+    }
 }

@@ -1,0 +1,20 @@
+# Client report, 15 Dec 2026 (Kunal's ruling): a portfolio-import contract whose Cheques
+# rows do not add up to what it collects is imported as given, at its typed rent. The
+# difference (cheques minus the contract's gross, signed: positive over, negative short)
+# is kept on the lease, and every check of the cheque grid against the lines (the first
+# post, an amendment) expects the lines' gross plus it, as changeset 225 does for an
+# addendum. The difference stays on the tenant's receivable: a shortfall is a balance
+# due, an excess a credit. Null on every lease whose cheques matched.
+databaseChangeLog:
+  - changeSet:
+      id: 228-lease-accepted-cheque-difference
+      author: claude
+      changes:
+        - addColumn:
+            tableName: leases
+            columns:
+              - column:
+                  name: accepted_cheque_difference
+                  type: numeric(14,2)
+      rollback:
+        - dropColumn: { tableName: leases, columnName: accepted_cheque_difference }

@@ -471,6 +471,10 @@ public class PortfolioImportPersistService {
             ChequeCover.Match cover = chequeRows.isEmpty() ? null : ChequeCover.match(
                     chequeRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), terms);
             BigDecimal totalRent = cover != null ? cover.rent() : terms.typedRent();
+            // Changeset 228: Cheques rows that do not add up are imported as given; the
+            // difference (cheques minus what the contract collects) is kept on the lease,
+            // the post expects it, and it stays on the tenant's receivable.
+            BigDecimal acceptedDifference = cover != null && !cover.exact() ? cover.difference() : null;
 
             String archived = PortfolioExisting.archivedProblem(unit);
             if (archived != null) {
@@ -486,6 +490,7 @@ public class PortfolioImportPersistService {
             // set here only so the not-null columns have a value before the first
             // insert. syncDerivedTotals overwrites both.
             lease.setRentAmount(totalRent);
+            lease.setAcceptedChequeDifference(acceptedDifference);
 
             lease.setDepositAmount(deposit);
             if (!paymentTermsStr.isEmpty()) {

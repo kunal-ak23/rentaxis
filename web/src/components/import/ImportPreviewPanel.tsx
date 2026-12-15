@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, Download, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Pagination } from "@/components/ui/Pagination";
@@ -13,6 +13,7 @@ import {
     PREVIEW_KINDS,
     downloadNotAddedRows,
     partialCounts,
+    sheetRowGroups,
     type PreviewAction,
     type PreviewIssue,
     type PreviewPlan,
@@ -214,24 +215,36 @@ function useIssueText(plan: PreviewPlan) {
 /** Partial mode: "Will be added" and "Will not be added (fix and re-upload)", side by side. */
 function PartialPanels({ plan, previewId }: { plan: PreviewPlan; previewId: string | null }) {
     const t = useTranslations("ImportPreview");
+    const locale = useLocale();
     const issueText = useIssueText(plan);
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
 
+    // #555 review, important #1: counted in sheet rows, not plan rows (a Units row is a
+    // BUILDING and a UNIT), and a row that is not added is in that panel only.
+    const groups = sheetRowGroups(plan);
+    const added = groups.filter(g => g.outcome === "ADD").flatMap(g => g.rows);
     const adding = PREVIEW_KINDS.flatMap(k => {
-        const c = plan.summary[k];
-        return c && c.create + c.reuse > 0 ? [{ kind: k, create: c.create, reuse: c.reuse }] : [];
+        const create = added.filter(r => r.kind === k && r.action === "CREATE").length;
+        const reuse = added.filter(r => r.kind === k && r.action === "REUSE").length;
+        return create + reuse > 0 ? [{ kind: k, create, reuse }] : [];
     });
     const { add } = partialCounts(plan);
-    const already = Object.values(plan.summary).reduce((n, c) => n + (c?.skip ?? 0), 0);
-    const notAdded = plan.rows.filter(r => r.action === "ERROR");
+    const already = groups.filter(g => g.outcome === "ALREADY").length;
+    const empty = groups.filter(g => g.outcome === "NOTHING").length;
+    const notAdded = groups.filter(g => g.outcome === "NOT_ADDED").map(g => {
+        // The row the sheet row is about: the most specific kind (a UNIT over its BUILDING).
+        const main = [...g.rows].sort((a, b) => PREVIEW_KINDS.indexOf(b.kind) - PREVIEW_KINDS.indexOf(a.kind))[0];
+        const errors = [...new Set(g.rows.flatMap(r => r.errors))];
+        return { ...main, errors };
+    });
 
     const download = async () => {
         if (!previewId || downloading) return;
         setDownloading(true);
         setDownloadError(null);
         try {
-            await downloadNotAddedRows(previewId);
+            await downloadNotAddedRows(previewId, locale);
         } catch {
             setDownloadError(t("downloadFailed"));
         } finally {
@@ -263,6 +276,9 @@ function PartialPanels({ plan, previewId }: { plan: PreviewPlan; previewId: stri
                 </p>
                 {already > 0 && (
                     <p className="text-[11px] text-muted" data-testid="import-preview-already">{t("alreadyInSystem", { count: already })}</p>
+                )}
+                {empty > 0 && (
+                    <p className="text-[11px] text-muted" data-testid="import-preview-empty-rows">{t("emptyRows", { count: empty })}</p>
                 )}
             </section>
 

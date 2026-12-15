@@ -335,54 +335,59 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         });
     }
 
+    @Autowired SettlementService settlements;
+
     /**
-     * Review I3: the validator is exact, like the post. A Cheques sheet fifty fils
-     * short used to validate clean (AED 1 tolerance) and then import as a draft.
+     * Changeset 228 (Kunal's ruling, 15 Dec 2026): a Cheques sheet that does not add up
+     * is imported as given, at the typed rent. The difference is kept on the contract,
+     * the post expects it, the books balance, and the tenant's balance shows it: here a
+     * fils short, so a balance due of 0.01. (Review I3 had it refused; the post's
+     * exactness is kept by the stored difference, not by refusing.)
      */
     @Test
-    void aChequesSheetThatIsOffByAFils_failsValidation() throws Exception {
+    void aChequesSheetThatIsShort_isImportedAsGiven_andTheTenantOwesTheDifference() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
         // 201's second cheque 36,000 → 35,999.99.
         wb.getSheet("Cheques").getRow(6).getCell(8).setCellValue("35999.99");
         ImportJob job = runImport(wb);
-        assertThat(job.getStatus()).isEqualTo("VALIDATION_FAILED");
-        assertThat(job.getErrors()).contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short")
+                .contains("Imported as given; the difference stays on the tenant's account (a balance due of 0.01)");
+        assertAcceptedDifference("201", "72000", "-0.01");
     }
 
-    /**
-     * Review I2: with a Cheques sheet the rent is what the rent cheques add up to,
-     * so twelve cheques of 8,166.67 make a rent of 98,000.04 — the grid matches the
-     * contract to the fils and the lease posts. (Without a sheet the same
-     * MonthlyRent is 98,000.00, above.)
-     */
+    /** The same, over: 500 more in cheques than the contract collects is a credit on the tenant's account. */
     @Test
-    void monthlyRentWithAChequesSheet_takesTheRentFromTheCheques() throws Exception {
+    void aChequesSheetThatIsOver_isImportedAsGiven_andTheTenantHasACredit() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
-        // The deposit and fee in cash: a generated cheque has no MICR numbers and cannot post.
-        wb.getSheet("Leases").getRow(3).getCell(18).setCellValue("CASH");
-        Sheet sheet = wb.getSheet("Cheques");
-        for (int m = 0; m < 12; m++) {
-            String date = nextMonth().plusMonths(m).toString();
-            addRow(sheet, "Al Waha Towers", "301", "yousef@alwaha-sim.invalid", String.valueOf(m + 1), date, date,
-                    "AW-CHQ-30" + String.format("%02d", m + 1), "ADCB", "8166.67", "CHEQUE", "302620122", "0101234567001");
-        }
+        wb.getSheet("Cheques").getRow(6).getCell(8).setCellValue("36500");
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
-        PortfolioImportJobDetailsDTO details = new ObjectMapper()
-                .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        // 201 and 301; 101's generated deposit cheque keeps it a draft.
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
-        tx.executeWithoutResult(s -> {
-            Lease l301 = leasesByUnit().get("301");
-            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
-            assertThat(rentLine(l301).getNetAmount()).isEqualByComparingTo("98000.04");
-            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l301.getId());
-            // 12 sheet cheques + the deposit and admin-fee rows.
-            assertThat(grid).hasSize(14);
+        assertThat(job.getErrors()).contains("difference 500.00 over")
+                .contains("the difference stays on the tenant's account (a credit of 500.00)");
+        assertAcceptedDifference("201", "72000", "500");
+    }
+
+    /** The lease posted at its typed rent, kept {@code difference}, and its receivable is minus it. */
+    private void assertAcceptedDifference(String unit, String rent, String difference) {
+        UUID leaseId = tx.execute(s -> {
+            Lease lease = leasesByUnit().get(unit);
+            assertThat(lease.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(rentLine(lease).getNetAmount()).isEqualByComparingTo(rent);
+            assertThat(lease.getAcceptedChequeDifference()).isEqualByComparingTo(difference);
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            List<LeaseLine> lines = leaseLines.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            BigDecimal gross = lines.stream().map(LeaseLine::getNetAmount).reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .add(com.datagami.rentaxis.core.service.lease.InstalmentVat.contractVat(lines));
             assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
-                    .isEqualByComparingTo("108800.04");
+                    .as("the grid is the contract plus the accepted difference")
+                    .isEqualByComparingTo(gross.add(new BigDecimal(difference)));
             assertTrialBalanceBalances();
+            return lease.getId();
         });
+        // The tenant's balance: a shortfall is owed, an excess is a credit.
+        assertThat(settlements.statement(leaseId).receivableBalance())
+                .isEqualByComparingTo(new BigDecimal(difference).negate());
     }
 
     /**

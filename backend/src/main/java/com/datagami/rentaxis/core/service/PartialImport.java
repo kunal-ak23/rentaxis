@@ -250,6 +250,23 @@ public final class PartialImport {
         return e;
     }
 
+    /**
+     * A not-added reason in the caller's language: the cascade codes have Arabic text
+     * (the web's ImportErrors.import_notAdded / import_notAddedCheque); anything else
+     * is its message.
+     */
+    public static String reasonText(ImportErrorDTO e, boolean arabic) {
+        Map<String, String> a = e.getArgs();
+        if (!arabic || e.getCode() == null || a == null) return e.getMessage();
+        return switch (e.getCode()) {
+            case NOT_ADDED_CODE -> "لم يُضف: يحتاج إلى السطر " + a.get("parentRow") + " من " + a.get("parentSheet")
+                    + "، وهذا السطر لم يُضف.";
+            case NOT_ADDED_CHEQUE_CODE -> "لم يُضف: الشيك الخاص به في السطر " + a.get("parentRow") + " من "
+                    + a.get("parentSheet") + " لم يُضف، والعقد يُستورد مع جميع شيكاته أو لا يُستورد.";
+            default -> e.getMessage();
+        };
+    }
+
     /** Takes the rows out of the workbook (in memory); the importers skip a missing row. */
     public static void remove(Workbook wb, Collection<Ref> rows) {
         for (Ref r : rows) {
@@ -270,14 +287,27 @@ public final class PartialImport {
      * @param notAdded the rows not added and why, as the preview listed them
      */
     public static byte[] notAddedWorkbook(Workbook wb, Map<Ref, String> notAdded) throws IOException {
+        return notAddedWorkbook(wb, notAdded, false);
+    }
+
+    /**
+     * The same, in Arabic when {@code arabic} (#555 review, minor 7): the Reason header,
+     * the kept-row note and the cascade reasons ({@link #NOT_ADDED_CODE},
+     * {@link #NOT_ADDED_CHEQUE_CODE}; see {@link #reasonText}). A row's own error is
+     * the validator's sentence, which exists in English only.
+     */
+    public static byte[] notAddedWorkbook(Workbook wb, Map<Ref, String> notAdded, boolean arabic) throws IOException {
         Graph g = graph(wb);
         Map<Ref, String> keep = new LinkedHashMap<>(notAdded);
         Deque<Ref> queue = new ArrayDeque<>(notAdded.keySet());
         while (!queue.isEmpty()) {
             for (Ref p : g.parentsOf(queue.poll())) {
                 if (!keep.containsKey(p)) {
-                    keep.put(p, "Imported, or already there: kept so the rows below can refer to it."
-                            + " Uploading this file again uses it; nothing is created twice.");
+                    keep.put(p, arabic
+                            ? "استُورد أو كان موجودًا: أُبقي ليتمكن ما تحته من الإشارة إليه. رفع هذا الملف مرة أخرى"
+                                    + " يستخدمه ولا يُنشئ شيئًا مرتين."
+                            : "Imported, or already there: kept so the rows below can refer to it."
+                                    + " Uploading this file again uses it; nothing is created twice.");
                     queue.add(p);
                 }
             }
@@ -289,7 +319,7 @@ public final class PartialImport {
             // Past column G: the Units sheet reads column G as the DEWA number when it has
             // no DewaPremiseNo header (UnitsSheetColumns), and no reader goes past it.
             int reasonCol = Math.max(header.getLastCellNum(), 7);
-            header.createCell(reasonCol).setCellValue(REASON_HEADER);
+            header.createCell(reasonCol).setCellValue(arabic ? "السبب" : REASON_HEADER);
             int target = 1;
             int last = s.getLastRowNum();
             for (int i = 1; i <= last; i++) {

@@ -71,11 +71,14 @@ class SheetCellsDateTest {
         assertThat(SheetCells.ambiguousDateWarningOrNull(" 3-04-2026 ")).startsWith("3-04-2026 read as 3 April 2026");
         assertThat(SheetCells.ambiguousDateWarningOrNull("12/1/2027")).startsWith("12/1/2027 read as 12 January 2027");
         assertThat(SheetCells.parseDateOrNull("3/4/2026")).isEqualTo(LocalDate.of(2026, 4, 3));
+        // #555 review, minor 5: the dotted form the parser reads is warned about too.
+        assertThat(SheetCells.ambiguousDateWarningOrNull("3.4.2026")).startsWith("3.4.2026 read as 3 April 2026");
+        assertThat(SheetCells.parseDateOrNull("3.4.2026")).isEqualTo(LocalDate.of(2026, 4, 3));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"13/4/2026", "4/13/2026", "4/4/2026", "03/04/2026", "03-04-2026", "2026-04-03",
-            "03/04/26", "31/2/2026", "", "garbage"})
+            "03/04/26", "31/2/2026", "03.04.2026", "13.4.2026", "", "garbage"})
     void unambiguousPaddedOrUnreadableDatesAreNotWarnedAbout(String raw) {
         assertThat(SheetCells.ambiguousDateWarningOrNull(raw)).as(raw).isNull();
     }

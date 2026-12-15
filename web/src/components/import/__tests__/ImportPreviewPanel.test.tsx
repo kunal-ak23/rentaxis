@@ -291,7 +291,7 @@ describe("ImportPreviewPanel partial mode (15 Dec 2026)", () => {
         renderPanel(PARTIAL, "en", { previewId: "pv-1" });
         fireEvent.click(screen.getByTestId("import-preview-download-not-added"));
         await vi.waitFor(() => expect(saved).toBe("not-added-rows.xlsx"));
-        expect(fetchMock).toHaveBeenCalledWith("/api/proxy/v1/import/portfolio/preview/pv-1/not-added");
+        expect(fetchMock).toHaveBeenCalledWith("/api/proxy/v1/import/portfolio/preview/pv-1/not-added?locale=en");
         expect(screen.queryByTestId("import-preview-download-error")).toBeNull();
         vi.unstubAllGlobals();
     });
@@ -334,6 +334,35 @@ describe("importPreview client", () => {
         expect(previewFailure({ status: "READY", plan: PLAN } as unknown as ImportPreview)).toBeNull();
         expect(en.ImportErrors.preview_failedRef).toContain("{reference}");
         expect(ar.ImportErrors.preview_failedRef).toContain("{reference}");
+    });
+
+    it("counts sheet rows, not plan rows: a Units row's BUILDING and UNIT are one row (#555 review)", () => {
+        const plan: PreviewPlan = {
+            ...PARTIAL,
+            rows: [
+                { sheet: "Units", row: 2, kind: "BUILDING", label: "Tower A / Block 1", action: "CREATE", reason: null, differences: [], errors: [], warnings: [], target: null },
+                { sheet: "Units", row: 2, kind: "UNIT", label: "Tower A / A-101", action: "CREATE", reason: null, differences: [], errors: [], warnings: [], target: null },
+                { sheet: "Units", row: 3, kind: "BUILDING", label: "Tower A / Block 2", action: "CREATE", reason: null, differences: [], errors: [], warnings: [], target: null },
+                { sheet: "Units", row: 3, kind: "UNIT", label: "Tower A / B-101", action: "ERROR", reason: null, differences: [],
+                  errors: ["UnitType is not one of the unit types"], warnings: [], target: null },
+                { sheet: "Tenancy Contracts", row: 4, kind: "CONTRACT", label: "Tower A / A-102", action: "SKIP",
+                  reason: "No tenant: the unit is imported as vacant", differences: [], errors: [], warnings: [], target: null },
+            ],
+        };
+        expect(partialCounts(plan)).toEqual({ add: 1, skip: 2 });
+        renderPanel(plan, "en", { previewId: "pv-1" });
+        // Block 2's row is not added, so Block 2 is not under "Will be added".
+        expect(within(screen.getByTestId("import-preview-will-add")).getByTestId("will-add-BUILDING"))
+            .toHaveTextContent("1 new · 0 existing");
+        expect(screen.getByTestId("import-preview-will-add-total")).toHaveTextContent("1 row will be added");
+        const rows = screen.getAllByTestId("import-preview-not-added-row");
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toHaveTextContent("Tower A / B-101");
+        expect(screen.getByTestId("import-preview-not-added-count")).toHaveTextContent("1 row will not be added");
+        // A vacant unit's empty contract row is not "already in the system".
+        expect(screen.queryByTestId("import-preview-already")).toBeNull();
+        expect(screen.getByTestId("import-preview-empty-rows")).toHaveTextContent("1 row has nothing to import");
+        expect(screen.getByTestId("import-preview-approve")).toHaveTextContent("Import 1 row · skip 2");
     });
 
     it("counts a partial Approve's rows: create + reuse added, error + skip skipped", () => {

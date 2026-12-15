@@ -337,7 +337,7 @@ class PortfolioImportServiceTest {
     }
 
     @Test
-    void chequesSheet_sumNotEqualTotalRent_isError() {
+    void chequesSheet_sumNotEqualTotalRent_isImportedAsGivenWithAWarning() {
         Workbook wb = buildLegacyWorkbook();
         addChequesSheet(wb);
         // legacy lease has RentAmount=60000 → expect cheques to sum to 60000.
@@ -346,15 +346,18 @@ class PortfolioImportServiceTest {
         addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
                 "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "20000", "CHEQUE");
 
-        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        var result = service.validateAll(wb);
 
-        assertThat(errors).anySatisfy(e -> {
+        // Changeset 228 (Kunal's ruling, 15 Dec 2026): imported as given, said in the dry run.
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(e -> {
             // On the contract's row (partial import drops the contract with its cheques).
             assertThat(e.getSheet()).isEqualTo("Leases");
             assertThat(e.getRow()).isEqualTo(2);
             assertThat(e.getField()).isEqualTo("Cheques");
             assertThat(e.getMessage()).contains("do not match its rent")
-                    .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short");
+                    .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short")
+                    .contains("Imported as given; the difference stays on the tenant's account (a balance due of 20,000.00)");
         });
     }
 
@@ -876,6 +879,16 @@ class PortfolioImportServiceTest {
     }
 
     /**
+     * Changeset 228: the warning a sheet that does not add up gets (it is imported as
+     * given), or null when it adds up. Never a refusal.
+     */
+    static String difference(java.math.BigDecimal sum, PortfolioImportService.LeaseRowSummary lease) {
+        PortfolioImportService.SheetCheck c = PortfolioImportService.checkSheetTotal(sum, lease);
+        assertThat(c.problem()).isNull();
+        return c.notes().stream().filter(n -> n.contains("do not match")).findFirst().orElse(null);
+    }
+
+    /**
      * Client report, 15 Dec 2026: Cheques rows that pay the admin fee as well as the
      * rent were refused ("do not match its rent"). They are the rent and the fee now.
      */
@@ -931,26 +944,26 @@ class PortfolioImportServiceTest {
      * any rent whose monthly share rounds to the typed figure.
      */
     @Test
-    void sheetTotalProblem_isExact_vatInclusive_andAcceptsTheMonthlyRounding() {
+    void sheetTotal_isExact_vatInclusive_andAcceptsTheMonthlyRounding() {
         java.util.function.BiFunction<String, Boolean, PortfolioImportService.LeaseRowSummary> byAmount =
                 (rent, vat) -> new PortfolioImportService.LeaseRowSummary("CHEQUE", new java.math.BigDecimal(rent),
                         java.time.LocalDate.of(2027, 1, 1), java.time.LocalDate.of(2027, 12, 31), null, 12, vat);
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("72000"), byAmount.apply("72000", false)))
+        assertThat(difference(new java.math.BigDecimal("72000"), byAmount.apply("72000", false)))
                 .isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("71999.99"), byAmount.apply("72000", false)))
+        assertThat(difference(new java.math.BigDecimal("71999.99"), byAmount.apply("72000", false)))
                 .contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
         // VAT on rent: the cheques carry it.
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("105000"), byAmount.apply("100000", true)))
+        assertThat(difference(new java.math.BigDecimal("105000"), byAmount.apply("100000", true)))
                 .isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("100000"), byAmount.apply("100000", true)))
+        assertThat(difference(new java.math.BigDecimal("100000"), byAmount.apply("100000", true)))
                 .contains("105,000.00 incl. 5% VAT on rent");
 
         PortfolioImportService.LeaseRowSummary monthly = new PortfolioImportService.LeaseRowSummary("CHEQUE",
                 new java.math.BigDecimal("98000.00"), java.time.LocalDate.of(2027, 1, 1), java.time.LocalDate.of(2027, 12, 31),
                 new java.math.BigDecimal("8166.67"), 12, false);
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.04"), monthly)).isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.00"), monthly)).isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.12"), monthly))
+        assertThat(difference(new java.math.BigDecimal("98000.04"), monthly)).isNull();
+        assertThat(difference(new java.math.BigDecimal("98000.00"), monthly)).isNull();
+        assertThat(difference(new java.math.BigDecimal("98000.12"), monthly))
                 .contains("MonthlyRent 8166.67 × 12 months");
     }
 

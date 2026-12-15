@@ -233,9 +233,26 @@ public final class ImportPlan {
         List<ImportErrorDTO> errs = errors == null ? List.of() : List.copyOf(errors);
         List<ImportErrorDTO> warns = warnings == null ? List.of() : List.copyOf(warnings);
         boolean canApprove = partial
-                ? !wholeFile && out.stream().anyMatch(r -> r.kind() != null && r.action() != Action.ERROR)
+                ? !wholeFile && (out.stream().noneMatch(r -> r.action() == Action.ERROR) || writesSomething(out))
                 : errs.isEmpty();
         return new Preview(summary, warns.size(), errs.size(), List.copyOf(out), errs, warns, canApprove, partial);
+    }
+
+    /**
+     * #555 review, minor 2: when rows are left out, Approve is offered only when it
+     * would write something — a row created, or an existing record a sheet value fills
+     * in — on a sheet row that is not left out. A file whose good rows are all already
+     * in the system has nothing to approve. (A file with no row left out stays
+     * approvable, as before: approving it again is a harmless no-op.)
+     */
+    static boolean writesSomething(List<Row> rows) {
+        java.util.Set<String> leftOut = new java.util.HashSet<>();
+        for (Row r : rows) {
+            if (r.action() == Action.ERROR) leftOut.add(key(r.sheet(), r.row()));
+        }
+        return rows.stream().anyMatch(r -> r.kind() != null && !leftOut.contains(key(r.sheet(), r.row()))
+                && (r.action() == Action.CREATE || (r.action() == Action.REUSE && r.differences() != null
+                        && r.differences().stream().anyMatch(Difference::changed))));
     }
 
     private static String key(String sheet, Integer row) {

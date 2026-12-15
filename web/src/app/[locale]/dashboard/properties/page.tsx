@@ -13,7 +13,7 @@ import { hasPermission, type UserRole } from "@/lib/rbac";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
 import { AiFormatPanel } from "@/components/import/AiFormatPanel";
 import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
-import { downloadNotAddedRows, importPreviewApi, previewFailure, refusalCode, waitForPreview, type ImportPreview, type NotAddedRow } from "@/lib/api/importPreview";
+import { distinctRowCount, downloadNotAddedRows, importPreviewApi, previewFailure, refusalCode, waitForPreview, type ImportPreview, type NotAddedRow } from "@/lib/api/importPreview";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
@@ -435,7 +435,7 @@ function PropertiesPageInner() {
         setNotAddedDownloading(true);
         setNotAddedDownloadError(null);
         try {
-            await downloadNotAddedRows(portfolioPreview.previewId);
+            await downloadNotAddedRows(portfolioPreview.previewId, locale);
         } catch {
             setNotAddedDownloadError(t("notAddedDownloadFailed"));
         } finally {
@@ -984,7 +984,7 @@ function PropertiesPageInner() {
                                                     <div>
                                                         <h4 className="text-sm font-bold text-warning flex items-center gap-1.5">
                                                             <AlertCircle size={14} className="shrink-0" />
-                                                            {t("notAddedTitle", { count: portfolioNotAdded.length })}
+                                                            {t("notAddedTitle", { count: distinctRowCount(portfolioNotAdded) })}
                                                         </h4>
                                                         <p className="text-xs text-muted mt-1">{t("notAddedExplain")}</p>
                                                     </div>
@@ -1015,7 +1015,7 @@ function PropertiesPageInner() {
                                                             <h5 className="text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
                                                                 <FileSpreadsheet size={12} className="text-muted" />
                                                                 {sheetLabel(sheet)}
-                                                                <span className="text-[10px] text-warning font-medium">({rows.length})</span>
+                                                                <span className="text-[10px] text-warning font-medium">({distinctRowCount(rows)})</span>
                                                             </h5>
                                                             <div className="space-y-1">
                                                                 {rows.map((r, i) => (

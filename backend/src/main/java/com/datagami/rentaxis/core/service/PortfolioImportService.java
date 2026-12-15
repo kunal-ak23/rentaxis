@@ -1066,7 +1066,8 @@ public class PortfolioImportService {
      *       default (the Leases check has warned of it).</li>
      * </ul>
      *
-     * @return the refusal, or null when the sheet matches.
+     * @return a refusal, or null. Since changeset 228 a sheet that does not add up is
+     *         imported as given with a warning ({@link #checkSheetTotal}), so this is null.
      */
     static String sheetTotalProblem(BigDecimal sum, LeaseRowSummary lease) {
         return checkSheetTotal(sum, lease).problem();
@@ -1077,7 +1078,12 @@ public class PortfolioImportService {
         ChequeCover.Match match = ChequeCover.match(sum, terms);
         List<String> notes = new ArrayList<>();
         if (!match.exact()) {
-            return new SheetCheck(totalMismatch(sum, match, lease), List.of());
+            // Kunal's ruling (15 Dec 2026, changeset 228): imported as given, at the typed
+            // rent; the difference is kept on the contract and stays on the tenant's account.
+            notes.add(totalMismatch(sum, match, lease));
+            String unnumbered = unnumberedChequesNote(match, lease);
+            if (unnumbered != null) notes.add(unnumbered);
+            return new SheetCheck(null, notes);
         }
         if (!match.covered().isEmpty()) {
             String note = "The Cheques rows for " + lease.describe() + " add up to " + money(sum) + ", which is "
@@ -1133,7 +1139,9 @@ public class PortfolioImportService {
         String what = match.covered().isEmpty() ? "rent" : match.basis(false);
         String msg = "The Cheques rows for " + lease.describe() + " do not match its rent: " + what + " total "
                 + money(match.expected()) + basis + ", Cheques rows add up to " + money(sum) + ", difference "
-                + money(diff.abs()) + (diff.signum() > 0 ? " over" : " short") + ".";
+                + money(diff.abs()) + (diff.signum() > 0 ? " over" : " short") + ". Imported as given; the"
+                + " difference stays on the tenant's account (" + (diff.signum() > 0 ? "a credit of " : "a balance due of ")
+                + money(diff.abs()) + ").";
         if (diff.signum() > 0 && !t.depositMayBeInSheet() && lease.deposit() != null && lease.deposit().signum() > 0
                 && diff.compareTo(lease.deposit()) == 0) {
             msg += " The difference is the security deposit, and DepositPaymentMethod says it is paid another way:"

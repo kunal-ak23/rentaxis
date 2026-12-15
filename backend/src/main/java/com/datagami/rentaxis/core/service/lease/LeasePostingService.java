@@ -1077,6 +1077,12 @@ public class LeasePostingService {
                 && lease.getId() != null
                 ? addendumRepository.sumAcceptedChequeDifference(lease.getTenantId(), lease.getId())
                 : BigDecimal.ZERO;
+        // Changeset 228 (client report, 15 Dec 2026): a portfolio-import contract whose cheques
+        // differed from what it collects was imported as given; the difference is on the lease
+        // and on the tenant's receivable, and every check of this grid expects it.
+        BigDecimal leaseDifference = lease.getAcceptedChequeDifference() == null
+                ? BigDecimal.ZERO : lease.getAcceptedChequeDifference();
+        acceptedDifference = acceptedDifference.add(leaseDifference);
         expected = expected.add(acceptedDifference);
         // S16-11: a transfer successor the carried balance already pays in full (the
         // renter prepaid the old term) has nothing to collect, so it needs no grid of
@@ -1174,7 +1180,7 @@ public class LeasePostingService {
                     // longer call "contract value"; it is the amount the cheques collect.
                     + " but the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
                     + money(gross)
-                    + (acceptedDifference.signum() == 0 ? "." : ", and the addenda's confirmed cheque difference of "
+                    + (acceptedDifference.signum() == 0 ? "." : ", and the accepted cheque difference of "
                             + money(acceptedDifference) + " makes the rows' total " + money(expected) + "."));
         }
         otherErrors.addAll(instalmentVatErrors(lease, lines, cheques, checks.periodLockApplies()));

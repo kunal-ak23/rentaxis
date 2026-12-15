@@ -73,12 +73,17 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     List<Property> findByTenantIdAndNameEnIn(UUID tenantId, Collection<String> names);
 
     /**
-     * The same, matching names case-insensitively and ignoring spaces around the stored
-     * name ("Marina Heights " is "marina heights"), a non-breaking space among them
-     * (15 Dec 2026); {@code lowerNames} must already be trimmed and lower-cased
-     * ({@code SheetCells.nameKey}).
+     * The same, matching names case-insensitively and ignoring blanks around the stored
+     * name ("Marina Heights " is "marina heights"); {@code lowerNames} must already be
+     * {@code SheetCells.nameKey}s. #555 review, minor 3: the stored name is trimmed of
+     * exactly what {@code SheetCells.clean} trims — whitespace, the Unicode space
+     * separators (a non-breaking space among them), the zero-width space and the BOM —
+     * at both ends only, as nameKey does, so a name matches here exactly when its key does.
      */
-    @Query("select p from Property p where p.tenantId = :tenantId and lower(trim(replace(p.nameEn, '\u00A0', ' '))) in :lowerNames")
+    @Query(value = "select * from properties p where p.tenant_id = :tenantId and lower(regexp_replace(p.name_en,"
+            + " '^[\\s\\u0085\\u00a0\\u1680\\u2000-\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u001c-\\u001f]+"
+            + "|[\\s\\u0085\\u00a0\\u1680\\u2000-\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u001c-\\u001f]+$',"
+            + " '', 'g')) in (:lowerNames)", nativeQuery = true)
     List<Property> findByTenantIdAndNameEnLowerIn(@Param("tenantId") UUID tenantId,
                                                   @Param("lowerNames") Collection<String> lowerNames);
 
