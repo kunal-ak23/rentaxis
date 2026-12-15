@@ -50,7 +50,7 @@ export type VoucherLine = {
     /** AP item 2: a "Common" line, spread over `splits`; null / absent on an ordinary line. */
     splitMode?: SplitMode | null;
     /** A Common line's per-property shares of its net amount, summing to `amount`. */
-    splits?: { propertyId: string; amount: number }[] | null;
+    splits?: { propertyId: string; amount: number; vatAmount?: number }[] | null;
 };
 
 /** How a Common line spreads across properties: equal shares, or amounts typed per property. */

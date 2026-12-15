@@ -36,4 +36,13 @@ public class VoucherLineSplit extends BaseTenantEntity {
 
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal amount = BigDecimal.ZERO;
+
+    /**
+     * This property's part of the line's VAT, spread like the net with the last
+     * share taking the remainder, so the shares' gross adds up to the line's.
+     * Not posted per property (input VAT stays one line); read by the payables
+     * and statement-pack property shares.
+     */
+    @Column(name = "vat_amount", nullable = false, precision = 14, scale = 2)
+    private BigDecimal vatAmount = BigDecimal.ZERO;
 }

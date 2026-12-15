@@ -59,6 +59,32 @@ public class VoucherService {
     /** Break-it round 1 (money) F4: the one-year window on manual dates, on the app clock. */
     private com.datagami.rentaxis.core.service.ledger.ManualPostingDates manualDates = com.datagami.rentaxis.core.service.ledger.ManualPostingDates.system();
 
+    /** PR #547 M2: reads the winner of a duplicate-invoice race on its own transaction. */
+    private org.springframework.transaction.support.TransactionTemplate freshReads;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTransactionManager(org.springframework.transaction.PlatformTransactionManager txManager) {
+        org.springframework.transaction.support.TransactionTemplate t =
+                new org.springframework.transaction.support.TransactionTemplate(txManager);
+        t.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        t.setReadOnly(true);
+        this.freshReads = t;
+    }
+
+    /**
+     * The posted invoice that won a race to {@code ux_vouchers_pisr_invoice}, read
+     * on a new transaction (this one's session is spent by the failed flush), or
+     * null when it cannot be read.
+     */
+    private PostedDuplicate racedDuplicate(UUID vendorId, String norm, UUID selfId) {
+        if (freshReads == null || norm == null) return null;
+        try {
+            return freshReads.execute(st -> postedDuplicate(vendorId, norm, selfId, true));
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setManualPostingDates(com.datagami.rentaxis.core.service.ledger.ManualPostingDates manualDates) {
         this.manualDates = manualDates;
@@ -117,6 +143,27 @@ public class VoucherService {
      */
     public record SplitInput(UUID propertyId, BigDecimal amount) { }
 
+    /**
+     * PR #547 I2: the line's VAT spread like its net, so each property's gross
+     * share is net + VAT and the shares add up to the line's gross exactly. Every
+     * share but the last is its proportion rounded down to the fil (never more than
+     * its exact part, so the last is never negative); the last takes the remainder.
+     * Stored on the splits, so every reader takes the same figures.
+     */
+    static List<BigDecimal> splitVat(BigDecimal lineVat, BigDecimal lineAmount, List<Share> shares) {
+        BigDecimal vat = lineVat == null ? BigDecimal.ZERO.setScale(2) : lineVat.setScale(2, RoundingMode.HALF_UP);
+        List<BigDecimal> out = new ArrayList<>(shares.size());
+        BigDecimal given = BigDecimal.ZERO;
+        for (int k = 0; k < shares.size() - 1; k++) {
+            BigDecimal v = vat.signum() == 0 ? vat
+                    : vat.multiply(shares.get(k).amount()).divide(lineAmount, 2, RoundingMode.DOWN);
+            out.add(v);
+            given = given.add(v);
+        }
+        out.add(vat.subtract(given));
+        return out;
+    }
+
     /** A property's share of a Common line, as {@link #commonShares} works it out. */
     public record Share(UUID propertyId, BigDecimal amount) { }
 
@@ -130,7 +177,8 @@ public class VoucherService {
      */
     public static List<Share> commonShares(BigDecimal lineAmount, VoucherLineSplitMode mode, List<SplitInput> splits) {
         if (mode == null) {
-            throw new BusinessRuleViolationException("A Common line needs a split: equal shares or amounts");
+            throw new BusinessRuleViolationException("A Common line needs a split: equal shares or amounts",
+                    "voucher.commonModeRequired", Map.of());
         }
         if (splits == null || splits.size() < 2) {
             throw new BusinessRuleViolationException("A Common line is spread across at least two properties",
@@ -139,7 +187,8 @@ public class VoucherService {
         Set<UUID> seen = new java.util.HashSet<>();
         for (SplitInput sp : splits) {
             if (sp == null || sp.propertyId() == null) {
-                throw new BusinessRuleViolationException("Every property of a Common line must be chosen");
+                throw new BusinessRuleViolationException("Every property of a Common line must be chosen",
+                        "voucher.commonPropertyRequired", Map.of());
             }
             if (!seen.add(sp.propertyId())) {
                 throw new BusinessRuleViolationException("A Common line names each property once",
@@ -298,7 +347,15 @@ public class VoucherService {
 
     @Transactional
     public Voucher createDraft(VoucherInput in) {
-        validate(in, null);
+        return createDraft(in, null);
+    }
+
+    /**
+     * {@code replacing}: the posted voucher an amendment replaces (already
+     * reversed), or null. Only the duplicate-invoice rule reads it (PR #547 I1).
+     */
+    private Voucher createDraft(VoucherInput in, UUID replacing) {
+        validate(in, null, replacing);
         Voucher v = new Voucher();
         apply(v, in);
         v.setStatus(VoucherStatus.DRAFT);
@@ -504,7 +561,9 @@ public class VoucherService {
                 // for a row reached some other way than apply().
                 BigDecimal shares = l.getSplits().stream().map(VoucherLineSplit::getAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
-                if (creditNote || shares.compareTo(l.getAmount()) != 0) {
+                BigDecimal shareVat = l.getSplits().stream().map(VoucherLineSplit::getVatAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                if (creditNote || shares.compareTo(l.getAmount()) != 0 || shareVat.compareTo(l.getVatAmount()) != 0) {
                     throw new BusinessRuleViolationException("Line " + l.getLineNo() + "'s property shares add up to "
                             + shares.toPlainString() + ", not its " + l.getAmount().toPlainString() + "; re-save the draft");
                 }
@@ -603,8 +662,13 @@ public class VoucherService {
             v = vouchers.saveAndFlush(v);
         } catch (DataIntegrityViolationException e) {
             if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("ux_vouchers_pisr_invoice")) {
+                // PR #547 M2: the same coded refusal as the check above, naming the winner of the race.
+                // Read on a fresh transaction: this one is rolled back by the failed flush.
+                PostedDuplicate d = racedDuplicate(v.getVendor().getId(), v.getInvoiceNoNorm(), v.getId());
+                if (d != null) throw duplicateRefusal(v.getVendor(), v.getInvoiceNumber(), d);
                 throw new BusinessRuleViolationException("Invoice " + v.getInvoiceNumber() + " from "
-                        + v.getVendor().getNameEn() + " is already posted");
+                        + v.getVendor().getNameEn() + " is already posted", "voucher.duplicateInvoicePosted",
+                        Map.of("invoice", String.valueOf(v.getInvoiceNumber()), "vendor", v.getVendor().getNameEn()));
             }
             throw e;
         }
@@ -1009,7 +1073,7 @@ public class VoucherService {
                         "Payment " + original.getVoucherNumber() + " amended")
                 : List.of();
 
-        Voucher fresh = createDraft(replacement);
+        Voucher fresh = createDraft(replacement, original.getId());
         fresh.setAmendedFromId(original.getId());
         // PR #352 review P3-11: an amended run payment stays in its run (and bank file).
         if (original.getDocType() == VoucherType.BPV && fresh.getDocType() == VoucherType.BPV) {
@@ -1209,7 +1273,8 @@ public class VoucherService {
                         && v.getDueDate().isBefore(v.getSupplierInvoiceDate())) {
                     throw new BusinessRuleViolationException("The due date cannot be before the supplier's invoice date");
                 }
-                requireNoPostedDuplicate(vendor, v.getInvoiceNumber(), v.getInvoiceNoNorm(), v.getId());
+                requireNoPostedDuplicate(vendor, v.getInvoiceNumber(), v.getInvoiceNoNorm(), v.getId(),
+                        v.getAmendedFromId());
             }
             // F14-40: a supplier credit note — the vendor must be live and have its payable leaf.
             case PCN -> {
@@ -1272,6 +1337,10 @@ public class VoucherService {
     }
 
     private void validate(VoucherInput in, UUID selfId) {
+        validate(in, selfId, null);
+    }
+
+    private void validate(VoucherInput in, UUID selfId, UUID replacing) {
         if (in.docType() == null) throw new BusinessRuleViolationException("Document type is required");
         if (in.docType() == VoucherType.RCP) {
             throw new BusinessRuleViolationException(
@@ -1357,7 +1426,7 @@ public class VoucherService {
             requirePayableLinesMatchTheVendor(in.vendorId(),
                     in.lines().stream().map(VoucherLineInput::accountId).toList());
         }
-        if (in.docType() == VoucherType.PISR) requireSupplierInvoiceRules(in, selfId);
+        if (in.docType() == VoucherType.PISR) requireSupplierInvoiceRules(in, selfId, replacing);
         if (in.settlementId() != null) requireRefundPayment(in);
         requireRefundPayableNamesASettlement(in);
     }
@@ -1375,7 +1444,7 @@ public class VoucherService {
         }
         if (l.propertyId() != null || l.unitId() != null) {
             throw new BusinessRuleViolationException("A Common line names its properties in the split, not a"
-                    + " property or unit of its own");
+                    + " property or unit of its own", "voucher.commonOwnProperty", Map.of());
         }
         if (lineAccount.getPropertyId() != null) {
             throw new BusinessRuleViolationException("Line account " + lineAccount.getCode() + " "
@@ -1385,8 +1454,10 @@ public class VoucherService {
         }
         commonShares(l.amount(), l.splitMode(), l.splits());
         List<UUID> ids = l.splits().stream().map(SplitInput::propertyId).toList();
-        Long found = entityManager.createQuery(
-                        "select count(p) from Property p where p.id in :ids and p.tenantId = :t", Long.class)
+        // Native on purpose: the Hibernate tenant filter does not reach it, so the
+        // tenant_id clause is the whole guard, and ApInvoiceControlsIT proves it.
+        Number found = (Number) entityManager.createNativeQuery(
+                        "select count(*) from properties p where p.id in (:ids) and p.tenant_id = :t")
                 .setParameter("ids", ids)
                 .setParameter("t", TenantContextHolder.getTenantId())
                 .getSingleResult();
@@ -1529,7 +1600,7 @@ public class VoucherService {
      * vendor; input VAT needs the vendor's TRN; the due date is not before the
      * supplier's date. After the line checks, so a bad line is reported first.
      */
-    private void requireSupplierInvoiceRules(VoucherInput in, UUID selfId) {
+    private void requireSupplierInvoiceRules(VoucherInput in, UUID selfId, UUID replacing) {
         Vendor vendor = vendors.findById(in.vendorId()).orElseThrow(() -> new NotFoundException("Vendor not found"));
         String norm = normaliseInvoiceNumber(in.invoiceNumber());
         if (norm == null) {
@@ -1550,7 +1621,7 @@ public class VoucherService {
         if (in.dueDate() != null && supplierDate != null && in.dueDate().isBefore(supplierDate)) {
             throw new BusinessRuleViolationException("The due date cannot be before the supplier's invoice date");
         }
-        requireNoPostedDuplicate(vendor, in.invoiceNumber(), norm, selfId);
+        requireNoPostedDuplicate(vendor, in.invoiceNumber(), norm, selfId, replacing);
     }
 
     /**
@@ -1640,15 +1711,36 @@ public class VoucherService {
      * the index protects is reversed, the grandfathered one is still a posted
      * invoice under that number, and a third may not join it.</p>
      */
-    private void requireNoPostedDuplicate(Vendor vendor, String invoiceNumber, String norm, UUID selfId) {
+    private void requireNoPostedDuplicate(Vendor vendor, String invoiceNumber, String norm, UUID selfId,
+                                          UUID replacing) {
         if (norm == null) return;
-        PostedDuplicate d = postedDuplicate(vendor.getId(), norm, selfId);
-        if (d == null) return;
+        PostedDuplicate d = postedDuplicate(vendor.getId(), norm, selfId, replacesHolder(replacing, vendor.getId(), norm));
+        if (d != null) throw duplicateRefusal(vendor, invoiceNumber, d);
+    }
+
+    /**
+     * PR #547 I1: an amendment replacing, under its own number, an invoice that
+     * held that number. The replacement takes the original's place, so it is
+     * checked as the index checks it (grandfathered rows aside), as before this
+     * PR: amending the protected original while a grandfathered twin stands is
+     * allowed. Every other invoice is checked against every posted holder.
+     */
+    private boolean replacesHolder(UUID replacing, UUID vendorId, String norm) {
+        if (replacing == null) return false;
+        return vouchers.findById(replacing)
+                .filter(o -> o.getDocType() == VoucherType.PISR && o.getVendor() != null
+                        && o.getVendor().getId().equals(vendorId) && norm.equals(o.getInvoiceNoNorm()))
+                .isPresent();
+    }
+
+    private static BusinessRuleViolationException duplicateRefusal(Vendor vendor, String invoiceNumber,
+                                                                   PostedDuplicate d) {
+        String invoice = invoiceNumber == null ? "" : invoiceNumber.trim();
         String date = d.docDate() == null ? "" : d.docDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
         String gross = String.format(java.util.Locale.ROOT, "%,.2f", d.gross());
-        throw new BusinessRuleViolationException(invoiceNumber.trim() + " from " + vendor.getNameEn()
+        return new BusinessRuleViolationException(invoice + " from " + vendor.getNameEn()
                 + " is already posted as " + d.voucherNumber() + " dated " + date + " for " + gross,
-                "voucher.duplicateInvoice", Map.of("invoice", invoiceNumber.trim(), "vendor", vendor.getNameEn(),
+                "voucher.duplicateInvoice", Map.of("invoice", invoice, "vendor", vendor.getNameEn(),
                         "number", String.valueOf(d.voucherNumber()), "date", date, "amount", gross));
     }
 
@@ -1658,8 +1750,11 @@ public class VoucherService {
      */
     public record PostedDuplicate(UUID id, String voucherNumber, LocalDate docDate, BigDecimal gross) { }
 
-    private PostedDuplicate postedDuplicate(UUID vendorId, String norm, UUID excludeId) {
-        return vouchers.findPostedHolders(vendorId, norm).stream()
+    /** {@code indexOnly}: as the unique index sees it, grandfathered rows left out. */
+    private PostedDuplicate postedDuplicate(UUID vendorId, String norm, UUID excludeId, boolean indexOnly) {
+        List<Voucher> holders = indexOnly ? vouchers.findPostedDuplicate(vendorId, norm)
+                : vouchers.findPostedHolders(vendorId, norm);
+        return holders.stream()
                 .filter(d -> excludeId == null || !excludeId.equals(d.getId()))
                 .findFirst()
                 .map(d -> new PostedDuplicate(d.getId(), d.getVoucherNumber(),
@@ -1673,7 +1768,7 @@ public class VoucherService {
     public PostedDuplicate postedDuplicateOf(UUID vendorId, String invoiceNumber, UUID excludeId) {
         String norm = normaliseInvoiceNumber(invoiceNumber);
         if (vendorId == null || norm == null) return null;
-        return postedDuplicate(vendorId, norm, excludeId);
+        return postedDuplicate(vendorId, norm, excludeId, false);
     }
 
     private Account requireLeaf(UUID accountId, String label) {
@@ -1761,10 +1856,13 @@ public class VoucherService {
                 l.setUnitId(null);
                 l.setSplitMode(li.splitMode());
                 List<VoucherLineSplit> splits = new ArrayList<>();
-                for (Share sh : commonShares(l.getAmount(), li.splitMode(), li.splits())) {
+                List<Share> shares = commonShares(l.getAmount(), li.splitMode(), li.splits());
+                List<BigDecimal> vats = splitVat(l.getVatAmount(), l.getAmount(), shares);
+                for (int k = 0; k < shares.size(); k++) {
                     VoucherLineSplit sp = new VoucherLineSplit();
-                    sp.setPropertyId(sh.propertyId());
-                    sp.setAmount(sh.amount());
+                    sp.setPropertyId(shares.get(k).propertyId());
+                    sp.setAmount(shares.get(k).amount());
+                    sp.setVatAmount(vats.get(k));
                     splits.add(sp);
                 }
                 l.replaceSplits(splits);

@@ -3462,7 +3462,18 @@
         "refundExceedsOwed": "This settlement owes {owed}; {amount} is more than that.",
         "reverseBeforeDocument": "A reversal cannot be dated before {voucher} ({docDate})",
         "reasonRequired": "A reason is required.",
-        "voidSettledInvoice": "{voucher} is settled by a payment; release that allocation or amend the payment before voiding it"
+        "voidSettledInvoice": "{voucher} is settled by a payment; release that allocation or amend the payment before voiding it",
+        "duplicateInvoice": "{invoice} from {vendor} is already posted as {number}, dated {date}, for {amount}.",
+        "duplicateInvoicePosted": "{invoice} from {vendor} is already posted.",
+        "commonPisrOnly": "Only a purchase invoice line can be spread across properties.",
+        "commonModeRequired": "A Common line needs a split: equal shares or amounts.",
+        "commonNeedsTwoProperties": "A Common line is spread across at least two properties.",
+        "commonPropertyRequired": "Choose every property of the Common split.",
+        "commonPropertyTwice": "A property appears twice in the Common split.",
+        "commonOwnProperty": "A Common line names its properties in the split, not a property or unit of its own.",
+        "commonShareAmount": "Type an amount greater than zero for each property except the last, which takes the remainder.",
+        "commonSharesSum": "The property shares come to {shares} of the line's {amount}; they must add up to it and leave every property more than zero.",
+        "commonAccountPropertyBound": "{account} belongs to one property; a Common line needs an account that is not tied to a single property."
       },
       "cheque": {
         "tooManyInstalments": "The term has {months} whole month(s) from the first due date, so it takes at most {months} cheque(s), one a month; {count} would put two cheques on the same date.",

@@ -6,10 +6,13 @@
 #     / head office); EQUAL or AMOUNT on a Common line. The mode is kept so the
 #     form re-opens the way the user entered it; the stored shares are what posts;
 #   - voucher_line_splits: one row per property of a Common line, the shares
-#     summing to the line's net amount (the last absorbs the rounding).
+#     summing to the line's net amount (the last absorbs the rounding), each
+#     with its part of the line's VAT spread the same way, so the shares' gross
+#     adds up to the line's gross exactly (the payables and statement-pack
+#     property shares read it).
 #     VoucherService writes them and is the only reader at posting, where each
-#     share becomes its own debit line on its property. VAT is not split: the
-#     invoice keeps one input VAT line, as before.
+#     share becomes its own debit line on its property. The journal keeps one
+#     input VAT line for the invoice, as before.
 #
 # Purely additive: a new nullable column and a new table, so existing rows are
 # untouched and nothing here can fail on existing data. The duplicate-invoice
@@ -36,6 +39,7 @@ databaseChangeLog:
               - column: { name: split_no, type: int, constraints: { nullable: false } }
               - column: { name: property_id, type: uuid, constraints: { nullable: false } }
               - column: { name: amount, type: "numeric(14,2)", constraints: { nullable: false } }
+              - column: { name: vat_amount, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
         - addForeignKeyConstraint:
             baseTableName: voucher_line_splits
             baseColumnNames: voucher_line_id
@@ -44,10 +48,11 @@ databaseChangeLog:
             constraintName: fk_voucher_line_splits_line
             onDelete: CASCADE
         - sql:
-            comment: A share is positive, and a property appears once per line
+            comment: A share is positive, its VAT not negative, and a property appears once per line
             sql: |
               ALTER TABLE voucher_line_splits
                 ADD CONSTRAINT ck_voucher_line_splits_amount CHECK (amount > 0),
+                ADD CONSTRAINT ck_voucher_line_splits_vat CHECK (vat_amount >= 0),
                 ADD CONSTRAINT ux_voucher_line_splits_property UNIQUE (voucher_line_id, property_id),
                 ADD CONSTRAINT ux_voucher_line_splits_no UNIQUE (voucher_line_id, split_no)
         - createIndex: { tableName: voucher_line_splits, indexName: idx_voucher_line_splits_tenant_property, columns: [ { column: { name: tenant_id } }, { column: { name: property_id } } ] }

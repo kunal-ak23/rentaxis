@@ -3462,7 +3462,18 @@
         "refundExceedsOwed": "هذه التسوية مستحق عليها {owed}؛ {amount} أكبر من ذلك.",
         "reverseBeforeDocument": "لا يمكن أن يكون تاريخ العكس قبل {voucher} ({docDate})",
         "reasonRequired": "السبب مطلوب.",
-        "voidSettledInvoice": "{voucher} مُسدّد بواسطة دفعة؛ حرّر ذلك التخصيص أو عدّل الدفعة قبل إلغاء هذا السند"
+        "voidSettledInvoice": "{voucher} مُسدّد بواسطة دفعة؛ حرّر ذلك التخصيص أو عدّل الدفعة قبل إلغاء هذا السند",
+        "duplicateInvoice": "الفاتورة {invoice} من {vendor} مرحّلة مسبقاً برقم {number} بتاريخ {date} بمبلغ {amount}.",
+        "duplicateInvoicePosted": "الفاتورة {invoice} من {vendor} مرحّلة مسبقاً.",
+        "commonPisrOnly": "لا يُوزَّع على عدة عقارات إلا بند فاتورة شراء.",
+        "commonModeRequired": "يحتاج البند المشترك إلى طريقة توزيع: حصص متساوية أو مبالغ.",
+        "commonNeedsTwoProperties": "يُوزَّع البند المشترك على عقارين على الأقل.",
+        "commonPropertyRequired": "اختر كل عقار في التوزيع المشترك.",
+        "commonPropertyTwice": "عقار مكرر في التوزيع المشترك.",
+        "commonOwnProperty": "يحدد البند المشترك عقاراته في التوزيع، لا عقاراً أو وحدة خاصة به.",
+        "commonShareAmount": "أدخل مبلغاً أكبر من صفر لكل عقار عدا الأخير، فهو يأخذ المبلغ المتبقي.",
+        "commonSharesSum": "مجموع حصص العقارات {shares} من مبلغ البند {amount}؛ يجب أن يساويه وأن يبقى لكل عقار مبلغ أكبر من صفر.",
+        "commonAccountPropertyBound": "{account} مرتبط بعقار واحد؛ يحتاج البند المشترك إلى حساب غير مرتبط بعقار بعينه."
       },
       "cheque": {
         "tooManyInstalments": "تتضمن المدة {months} شهرًا كاملًا من تاريخ الاستحقاق الأول، لذا تقبل {months} شيكًا كحد أقصى، شيكًا واحدًا في الشهر؛ و{count} سيضع شيكين في التاريخ نفسه.",

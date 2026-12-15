@@ -1363,6 +1363,25 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         expect(screen.getByTestId("split-share-0-1")).toHaveTextContent("350.00");
     });
 
+    it("shows a coded save refusal from the catalog, not the server's English (PR #547 M1)", async () => {
+        const { ApiError } = await import("@/lib/api/facilities");
+        api.create.mockRejectedValueOnce(new ApiError(400, "server english", JSON.stringify({
+            code: "voucher.duplicateInvoice", message: "server english",
+            args: { invoice: "AMC-14", vendor: "Emirates Facilities", number: "PISR-26/9", date: "01/08/2026", amount: "1,050.00" },
+        })));
+        renderForm();
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        fillInvoiceNumber("AMC-14");
+        fillLine(0, "100", "0");
+        await waitFor(() => expect(screen.getAllByRole("option", { name: "Sample Heights" }).length).toBeGreaterThan(0));
+        fireEvent.change(screen.getByTestId("line-property-0"), { target: { value: "prop-1" } });
+        fireEvent.click(screen.getByTestId("save-draft"));
+        expect(await screen.findByTestId("voucher-error")).toHaveTextContent(
+            "AMC-14 from Emirates Facilities is already posted as PISR-26/9, dated 01/08/2026, for 1,050.00.");
+        expect(screen.getByTestId("voucher-error")).not.toHaveTextContent("server english");
+    });
+
     it("offers Common on a purchase invoice only", async () => {
         renderForm("BPV");
         await screen.findByTestId("line-amount-0");

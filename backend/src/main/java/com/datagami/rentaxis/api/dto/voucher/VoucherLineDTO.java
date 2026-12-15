@@ -13,12 +13,12 @@ public record VoucherLineDTO(int lineNo, UUID accountId, String accountCode, Str
                              BigDecimal vatAmount, UUID propertyId, UUID unitId,
                              VoucherLineSplitMode splitMode, List<SplitDTO> splits) {
 
-    public record SplitDTO(UUID propertyId, BigDecimal amount) { }
+    public record SplitDTO(UUID propertyId, BigDecimal amount, BigDecimal vatAmount) { }
 
     public static VoucherLineDTO of(VoucherLine l) {
         return new VoucherLineDTO(l.getLineNo(), l.getAccount().getId(), l.getAccount().getCode(),
                 l.getAccount().getName(), l.getDescription(), l.getAmount(), l.getVatRate(),
                 l.getVatAmount(), l.getPropertyId(), l.getUnitId(), l.getSplitMode(),
-                l.getSplits().stream().map(s -> new SplitDTO(s.getPropertyId(), s.getAmount())).toList());
+                l.getSplits().stream().map(s -> new SplitDTO(s.getPropertyId(), s.getAmount(), s.getVatAmount())).toList());
     }
 }

@@ -864,7 +864,8 @@ export default function VoucherForm({
         try {
             await fn();
         } catch (e) {
-            setFormError(e instanceof ApiError ? e.message : String(e));
+            // PR #547 M1: a coded refusal in the user's language (Common.errors), else the server's text.
+            setFormError(serverText(tCommon, e));
         } finally {
             setBusy(false);
         }

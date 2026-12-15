@@ -2,6 +2,7 @@ package com.datagami.rentaxis.core.service.voucher;
 
 import com.datagami.rentaxis.api.dto.payables.OpenItemDTO;
 import com.datagami.rentaxis.api.dto.report.PropertyPnlDTO;
+import com.datagami.rentaxis.api.dto.report.PropertyStatementDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.service.AccountService;
@@ -11,6 +12,7 @@ import com.datagami.rentaxis.core.service.payables.PayablesService;
 import com.datagami.rentaxis.core.service.report.PnlAllocation.Basis;
 import com.datagami.rentaxis.core.service.report.PnlPeriods.Compare;
 import com.datagami.rentaxis.core.service.report.PropertyPnlService;
+import com.datagami.rentaxis.core.service.report.statement.PropertyStatementService;
 import com.datagami.rentaxis.core.service.voucher.VoucherAllocationService.AllocationInput;
 import com.datagami.rentaxis.core.service.voucher.VoucherService.SplitInput;
 import com.datagami.rentaxis.core.service.voucher.VoucherService.VoucherInput;
@@ -58,6 +60,7 @@ class ApInvoiceControlsIT extends AbstractPostgresIT {
     @Autowired VoucherAllocationService allocations;
     @Autowired PayablesService payables;
     @Autowired PropertyPnlService pnl;
+    @Autowired PropertyStatementService statements;
     @Autowired AccountService accounts;
     @Autowired VendorService vendorService;
     @Autowired TenantFiscalSettingsService fiscal;
@@ -254,6 +257,31 @@ class ApInvoiceControlsIT extends AbstractPostgresIT {
                 .hasMessageContaining("for 200.00");
     }
 
+    /**
+     * PR #547 I1: amending the invoice the index protects, under its own number,
+     * while a grandfathered twin stands, replaces a holder in place: allowed, as on
+     * main. A new third invoice under the number is still refused.
+     */
+    @Test
+    void theProtectedOriginalCanBeAmendedInPlaceWhileAGrandfatheredTwinStands() {
+        Voucher original = pisr(pest, "PC-6001", AUG_1, line(pestP1, "100.00", "0", p1));
+        Voucher twin = pisr(pest, "PC-6001-X", AUG_1, line(pestP1, "200.00", "0", p1));
+        jdbc.update("update vouchers set invoice_number = 'PC-6001', invoice_no_norm = 'PC6001',"
+                + " duplicate_grandfathered = true where id = ?", twin.getId());
+
+        Voucher amended = vouchers.amend(original.getId(), AUG_15, "wrong amount",
+                pisrInput(pest, "PC-6001", AUG_1, line(pestP1, "110.00", "0", p1)));
+        assertThat(amended.getStatus()).isEqualTo(VoucherStatus.POSTED);
+        assertThat(amended.getInvoiceNoNorm()).isEqualTo("PC6001");
+
+        assertThatThrownBy(() -> vouchers.createDraft(pisrInput(pest, "PC-6001", AUG_15,
+                line(pestP1, "100.00", "0", p1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("is already posted as " + amended.getVoucherNumber())
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("voucher.duplicateInvoice");
+    }
+
     // ------------------------------------------------------------------ 2. building / Common coding
 
     @Test
@@ -377,6 +405,39 @@ class ApInvoiceControlsIT extends AbstractPostgresIT {
         assertThat(forP2).hasSize(1);
         assertThat(forP2.get(0).gross()).isEqualByComparingTo("210.00");   // 200 + 5% VAT
         assertThat(payables.openItemsNow(lifts.getId(), null, p3.getId(), true)).isEmpty();
+    }
+
+    /**
+     * PR #547 I2: a three-way equal split with VAT. The net is 333.33 / 333.33 /
+     * 333.34 and the VAT 16.66 / 16.66 / 16.68 (the last takes the remainder), so
+     * the property gross shares add up to the invoice's 1,050.00 exactly, on
+     * payables open items by property and in the statement pack's section 7.
+     */
+    @Test
+    void aCommonInvoicesPropertyGrossSharesAddUpToItsGross() {
+        Voucher inv = pisr(lifts, "LM-600", AUG_1, common(amc, "1000.00", "5", VoucherLineSplitMode.EQUAL,
+                share(p1, null), share(p2, null), share(p3, null)));
+        assertThat(vouchers.get(inv.getId()).getLines().get(0).getSplits()).extracting(VoucherLineSplit::getVatAmount)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("16.66"), new BigDecimal("16.66"), new BigDecimal("16.68"));
+
+        BigDecimal openSum = BigDecimal.ZERO;
+        for (Property p : List.of(p1, p2, p3)) {
+            List<OpenItemDTO> items = payables.openItemsNow(lifts.getId(), null, p.getId(), true);
+            assertThat(items).hasSize(1);
+            openSum = openSum.add(items.get(0).gross());
+        }
+        assertThat(openSum).isEqualByComparingTo("1050.00");
+
+        bpv(lifts, AUG_15, "1050.00", "TRF-600", to(inv, "1050.00"));
+        BigDecimal paidSum = BigDecimal.ZERO;
+        for (Property p : List.of(p1, p2, p3)) {
+            PropertyStatementDTO st = statements.statement(p.getId(), AUG_1, AUG_31, null);
+            paidSum = paidSum.add(st.sections().stream().filter(x -> x.key().equals("expensesPaid")).findFirst()
+                    .orElseThrow().figures().stream().filter(f -> f.key().equals("allocatedPaid")).findFirst()
+                    .orElseThrow().amount());
+        }
+        assertThat(paidSum).isEqualByComparingTo("1050.00");
     }
 
     // ------------------------------------------------------------------ 3. part payment on one voucher
