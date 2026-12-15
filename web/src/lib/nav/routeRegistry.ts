@@ -79,6 +79,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/vendors`, "canManageVendors"), r(`${F}/vendors/[id]`, "canManageVendors"),
     r(`${F}/bank-accounts`, "canViewBankAccounts"),
     r(`${F}/bank-reconciliation`, "canReconcileBank"), r(`${F}/bank-reconciliation/[id]`, "canReconcileBank"),
+    r(`${F}/bank-reconciliation/[id]/clearings`, "canReconcileBank"),
     r(`${F}/payables/aging`, "canViewPayablesAging"), r(`${F}/payables/opening-items`, "canManagePayables"),
     r(`${F}/payables/payment-runs`, "canManagePayables"), r(`${F}/payables/payment-runs/new`, "canManagePayables"),
     r(`${F}/payables/payment-runs/[id]`, "canManagePayables"), r(`${F}/payables/issued-cheques`, "canManagePayables"),

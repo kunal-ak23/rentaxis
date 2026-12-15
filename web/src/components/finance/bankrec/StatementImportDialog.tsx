@@ -12,6 +12,7 @@ import {
     type Profile,
     type StatementField,
 } from "@/lib/api/bankRec";
+import { Link } from "@/i18n/routing";
 import { Modal } from "./Modal";
 import { Money } from "./Money";
 import { serverText } from "./serverText";
@@ -395,6 +396,11 @@ export function StatementImportDialog({ bankAccountId, bankName, onClose, onImpo
                         <CheckCircle2 size={14} />
                         {t("imported", { fresh: done.linesNew, dup: done.linesDuplicate })}
                         {done.warnings.length > 0 && <span className="text-warning">· {done.warnings.join(" · ")}</span>}
+                        {/* Statement first (14 Dec 2026): the credits it brought, beside the deposited cheques they clear. */}
+                        {done.linesNew > 0 && (
+                            <Link href={`/dashboard/finance/bank-reconciliation/${bankAccountId}/clearings`} data-testid="import-review-clearings"
+                                  className="ms-auto font-bold underline">{t("reviewOpen")}</Link>
+                        )}
                     </div>
                 )}
             </div>

@@ -46,6 +46,7 @@ public class BankReconciliationController {
     private final com.datagami.rentaxis.core.service.bank.BankReconciliationService recs;
     private final com.datagami.rentaxis.core.service.bank.BankReconciliationPdfRenderer recPdf;
     private final com.datagami.rentaxis.core.service.bank.BankGlSummaryService glSummary;
+    private final BankClearReviewService clearReview;
 
     public BankReconciliationController(BankAccountLedgerService ledgers, BankStatementImportService imports,
                                         BankMatchService matches, BankLineActionService actions,
@@ -53,7 +54,9 @@ public class BankReconciliationController {
                                         ObjectMapper json,
                                         com.datagami.rentaxis.core.service.bank.BankReconciliationService recs,
                                         com.datagami.rentaxis.core.service.bank.BankReconciliationPdfRenderer recPdf,
-                                        com.datagami.rentaxis.core.service.bank.BankGlSummaryService glSummary) {
+                                        com.datagami.rentaxis.core.service.bank.BankGlSummaryService glSummary,
+                                        BankClearReviewService clearReview) {
+        this.clearReview = clearReview;
         this.glSummary = glSummary;
         this.recs = recs;
         this.recPdf = recPdf;
@@ -243,6 +246,41 @@ public class BankReconciliationController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         requireTenantSelected();
         return ResponseEntity.ok(actions.clearSuggested(id, confidence, from, to));
+    }
+
+    /**
+     * Statement first (client meeting 14 Dec 2026): the review screen. Each unmatched
+     * credit line with the DEPOSITED cheque(s) it is proposed to clear, books beside it.
+     */
+    @GetMapping("/bank-accounts/{id}/clear-review")
+    public ResponseEntity<BankRecDTOs.ClearReview> getClearReview(
+            @PathVariable UUID id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        requireTenantSelected();
+        return ResponseEntity.ok(clearReview.review(id, from, to));
+    }
+
+    /** Clear the approved rows on their statement dates, all or none. */
+    @PostMapping("/bank-accounts/{id}/clear-review/approve")
+    public ResponseEntity<BankRecDTOs.ClearSuggestedResult> approveClearings(@PathVariable UUID id,
+                                                                            @Valid @RequestBody BankRecDTOs.ApproveClearingsInput in) {
+        requireTenantSelected();
+        return ResponseEntity.ok(clearReview.approve(id, in));
+    }
+
+    @PostMapping("/bank-accounts/{id}/clear-review/reject")
+    public ResponseEntity<Map<String, Integer>> rejectClearings(@PathVariable UUID id,
+                                                                @Valid @RequestBody BankRecDTOs.LineIdsInput in) {
+        requireTenantSelected();
+        return ResponseEntity.ok(Map.of("rejected", clearReview.reject(id, in.statementLineIds())));
+    }
+
+    @PostMapping("/bank-accounts/{id}/clear-review/restore")
+    public ResponseEntity<Map<String, Integer>> restoreClearings(@PathVariable UUID id,
+                                                                 @Valid @RequestBody BankRecDTOs.LineIdsInput in) {
+        requireTenantSelected();
+        return ResponseEntity.ok(Map.of("restored", clearReview.restore(id, in.statementLineIds())));
     }
 
     /** "Bank GL balance vs statement balance" as of a day (default: the last statement line's). */

@@ -433,3 +433,5 @@ databaseChangeLog:
       file: db/changelog/changesets/220-cheque-micr-missing-at-import.yaml
   - include:
       file: db/changelog/changesets/221-import-batch-cutoff-date.yaml
+  - include:
+      file: db/changelog/changesets/224-bank-clear-rejections.yaml
