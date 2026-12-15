@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.AddChargeRequest;
 import com.datagami.rentaxis.api.dto.lease.AddendumResponse;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
+import com.datagami.rentaxis.api.dto.cheque.LastBankDetailsDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseAddendumDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineDTO;
 import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
@@ -98,7 +99,9 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
     com.datagami.rentaxis.core.service.ledger.TenantFiscalSettingsService fiscalForLock;
 
     @Autowired LeaseVariationService variations;
+    @Autowired com.datagami.rentaxis.core.service.cheque.RenterBankDetailsService renterBank;
     @Autowired LeasePostingService posting;
+    @Autowired LeaseAssignmentService assignmentService;
     @Autowired ChequeGenerationService cheques;
     @Autowired ChequeService chequeService;
     @Autowired LeaseService leaseService;
@@ -373,6 +376,158 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         assertThat(registerOf(leaseId)).hasSize(5);
         assertThat(journalEntryRows()).isEqualTo(journalsBefore);
         assertThat(addendaOf(leaseId)).isEmpty();
+    }
+
+    /**
+     * Client ask 14 Dec 2026: a 4,000 parking charge paid by a 14,000 cheque, once the
+     * user has confirmed the difference. The TCO charges 4,000, the PDR collects 14,000,
+     * and the 10,000 more sits on the renter's receivable as a credit (an advance).
+     */
+    @Test
+    void aConfirmedExcessOverTheChargeIsHeldAsTheRentersCredit() {
+        UUID leaseId = postedWithFee();
+
+        AddendumResponse r = variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null,
+                "Parking bay P-12", List.of(line("PARKING_FEE", "4000")),
+                List.of(chequeRow("14000", LocalDate.of(2027, 3, 1))), true));
+
+        assertThat(r.addendum().value()).isEqualByComparingTo("4000");
+        assertThat(balanceOf(leaf(AccountRole.UNEARNED_CHARGES), leaseId)).isEqualByComparingTo("-4000");
+        assertThat(balanceOf(leaf(AccountRole.PDC_RECEIVABLE), leaseId)).isEqualByComparingTo("67000");
+        assertThat(balanceOf(leaf(AccountRole.RENT_RECEIVABLE), leaseId)).isEqualByComparingTo("-10000");
+        assertThat(registerOf(leaseId).getLast().getAmount()).isEqualByComparingTo("14000");
+        assertThat(registerOf(leaseId).getLast().getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+    }
+
+    /** The other way round: a confirmed shortfall stays on the renter's receivable, owed. */
+    @Test
+    void aConfirmedShortfallStaysOnTheReceivable() {
+        UUID leaseId = postedWithFee();
+
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")), List.of(chequeRow("5000", LocalDate.of(2027, 3, 1))), true));
+
+        assertThat(balanceOf(leaf(AccountRole.RENT_RECEIVABLE), leaseId)).isEqualByComparingTo("1000");
+        assertThat(balanceOf(leaf(AccountRole.PDC_RECEIVABLE), leaseId)).isEqualByComparingTo("58000");
+    }
+
+    /** Not confirmed (false, as null above) is the old rule: the totals must agree. */
+    @Test
+    void anUnconfirmedMismatchIsStillRefused() {
+        UUID leaseId = postedWithFee();
+        long journalsBefore = journalEntryRows();
+
+        assertThatThrownBy(() -> variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null,
+                "Parking bay P-12", List.of(line("PARKING_FEE", "4000")),
+                List.of(chequeRow("14000", LocalDate.of(2027, 3, 1))), false)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque rows total 14,000.00 but the addendum charges 4,000.00");
+        assertThat(journalEntryRows()).isEqualTo(journalsBefore);
+    }
+
+    /** The lease's lines as an amend re-sends them; a non-null narration or gross replaces the RENT line's. */
+    private List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> resend(UUID leaseId, String rentNarration,
+                                                                             String rentGross) {
+        return tx.execute(s -> lineRepo.findByLease_IdOrderBySeqNoAsc(leaseId).stream().map(l -> {
+            boolean rent = "RENT".equals(l.getChargeType().getCode());
+            return new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(l.getChargeType().getId(), null,
+                    rent && rentGross != null ? new BigDecimal(rentGross) : l.getGrossAmount(),
+                    l.getDiscountAmount(), rent && rentNarration != null ? rentNarration : l.getNarration(),
+                    l.isVatApplicable(), l.getCreditAccount() == null ? null : l.getCreditAccount().getId(),
+                    l.getPeriodStart(), l.getPeriodEnd(), l.getAddendumId());
+        }).toList());
+    }
+
+    /**
+     * Review r1 I4: the confirmed difference is kept on the addendum (changeset 225), so
+     * a later amendment of the lines that keeps the charge still balances: lines 57,000,
+     * cheques 67,000, and 10,000 confirmed. A new difference made by the amendment itself
+     * is still refused.
+     */
+    @Test
+    void anAmendmentAfterAConfirmedMismatchBalancesButANewMismatchIsRefused() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null,
+                "Parking bay P-12", List.of(line("PARKING_FEE", "4000")),
+                List.of(chequeRow("14000", LocalDate.of(2027, 3, 1))), true));
+        assertThat(addendaOf(leaseId).getFirst().getAcceptedChequeDifference()).isEqualByComparingTo("10000");
+
+        posting.amendLines(leaseId, resend(leaseId, "Rent, as signed", null), "Narration corrected");
+        assertThat(leaseLines(leaseId)).hasSize(3);
+
+        assertThatThrownBy(() -> posting.amendLines(leaseId, resend(leaseId, null, "52000"), "Rent corrected"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque grid totals 67,000.00 but the amount to collect is 58,000.00")
+                .hasMessageContaining("confirmed cheque difference of 10,000.00 makes the rows' total 68,000.00");
+    }
+
+    /** A matched addendum keeps no difference. */
+    @Test
+    void aMatchedAddendumKeepsNoDifference() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, parking("6000", "6000"));
+        assertThat(addendaOf(leaseId).getFirst().getAcceptedChequeDifference()).isNull();
+    }
+
+    /** Client ask 14 Dec 2026: the renter's last bank details, read off their newest cheque that carries them. */
+    @Test
+    void theRentersLastBankDetailsComeFromTheirNewestCheque() {
+        UUID leaseId = postedWithFee();
+        LastBankDetailsDTO before = renterBank.lastForLease(leaseId).orElseThrow();
+        assertThat(before.routingNumber()).isEqualTo(LeaseTestFixtures.ROUTING);
+        assertThat(before.draweeAccountNo()).isEqualTo(LeaseTestFixtures.ACCOUNT);
+
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")),
+                List.of(new ChequeRowInput(null, null, null, "880001", LocalDate.of(2027, 3, 1), "Mashreq", null, null,
+                        new BigDecimal("6000"), null, null).withMicr("033120017", "1987654321"))));
+
+        LastBankDetailsDTO after = renterBank.lastForLease(leaseId).orElseThrow();
+        assertThat(after.payeeBank()).isEqualTo("Mashreq");
+        assertThat(after.routingNumber()).isEqualTo("033120017");
+        assertThat(after.draweeAccountNo()).isEqualTo("1987654321");
+        assertThat(after.chequeDate()).isEqualTo(LocalDate.of(2027, 3, 1));
+    }
+
+    /** Review r1 M1: a bounced cheque's account is not offered; the newest good one is. */
+    @Test
+    void aBouncedChequesBankDetailsAreNotOffered() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")),
+                List.of(new ChequeRowInput(null, null, null, "880001", LocalDate.of(2027, 3, 1), "Mashreq", null, null,
+                        new BigDecimal("6000"), null, null).withMicr("033120017", "1987654321"))));
+        jdbc.update("update cheques set status = 'BOUNCED' where lease_id = ? and routing_number = '033120017'", leaseId);
+
+        LastBankDetailsDTO last = renterBank.lastForLease(leaseId).orElseThrow();
+        assertThat(last.routingNumber()).isEqualTo(LeaseTestFixtures.ROUTING);
+        assertThat(last.draweeAccountNo()).isEqualTo(LeaseTestFixtures.ACCOUNT);
+    }
+
+    /**
+     * Review r1 M1 / r2 M1: a posted assignment moves the open cheques to the assignee,
+     * but the paper and its MICR line are still the outgoing renter's, so the assignee is
+     * not offered that account. A cheque the assignee hands over afterwards is offered.
+     */
+    @Test
+    void anAssigneeIsNotOfferedTheOutgoingRentersAccount() {
+        UUID leaseId = postedWithFee();
+        assertThat(renterBank.lastForLease(leaseId)).isPresent();
+        UUID assignee = fixtures.createRenter("Assignee").getId();
+        var draft = assignmentService.draft(leaseId, new com.datagami.rentaxis.api.dto.lease.AssignLeaseRequest(
+                assignee, LocalDate.of(2026, 10, 10), "Novation", true));
+        assignmentService.post(leaseId, draft.id(), null);
+        // The posting moved the open rows to the assignee: what the old query read.
+        assertThat(jdbc.queryForObject("select count(*) from cheques where lease_id = ? and renter_id = ?",
+                Long.class, leaseId, assignee)).isPositive();
+
+        assertThat(renterBank.lastForLease(leaseId)).isEmpty();
+
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")),
+                List.of(new ChequeRowInput(null, null, null, "880002", LocalDate.of(2027, 3, 1), "Mashreq", null, null,
+                        new BigDecimal("6000"), null, null).withMicr("033120017", "1987654321"))));
+        assertThat(renterBank.lastForLease(leaseId).orElseThrow().draweeAccountNo()).isEqualTo("1987654321");
     }
 
     /**

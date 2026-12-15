@@ -41,7 +41,7 @@ class BankRecRefusalHttpTest {
                     mock(BankMatchService.class), actions, mock(BankAccountRepository.class),
                     mock(NamedParameterJdbcTemplate.class), MAPPER,
                     mock(BankReconciliationService.class), mock(BankReconciliationPdfRenderer.class),
-                    mock(BankGlSummaryService.class)))
+                    mock(BankGlSummaryService.class), mock(BankClearReviewService.class)))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 

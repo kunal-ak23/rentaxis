@@ -186,10 +186,10 @@ export default function ReceiveCashDialog({ open, initialLeaseId, onClose, onDon
     return (
         <LeaseDialog
             open={open}
-            title={t("cashReceipt")}
+            title={t("recordPaymentTitle")}
             onClose={onClose}
             onConfirm={submit}
-            confirmText={aboveOutstanding && !needsAdvanceConfirm ? tm("recordAnyway") : t("cashReceipt")}
+            confirmText={aboveOutstanding && !needsAdvanceConfirm ? tm("recordAnyway") : t("recordPaymentTitle")}
             cancelText={tl("cancel")}
             busy={busy}
             confirmDisabled={!lease || leaseTakesRow !== true || amount <= 0 || dateTooFar}
@@ -271,6 +271,10 @@ export default function ReceiveCashDialog({ open, initialLeaseId, onClose, onDon
                                 <option key={m} value={m}>{tl(`mode.${m}`)}</option>
                             ))}
                         </select>
+                        {/* 14 Dec 2026 meeting: the modes looked like Cash only. Both are offered; a
+                            cheque is paper registered on the contract and banked later, never
+                            received over the counter (ChequeService.cashReceipt refuses a PDC). */}
+                        <p className="mt-1 text-[10.5px] text-muted" data-testid="cash-receipt-modes-hint">{t("recordPaymentModesHint")}</p>
                     </div>
                     <div>
                         <label className={label} htmlFor="cash-receipt-date">{t("receiptDate")}</label>

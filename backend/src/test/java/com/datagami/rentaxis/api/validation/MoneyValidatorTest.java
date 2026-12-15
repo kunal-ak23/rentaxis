@@ -130,7 +130,7 @@ class MoneyValidatorTest {
                 .containsExactlyInAnyOrder(MoneyAmounts.TOO_LARGE, MoneyAmounts.TOO_MANY_DECIMALS);
 
         VoucherLineInputDTO line = new VoucherLineInputDTO(UUID.randomUUID(), null, new BigDecimal("0.001"),
-                null, null, null, null);
+                null, null, null, null, null, null);
         assertThat(messages(validator.validate(line))).contains(MoneyAmounts.BELOW_MINIMUM);
     }
 

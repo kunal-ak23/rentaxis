@@ -277,6 +277,44 @@ public final class BankRecDTOs {
     /** What "post the suggested clearings" did: the clearings posted and their entry numbers. */
     public record ClearSuggestedResult(int posted, List<String> entryNumbers) { }
 
+    /**
+     * Statement first (client meeting 14 Dec 2026): the review screen, books and statement
+     * side by side, one row per credit line the system proposes a clearing for.
+     * {@code chequeNoColumnMapped}: the saved column mapping has a cheque-number column
+     * (without one, numbers are read from the narration only where they are cheques the
+     * books know). {@code windowDays}: the clearing window after a cheque's deposit or
+     * date. {@code rejected}: lines the user rejected, kept off the rows until restored.
+     */
+    public record ClearReview(UUID bankAccountId, boolean profileSaved, boolean chequeNoColumnMapped, int windowDays,
+                              List<ClearReviewRow> rows, List<StatementLine> rejected) { }
+
+    /**
+     * {@code confidence}: HIGH, MEDIUM or AMBIGUOUS. {@code proposedChequeIds}: what
+     * approving the row clears; empty when AMBIGUOUS, where the user chooses among
+     * {@code candidates}. {@code reasons}: codes the screen explains.
+     */
+    public record ClearReviewRow(StatementLine line, String method, String confidence, List<String> reasons,
+                                 List<ClearReviewCheque> candidates, List<UUID> proposedChequeIds) { }
+
+    /**
+     * The books side of a row: a DEPOSITED cheque. {@code drawee}: SAME or DIFFERENT
+     * against the line's drawee account, null when either is unknown.
+     * {@code routingInText} / {@code bankInText}: the cheque's routing number / bank
+     * name appear in the line's text. {@code inWindow}: the line's date is inside the
+     * cheque's clearing window, which ends on {@code windowEnds}.
+     */
+    public record ClearReviewCheque(UUID id, String chequeNo, BigDecimal amount, LocalDate chequeDate, LocalDate depositedAt,
+                                    LocalDate windowEnds, String payer, String unit, String property, String bank,
+                                    String routingNumber, String draweeAccountNo, String drawee, boolean routingInText,
+                                    boolean bankInText, boolean inWindow) { }
+
+    /** The rows the user approved, each with the cheque(s) it clears (the chosen one for an ambiguous row). */
+    public record ApproveClearingsInput(@NotNull List<ApproveClearing> items) { }
+
+    public record ApproveClearing(@NotNull UUID statementLineId, @NotNull List<UUID> chequeIds) { }
+
+    public record LineIdsInput(@NotNull List<UUID> statementLineIds) { }
+
     public record ManualMatchInput(List<UUID> statementLineIds, List<UUID> journalLineIds, List<UUID> openingItemIds) { }
 
     public record ClearChequesInput(@NotNull List<UUID> statementLineIds, @NotNull List<UUID> chequeIds) { }

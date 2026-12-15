@@ -78,7 +78,7 @@ function formatTimeAgo(
 
 function Sparkline({ data, color }: { data: number[]; color: string }) {
   const w = 100;
-  const h = 28;
+  const h = 22;
   const max = Math.max(...data);
   const min = Math.min(...data);
   const span = max - min || 1;
@@ -160,19 +160,21 @@ function StatCard({
 }) {
   const c = TONES[tone];
   return (
-    <div className={cn("h-full border rounded-[var(--radius-lg)] p-5 flex flex-col gap-2.5 shadow-[var(--shadow-sm)]", c.card)}>
-      <div className="flex items-start justify-between gap-3">
-        <span className={cn("text-[12.5px] font-semibold leading-snug", c.label)}>{label}</span>
-        <span className={cn("shrink-0 grid place-items-center w-9 h-9 rounded-full", c.icon)} aria-hidden>
-          <Icon size={17} />
+    // 14 Dec 2026 meeting: at 100% zoom on a 1366×768 laptop the KPI row and the
+    // building tiles must fit without zooming out, so the cards are tighter.
+    <div className={cn("h-full border rounded-[var(--radius-lg)] p-4 flex flex-col gap-1.5 shadow-[var(--shadow-sm)]", c.card)}>
+      <div className="flex items-start justify-between gap-2">
+        <span className={cn("text-[12px] font-semibold leading-snug", c.label)}>{label}</span>
+        <span className={cn("shrink-0 grid place-items-center w-7 h-7 rounded-full", c.icon)} aria-hidden>
+          <Icon size={14} />
         </span>
       </div>
       <div className="flex items-baseline gap-1.5 -mt-1">
-        <span className="font-serif text-[28px] font-semibold tracking-tight leading-none"><bdi dir="ltr">{value}</bdi></span>
-        {unit && <span className={cn("text-[13px] font-medium", c.sub)}>{unit}</span>}
+        <span className="font-serif text-[24px] font-semibold tracking-tight leading-none"><bdi dir="ltr">{value}</bdi></span>
+        {unit && <span className={cn("text-[12.5px] font-medium", c.sub)}>{unit}</span>}
       </div>
-      {sub && <p className={cn("text-[12px]", c.sub)}>{sub}</p>}
-      {note && <p className={cn("text-[11.5px]", c.sub)}>{note}</p>}
+      {sub && <p className={cn("text-[11.5px] leading-snug", c.sub)}>{sub}</p>}
+      {note && <p className={cn("text-[11px] leading-snug", c.sub)}>{note}</p>}
       {delta && (
         <span data-testid="kpi-delta" className={cn("inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold",
           tone === "ink"
@@ -181,7 +183,7 @@ function StatCard({
           {deltaPos ? <TrendingUp size={11} aria-hidden /> : <TrendingDown size={11} aria-hidden />} {delta}
         </span>
       )}
-      <div className="mt-auto pt-1">
+      <div className="mt-auto pt-0.5">
         {children ?? (sparkData && sparkData.length > 1 ? <Sparkline data={sparkData} color={c.spark} /> : null)}
       </div>
     </div>
@@ -451,16 +453,16 @@ export default function DashboardPage() {
   const buildingCount = properties?.length ?? summary.totalProperties;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3" data-tour="dashboard-header">
         <div className="min-w-0">
-          <p className="text-[12.5px] text-[var(--ink-500)] mb-1">
+          <p className="text-[12px] text-[var(--ink-500)] mb-0.5">
             <span className="font-medium text-[var(--ink-700)]">{t(greetingKey, { name: firstName })}</span>
             <span aria-hidden> · </span>
             <span>{dayLabel}</span>
           </p>
-          <h1 className="font-serif text-[28px] font-semibold tracking-tight m-0">{t("portfolioTitle")}</h1>
-          <p className="text-[13.5px] text-[var(--ink-600)] mt-1">
+          <h1 className="font-serif text-[24px] font-semibold tracking-tight m-0">{t("portfolioTitle")}</h1>
+          <p className="text-[13px] text-[var(--ink-600)] mt-0.5">
             <span data-testid="home-subtitle">{t("portfolioSubtitle", { count: buildingCount })}</span>
             <span aria-hidden className="mx-1.5 text-[var(--ink-300)]">|</span>
             <span className="text-[var(--gold-700)] font-semibold">{expiringStage?.capped ? tToday("expiringCapped", { count: expiringCount }) : t("expiringLeasesCount", { count: expiringCount })}</span>
@@ -470,7 +472,7 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2">
           {refreshing && <Loader2 size={14} className="animate-spin text-[var(--ink-400)]" aria-hidden />}
           {/* The month moves the month's money (cards, tiles, chart); occupancy and overdue are as of today. */}
-          <label className="relative flex items-center h-9 ps-3 pe-2 gap-1.5 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface shadow-[var(--shadow-sm)] focus-within:ring-2 focus-within:ring-[var(--gold-500)]/30">
+          <label className="relative flex items-center h-8 ps-3 pe-2 gap-1.5 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface shadow-[var(--shadow-sm)] focus-within:ring-2 focus-within:ring-[var(--gold-500)]/30">
             <Calendar size={14} className="text-[var(--gold-600)]" aria-hidden />
             <span className="sr-only">{t("month")}</span>
             <select data-testid="home-month" value={month} onChange={(e) => setMonth(e.target.value)}
@@ -479,7 +481,7 @@ export default function DashboardPage() {
             </select>
           </label>
           {canManageLeases && (
-          <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-9 px-3.5 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white shadow-[var(--shadow-sm)]">
+          <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white shadow-[var(--shadow-sm)]">
             <Plus size={13} /> {t("newLease")}
           </Link>
           )}
@@ -494,7 +496,7 @@ export default function DashboardPage() {
         />
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5" data-testid="home-kpis">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3" data-testid="home-kpis">
         <StatCard
           tone="ink"
           icon={Wallet}
@@ -555,7 +557,7 @@ export default function DashboardPage() {
             note={overdueBuildings.length > 0 ? t("overdueAcross", { count: overdueBuildings.length }) : undefined}
           >
             {overdueBuildings.length > 0 ? (
-              <div className="flex items-end gap-1 h-7" data-testid="kpi-overdue-bars" aria-hidden>
+              <div className="flex items-end gap-1 h-6" data-testid="kpi-overdue-bars" aria-hidden>
                 {overdueBuildings.slice(0, 12).map((p) => (
                   <span key={p.id} title={propertyName(p, locale)} className="flex-1 max-w-4 rounded-sm bg-[var(--amber-600)]/70"
                     style={{ height: `${Math.max(12, (p.overdueAmount / overdueMax) * 100)}%` }} />

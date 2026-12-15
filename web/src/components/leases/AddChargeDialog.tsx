@@ -1,20 +1,31 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import LeaseDialog from "./LeaseDialog";
 import LeaseLinesGrid from "./LeaseLinesGrid";
 import ChequeRowsEditor, { blankChequeRow, chequeTotalOf, stripKey, type ChequeDraft } from "@/components/cheques/ChequeRowsEditor";
-import { blankLine, linesAreValid, round2, splitLineErrors, toInputs, todayIso, totalsOf, type LineRow } from "./leaseMath";
+import { blankLine, fmtIsoDate, linesAreValid, round2, splitLineErrors, toInputs, todayIso, totalsOf, type LineRow } from "./leaseMath";
 import { newChequeRowsAreValid } from "@/components/cheques/chequeRowRules";
 import { ApiError, leaseApi, type AddendumResponse, type ChargeType, type LeaseDetail } from "@/lib/api/leasing";
 
 /**
+ * Client ask 14 Dec 2026: the charge usually starts today, so the date starts there
+ * when today is inside the contract term; outside it, the field starts empty and
+ * says which dates it takes.
+ */
+export function defaultEffectiveFrom(lease: Pick<LeaseDetail, "startDate" | "endDate">, today = todayIso()): string {
+    return lease.startDate <= today && today <= lease.endDate ? today : "";
+}
+
+/**
  * Add a charge to a posted lease mid-term — a parking bay, a storage room — as
  * a numbered addendum. It posts immediately: a further TCO for the new lines
- * only and a PDR per new cheque, so the totals must agree before the button is
- * live. The end date does not move; a rent line runs from the effective date to
- * the lease's end. Ejari may be left blank and recorded later.
+ * only and a PDR per new cheque. Cheques that do not total the charge are
+ * allowed once the user has read the difference and ticked "I understand"
+ * (client ask 14 Dec 2026): a shortfall stays owed, an excess is the tenant's
+ * credit. The end date does not move; a rent line runs from the effective date
+ * to the lease's end. Ejari may be left blank and recorded later.
  */
 
 const field =
@@ -31,7 +42,8 @@ type Props = {
 
 export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onAdded }: Props) {
     const t = useTranslations("Leasing");
-    const [effectiveFrom, setEffectiveFrom] = useState("");
+    const locale = useLocale();
+    const [effectiveFrom, setEffectiveFrom] = useState(() => defaultEffectiveFrom(lease));
     const [contractDate, setContractDate] = useState(todayIso());
     const [ejariNumber, setEjariNumber] = useState("");
     const [reason, setReason] = useState("");
@@ -39,10 +51,16 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
     const [cheques, setCheques] = useState<ChequeDraft[]>([]);
     const [busy, setBusy] = useState(false);
     const [errors, setErrors] = useState<string[]>([]);
+    /**
+     * The charge lines and cheque rows the user confirmed the difference for. Any edit
+     * to either makes new arrays, so the confirmation has to be given again.
+     */
+    const [mismatchAckFor, setMismatchAckFor] = useState<{ rows: LineRow[]; cheques: ChequeDraft[] } | null>(null);
 
     useEffect(() => {
         if (!open) return;
-        setEffectiveFrom("");
+        setEffectiveFrom(defaultEffectiveFrom(lease));
+        setMismatchAckFor(null);
         setContractDate(todayIso());
         setEjariNumber("");
         setReason("");
@@ -52,9 +70,12 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
     }, [open]);
 
     const totals = totalsOf(rows, chargeTypes);
-    const matches = Math.abs(round2(chequeTotalOf(cheques) - totals.inclVat)) < 0.005;
+    const difference = round2(chequeTotalOf(cheques) - totals.inclVat);
+    const matches = Math.abs(difference) < 0.005;
+    const mismatchAccepted = !matches && mismatchAckFor?.rows === rows && mismatchAckFor?.cheques === cheques;
     const chequeRows = cheques.map(stripKey);
     const inTenancy = !!effectiveFrom && effectiveFrom >= lease.startDate && effectiveFrom <= lease.endDate;
+    const term = { start: fmtIsoDate(lease.startDate, locale), end: fmtIsoDate(lease.endDate, locale) };
     const { rest } = splitLineErrors(errors);
 
     const submit = async () => {
@@ -68,6 +89,7 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
                 reason: reason.trim() || null,
                 lines: toInputs(rows),
                 cheques: chequeRows,
+                acceptChequeMismatch: mismatchAccepted,
             });
             onAdded(res);
         } catch (e) {
@@ -85,7 +107,7 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
             onConfirm={submit}
             confirmText={t("addCharge")}
             cancelText={t("cancel")}
-            confirmDisabled={!inTenancy || !matches || !linesAreValid(rows) || !newChequeRowsAreValid(chequeRows)}
+            confirmDisabled={!inTenancy || (!matches && !mismatchAccepted) || !linesAreValid(rows) || !newChequeRowsAreValid(chequeRows)}
             busy={busy}
             confirmTestId="add-charge-confirm"
             width="xl"
@@ -96,7 +118,16 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
                         <label className={label} htmlFor="add-charge-effective-from">{t("effectiveFrom")}</label>
                         <input id="add-charge-effective-from" data-testid="add-charge-effective-from" type="date"
                                min={lease.startDate} max={lease.endDate} className={field}
+                               aria-invalid={(!!effectiveFrom && !inTenancy) || undefined}
+                               aria-describedby="add-charge-effective-from-note"
                                value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} />
+                        {/* Client ask 14 Dec 2026: say which dates the field takes, and why a date is refused. */}
+                        <p id="add-charge-effective-from-note" data-testid="add-charge-effective-from-note"
+                           className={`mt-1 text-[11px] ${effectiveFrom && !inTenancy ? "text-error" : "text-muted"}`}>
+                            {!effectiveFrom
+                                ? t("addChargeEffectiveRequired", term)
+                                : inTenancy ? t("addChargeEffectiveHint", term) : t("addChargeEffectiveOutside", term)}
+                        </p>
                     </div>
                     <div>
                         <label className={label} htmlFor="add-charge-contract-date">{t("contractDate")}</label>
@@ -125,7 +156,9 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
                 <section>
                     <h4 className="text-[11px] font-semibold text-muted uppercase tracking-wider mb-2">{t("addendumCheques")}</h4>
                     <ChequeRowsEditor rows={cheques} onChange={setCheques} propertyId={lease.propertyId}
-                                      expectedTotal={totals.inclVat} testIdPrefix="add-charge" />
+                                      expectedTotal={totals.inclVat} testIdPrefix="add-charge" leaseId={lease.id}
+                                      mismatchAccepted={mismatchAccepted}
+                                      onMismatchAcceptedChange={ok => setMismatchAckFor(ok ? { rows, cheques } : null)} />
                 </section>
 
                 {rest.length > 0 && (

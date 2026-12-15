@@ -46,8 +46,8 @@ import java.util.stream.Collectors;
  *   <li><b>Tenant Outstanding</b>: one row per tenant: total debit, total credit, ledger balance (their difference),
  *       uncleared PDCs, net due, instalments past due, overdue, oldest overdue day;</li>
  *   <li><b>AR Ageing</b>: each tenant's net due and instalments past due, by contract or one row per tenant, aged by
- *       invoice day or due day ({@link ReceivableAgeing.Basis}), in Current / 1-30 / 31-60 / 61-90 / 90+ or in
- *       30-day buckets up to a year ({@link ReceivableAgeing.Buckets});</li>
+ *       invoice day or due day ({@link ReceivableAgeing.Basis}), in Current / 1-30 / 31-60 / 61-90 / 90+, in
+ *       0-30 / 31-60 / 61-90 / 90+ or in 30-day buckets up to a year ({@link ReceivableAgeing.Buckets});</li>
  *   <li><b>Unit-wise Receivables</b>: by building and unit: balance, instalments past due, overdue, pending PDCs;</li>
  *   <li><b>Cheque Bounce</b>: the cheques returned in a period, with their replacements;</li>
  *   <li><b>Advance Paid</b>: every vendor's unallocated payments and supplier credit notes.</li>

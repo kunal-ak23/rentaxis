@@ -53,4 +53,19 @@ public interface VoucherRepository extends JpaRepository<Voucher, UUID> {
         """)
     List<Voucher> findPostedDuplicate(@org.springframework.data.repository.query.Param("vendorId") UUID vendorId,
                                       @org.springframework.data.repository.query.Param("norm") String norm);
+
+    /**
+     * Every POSTED PISR holding this vendor's normalised invoice number, the
+     * grandfathered ones included (AP item 1): the rows a new invoice under that
+     * number would duplicate. The oldest first, so the refusal names the original.
+     */
+    @Query("""
+        select v from Voucher v
+        where v.docType = com.datagami.rentaxis.domain.entity.enums.VoucherType.PISR
+          and v.status = com.datagami.rentaxis.domain.entity.enums.VoucherStatus.POSTED
+          and v.vendor.id = :vendorId and v.invoiceNoNorm = :norm
+        order by v.duplicateGrandfathered asc, v.postedAt asc, v.createdAt asc
+        """)
+    List<Voucher> findPostedHolders(@org.springframework.data.repository.query.Param("vendorId") UUID vendorId,
+                                    @org.springframework.data.repository.query.Param("norm") String norm);
 }

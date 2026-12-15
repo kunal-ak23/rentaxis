@@ -164,13 +164,16 @@ public class VoucherController {
 
     /** The posted voucher an invoice number would duplicate for this vendor, if any (the form's inline check). */
     @GetMapping("/duplicate-check")
-    public ResponseEntity<Map<String, String>> duplicateCheck(@RequestParam UUID vendorId,
+    public ResponseEntity<Map<String, Object>> duplicateCheck(@RequestParam UUID vendorId,
                                                               @RequestParam String invoiceNumber,
                                                               @RequestParam(required = false) UUID excludeId) {
         requireTenantSelected();
-        String existing = vouchers.postedDuplicateOf(vendorId, invoiceNumber, excludeId);
-        Map<String, String> out = new java.util.HashMap<>();
-        out.put("duplicateOf", existing);
+        VoucherService.PostedDuplicate existing = vouchers.postedDuplicateOf(vendorId, invoiceNumber, excludeId);
+        Map<String, Object> out = new java.util.HashMap<>();
+        out.put("duplicateOf", existing == null ? null : existing.voucherNumber());
+        // AP item 1: the date and gross of the invoice already booked, for the form's warning.
+        out.put("duplicateDate", existing == null ? null : existing.docDate());
+        out.put("duplicateAmount", existing == null ? null : existing.gross());
         return ResponseEntity.ok(out);
     }
 
@@ -295,7 +298,10 @@ public class VoucherController {
                 d.narration(), d.propertyId(), d.unitId(), d.paymentAccountId(), d.chequeNumber(), d.chequeDate(),
                 d.lines().stream().map(l -> new VoucherService.VoucherLineInput(
                         l.accountId(), l.description(), l.amount(), l.vatRate(), l.propertyId(), l.unitId(),
-                        Boolean.TRUE.equals(l.shared()))).toList(),
+                        Boolean.TRUE.equals(l.shared()), l.splitMode(),
+                        l.splits() == null ? null : l.splits().stream()
+                                .map(sp -> new VoucherService.SplitInput(sp.propertyId(), sp.amount())).toList()))
+                        .toList(),
                 d.supplierInvoiceDate(), d.dueDate(), d.paymentMethod(), d.paymentReference(), d.settlementId());
     }
 

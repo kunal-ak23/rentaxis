@@ -126,7 +126,11 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
     // cleared or bounced from its own menu, or by a colleague, leaves the
     // list, and a tick the operator can no longer see or untick must not stay
     // in the count, the total or the batch the server would refuse whole.
-    const batchMode = applied.status === "DEPOSITED";
+    // Client meeting 14 Dec 2026: the unfiltered register offers it too, on its
+    // deposited rows only (every other row's box is disabled), so selected
+    // deposited cheques are cleared together without filtering first.
+    const batchMode = applied.status === "DEPOSITED"
+        || (!applied.status && (page?.content ?? []).some(c => c.status === "DEPOSITED"));
     const [selected, setSelected] = useState<Map<string, number>>(new Map());
     const [clearBatchOpen, setClearBatchOpen] = useState(false);
     // Plan A4: the same Deposited selection, pulled back from the bank together.
@@ -260,7 +264,9 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
     }
 
     const rows = page?.content ?? [];
-    const allOnPageSelected = rows.length > 0 && rows.every(c => selected.has(c.id));
+    // Only deposited rows can be ticked (the unfiltered register shows others too).
+    const tickable = rows.filter(c => c.status === "DEPOSITED");
+    const allOnPageSelected = tickable.length > 0 && tickable.every(c => selected.has(c.id));
     const toggleOne = (c: Cheque) => {
         setSelected(prev => {
             const next = new Map(prev);
@@ -273,9 +279,9 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
         setSelected(prev => {
             const next = new Map(prev);
             if (allOnPageSelected) {
-                for (const c of rows) next.delete(c.id);
+                for (const c of tickable) next.delete(c.id);
             } else {
-                for (const c of rows) next.set(c.id, c.amount);
+                for (const c of tickable) next.set(c.id, c.amount);
             }
             return next;
         });

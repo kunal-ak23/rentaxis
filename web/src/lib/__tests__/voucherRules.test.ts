@@ -9,6 +9,7 @@ import {
     canEditVoucher,
     canManageAttachments,
     canVoidVoucher,
+    commonShares,
     draftRefusal,
     isDateLocked,
     isLineAccountAllowed,
@@ -308,6 +309,61 @@ describe("line property", () => {
 
     it("leaves balance-sheet lines alone", () => {
         expect(draftRefusal(shape({}, { accountType: "ASSET", accountSubType: "FIXED_ASSET" }))).toBeNull();
+    });
+});
+
+/**
+ * AP item 2, `VoucherService.commonShares` / `requireCommonLine`: a "Common"
+ * purchase invoice line spreads its net amount over two or more properties, in
+ * equal shares or by typed amounts; the last property absorbs the rounding.
+ */
+describe("Common lines", () => {
+    const two = [{ propertyId: "p1", amount: null }, { propertyId: "p2", amount: null }];
+
+    it("splits equally to the fil, the last property taking the remainder", () => {
+        expect(commonShares(1000, "EQUAL", [...two, { propertyId: "p3", amount: null }]))
+            .toEqual({ ok: true, shares: [333.33, 333.33, 333.34] });
+        expect(commonShares(0.05, "EQUAL", two)).toEqual({ ok: true, shares: [0.02, 0.03] });
+        // Too small to give every property a fil.
+        expect(commonShares(0.01, "EQUAL", two)).toEqual({ ok: false, key: "commonSharesSum" });
+    });
+
+    it("splits by typed amounts, the last taking what is left, or checks a typed last", () => {
+        expect(commonShares(1000, "AMOUNT", [{ propertyId: "p1", amount: 600 }, { propertyId: "p2", amount: null }]))
+            .toEqual({ ok: true, shares: [600, 400] });
+        expect(commonShares(1000, "AMOUNT", [{ propertyId: "p1", amount: 600 }, { propertyId: "p2", amount: 400 }]))
+            .toEqual({ ok: true, shares: [600, 400] });
+        expect(commonShares(1000, "AMOUNT", [{ propertyId: "p1", amount: 600 }, { propertyId: "p2", amount: 300 }]))
+            .toEqual({ ok: false, key: "commonSharesSum" });
+        expect(commonShares(1000, "AMOUNT", [{ propertyId: "p1", amount: 1000 }, { propertyId: "p2", amount: null }]))
+            .toEqual({ ok: false, key: "commonSharesSum" });
+        expect(commonShares(1000, "AMOUNT", [{ propertyId: "p1", amount: null }, { propertyId: "p2", amount: null }]))
+            .toEqual({ ok: false, key: "commonShareAmount" });
+    });
+
+    it("needs two distinct, chosen properties", () => {
+        expect(commonShares(100, "EQUAL", [two[0]])).toEqual({ ok: false, key: "commonNeedsTwoProperties" });
+        expect(commonShares(100, "EQUAL", [two[0], { propertyId: "", amount: null }]))
+            .toEqual({ ok: false, key: "commonPropertyRequired" });
+        expect(commonShares(100, "EQUAL", [two[0], two[0]])).toEqual({ ok: false, key: "commonPropertyTwice" });
+    });
+
+    const shape = (line: object, over: Partial<Account> = {}) => ({
+        type: "PISR" as const, vendorId: "v1", paymentAccountId: null,
+        lines: [{ accountId: "a1", amount: 100, vatRate: 5, ...line }],
+        accounts: { a1: account({ id: "a1", ...over }) },
+        headerPropertyId: null,
+    });
+
+    it("counts as naming a property, and refuses a split that does not work out on its line", () => {
+        expect(draftRefusal(shape({ splitMode: "EQUAL", splits: two }))).toBeNull();
+        expect(draftRefusal(shape({ splitMode: "EQUAL", splits: [two[0]] })))
+            .toEqual({ key: "commonNeedsTwoProperties", line: 1 });
+    });
+
+    it("refuses an account bound to one property", () => {
+        expect(draftRefusal(shape({ splitMode: "EQUAL", splits: two }, { propertyId: "p1" })))
+            .toEqual({ key: "commonAccountPropertyBound", line: 1 });
     });
 });
 

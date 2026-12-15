@@ -3,6 +3,7 @@ package com.datagami.rentaxis.api;
 import com.datagami.rentaxis.core.service.AccountService;
 import com.datagami.rentaxis.core.service.VendorService;
 import com.datagami.rentaxis.core.service.ledger.TenantFiscalSettingsService;
+import com.datagami.rentaxis.core.service.voucher.VoucherMath;
 import com.datagami.rentaxis.core.service.voucher.VoucherService;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.*;
@@ -224,6 +225,10 @@ class PayablesControllerIT extends AbstractPostgresIT {
         ResponseEntity<String> dup = call(HttpMethod.GET, "/api/v1/finance/vouchers/duplicate-check?vendorId="
                 + vendor.getId() + "&invoiceNumber=inv%207781", superAdmin, null);
         assertThat(json(dup).get("duplicateOf").asText()).isEqualTo(invoice.getVoucherNumber());
+        // AP item 1: and the date and gross of the invoice already booked, for the form's warning.
+        assertThat(json(dup).get("duplicateDate").asText()).isEqualTo(invoice.getSupplierInvoiceDate().toString());
+        assertThat(json(dup).get("duplicateAmount").decimalValue())
+                .isEqualByComparingTo(VoucherMath.grossTotal(invoice.getLines()));
 
         ResponseEntity<byte[]> pdf = bytes("/api/v1/finance/vendors/" + vendor.getId()
                 + "/statement.pdf?from=2026-08-01&to=2026-09-30&lang=ar", superAdmin);

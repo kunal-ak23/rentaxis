@@ -195,7 +195,7 @@ public class BankMatchService {
                 matchesWithOpening(t, matchIds, openingItems(t, bankAccountId), keep),
                 openingItems(t, bankAccountId).stream().filter(o -> keep.test(o.matchStatus())).toList(),
                 bankLock.reconciledThrough(bankAccountId).orElse(null),
-                clearSuggestions(t, bankAccountId, leafIds, all));
+                clearSuggestions(t, bankAccountId, leafIds, from, to));
     }
 
     /** The workspace's matches, plus those that hold only opening items (spec §4). */
@@ -434,23 +434,60 @@ public class BankMatchService {
                     && Math.abs(ChronoUnit.DAYS.between(a.txn(), x.txn())) <= 3).findFirst();
             b.ifPresent(x -> propose(t, bankAccountId, Method.CONTRA, "HIGH", List.of(a, x), List.of(), pool, books, count));
         }
-        int clears = clearSuggestions(t, bankAccountId, leaves, lines(t, bankAccountId, from, to)).size();
+        int clears = clearSuggestions(t, bankAccountId, leaves, from, to).size();
         return new BankRecDTOs.AutoMatchResult(count.values().stream().mapToInt(Integer::intValue).sum(), count, clears);
     }
 
-    // ------------------------------------------------------------------ clearing suggestions (changeset 208)
+    // ------------------------------------------------------------------ clearing suggestions (changeset 208, 224)
+
+    /**
+     * Statement first (client meeting 14 Dec 2026): the days after a cheque could first
+     * be paid (its deposit, or the date written on it when that is later) within which
+     * its credit is expected on the statement. A cheque dated 1 Dec shows on the 15th or
+     * 16th; a fit found later than this is still offered, but never as HIGH.
+     */
+    public static final int CLEARING_WINDOW_DAYS = 30;
 
     /** A DEPOSITED cheque banked into the account's ledger set: what a credit line may be the clearing of. */
-    record Deposited(UUID id, String chequeNo, BigDecimal amount, LocalDate depositedAt, String drawee, String label) { }
+    record Deposited(UUID id, String chequeNo, BigDecimal amount, LocalDate depositedAt, String drawee, String label,
+                     LocalDate chequeDate, String routing, String bank, String payer, String unit, String property,
+                     LocalDate booked) {
+        /**
+         * The first day it can be cleared on: deposited, not before the date written on it,
+         * and not before it was put on the books (the PDR entry's date, as
+         * ChequeService.requireNotBeforeBooked refuses an earlier clearing; PR #548 review).
+         */
+        LocalDate earliest() {
+            LocalDate e = chequeDate != null && chequeDate.isAfter(depositedAt) ? chequeDate : depositedAt;
+            return booked != null && booked.isAfter(e) ? booked : e;
+        }
+
+        /** {@code day} is inside the clearing window that opens on {@link #earliest()}. */
+        boolean inWindow(LocalDate day) {
+            return !day.isBefore(earliest()) && !day.isAfter(earliest().plusDays(CLEARING_WINDOW_DAYS));
+        }
+    }
+
+    /**
+     * One credit line's proposal. {@code candidates}: the cheques it may clear, for the
+     * review screen's books side. {@code picked}: the proposed ones; empty when the line
+     * is AMBIGUOUS (the user chooses). {@code reasons}: codes the review screen explains.
+     */
+    record Proposal(SLine line, List<Deposited> candidates, List<Deposited> picked, String method, String confidence,
+                    List<String> reasons) { }
 
     /**
      * Where a DEPOSITED cheque is banked: its named account, else the property's BANK
      * leaf, else the tenant's default (as {@code ChequeService.clear} will post it).
      */
     static final String DEPOSITED_SQL = """
-            select c.id, c.cheque_number, c.amount, c.deposited_at, c.drawee_account_no,
-                   coalesce(r.name_en, c.payer_name) as name_en
+            select c.id, c.cheque_number, c.amount, c.deposited_at, c.drawee_account_no, c.cheque_date,
+                   c.routing_number, c.payee_bank, coalesce(r.name_en, c.payer_name) as name_en,
+                   u.unit_number, p.name_en as property_name, coalesce(je.entry_date, c.posting_date) as booked_on
             from cheques c left join renters r on r.id = c.renter_id
+            left join journal_entries je on je.id = c.pdr_journal_id and je.tenant_id = c.tenant_id
+            left join units u on u.id = c.unit_id and u.tenant_id = c.tenant_id
+            left join properties p on p.id = c.property_id and p.tenant_id = c.tenant_id
             where c.tenant_id = :t and c.status = 'DEPOSITED' and c.deposited_at is not null
               and (c.debit_account_id in (:l)
                    or (c.debit_account_id is null and coalesce(
@@ -465,31 +502,69 @@ public class BankMatchService {
     public List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID bankAccountId, LocalDate from, LocalDate to) {
         UUID t = BankAccountLedgerService.requireTenant();
         ledgers.requireBankAccount(bankAccountId);
-        return clearSuggestions(t, bankAccountId, ledgers.leafSet(bankAccountId), lines(t, bankAccountId, from, to));
+        return clearSuggestions(t, bankAccountId, ledgers.leafSet(bankAccountId), from, to);
     }
 
     /**
-     * The client's flow (gap note 5 Dec 2026): cheques deposited in bulk, the bank's
-     * statement next day, each credit paired with the cheque it clears. Worked out
-     * live, never stored; posting one is the existing clear-cheques action, which
-     * re-checks everything. For each unmatched credit line outside the lock:
+     * The workspace's list (changeset 208): every proposal that names its cheques. An
+     * AMBIGUOUS one names none, so it is left to the review screen, where the user
+     * chooses; as before, a cheque two lines could clear is offered to neither here.
+     */
+    List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID t, UUID bankAccountId, Set<UUID> leaves, LocalDate from, LocalDate to) {
+        return proposals(t, bankAccountId, leaves, from, to).stream().filter(p -> !p.picked().isEmpty())
+                .map(p -> new BankRecDTOs.ClearSuggestion(p.line().id(), p.picked().stream().map(Deposited::id).toList(),
+                        p.picked().stream().map(Deposited::label).toList(), p.line().amount(), p.method(), p.confidence()))
+                .toList();
+    }
+
+    /** The review screen's proposals for the window (statement first, 14 Dec 2026). */
+    @Transactional(readOnly = true)
+    public List<Proposal> proposals(UUID bankAccountId, LocalDate from, LocalDate to) {
+        UUID t = BankAccountLedgerService.requireTenant();
+        ledgers.requireBankAccount(bankAccountId);
+        return proposals(t, bankAccountId, ledgers.leafSet(bankAccountId), from, to);
+    }
+
+    /**
+     * The client's flow (gap note 5 Dec 2026; statement first, 14 Dec 2026): the
+     * statement is imported, and each credit is paired with the DEPOSITED cheque it
+     * clears. Worked out live, never stored; approving one is the existing
+     * clear-cheques action, which re-checks everything. For each unmatched credit
+     * line outside the lock that the user has not rejected, among the cheques banked
+     * into the set that the bank could have paid on the line's date (deposited, and
+     * dated, on or before it):
      * <ol>
-     *   <li>A cheque number on the line: the DEPOSITED cheque of that number and
-     *       amount. With a drawee account on the line, a cheque drawn on another
-     *       account is never offered; the one drawn on that account is HIGH; else a
-     *       lone cheque with no drawee account on file is MEDIUM. Without one, a
-     *       lone cheque is HIGH (number and amount, as before).</li>
+     *   <li>A cheque number on the line: the cheques of that number <b>and</b> amount
+     *       (a number alone is not unique: many tenants' cheques are numbered 10). A
+     *       cheque drawn on another account than the line shows is never offered.
+     *       <ul>
+     *         <li>The one drawn on the account the line shows: HIGH.</li>
+     *         <li>With a drawee account on the line, a lone cheque with none on file: MEDIUM.</li>
+     *         <li>Without one, a lone cheque: HIGH.</li>
+     *         <li>Several: the tie-breakers, in order: the cheque's routing number in the
+     *             line's text, its bank's name in the text, the only one whose clearing
+     *             window holds the line. One left: MEDIUM. Else AMBIGUOUS: every
+     *             candidate is shown and none is picked.</li>
+     *       </ul></li>
      *   <li>No number, a drawee account: the lone cheque of that amount drawn on it (MEDIUM).</li>
      *   <li>Neither: one deposit day's cheques (or one cheque) adding up to the line
      *       inside the match window, when exactly one day does (MEDIUM).</li>
      * </ol>
-     * A cheque offered to two lines is offered to neither.
+     * A HIGH pick outside the cheque's clearing window ({@link #CLEARING_WINDOW_DAYS})
+     * is MEDIUM. A cheque picked for two lines is picked for neither: both are AMBIGUOUS.
      */
-    List<BankRecDTOs.ClearSuggestion> clearSuggestions(UUID t, UUID bankAccountId, Set<UUID> leaves, List<SLine> all) {
+    List<Proposal> proposals(UUID t, UUID bankAccountId, Set<UUID> leaves, LocalDate from, LocalDate to) {
         if (leaves.isEmpty()) return List.of();
+        // PR #546 review I-1: every unmatched line of the account takes part, whatever the
+        // window asked for, so a cheque two lines fit is seen as such even when only one of
+        // them is inside the window; from/to only choose which proposals are returned.
+        List<SLine> all = lines(t, bankAccountId, null, null);
         LocalDate locked = bankLock.reconciledThrough(bankAccountId).orElse(null);
+        Set<UUID> rejected = new HashSet<>(jdbc.queryForList(
+                "select statement_line_id from bank_clear_rejections where tenant_id = :t and bank_account_id = :b",
+                new MapSqlParameterSource("t", t).addValue("b", bankAccountId), UUID.class));
         List<SLine> credits = all.stream().filter(l -> l.matchId() == null && l.amount().signum() > 0
-                && (locked == null || l.txn().isAfter(locked))).toList();
+                && !rejected.contains(l.id()) && (locked == null || l.txn().isAfter(locked))).toList();
         if (credits.isEmpty()) return List.of();
         int window = jdbc.queryForList("select match_window_days from bank_statement_profiles where tenant_id = :t and bank_account_id = :b",
                 new MapSqlParameterSource("t", t).addValue("b", bankAccountId), Integer.class).stream().findFirst().orElse(3);
@@ -499,41 +574,97 @@ public class BankMatchService {
                     String name = rs.getString("name_en");
                     return new Deposited(rs.getObject("id", UUID.class), no, rs.getBigDecimal("amount"),
                             rs.getObject("deposited_at", LocalDate.class), rs.getString("drawee_account_no"),
-                            ((no == null ? "" : no + " ") + (name == null ? "" : name)).trim());
+                            ((no == null ? "" : no + " ") + (name == null ? "" : name)).trim(),
+                            rs.getObject("cheque_date", LocalDate.class), rs.getString("routing_number"),
+                            rs.getString("payee_bank"), name, rs.getString("unit_number"), rs.getString("property_name"),
+                            rs.getObject("booked_on", LocalDate.class));
                 });
         if (deposited.isEmpty()) return List.of();
-        record Pick(SLine line, List<Deposited> cheques, String method, String confidence) { }
-        List<Pick> picks = new ArrayList<>();
+        List<Proposal> out = new ArrayList<>();
         for (SLine l : credits) {
-            List<Deposited> banked = deposited.stream().filter(c -> !c.depositedAt().isAfter(l.date())).toList();
-            List<Deposited> sameAmount = banked.stream().filter(c -> c.amount().compareTo(l.amount()) == 0
-                    && DraweeAccount.compare(l.drawee(), c.drawee()) != DraweeAccount.Verdict.DIFFERENT).toList();
-            if (l.chequeNo() != null) {
-                List<Deposited> c = sameAmount.stream().filter(x -> sameChequeNo(x.chequeNo(), l.chequeNo())).toList();
-                if (l.drawee() != null) {
-                    List<Deposited> same = c.stream().filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
-                    if (same.size() == 1) picks.add(new Pick(l, same, "CHEQUE_DRAWEE", "HIGH"));
-                    else if (same.isEmpty() && c.size() == 1) picks.add(new Pick(l, c, "CHEQUE_NO_DRAWEE", "MEDIUM"));
-                } else if (c.size() == 1) {
-                    picks.add(new Pick(l, c, "CHEQUE", "HIGH"));
-                }
-            } else if (l.drawee() != null) {
-                List<Deposited> same = sameAmount.stream().filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
-                if (same.size() == 1) picks.add(new Pick(l, same, "DRAWEE", "MEDIUM"));
-            } else {
-                Map<LocalDate, List<Deposited>> byDay = banked.stream().filter(c -> within(c.depositedAt(), l.date(), window))
-                        .collect(Collectors.groupingBy(Deposited::depositedAt, TreeMap::new, Collectors.toList()));
-                List<List<Deposited>> fit = byDay.values().stream().filter(g -> g.stream().map(Deposited::amount)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(l.amount()) == 0).toList();
-                if (fit.size() == 1) picks.add(new Pick(l, fit.get(0), fit.get(0).size() == 1 ? "AMOUNT" : "GROUP", "MEDIUM"));
-            }
+            Proposal p = proposeClearing(l, deposited, window);
+            if (p != null) out.add(p);
         }
+        // A cheque picked for two lines is picked for neither; each line shows it and the user chooses.
         Map<UUID, Integer> uses = new HashMap<>();
-        picks.forEach(p -> p.cheques().forEach(c -> uses.merge(c.id(), 1, Integer::sum)));
-        return picks.stream().filter(p -> p.cheques().stream().allMatch(c -> uses.get(c.id()) == 1))
-                .map(p -> new BankRecDTOs.ClearSuggestion(p.line().id(), p.cheques().stream().map(Deposited::id).toList(),
-                        p.cheques().stream().map(Deposited::label).toList(), p.line().amount(), p.method(), p.confidence()))
-                .toList();
+        out.forEach(p -> p.picked().forEach(c -> uses.merge(c.id(), 1, Integer::sum)));
+        return out.stream().map(p -> p.picked().stream().allMatch(c -> uses.get(c.id()) == 1) ? p
+                        : new Proposal(p.line(), p.candidates(), List.of(), p.method(), "AMBIGUOUS",
+                        concat(p.reasons(), "chequeOnTwoLines")))
+                .filter(p -> inRange(p.line().txn(), from, to)).toList();
+    }
+
+    /** One line's proposal, or null when nothing in the books fits it. */
+    static Proposal proposeClearing(SLine l, List<Deposited> deposited, int matchWindowDays) {
+        // The bank pays a cheque on or after its deposit and the date written on it (ChequeService.clearBatch).
+        List<Deposited> payable = deposited.stream().filter(c -> !c.earliest().isAfter(l.date())).toList();
+        List<Deposited> sameAmount = payable.stream().filter(c -> c.amount().compareTo(l.amount()) == 0
+                && DraweeAccount.compare(l.drawee(), c.drawee()) != DraweeAccount.Verdict.DIFFERENT).toList();
+        if (l.chequeNo() != null) {
+            List<Deposited> numbered = sameAmount.stream().filter(x -> sameChequeNo(x.chequeNo(), l.chequeNo())).toList();
+            if (numbered.isEmpty()) return null;
+            if (l.drawee() != null) {
+                List<Deposited> same = numbered.stream()
+                        .filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
+                if (same.size() == 1) return windowed(l, numbered, same, "CHEQUE_DRAWEE", List.of());
+                if (same.size() > 1) return tieBreak(l, same, List.of("severalSameDrawee"));
+                if (numbered.size() == 1) return windowedMedium(l, numbered, numbered, "CHEQUE_NO_DRAWEE", List.of("noDraweeOnFile"));
+                return tieBreak(l, numbered, List.of("severalSameNumber"));
+            }
+            if (numbered.size() == 1) return windowed(l, numbered, numbered, "CHEQUE", List.of());
+            return tieBreak(l, numbered, List.of("severalSameNumber"));
+        }
+        if (l.drawee() != null) {
+            List<Deposited> same = sameAmount.stream()
+                    .filter(x -> DraweeAccount.compare(l.drawee(), x.drawee()) == DraweeAccount.Verdict.SAME).toList();
+            return same.size() == 1 ? new Proposal(l, same, same, "DRAWEE", "MEDIUM", List.of("noChequeNo")) : null;
+        }
+        Map<LocalDate, List<Deposited>> byDay = payable.stream().filter(c -> within(c.depositedAt(), l.date(), matchWindowDays))
+                .collect(Collectors.groupingBy(Deposited::depositedAt, TreeMap::new, Collectors.toList()));
+        List<List<Deposited>> fit = byDay.values().stream().filter(g -> g.stream().map(Deposited::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(l.amount()) == 0).toList();
+        if (fit.size() != 1) return null;
+        return new Proposal(l, fit.get(0), fit.get(0), fit.get(0).size() == 1 ? "AMOUNT" : "GROUP", "MEDIUM", List.of("noChequeNo"));
+    }
+
+    /** A HIGH pick, MEDIUM when the line falls outside the cheque's clearing window. */
+    private static Proposal windowed(SLine l, List<Deposited> candidates, List<Deposited> picked, String method, List<String> reasons) {
+        boolean in = picked.stream().allMatch(c -> c.inWindow(l.date()));
+        return new Proposal(l, candidates, picked, method, in ? "HIGH" : "MEDIUM", in ? reasons : concat(reasons, "outsideWindow"));
+    }
+
+    /**
+     * Several cheques of the line's number and amount: the routing number (the MICR
+     * line's bank and branch) in the line's text, then the drawee bank's name in it,
+     * then the clearing window. The first that leaves one cheque picks it (MEDIUM: it
+     * tells banks or dates apart, not payers); none does, AMBIGUOUS.
+     */
+    private static Proposal tieBreak(SLine l, List<Deposited> pool, List<String> reasons) {
+        String text = narration(l);
+        List<Deposited> byRouting = pool.stream().filter(c -> c.routing() != null && contains(text, c.routing())).toList();
+        if (byRouting.size() == 1) return windowedMedium(l, pool, byRouting, "CHEQUE_ROUTING", reasons);
+        List<Deposited> byBank = pool.stream().filter(c -> c.bank() != null && contains(text, c.bank().trim().replaceAll("\\s+", " "))).toList();
+        if (byBank.size() == 1) return windowedMedium(l, pool, byBank, "CHEQUE_BANK", reasons);
+        List<Deposited> byWindow = pool.stream().filter(c -> c.inWindow(l.date())).toList();
+        if (byWindow.size() == 1) return new Proposal(l, pool, byWindow, "CHEQUE_WINDOW", "MEDIUM", reasons);
+        return new Proposal(l, pool, List.of(), "CHEQUE", "AMBIGUOUS", reasons);
+    }
+
+    /** The line's narration and reference, upper case, runs of white space made one (bank names compare on it). */
+    static String narration(SLine l) {
+        return (Objects.toString(l.description(), "") + " " + Objects.toString(l.reference(), ""))
+                .toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    private static Proposal windowedMedium(SLine l, List<Deposited> pool, List<Deposited> picked, String method, List<String> reasons) {
+        boolean in = picked.get(0).inWindow(l.date());
+        return new Proposal(l, pool, picked, method, "MEDIUM", in ? reasons : concat(reasons, "outsideWindow"));
+    }
+
+    private static List<String> concat(List<String> a, String b) {
+        List<String> out = new ArrayList<>(a);
+        out.add(b);
+        return List.copyOf(out);
     }
 
     private void propose(UUID t, UUID bankAccountId, Method method, String confidence, List<SLine> ls, List<BItem> is,

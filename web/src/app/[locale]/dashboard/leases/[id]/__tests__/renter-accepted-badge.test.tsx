@@ -92,3 +92,22 @@ describe("Lease page — current Ejari (F14-33)", () => {
         expect(screen.queryByTestId("lease-ejari-original")).toBeNull();
     });
 });
+
+/** Client ask 14 Dec 2026: a terminated contract shows its termination date, with or without a notice. */
+describe("Lease page — termination date", () => {
+    it("shows the termination date in the header and the ribbon when no notice was given", async () => {
+        api.get.mockImplementation(async () => ({ ...LEASE, status: "TERMINATED", postedAt: "2026-10-01T00:00:00Z", terminatedOn: "2026-06-30" }));
+        renderPage();
+        expect((await screen.findByTestId("lease-terminated-on")).textContent).toBe("Terminated on 30/06/2026");
+        expect(screen.getByTestId("lease-ribbon-terminated-on")).toHaveTextContent("Termination date30/06/2026");
+        expect(screen.queryByTestId("lease-notice-summary")).toBeNull();
+    });
+
+    it("shows nothing on a contract that is not terminated", async () => {
+        api.get.mockImplementation(async () => LEASE);
+        renderPage();
+        await screen.findByTestId("lease-status");
+        expect(screen.queryByTestId("lease-terminated-on")).toBeNull();
+        expect(screen.queryByTestId("lease-ribbon-terminated-on")).toBeNull();
+    });
+});

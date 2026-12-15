@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { CheckCircle, FileText, Loader2, Paperclip, Plus, Trash2, Upload } from "lucide-react";
 import { Link } from "@/i18n/routing";
@@ -18,12 +18,12 @@ import { formatDate } from "@/lib/format";
 import {
     grossTotalOf, netTotalOf, vatOf, vatTotalOf, voucherApi,
     type EditableVoucherType, type PaymentMethod, type Settlement, type VoucherAttachment, type VoucherDetail,
-    type VoucherAllocationInput, type VoucherInput, type VoucherLineInput, type VoucherStatus,
+    type SplitMode, type VoucherAllocationInput, type VoucherInput, type VoucherLineInput, type VoucherStatus,
 } from "@/lib/api/vouchers";
 import { autoAllocate, daysOverdueAsOf, dueDateFrom, payablesApi, type Allocation, type OpenItem } from "@/lib/api/payables";
 import {
     ALLOWED_VAT_RATES, ATTACHMENT_ACCEPT, attachmentRefusal, canAmendVoucher,
-    canEditVoucher, canManageAttachments, canVoidVoucher, draftRefusal, isDateLocked, lineAccountTypes,
+    canEditVoucher, canManageAttachments, canVoidVoucher, commonShares, draftRefusal, isDateLocked, lineAccountTypes,
     vatAllowedOn, type DraftRefusalResult,
 } from "@/lib/voucherRules";
 import { useStatementCoverGuard } from "@/lib/statementCoverGuard";
@@ -91,10 +91,26 @@ type DraftLine = {
     unitId: string;
     /** "Shared / head office" chosen in the property picker (finance-ops spec §1). */
     shared: boolean;
+    /**
+     * AP item 2: "Common" chosen in the property picker (PISR only). The line names
+     * no property; its net amount is spread over `splits`, in equal shares or by
+     * the amounts typed (the last property takes the remainder).
+     */
+    common: boolean;
+    splitMode: SplitMode;
+    /** `amount` is typed text, read in AMOUNT mode for every property but the last. */
+    splits: DraftSplit[];
 };
+
+type DraftSplit = { key: string; propertyId: string; amount: string };
 
 /** The property picker's value for "Shared / head office"; never sent as an id. */
 const SHARED = "__shared__";
+/** The property picker's value for "Common" (spread over several properties); never sent as an id. */
+const COMMON = "__common__";
+
+let splitKeySeq = 0;
+const newSplit = (propertyId = "", amount = ""): DraftSplit => ({ key: `p${++splitKeySeq}`, propertyId, amount });
 
 type VendorRow = {
     id: string;
@@ -135,7 +151,25 @@ const newLine = (propertyId = ""): DraftLine => ({
     propertyId,
     unitId: "",
     shared: false,
+    common: false,
+    splitMode: "EQUAL",
+    splits: [],
 });
+
+/**
+ * A Common line's properties as `VoucherLineInputDTO.splits` takes them: in
+ * AMOUNT mode every amount but the last, which the server makes the remainder;
+ * in EQUAL mode no amounts at all.
+ */
+function splitsInput(mode: SplitMode, splits: { propertyId: string; amount: number | null }[]) {
+    return splits.map((sp, i) => ({
+        propertyId: sp.propertyId,
+        amount: mode === "AMOUNT" && i < splits.length - 1 ? sp.amount : null,
+    }));
+}
+
+const draftSplits = (l: DraftLine) =>
+    splitsInput(l.splitMode, l.splits.map(sp => ({ propertyId: sp.propertyId, amount: moneyNum(sp.amount) })));
 
 /** Break-it R3 money3 N4: the business (Dubai) date, not the browser's. */
 function todayIso(): string {
@@ -257,6 +291,8 @@ export default function VoucherForm({
     const [settlement, setSettlement] = useState<Settlement | null>(null);
     /** The posted voucher this invoice number would duplicate, from the inline check. */
     const [duplicateOf, setDuplicateOf] = useState<string | null>(null);
+    /** AP item 1: the date and gross of the invoice already booked under this number. */
+    const [duplicateInfo, setDuplicateInfo] = useState<{ date: string | null; amount: number | null }>({ date: null, amount: null });
     /** BPV Allocate panel: the vendor's invoices and what this payment puts on each, as typed. */
     const [openItems, setOpenItems] = useState<OpenItem[]>([]);
     const [allocate, setAllocate] = useState<Record<string, string>>({});
@@ -418,8 +454,12 @@ export default function VoucherForm({
                       vatRate: String(l.vatRate ?? 0),
                       propertyId: l.propertyId ?? "",
                       unitId: l.unitId ?? "",
-                      // A saved line with no property was accepted as shared (or predates the rule).
-                      shared: !l.propertyId,
+                      // A saved line with no property was accepted as shared (or predates the rule),
+                      // unless it is a Common line, whose properties are its splits.
+                      shared: !l.propertyId && !l.splitMode,
+                      common: !!l.splitMode,
+                      splitMode: l.splitMode ?? "EQUAL",
+                      splits: (l.splits ?? []).map(sp => newSplit(sp.propertyId, String(sp.amount))),
                   }))
                 : [newLine(v.propertyId ?? "")],
         );
@@ -577,9 +617,9 @@ export default function VoucherForm({
     // still inherit the header ("same as header") leave it where it is.
     useEffect(() => {
         if (type !== "PISR" || !editable || headerTouched) return;
-        const props = lines.map(l => (l.shared ? "__shared__" : l.propertyId));
+        const props = lines.map(l => (l.common ? COMMON : l.shared ? SHARED : l.propertyId));
         if (props.some(p => !p)) return;
-        const derived = props.every(p => p === props[0]) && props[0] !== "__shared__" ? props[0] : "";
+        const derived = props.every(p => p === props[0]) && props[0] !== SHARED && props[0] !== COMMON ? props[0] : "";
         if (derived !== propertyId) setPropertyId(derived);
     }, [type, editable, headerTouched, lines, propertyId]);
 
@@ -605,7 +645,11 @@ export default function VoucherForm({
         const timer = setTimeout(() => {
             payablesApi
                 .duplicateOf(vendorId, invoiceNumber, savedId)
-                .then(r => alive && setDuplicateOf(r.duplicateOf))
+                .then(r => {
+                    if (!alive) return;
+                    setDuplicateOf(r.duplicateOf);
+                    setDuplicateInfo({ date: r.duplicateDate ?? null, amount: r.duplicateAmount ?? null });
+                })
                 .catch(() => alive && setDuplicateOf(null));
         }, 300);
         return () => {
@@ -670,6 +714,14 @@ export default function VoucherForm({
         };
     }, [hasAllocationPanel, editable, vendorId, amending, ownAllocations]);
 
+    const duplicateArgs = {
+        invoice: invoiceNumber.trim(),
+        vendor: vendor?.nameEn ?? "",
+        number: duplicateOf ?? "",
+        date: duplicateInfo.date ? formatDate(duplicateInfo.date) : "—",
+        amount: duplicateInfo.amount != null ? fmtAmount(duplicateInfo.amount) : "—",
+    };
+
     const refusal: DraftRefusalResult | null = useMemo(
         () =>
             draftRefusal({
@@ -682,6 +734,7 @@ export default function VoucherForm({
                     vatRate: numericLines[i].vatRate,
                     propertyId: l.propertyId || null,
                     shared: l.shared,
+                    ...(l.common ? { splitMode: l.splitMode, splits: draftSplits(l) } : {}),
                 })),
                 headerPropertyId: propertyId || null,
                 payableAccountIds: vendors.length ? payableAccountIds : undefined,
@@ -728,9 +781,11 @@ export default function VoucherForm({
                 // collapsed a two-property invoice onto one ledger and dropped
                 // every unit. Null lets `VoucherService.apply` fall back to the
                 // header, which is what an unset row should mean.
-                propertyId: l.propertyId || null,
-                unitId: l.unitId || null,
-                ...(l.shared && !l.propertyId ? { shared: true } : {}),
+                propertyId: l.common ? null : l.propertyId || null,
+                unitId: l.common ? null : l.unitId || null,
+                ...(l.shared && !l.common && !l.propertyId ? { shared: true } : {}),
+                // AP item 2: a Common line's properties and how its amount spreads.
+                ...(l.common ? { splitMode: l.splitMode, splits: draftSplits(l) } : {}),
             })),
             settlementId: isRefund ? (refundPrefill?.settlementId ?? posted?.refundSettlementId ?? null) : undefined,
         }),
@@ -769,7 +824,8 @@ export default function VoucherForm({
                 vatRate: withVat ? l.vatRate ?? 0 : 0,
                 propertyId: l.propertyId ?? null,
                 unitId: l.unitId ?? null,
-                ...(!l.propertyId ? { shared: true } : {}),
+                ...(!l.propertyId && !l.splitMode ? { shared: true } : {}),
+                ...(l.splitMode ? { splitMode: l.splitMode, splits: splitsInput(l.splitMode, l.splits ?? []) } : {}),
             })),
         };
         return JSON.stringify(current) !== JSON.stringify(original) || (hasAllocationPanel && allocationsChanged);
@@ -793,7 +849,7 @@ export default function VoucherForm({
         : refusal
         ? t(refusal.key, { line: refusal.line ?? 1 })
         : duplicateOf && editable
-          ? t("duplicateInvoice", { invoice: invoiceNumber.trim(), vendor: vendor?.nameEn ?? "", number: duplicateOf })
+          ? t("duplicateInvoice", duplicateArgs)
           : locked
           ? t("periodLocked", { date: formatDate(booksLockedThrough) })
           : amending && !dirty
@@ -808,7 +864,8 @@ export default function VoucherForm({
         try {
             await fn();
         } catch (e) {
-            setFormError(e instanceof ApiError ? e.message : String(e));
+            // PR #547 M1: a coded refusal in the user's language (Common.errors), else the server's text.
+            setFormError(serverText(tCommon, e));
         } finally {
             setBusy(false);
         }
@@ -967,6 +1024,9 @@ export default function VoucherForm({
 
     const setLine = (i: number, patch: Partial<DraftLine>) =>
         setLines(ls => ls.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+    /** AP item 2: change one Common line's list of properties. */
+    const setSplits = (i: number, f: (splits: DraftSplit[]) => DraftSplit[]) =>
+        setLines(ls => ls.map((x, j) => (j === i ? { ...x, splits: f(x.splits) } : x)));
 
     const vendorName = (id: string) => vendors.find(v => v.id === id)?.nameEn ?? "";
 
@@ -1119,7 +1179,7 @@ export default function VoucherForm({
                             />
                             {duplicateOf && editable && (
                                 <p role="alert" data-testid="duplicate-invoice" className="text-[10px] font-semibold text-error mt-1">
-                                    {t("duplicateInvoice", { invoice: invoiceNumber.trim(), vendor: vendor?.nameEn ?? "", number: duplicateOf })}
+                                    {t("duplicateInvoice", duplicateArgs)}
                                 </p>
                             )}
                         </div>
@@ -1333,8 +1393,10 @@ export default function VoucherForm({
                             {lines.map((l, i) => {
                                 const amount = numericLines[i].amount;
                                 const vat = withVat ? vatOf(amount, numericLines[i].vatRate) : 0;
+                                const shares = l.common ? commonShares(amount, l.splitMode, draftSplits(l)) : null;
                                 return (
-                                    <tr key={l.key} data-testid={`voucher-line-${i}`}>
+                                    <Fragment key={l.key}>
+                                    <tr data-testid={`voucher-line-${i}`}>
                                         <td className={td}>
                                             <AccountPicker
                                                 value={l.accountId}
@@ -1370,17 +1432,23 @@ export default function VoucherForm({
                                                 aria-label={t("property")}
                                                 className={`${field} w-40`}
                                                 disabled={!editable}
-                                                value={l.shared && !l.propertyId ? SHARED : l.propertyId}
+                                                value={l.common ? COMMON : l.shared && !l.propertyId ? SHARED : l.propertyId}
                                                 // Changing the property drops the unit with it:
                                                 // a unit belongs to exactly one property, so a
                                                 // kept one would post a line whose unit is not
                                                 // in its own building.
                                                 onChange={e => setLine(i, e.target.value === SHARED
-                                                    ? { propertyId: "", unitId: "", shared: true }
-                                                    : { propertyId: e.target.value, unitId: "", shared: false })}
+                                                    ? { propertyId: "", unitId: "", shared: true, common: false }
+                                                    : e.target.value === COMMON
+                                                      // AP item 2: spread over several properties,
+                                                      // starting with two to choose.
+                                                      ? { propertyId: "", unitId: "", shared: false, common: true,
+                                                          splits: l.splits.length >= 2 ? l.splits : [newSplit(), newSplit()] }
+                                                      : { propertyId: e.target.value, unitId: "", shared: false, common: false })}
                                             >
                                                 <option value="">{t("sameAsHeader")}</option>
                                                 <option value={SHARED}>{t("sharedHeadOffice")}</option>
+                                                {type === "PISR" && <option value={COMMON}>{t("commonSplit")}</option>}
                                                 {properties.options.map(pr => (
                                                     <option key={pr.id} value={pr.id}>
                                                         {pr.label}
@@ -1465,6 +1533,101 @@ export default function VoucherForm({
                                             </button>
                                         </td>
                                     </tr>
+                                    {l.common && (
+                                        <tr data-testid={`line-splits-${i}`} className="bg-input/30">
+                                            <td className={`${td} pb-4`} colSpan={columns}>
+                                                <div className="ps-4 border-s-2 border-primary/30 space-y-2">
+                                                    <div className="flex flex-wrap items-center gap-4" role="radiogroup"
+                                                        aria-label={t("splitHow")}>
+                                                        <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">
+                                                            {t("splitHow")}
+                                                        </span>
+                                                        {(["EQUAL", "AMOUNT"] as const).map(m => (
+                                                            <label key={m} className="flex items-center gap-1.5 text-xs cursor-pointer">
+                                                                <input
+                                                                    type="radio"
+                                                                    data-testid={`split-mode-${m.toLowerCase()}-${i}`}
+                                                                    name={`split-mode-${l.key}`}
+                                                                    disabled={!editable}
+                                                                    checked={l.splitMode === m}
+                                                                    onChange={() => setLine(i, { splitMode: m })}
+                                                                />
+                                                                {m === "EQUAL" ? t("splitEqual") : t("splitByAmount")}
+                                                            </label>
+                                                        ))}
+                                                    </div>
+                                                    {l.splits.map((sp, k) => {
+                                                        const last = k === l.splits.length - 1;
+                                                        const typed = l.splitMode === "AMOUNT" && !last;
+                                                        return (
+                                                            <div key={sp.key} className="flex flex-wrap items-center gap-2"
+                                                                data-testid={`split-row-${i}-${k}`}>
+                                                                <select
+                                                                    data-testid={`split-property-${i}-${k}`}
+                                                                    aria-label={t("splitProperty", { n: k + 1 })}
+                                                                    className={`${field} w-48`}
+                                                                    disabled={!editable}
+                                                                    value={sp.propertyId}
+                                                                    onChange={e => setSplits(i, ss => ss.map((x, j) =>
+                                                                        j === k ? { ...x, propertyId: e.target.value } : x))}
+                                                                >
+                                                                    <option value="">{t("splitSelectProperty")}</option>
+                                                                    {properties.options.map(pr => (
+                                                                        <option key={pr.id} value={pr.id}>
+                                                                            {pr.label}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                                {typed ? (
+                                                                    <input
+                                                                        data-testid={`split-amount-${i}-${k}`}
+                                                                        aria-label={t("splitShare", { n: k + 1 })}
+                                                                        inputMode="decimal"
+                                                                        dir="ltr"
+                                                                        aria-invalid={moneyErr(sp.amount) !== null}
+                                                                        className={`${field} w-32 text-end tabular-nums`}
+                                                                        disabled={!editable}
+                                                                        value={sp.amount}
+                                                                        onChange={e => setSplits(i, ss => ss.map((x, j) =>
+                                                                            j === k ? { ...x, amount: e.target.value } : x))}
+                                                                    />
+                                                                ) : (
+                                                                    <span data-testid={`split-share-${i}-${k}`}
+                                                                        className="w-32 text-end text-xs tabular-nums font-semibold">
+                                                                        <bdi dir="ltr">{shares?.ok ? fmtAmount(shares.shares[k]) : "—"}</bdi>
+                                                                    </span>
+                                                                )}
+                                                                {l.splitMode === "AMOUNT" && last && (
+                                                                    <span className="text-[10px] text-muted">{t("splitRemainder")}</span>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`split-remove-${i}-${k}`}
+                                                                    aria-label={t("splitRemoveProperty", { n: k + 1 })}
+                                                                    disabled={!editable || l.splits.length <= 2}
+                                                                    onClick={() => setSplits(i, ss => ss.filter((_, j) => j !== k))}
+                                                                    className="p-2 text-muted hover:text-error disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                    {editable && (
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`split-add-${i}`}
+                                                            onClick={() => setSplits(i, ss => [...ss, newSplit()])}
+                                                            className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
+                                                        >
+                                                            <Plus size={12} /> {t("splitAddProperty")}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )}
+                                    </Fragment>
                                 );
                             })}
                         </tbody>

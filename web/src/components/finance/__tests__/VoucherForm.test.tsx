@@ -1211,7 +1211,8 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
             vi.fn(async (url: string) => {
                 const u = String(url);
                 const body = u.includes("/duplicate-check")
-                    ? { duplicateOf: duplicate }
+                    ? { duplicateOf: duplicate, duplicateDate: duplicate ? "2026-08-01" : null,
+                        duplicateAmount: duplicate ? 1450 : null }
                     : u.includes("/open-items")
                       ? OPEN_ITEMS
                       : u.includes("/allocations")
@@ -1263,8 +1264,128 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         fillInvoiceNumber("inv 7781");
         fillLine(0, "100", "0");
         expect(await screen.findByTestId("duplicate-invoice", {}, { timeout: 3000 }))
-            .toHaveTextContent("inv 7781 from Emirates Facilities is already posted as PISR-26/20");
+            .toHaveTextContent("inv 7781 from Emirates Facilities is already posted as PISR-26/20, dated 01/08/2026, for 1,450.00");
         expect(screen.getByTestId("post-voucher")).toBeDisabled();
+    });
+
+    // AP item 2: a Common line spreads over several properties.
+    it("spreads a Common line in equal shares, the last property taking the rounding, and sends the split", async () => {
+        renderForm();
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        fillInvoiceNumber("AMC-12");
+        fillLine(0, "100", "5");
+        await waitFor(() => expect(screen.getAllByRole("option", { name: "Sample Heights" }).length).toBeGreaterThan(0));
+        fireEvent.change(screen.getByTestId("line-property-0"), { target: { value: "__common__" } });
+        expect(await screen.findByTestId("line-splits-0")).toBeInTheDocument();
+        await waitFor(() =>
+            expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.commonPropertyRequired.replace("{line}", "1")));
+
+        fireEvent.change(screen.getByTestId("split-property-0-0"), { target: { value: "prop-1" } });
+        fireEvent.change(screen.getByTestId("split-property-0-1"), { target: { value: "prop-1" } });
+        await waitFor(() =>
+            expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.commonPropertyTwice.replace("{line}", "1")));
+        fireEvent.change(screen.getByTestId("split-property-0-1"), { target: { value: "prop-2" } });
+        // A third row stays unchosen until it is picked or removed.
+        fireEvent.click(screen.getByTestId("split-add-0"));
+        await waitFor(() => expect(screen.getByTestId("split-property-0-2")).toBeInTheDocument());
+        await waitFor(() =>
+            expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.commonPropertyRequired.replace("{line}", "1")));
+        fireEvent.click(screen.getByTestId("split-remove-0-2"));
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        expect(screen.getByTestId("split-share-0-0")).toHaveTextContent("50.00");
+        expect(screen.getByTestId("split-share-0-1")).toHaveTextContent("50.00");
+
+        fireEvent.click(screen.getByTestId("save-draft"));
+        await waitFor(() => expect(api.create).toHaveBeenCalled());
+        const body = api.create.mock.calls.at(-1)![0];
+        expect(body.lines[0]).toMatchObject({
+            propertyId: null, unitId: null, splitMode: "EQUAL",
+            splits: [{ propertyId: "prop-1", amount: null }, { propertyId: "prop-2", amount: null }],
+        });
+        expect(body.lines[0]).not.toHaveProperty("shared");
+    });
+
+    it("splits a Common line by typed amounts, the last property showing the remainder", async () => {
+        renderForm();
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        fillInvoiceNumber("AMC-13");
+        fillLine(0, "1000", "0");
+        await waitFor(() => expect(screen.getAllByRole("option", { name: "Sample Heights" }).length).toBeGreaterThan(0));
+        fireEvent.change(screen.getByTestId("line-property-0"), { target: { value: "__common__" } });
+        await screen.findByTestId("line-splits-0");
+        fireEvent.change(screen.getByTestId("split-property-0-0"), { target: { value: "prop-1" } });
+        fireEvent.change(screen.getByTestId("split-property-0-1"), { target: { value: "prop-2" } });
+        fireEvent.click(screen.getByTestId("split-mode-amount-0"));
+        await waitFor(() =>
+            expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.commonShareAmount.replace("{line}", "1")));
+        fireEvent.change(screen.getByTestId("split-amount-0-0"), { target: { value: "1000" } });
+        await waitFor(() =>
+            expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.commonSharesSum.replace("{line}", "1")));
+        fireEvent.change(screen.getByTestId("split-amount-0-0"), { target: { value: "600" } });
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        expect(screen.getByTestId("split-share-0-1")).toHaveTextContent("400.00");
+        expect(screen.queryByTestId("split-amount-0-1")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("save-draft"));
+        await waitFor(() => expect(api.create).toHaveBeenCalled());
+        const body = api.create.mock.calls.at(-1)![0];
+        expect(body.lines[0]).toMatchObject({
+            splitMode: "AMOUNT",
+            splits: [{ propertyId: "prop-1", amount: 600 }, { propertyId: "prop-2", amount: null }],
+        });
+    });
+
+    it("re-opens a saved Common line with its split mode, properties and shares", async () => {
+        const commonLine = {
+            lineNo: 1, accountId: "acct-1", accountCode: "510100", accountName: "Maintenance",
+            description: "AMC", amount: 1000, vatRate: 5, vatAmount: 50, propertyId: null, unitId: null,
+            splitMode: "AMOUNT" as const,
+            splits: [{ propertyId: "prop-1", amount: 700 }, { propertyId: "prop-2", amount: 300 }],
+        };
+        api.get.mockResolvedValue(detail({ status: "POSTED", voucherNumber: "PISR-26/30", journalId: "j1",
+            lines: [commonLine] }));
+        renderForm("PISR", { voucherId: "v1" });
+        await waitFor(() => expect(screen.getByTestId("line-property-0")).toHaveValue("__common__"));
+        expect(screen.getByTestId("split-property-0-0")).toHaveValue("prop-1");
+        expect(screen.getByTestId("split-amount-0-0")).toHaveValue("700");
+        expect(screen.getByTestId("split-share-0-1")).toHaveTextContent("300.00");
+        expect(screen.getByTestId("split-mode-amount-0")).toBeChecked();
+
+        // Amending it: unchanged is not an amendment; moving a share is.
+        fireEvent.click(await screen.findByTestId("amend-voucher"));
+        await screen.findByTestId("amend-banner");
+        await waitFor(() => expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.amendNoChanges));
+        fireEvent.change(screen.getByTestId("split-amount-0-0"), { target: { value: "650" } });
+        await waitFor(() =>
+            expect(screen.queryByTestId("voucher-blocker")?.textContent ?? "").not.toContain(en.Vouchers.amendNoChanges));
+        expect(screen.getByTestId("split-share-0-1")).toHaveTextContent("350.00");
+    });
+
+    it("shows a coded save refusal from the catalog, not the server's English (PR #547 M1)", async () => {
+        const { ApiError } = await import("@/lib/api/facilities");
+        api.create.mockRejectedValueOnce(new ApiError(400, "server english", JSON.stringify({
+            code: "voucher.duplicateInvoice", message: "server english",
+            args: { invoice: "AMC-14", vendor: "Emirates Facilities", number: "PISR-26/9", date: "01/08/2026", amount: "1,050.00" },
+        })));
+        renderForm();
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        fillInvoiceNumber("AMC-14");
+        fillLine(0, "100", "0");
+        await waitFor(() => expect(screen.getAllByRole("option", { name: "Sample Heights" }).length).toBeGreaterThan(0));
+        fireEvent.change(screen.getByTestId("line-property-0"), { target: { value: "prop-1" } });
+        fireEvent.click(screen.getByTestId("save-draft"));
+        expect(await screen.findByTestId("voucher-error")).toHaveTextContent(
+            "AMC-14 from Emirates Facilities is already posted as PISR-26/9, dated 01/08/2026, for 1,050.00.");
+        expect(screen.getByTestId("voucher-error")).not.toHaveTextContent("server english");
+    });
+
+    it("offers Common on a purchase invoice only", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        expect(screen.queryByRole("option", { name: en.Vouchers.commonSplit })).toBeNull();
     });
 
     it("disables VAT with an explanation for a vendor with no TRN", async () => {

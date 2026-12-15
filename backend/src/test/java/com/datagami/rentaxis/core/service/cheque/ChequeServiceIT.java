@@ -469,30 +469,139 @@ class ChequeServiceIT extends AbstractPostgresIT {
                 .isEqualTo(ChequeStatus.CLEARED);
     }
 
-    /** F14-64: nor can the paper go to the bank before the row existed — single or in a run. */
+    /**
+     * Client ask 14 Dec 2026 (replacing F14-64): cut-over entry types a cheque today that
+     * went to the bank last week. A deposit posts nothing, so the slip may predate the
+     * row's PDR — single or in a run. The clearing still may not (F14-02).
+     */
     @Test
-    void depositingBeforeTheRowWasBookedIsRefused() {
+    void depositingBeforeTheRowWasBookedIsAllowedButClearingWaitsForThePdr() {
         PostLeaseResponse r = posted();
         UUID leaseId = r.lease().getId();
         // A replacement booked on REPLACE_DATE for a cheque written a fortnight earlier.
         ChequeDTO pdc = service.addRowToPostedLease(leaseId,
                 row("646401", REPLACE_DATE, REPLACE_DATE.minusDays(14), "1500", ChequeMode.PDC));
+        ChequeDTO other = service.addRowToPostedLease(leaseId,
+                row("646402", REPLACE_DATE, REPLACE_DATE.minusDays(14), "1500", ChequeMode.PDC));
+        long journalsBefore = jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?",
+                Long.class, TenantContextHolder.getTenantId());
 
-        assertThatThrownBy(() -> service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(1))))
+        ChequeDTO deposited = service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(7)));
+        assertThat(deposited.status()).isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(reread(pdc.id()).getDepositedAt()).isEqualTo(REPLACE_DATE.minusDays(7));
+        assertThat(service.depositBatch(new DepositBatchRequest(List.of(other.id()), REPLACE_DATE.minusDays(7), null)))
+                .extracting(ChequeDTO::status).containsExactly(ChequeStatus.DEPOSITED);
+        // Nothing posts on a deposit, so nothing was dated before the PDR.
+        assertThat(jdbc.queryForObject("select count(*) from journal_entries where tenant_id = ?",
+                Long.class, TenantContextHolder.getTenantId())).isEqualTo(journalsBefore);
+
+        // The CRT credits the PDC receivable the PDR debited: not before the PDR.
+        assertThatThrownBy(() -> service.clear(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(1))))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("was put on the books on")
-                .hasMessageContaining("cannot be deposited on")
+                .hasMessageContaining("was put on the books on");
+        assertThat(service.clear(pdc.id(), ChequeActionRequest.on(REPLACE_DATE)).status())
+                .isEqualTo(ChequeStatus.CLEARED);
+    }
+
+    /** Client ask 14 Dec 2026: what the deposit date keeps — no slip inside a closed period. */
+    @Test
+    void depositingInsideALockedPeriodIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646403", REPLACE_DATE, REPLACE_DATE.minusDays(14), "1500", ChequeMode.PDC));
+        com.datagami.rentaxis.testsupport.LockedBooks.lockOverPlanned(jdbc, REPLACE_DATE.minusDays(5));
+
+        assertThatThrownBy(() -> service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(5))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("the books are locked through")
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode())
-                .isEqualTo("cheque.depositBeforeBooked");
+                .isEqualTo("cheque.depositInLockedPeriod");
         assertThatThrownBy(() -> service.depositBatch(new DepositBatchRequest(
-                List.of(pdc.id()), REPLACE_DATE.minusDays(1), null)))
+                List.of(pdc.id()), REPLACE_DATE.minusDays(5), null)))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("cannot be deposited on");
+                .hasMessageContaining("the books are locked through");
         assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
 
-        // The day it was booked is fine.
-        assertThat(service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE)).status())
+        // The day after the lock is open.
+        assertThat(service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(4))).status())
                 .isEqualTo(ChequeStatus.DEPOSITED);
+    }
+
+    /**
+     * Review r1 M3: a slip may predate the PDR, but not the contract. posted()'s contract
+     * is dated 16/09/2026 and its tenancy starts 02/10/2026; the floor is the earlier.
+     */
+    @Test
+    void depositingBeforeTheContractIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646404", REPLACE_DATE, CONTRACT_DATE, "1500", ChequeMode.PDC));
+
+        assertThatThrownBy(() -> service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE.minusDays(1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("its contract starts on 16/09/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.depositBeforeContract");
+        assertThatThrownBy(() -> service.depositBatch(new DepositBatchRequest(
+                List.of(pdc.id()), CONTRACT_DATE.minusDays(1), null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("its contract starts on 16/09/2026");
+        assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+
+        assertThat(service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE)).status())
+                .isEqualTo(ChequeStatus.DEPOSITED);
+    }
+
+    /**
+     * Review r1 I3: with a deposit allowed before the PDR, a return dated between the two
+     * would post its CBR (Cr PDC receivable) before the PDR debited it. Refused, and no
+     * CBR; the PDR's own day is fine.
+     */
+    @Test
+    void aBounceBeforeTheRowWasBookedIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646405", REPLACE_DATE, REPLACE_DATE.minusDays(14), "1500", ChequeMode.PDC));
+        service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(7)));
+
+        assertThatThrownBy(() -> service.bounce(pdc.id(),
+                new ChequeActionRequest(REPLACE_DATE.minusDays(5), null, ChequeFailureReason.BOUNCE, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("was put on the books on 15/10/2026; it cannot be returned by the bank on 10/10/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.bounceBeforeBooked");
+        assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(entryCount(JournalDocType.CBR, pdc.id())).isZero();
+
+        assertThat(service.bounce(pdc.id(),
+                new ChequeActionRequest(REPLACE_DATE, null, ChequeFailureReason.BOUNCE, null)).status())
+                .isEqualTo(ChequeStatus.BOUNCED);
+    }
+
+    /** Review r1 I3: nor before the deposit — the bank cannot return a cheque it was not given. */
+    @Test
+    void aBounceBeforeTheDepositIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        LocalDate booked = LocalDate.of(2026, 9, 28);
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646406", booked, booked, "1500", ChequeMode.PDC));
+        service.deposit(pdc.id(), ChequeActionRequest.on(LocalDate.of(2026, 10, 8)));
+
+        assertThatThrownBy(() -> service.bounce(pdc.id(),
+                new ChequeActionRequest(LocalDate.of(2026, 10, 5), null, ChequeFailureReason.BOUNCE, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("was deposited on 08/10/2026; it cannot be returned by the bank on 05/10/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.bounceBeforeDeposit");
+        assertThat(entryCount(JournalDocType.CBR, pdc.id())).isZero();
+
+        assertThat(service.bounce(pdc.id(),
+                new ChequeActionRequest(LocalDate.of(2026, 10, 8), null, ChequeFailureReason.BOUNCE, null)).status())
+                .isEqualTo(ChequeStatus.BOUNCED);
     }
 
     @Test

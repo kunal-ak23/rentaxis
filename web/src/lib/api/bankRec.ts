@@ -184,7 +184,8 @@ export type Workspace = {
     clearSuggestions?: ClearSuggestion[];
 };
 
-export type ClearSuggestionMethod = "CHEQUE_DRAWEE" | "CHEQUE" | "CHEQUE_NO_DRAWEE" | "DRAWEE" | "AMOUNT" | "GROUP";
+export type ClearSuggestionMethod = "CHEQUE_DRAWEE" | "CHEQUE" | "CHEQUE_NO_DRAWEE" | "CHEQUE_ROUTING" | "CHEQUE_BANK"
+    | "CHEQUE_WINDOW" | "DRAWEE" | "AMOUNT" | "GROUP";
 
 export type ClearSuggestion = {
     statementLineId: string;
@@ -193,6 +194,50 @@ export type ClearSuggestion = {
     amount: number;
     method: ClearSuggestionMethod;
     confidence: "HIGH" | "MEDIUM";
+};
+
+/** Statement first (client meeting 14 Dec 2026): one DEPOSITED cheque on the review screen's books side. */
+export type ClearReviewCheque = {
+    id: string;
+    chequeNo: string | null;
+    amount: number;
+    chequeDate: string | null;
+    depositedAt: string;
+    /** The last day of the cheque's clearing window. */
+    windowEnds: string;
+    payer: string | null;
+    unit: string | null;
+    property: string | null;
+    bank: string | null;
+    routingNumber: string | null;
+    draweeAccountNo: string | null;
+    /** Against the line's drawee account; null when either side has none. */
+    drawee: "SAME" | "DIFFERENT" | null;
+    routingInText: boolean;
+    bankInText: boolean;
+    inWindow: boolean;
+};
+
+export type ClearReviewConfidence = "HIGH" | "MEDIUM" | "AMBIGUOUS";
+
+/** One credit line and what it is proposed to clear; `proposedChequeIds` is empty when AMBIGUOUS (the user chooses). */
+export type ClearReviewRow = {
+    line: StatementLine;
+    method: ClearSuggestionMethod;
+    confidence: ClearReviewConfidence;
+    reasons: string[];
+    candidates: ClearReviewCheque[];
+    proposedChequeIds: string[];
+};
+
+export type ClearReview = {
+    bankAccountId: string;
+    profileSaved: boolean;
+    /** False: the saved mapping has no cheque-number column; numbers come from the narration only. */
+    chequeNoColumnMapped: boolean;
+    windowDays: number;
+    rows: ClearReviewRow[];
+    rejected: StatementLine[];
 };
 
 /** "Bank GL balance vs statement balance" as of a day (BankRecDTOs.GlSummary). */
@@ -428,6 +473,15 @@ export const bankRecApi = {
     /** Changeset 208: post the window's suggested clearings of one confidence, all or none. */
     clearSuggested: (id: string, q: { from?: string; to?: string; confidence?: "HIGH" }) =>
         apiSend<{ posted: number; entryNumbers: string[] }>("POST", `${ROOT}/bank-accounts/${id}/clear-suggested${qs({ confidence: "HIGH", ...q })}`),
+    /** Statement first: the review screen, and its approve / reject / restore. Approve is all or none. */
+    clearReview: (id: string, q: { from?: string; to?: string } = {}) =>
+        apiGet<ClearReview>(`${ROOT}/bank-accounts/${id}/clear-review${qs(q)}`),
+    approveClearings: (id: string, items: { statementLineId: string; chequeIds: string[] }[]) =>
+        apiSend<{ posted: number; entryNumbers: string[] }>("POST", `${ROOT}/bank-accounts/${id}/clear-review/approve`, { items }),
+    rejectClearings: (id: string, statementLineIds: string[]) =>
+        apiSend<{ rejected: number }>("POST", `${ROOT}/bank-accounts/${id}/clear-review/reject`, { statementLineIds }),
+    restoreClearings: (id: string, statementLineIds: string[]) =>
+        apiSend<{ restored: number }>("POST", `${ROOT}/bank-accounts/${id}/clear-review/restore`, { statementLineIds }),
     glSummary: (id: string, q: { asOf?: string } = {}) => apiGet<GlSummary>(`${ROOT}/bank-accounts/${id}/gl-summary${qs(q)}`),
     match: (body: { statementLineIds: string[]; journalLineIds: string[]; openingItemIds?: string[] }) =>
         apiSend<Match>("POST", `${ROOT}/matches`, body),

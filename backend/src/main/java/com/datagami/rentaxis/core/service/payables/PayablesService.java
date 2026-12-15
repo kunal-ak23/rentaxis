@@ -102,7 +102,11 @@ public class PayablesService {
         left join journal_entries r on r.id = e.reversed_by_id
         cross join lateral (
             select coalesce(sum(l.amount + l.vat_amount), 0) as gross,
-                   coalesce(sum(case when coalesce(l.property_id, la.property_id) = cast(:propertyId as uuid)
+                   coalesce(sum(case when l.split_mode is not null
+                                     -- AP item 2: a Common line's stored share, net + VAT (PR #547 I2)
+                                     then coalesce((select sum(s.amount + s.vat_amount) from voucher_line_splits s
+                                                    where s.voucher_line_id = l.id and s.property_id = cast(:propertyId as uuid)), 0)
+                                     when coalesce(l.property_id, la.property_id) = cast(:propertyId as uuid)
                                      then l.amount + l.vat_amount else 0 end), 0) as property_gross
             from voucher_lines l join accounts la on la.id = l.account_id
             where l.voucher_id = v.id) g

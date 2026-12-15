@@ -191,7 +191,7 @@ export const payablesApi = {
         apiGet<OpenItem[]>(`/finance/vouchers/open-items${qs(q)}`),
     advances: (vendorId?: string) => apiGet<Advance[]>(`/finance/vouchers/advances${qs({ vendorId })}`),
     duplicateOf: (vendorId: string, invoiceNumber: string, excludeId?: string) =>
-        apiGet<{ duplicateOf: string | null }>(`/finance/vouchers/duplicate-check${qs({ vendorId, invoiceNumber, excludeId })}`),
+        apiGet<{ duplicateOf: string | null; duplicateDate?: string | null; duplicateAmount?: number | null }>(`/finance/vouchers/duplicate-check${qs({ vendorId, invoiceNumber, excludeId })}`),
     allocationsOf: (voucherId: string) => apiGet<Allocation[]>(`/finance/vouchers/${voucherId}/allocations`),
     allocate: (body: { paymentId: string; invoiceId?: string | null; openingItemId?: string | null; amount: number; allocatedOn?: string | null }) =>
         apiSend<Allocation>("POST", "/finance/voucher-allocations", body),

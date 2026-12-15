@@ -10,6 +10,8 @@ import { TYPEABLE_MODES, accountIsValid, newChequeRowsErrors, routingIsValid } f
 import type { ChequeMode, ChequeRowInput } from "@/lib/api/leasing";
 import { chequeGridHandlers, type GridField } from "./chequeGridKeys";
 import PasteReport, { usePasteReport } from "./PasteReport";
+import LastBankDetailsOffer from "./LastBankDetailsOffer";
+import { applyWithBankPrefill, bankDetailsFrom } from "@/lib/cheques/bankPrefill";
 
 // The MICR pair last, so a block pasted in the old column order still lands where it did.
 const GRID_FIELDS: GridField[] = ["postingDate", "chequeNumber", "chequeDate", "payeeBank", "debitAccountId", "amount", "mode",
@@ -60,9 +62,18 @@ type Props = {
     expectedTotal: number;
     /** `extend` keeps the test ids ExtendLeaseDialog's tests already use. */
     testIdPrefix: string;
+    /** The lease the rows are for: offers its renter's last-used bank details (client ask 14 Dec 2026). */
+    leaseId?: string;
+    /**
+     * Client ask 14 Dec 2026 (add a charge only): a total that differs from the charge is
+     * allowed once the user ticks "I understand". Without these the totals must agree.
+     */
+    mismatchAccepted?: boolean;
+    onMismatchAcceptedChange?: (accepted: boolean) => void;
 };
 
-export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedTotal, testIdPrefix }: Props) {
+export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedTotal, testIdPrefix, leaseId,
+                                           mismatchAccepted, onMismatchAcceptedChange }: Props) {
     const t = useTranslations("Leasing");
     const tc = useTranslations("Cheques");
     const total = chequeTotalOf(rows);
@@ -71,20 +82,24 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
     /** An untouched default row is not a mistake yet; its "amount must be positive" (and its MICR pair) waits. */
     const shown = errors.map((errs, i) => (rows[i]?.amount ? errs
         : errs.filter(e => e.code !== "amountPositive" && e.code !== "routingRequired" && e.code !== "accountRequired")));
+    // Client ask 14 Dec 2026: the first cheque's bank and MICR numbers fill the rows after it.
     const patch = (key: number, next: Partial<ChequeDraft>) =>
-        onChange(rows.map(c => (c.key === key ? { ...c, ...next } : c)));
+        onChange(applyWithBankPrefill(rows, rows.findIndex(c => c.key === key), next));
     const nextKey = () => rows.reduce((m, c) => Math.max(m, c.key), -1) + 1;
+    const allowMismatch = onMismatchAcceptedChange !== undefined;
+    const difference = round2(total - expectedTotal);
     // Keyboard-first entry (scale #19); a pasted block longer than the grid adds rows.
     const paste = usePasteReport();
     const gridKeys = chequeGridHandlers<ChequeDraft>({
         rows, fields: GRID_FIELDS, onChange, modeLabel: m => t(`mode.${m}`),
-        addRow: i => blankChequeRow(nextKey() + i),
+        addRow: i => ({ ...blankChequeRow(nextKey() + i), ...bankDetailsFrom(rows[0]) }),
         onPasted: paste.onPasted,
     });
     const flag = (i: number, f: GridField) => (paste.isBad(i, f) ? " ring-2 ring-warning rounded-lg" : "");
 
     return (
         <>
+            {leaseId && <LastBankDetailsOffer leaseId={leaseId} rows={rows} onChange={onChange} testIdPrefix={testIdPrefix} />}
             <div className="bg-surface border border-border rounded-xl overflow-x-auto">
                 <PasteReport report={paste.report} onDismiss={paste.dismiss} testId={`${testIdPrefix}-paste-report`} />
                 <table className="w-full min-w-[960px]" data-testid={`${testIdPrefix}-cheque-grid`} onKeyDown={gridKeys.onKeyDown} onPaste={gridKeys.onPaste} onInput={paste.clearEdited} onChange={paste.clearEdited}>
@@ -234,7 +249,7 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                         onClick={() =>
                             onChange([
                                 ...rows,
-                                blankChequeRow(rows.reduce((m, c) => Math.max(m, c.key), -1) + 1),
+                                { ...blankChequeRow(rows.reduce((m, c) => Math.max(m, c.key), -1) + 1), ...bankDetailsFrom(rows[0]) },
                             ])
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-border text-foreground hover:bg-input/40 cursor-pointer"
@@ -244,7 +259,7 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                     <span
                         data-testid={`${testIdPrefix}-match`}
                         data-match={matches ? "true" : "false"}
-                        className={`text-[11px] font-semibold ${matches ? "text-success" : "text-error"}`}
+                        className={`text-[11px] font-semibold ${matches ? "text-success" : allowMismatch ? "text-warning" : "text-error"}`}
                     >
                         {matches
                             ? t("chequesMatch", { contract: fmtAmount(expectedTotal) })
@@ -255,6 +270,24 @@ export default function ChequeRowsEditor({ rows, onChange, propertyId, expectedT
                     </span>
                 </div>
             </div>
+            {allowMismatch && !matches && (
+                <div role="alert" data-testid={`${testIdPrefix}-mismatch`}
+                     className="mt-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-foreground space-y-1.5">
+                    <p data-testid={`${testIdPrefix}-mismatch-text`}>
+                        {t(difference > 0 ? "chequeMismatchMore" : "chequeMismatchLess", {
+                            cheques: fmtAmount(total),
+                            contract: fmtAmount(expectedTotal),
+                            diff: fmtAmount(Math.abs(difference)),
+                        })}
+                    </p>
+                    <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                        <input type="checkbox" className="mt-0.5" data-testid={`${testIdPrefix}-mismatch-ack`}
+                               checked={!!mismatchAccepted}
+                               onChange={e => onMismatchAcceptedChange?.(e.target.checked)} />
+                        <span>{t("chequeMismatchConfirm")}</span>
+                    </label>
+                </div>
+            )}
             {shown.some(e => e.length > 0) && (
                 <ul className="mt-2 text-[11px] text-error space-y-0.5" data-testid={`${testIdPrefix}-cheque-row-errors`}>
                     {shown.flatMap((errs, i) =>

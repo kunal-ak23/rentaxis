@@ -31,7 +31,7 @@ describe("Reports hub", () => {
             "report-card-cheque-bounces", "report-card-tenant-ledger", "report-card-advances-paid",
             "report-card-supplier-ledger",
             "report-card-general-ledger", "report-card-revenue-recognition", "report-card-lease-dump",
-            "report-card-trial-balance",
+            "report-card-rent-roll", "report-card-trial-balance",
             "report-card-company-pl", "report-card-property-pl", "report-card-property-statement",
             "report-card-balance-sheet", "report-card-vat-return", "report-card-payables-aging",
         ]);
@@ -47,9 +47,9 @@ describe("Reports hub", () => {
         session.role = "PROPERTY_MANAGER";
         render(<Page />);
         expect(screen.queryByTestId("report-card-tenant-ledger")).toBeNull();
-        expect(cards()).toEqual(["report-card-lease-dump", "report-card-property-pl", "report-card-property-statement", "report-card-balance-sheet", "report-card-payables-aging"]);
+        expect(cards()).toEqual(["report-card-lease-dump", "report-card-rent-roll", "report-card-property-pl", "report-card-property-statement", "report-card-balance-sheet", "report-card-payables-aging"]);
         for (const id of cards()) expect(screen.getByTestId(id!)).toHaveTextContent("Your assigned properties only");
-        // The only register a manager can open is the Lease Dump (their buildings), so the section holds that alone.
+        // The only registers a manager can open are the Lease Dump and the Rent Roll (their buildings).
         expect(screen.getByRole("heading", { name: "Registers & ledgers" })).toBeInTheDocument();
         expect(screen.queryByTestId("report-card-tenant-ledger")).toBeNull();
     });
