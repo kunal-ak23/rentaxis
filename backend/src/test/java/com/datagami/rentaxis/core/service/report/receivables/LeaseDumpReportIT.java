@@ -413,6 +413,36 @@ class LeaseDumpReportIT extends AbstractPostgresIT {
                 .mapToObj(i -> sheet.getRow(row).getCell(i).getStringCellValue()).toList();
     }
 
+    /**
+     * The state follows {@code LeaseRepository.coveringOn}: a contract terminated after its end date runs to its
+     * termination day, a contract on hold keeps running past its end, and a terminated contract with no termination
+     * date has no state.
+     */
+    @Test
+    void theStateFollowsTheOccupancyRuleForLateTerminationsHoldoversAndUndatedTerminations() {
+        // Terminated on 20 Oct 2027, after its 1 Oct end: active until then, terminated after.
+        jdbc.update("update leases set status = 'TERMINATED', terminated_on = '2027-10-20' where id = ?", active);
+        assertThat(leases(on("2027-10-10", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-10-10", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2027-10-20", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-10-21", State.TERMINATED))).containsExactlyInAnyOrder(active, terminated);
+        assertThat(leases(on("2027-10-21", State.ACTIVE))).isEmpty();
+
+        // On hold: still running a month after its end, never expired.
+        jdbc.update("update leases set status = 'ON_HOLD', terminated_on = null where id = ?", active);
+        assertThat(leases(on("2027-11-01", State.ACTIVE))).containsExactly(active);
+        assertThat(leases(on("2027-11-01", State.EXPIRED))).isEmpty();
+        assertThat(leases(on("2027-11-01", State.RENEWED))).isEmpty();
+
+        // Terminated with no date: no state on any day, still listed without the filter.
+        jdbc.update("update leases set status = 'TERMINATED', terminated_on = null where id = ?", terminated);
+        assertThat(leases(on("2027-02-01", State.ACTIVE))).containsExactly(active);
+        for (State st : State.values()) {
+            assertThat(leases(on("2027-11-01", st))).as("%s", st).doesNotContain(terminated);
+        }
+        assertThat(leases(new Filter(null, null, "en"))).contains(terminated);
+    }
+
     private static Filter on(String day, State state) {
         return new Filter(null, null, LocalDate.parse(day), state, "en");
     }

@@ -193,6 +193,45 @@ class RentRollReportIT extends AbstractPostgresIT {
         assertThat(before).isEmpty();
     }
 
+    /**
+     * The renewal's contract date (1 Sep 2027) comes before the old contract's end (1 Oct 2027), and the deposit is
+     * carried forward on the contract date. In between, the old contract still holds the unit and its renewal chain
+     * still holds the deposit.
+     */
+    @Test
+    void aDepositCarriedToTheRenewalIsStillHeldBeforeTheOldContractEnds() {
+        List<Map<String, String>> sep = rows(json(service.rentRoll(
+                new Filter(LocalDate.parse("2027-09-15"), fx.property().getId(), tower, false, "en"), "it")));
+        assertThat(sep).extracting(r -> r.get("unit")).containsExactly("101");
+        assertThat(sep.get(0)).containsEntry("tenant", "Tenant A").containsEntry("startDate", "2026-10-02")
+                .containsEntry("depositHeld", "1000.00");
+        // Before the carry-forward the deposit sits on the old contract; the total is the same.
+        List<Map<String, String>> aug = rows(json(service.rentRoll(
+                new Filter(LocalDate.parse("2027-08-31"), fx.property().getId(), tower, false, "en"), "it")));
+        assertThat(aug.get(0)).containsEntry("depositHeld", "1000.00");
+    }
+
+    /**
+     * A contract on hold (holdover) keeps its unit past its end date, as {@code LeaseRepository.coveringOn} and the
+     * dashboard count it. A terminated contract with no termination date occupies nothing.
+     */
+    @Test
+    void aHoldoverOccupiesItsUnitAndATerminatedContractWithNoDateDoesNot() {
+        Filter july = new Filter(LocalDate.parse("2027-07-15"), fx.property().getId(), tower, true, "en");
+        assertThat(rows(json(service.rentRoll(july, "it")))).filteredOn(r -> "102".equals(r.get("unit")))
+                .extracting(r -> r.get("tenant")).containsExactly("Vacant");
+
+        jdbc.update("update leases set status = 'ON_HOLD' where id = ?", leaseB);
+        assertThat(rows(json(service.rentRoll(july, "it")))).filteredOn(r -> "102".equals(r.get("unit")))
+                .singleElement().satisfies(r -> assertThat(r).containsEntry("tenant", "Tenant B")
+                        .containsEntry("endDate", "2027-06-30").containsEntry("depositHeld", "5000.00"));
+
+        jdbc.update("update leases set status = 'TERMINATED', terminated_on = null where id = ?", leaseB);
+        assertThat(rows(json(service.rentRoll(new Filter(MARCH, fx.property().getId(), tower, true, "en"), "it"))))
+                .filteredOn(r -> "102".equals(r.get("unit"))).extracting(r -> r.get("tenant"))
+                .containsExactly("Vacant");
+    }
+
     @Test
     void vacantUnitsComeLastWithBlanksAndTheFiltersNarrow() {
         List<Map<String, String>> all = rows(json(service.rentRoll(new Filter(MARCH, null, null, true, "en"), "it")));

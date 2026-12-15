@@ -98,16 +98,20 @@ public class LeaseDumpReportService {
 
     /**
      * Where a contract stood on a day, from its dates, not its stored status (which is today's). Only contracts that
-     * went on the books (not a draft, not waiting for a signature) have one. "Ended" is the day after its last day:
-     * its end date, or its termination date when it was terminated.
+     * went on the books (not a draft, not waiting for a signature) have one. Its last day is its termination date when
+     * it was terminated (before or after its end date), else its end date: the rule of
+     * {@code LeaseRepository.coveringOn}, which the Rent Roll and the dashboard's occupancy share.
      * <ul>
-     *   <li>{@link #ACTIVE}: started on or before the day and not yet ended;</li>
+     *   <li>{@link #ACTIVE}: started on or before the day and its last day on or after it, or on hold now (a
+     *       holdover keeps running past its end date);</li>
      *   <li>{@link #TERMINATED}: terminated, its termination date before the day;</li>
-     *   <li>{@link #RENEWED}: not terminated, its end date before the day, and a renewal of it on the books, made on
-     *       or before the day (expired and replaced by a renewal);</li>
-     *   <li>{@link #EXPIRED}: not terminated, its end date before the day, and no such renewal.</li>
+     *   <li>{@link #RENEWED}: not terminated and not on hold, its end date before the day, and a renewal of it on the
+     *       books, made on or before the day (expired and replaced by a renewal);</li>
+     *   <li>{@link #EXPIRED}: not terminated and not on hold, its end date before the day, and no such renewal.</li>
      * </ul>
-     * A contract that starts after the day has none of them.
+     * A contract that starts after the day has none of them, nor has a TERMINATED contract with no termination date
+     * (left out of occupancy the same way). As on the Rent Roll, holdover is known only from today's status: a
+     * holdover since closed as "moved out" reads EXPIRED from the day after its end date.
      */
     public enum State {
         ACTIVE, EXPIRED, RENEWED, TERMINATED;
@@ -119,9 +123,10 @@ public class LeaseDumpReportService {
                             where s.tenant_id = :t and s.renewed_from_lease_id = l.id
                               and s.status not in ('DRAFT', 'PENDING_SIGNATURE')
                               and coalesce(s.contract_date, s.agreement_date, s.start_date) <= :day)""";
-            String ended = "(l.terminated_on is null or l.terminated_on >= :day) and l.end_date < :day";
+            String ended = "l.terminated_on is null and l.status not in ('TERMINATED', 'ON_HOLD') and l.end_date < :day";
             return POSTED + " and " + switch (this) {
-                case ACTIVE -> "l.start_date <= :day and least(l.end_date, coalesce(l.terminated_on, l.end_date)) >= :day";
+                case ACTIVE -> "l.start_date <= :day and (l.status <> 'TERMINATED' or l.terminated_on is not null)"
+                        + " and (l.status = 'ON_HOLD' or coalesce(l.terminated_on, l.end_date) >= :day)";
                 case TERMINATED -> "l.terminated_on is not null and l.terminated_on < :day";
                 case RENEWED -> ended + " and " + renewal;
                 case EXPIRED -> ended + " and not " + renewal;

@@ -37,18 +37,27 @@ import java.util.UUID;
  * unit type, tenant, contract, rent, contract amount, the deposit held and the day the tenant first moved into that
  * unit. Vacant units are listed after the occupied ones, with blank contract cells, when asked for.
  *
- * <p><b>Occupied</b> on the day: a contract on the unit that went on the books (not a draft, not waiting for a
- * signature), started on or before the day and not yet ended: its end date, or its termination date when it was
- * terminated earlier, is on or after the day. The status is not read, because it is today's: a contract that expired
- * since still occupied its unit on a day in its term. Two contracts overlapping on one unit print the one that started
- * last.</p>
+ * <p><b>Occupied</b> on the day, the rule of {@code LeaseRepository.coveringOn} read on that day: a contract on the
+ * unit that went on the books (not a draft, not waiting for a signature), started on or before the day, and whose
+ * last day (its termination date when it was terminated, else its end date) is on or after the day. A contract on
+ * hold (a holdover: the term ran out and the renter is presumed still in) occupies its unit whatever its end date,
+ * as on the dashboard. A terminated contract with no termination date is left out, as there. Otherwise the stored
+ * status is not read, because it is today's: a contract that expired since still occupied its unit on a day in its
+ * term. Two contracts overlapping on one unit print the one that started last.</p>
+ *
+ * <p><b>Limit for a past day.</b> Holdover is known only from today's status. A contract on hold now shows as
+ * occupied on every day from its start, which is right for a holdover still running. A holdover that has since been
+ * closed as "moved out" (now EXPIRED) shows as vacant for its holdover days, because the move-out day is not
+ * stored on the contract.</p>
  *
  * <p><b>Money.</b> {@code annualRent} is the rent charged now (the contract's net rent after any credit addendum,
  * {@code leases.current_rent_amount}, else {@code rent_amount}) over one year: a contract of 360 to 366 days prints
  * its rent as it is, any other term its rent ÷ term days × 365. {@code contractAmount} is the contract's lines net of
  * discounts and rent-free allowances, the deposit left out (the Lease Dump's figure). {@code depositHeld} is read from
- * the ledger, not the contract: Σ credit − Σ debit of the deposit-held accounts on the contract's dimension up to the
- * day, so a deposit carried forward from the previous contract, partly refunded or forfeited shows what is held.</p>
+ * the ledger, not the contract: Σ credit − Σ debit of the deposit-held accounts up to the day, on the contract's
+ * dimension and on every contract of its renewal chain, so a deposit carried forward from the previous contract,
+ * partly refunded or forfeited shows what is held. The whole chain is read because the carry-forward is posted on the
+ * renewal's contract date: between that day and the old contract's end the deposit already sits on the renewal.</p>
  *
  * <p><b>Tenant since</b>: the earliest start of a contract on the same unit, for the same tenant or in the same
  * renewal chain, that went on the books and started on or before this one: how long the tenant has stayed, across
@@ -226,7 +235,8 @@ public class RentRollReportService {
                       and o.unit_id is not null
                       and o.status not in ('DRAFT', 'PENDING_SIGNATURE')
                       and o.start_date <= :asOf
-                      and least(o.end_date, coalesce(o.terminated_on, o.end_date)) >= :asOf
+                      and (o.status <> 'TERMINATED' or o.terminated_on is not null)
+                      and (o.status = 'ON_HOLD' or coalesce(o.terminated_on, o.end_date) >= :asOf)
                     order by o.unit_id, o.start_date desc, o.id
                 )
                 select u.id as unit_id, u.unit_number, u.type as unit_type,
@@ -254,7 +264,10 @@ public class RentRollReportService {
                     from journal_lines jl
                     join journal_entries e on e.id = jl.journal_entry_id and e.tenant_id = :t
                     join accounts a on a.id = jl.account_id and a.tenant_id = :t
-                    where jl.tenant_id = :t and jl.lease_id = l.id
+                    where jl.tenant_id = :t
+                      and jl.lease_id in (select c.id from leases c
+                                          where c.tenant_id = :t
+                                            and (c.id = l.id or (l.chain_id is not null and c.chain_id = l.chain_id)))
                       and a.is_group = false and a.account_sub_type = 'DEPOSIT_HELD'
                       and e.entry_date <= :asOf) dep on l.id is not null
                 left join lateral (
