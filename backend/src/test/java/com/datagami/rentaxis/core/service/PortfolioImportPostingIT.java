@@ -148,9 +148,16 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                             + " as a draft. Enter cheque number, routing number and account number on the contract,"
                             + " then post.");
                 });
-        assertThat(details.getWarnings()).hasSize(2);
-        assertThat(details.getWarnings()).filteredOn(w -> w.getRow() == 2).singleElement()
+        assertThat(details.getWarnings()).hasSize(3);
+        assertThat(details.getWarnings()).filteredOn(w -> w.getRow() == 2 && "Status".equals(w.getField())).singleElement()
                 .satisfies(w -> assertThat(w.getMessage()).startsWith("Imported as draft: "));
+        // Client report, 15 Dec 2026: the dry run says so before Approve.
+        assertThat(details.getWarnings()).filteredOn(w -> w.getRow() == 2 && "Cheques".equals(w.getField())).singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).isEqualTo("The Cheques rows for unit 101 /"
+                        + " khalid@alwaha-sim.invalid (Leases row 2) do not include the security deposit (3,800.00) or the"
+                        + " admin fee (1,000.00), so a cheque row is added for each without a cheque number, routing or"
+                        + " account number, and the contract is imported as a draft until they are entered on it. If it"
+                        + " was paid in cash or by transfer, set DepositPaymentMethod."));
 
         tx.executeWithoutResult(s -> {
             Property property = properties.findByTenantIdAndNameEnIn(tenantId, List.of("Al Waha Towers"))
@@ -255,7 +262,8 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && w.getRow() == 2)
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && w.getRow() == 2
+                        && "Status".equals(w.getField()))
                 .singleElement().satisfies(w -> assertThat(w.getMessage())
                         .startsWith("Imported as draft: ")
                         .contains("has no routing number").contains("has no account number")
@@ -281,99 +289,323 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         });
     }
 
+    @Autowired com.datagami.rentaxis.domain.repository.LeaseInteractionRepository leaseNotes;
+
     /**
-     * Review C1: a tenancy already running when it is imported has cheques dated
-     * before today, and the v1 sheet cannot say which of them were banked. Posting
-     * would register them all as outstanding PDCs — overdue e-mails and "pay now"
-     * for rent already paid — so the row stays DRAFT, says why, and leaves nothing
-     * on the books. The rows whose cheques are all today or later still post.
+     * Kunal's ruling, 15 Dec 2026 (review C1 had these left as drafts): a tenancy already
+     * running when it is imported posts. Its Cheques rows dated before today are taken
+     * as cleared on their dates — deposited and cleared into the bank, quietly, with no
+     * batch id — and the rest stay post-dated cheques. Its cash deposit, dated the
+     * contract date, is received that day. The dry run and the result say how many were
+     * taken as cleared, and the contract carries a note staff can clear once checked.
      */
     @Test
-    void aRunningTenancyWithPastDatedCheques_isImportedAsDraftAndPointedAtTheCutOver() throws Exception {
+    void aRunningTenancy_postsWithItsPastDatedChequesTakenAsCleared() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
-        // 101 started nine months ago: its first cheques are in the past.
-        LocalDate started = nextMonth().minusMonths(9);
-        retime101(wb, started);
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        int row = runningLease(wb, "A5", started, "CASH");
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
         PortfolioImportJobDetailsDTO details = new ObjectMapper()
                 .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        // 201 posts; 301 has no Cheques-sheet rows, so it is a draft (changeset 210).
-        assertThat(details.getLeasesPosted()).isEqualTo(1);
-        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && Integer.valueOf(2).equals(w.getRow()))
-                .singleElement().satisfies(w -> {
-                    assertThat(w.getRow()).isEqualTo(2);
-                    assertThat(w.getMessage()).isEqualTo("Imported as draft: Running tenancy with past-dated"
-                            + " cheques — import it through the cut-over import (Contracts sheet), which"
-                            + " records each cheque's status");
-                });
-        // 201's deposit and fee are cash, so no generated cheque went on the books unnumbered.
-        assertThat(details.getChequesWithoutNumber()).isNull();
+        // 201 as ever, and A5.
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && Integer.valueOf(row).equals(w.getRow())
+                        && w.getMessage().contains("taken as cleared"))
+                .singleElement().satisfies(w -> assertThat(w.getMessage())
+                        .isEqualTo(PortfolioImportPersistService.pastDatedNote(3)));
         tx.executeWithoutResult(s -> {
-            Map<String, Lease> byUnit = leasesByUnit();
-            Lease l101 = byUnit.get("101");
-            assertThat(l101.getStatus()).isEqualTo(LeaseStatus.DRAFT);
-            assertThat(l101.getPostedAt()).isNull();
-            assertThat(journals.findBySourceTypeAndSourceIdOrderByEntryDateAscCreatedAtAsc(
-                    JournalSourceType.LEASE, l101.getId())).as("no journals at all").isEmpty();
-            assertThat(cheques.findByLease_IdOrderBySeqNoAsc(l101.getId()))
-                    .as("no cheque registered, so none can be overdue")
-                    .allSatisfy(c -> assertThat(c.getStatus()).isEqualTo(ChequeStatus.DRAFT));
-            assertThat(units.findById(l101.getUnit().getId()).orElseThrow().getStatus())
-                    .isEqualTo(UnitStatus.VACANT);
-            assertThat(byUnit.get("201").getStatus()).isEqualTo(LeaseStatus.ACTIVE);
-            assertThat(byUnit.get("301").getStatus()).isEqualTo(LeaseStatus.DRAFT);
+            Lease a5 = leasesByUnit().get("A5");
+            assertThat(a5.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(a5.getId());
+            List<Cheque> pdcs = grid.stream()
+                    .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
+            assertThat(pdcs).hasSize(4);
+            for (Cheque c : pdcs) {
+                if (c.getChequeDate().isBefore(today())) {
+                    assertThat(c.getStatus()).as(c.getChequeNumber()).isEqualTo(ChequeStatus.CLEARED);
+                    assertThat(c.getDepositedAt()).isEqualTo(c.getChequeDate());
+                    assertThat(c.getClearedAt()).isEqualTo(c.getChequeDate());
+                    JournalEntry crt = journals.findById(c.getCrtJournalId()).orElseThrow();
+                    assertThat(crt.getEntryDate()).isEqualTo(c.getChequeDate());
+                    assertThat(crt.getImportBatchId()).as("a portfolio import is not a cut-over batch").isNull();
+                } else {
+                    assertThat(c.getStatus()).as(c.getChequeNumber()).isEqualTo(ChequeStatus.REGISTERED);
+                    assertThat(c.getCrtJournalId()).isNull();
+                }
+            }
+            assertThat(pdcs).filteredOn(c -> c.getStatus() == ChequeStatus.CLEARED).hasSize(3);
+            // The cash deposit, dated the contract date, was received that day.
+            assertThat(grid).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+                        assertThat(c.getStatus()).isEqualTo(ChequeStatus.CLEARED);
+                        assertThat(c.getClearedAt()).isEqualTo(a5.getContractDate());
+                    });
+            assertThat(notesOn(a5)).containsExactly(
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(3));
+            assertTrialBalanceBalances();
         });
     }
 
     /**
-     * Review I3: the validator is exact, like the post. A Cheques sheet fifty fils
-     * short used to validate clean (AED 1 tolerance) and then import as a draft.
+     * The Cheques sheet's Status column says what the bank did; a row without one is
+     * taken by its date. Only the rows taken by date are counted and noted.
      */
     @Test
-    void aChequesSheetThatIsOffByAFils_failsValidation() throws Exception {
+    void aStatusColumnSaysWhatTheBankDid() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        int row = runningLease(wb, "A6", started, "CASH", "BOUNCED", "IN_HAND", "", "DEPOSITED");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains(PortfolioImportPersistService.pastDatedNote(1));
+        tx.executeWithoutResult(s -> {
+            Lease a6 = leasesByUnit().get("A6");
+            assertThat(a6.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            List<Cheque> pdcs = cheques.findByLease_IdOrderBySeqNoAsc(a6.getId()).stream()
+                    .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
+            assertThat(pdcs).extracting(Cheque::getStatus).containsExactly(ChequeStatus.BOUNCED,
+                    ChequeStatus.REGISTERED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED);
+            assertThat(pdcs.get(0).getBouncedAt()).isEqualTo(pdcs.get(0).getChequeDate());
+            // Dated after today: banked early, today.
+            assertThat(pdcs.get(3).getDepositedAt()).isEqualTo(today());
+            assertThat(notesOn(a6)).containsExactly(
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(1));
+            assertTrialBalanceBalances();
+        });
+        assertThat(row).isPositive();
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: the client's contracts whose Cheques rows pay the rent
+     * and the admin fee, with a deposit in neither the sheet nor DepositPaymentMethod.
+     * The deposit was a generated cheque with no number, so the contract was a draft; it
+     * is taken as received in cash now, and flagged in the dry run, the result and on
+     * the contract, its receipt narrated "assumed cash (import)".
+     */
+    @Test
+    void aDepositNoRowPaysAndNoMethodNames_isTakenAsCashAndFlagged() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        int row = runningLease(wb, "A7", started, "");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        PortfolioImportJobDetailsDTO details = new ObjectMapper()
+                .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
+        assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet())
+                        && Integer.valueOf(row).equals(w.getRow()))
+                .anySatisfy(w -> assertThat(w.getMessage())
+                        .startsWith(PortfolioImportPersistService.DEPOSIT_ASSUMED_CASH_NOTE + ":"))
+                .noneSatisfy(w -> assertThat(w.getMessage()).contains("do not include the security deposit"));
+        tx.executeWithoutResult(s -> {
+            Lease a7 = leasesByUnit().get("A7");
+            assertThat(a7.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            Cheque deposit = cheques.findByLease_IdOrderBySeqNoAsc(a7.getId()).stream()
+                    .filter(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .findFirst().orElseThrow();
+            assertThat(deposit.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+            assertThat(deposit.getAmount()).isEqualByComparingTo("5000");
+            assertThat(deposit.getStatus()).isEqualTo(ChequeStatus.CLEARED);
+            assertThat(deposit.getNarration()).endsWith("assumed cash (import)");
+            assertThat(journals.findById(deposit.getCrtJournalId()).orElseThrow().getNarration())
+                    .contains("assumed cash (import)");
+            assertThat(notesOn(a7)).contains(PortfolioImportPersistService.DEPOSIT_ASSUMED_CASH_NOTE,
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(3));
+            assertTrialBalanceBalances();
+        });
+    }
+
+    /** The staff notes on a contract's Activity tab. */
+    private List<String> notesOn(Lease lease) {
+        return leaseNotes.findActiveByLeaseId(lease.getId(), org.springframework.data.domain.Pageable.unpaged())
+                .stream().map(com.datagami.rentaxis.domain.entity.LeaseInteraction::getSummary).toList();
+    }
+
+    /**
+     * A Tower A tenancy that started on {@code started}, signed ten days before: rent
+     * 60,000 in four quarterly cheques of 15,000, a 5,000 deposit paid
+     * {@code depositMethod} (blank: not said). {@code statuses}: the Cheques rows'
+     * Status, in order. Returns the contract's Leases row number.
+     */
+    private static int runningLease(Workbook wb, String unit, LocalDate started, String depositMethod,
+                                    String... statuses) {
+        Sheet props = wb.getSheet("Properties");
+        boolean hasTower = false;
+        for (int r = 1; r <= props.getLastRowNum(); r++) {
+            if ("Tower A".equals(props.getRow(r).getCell(0).getStringCellValue())) hasTower = true;
+        }
+        if (!hasTower) addRow(props, "Tower A", "", "DUBAI", "Test Street", "RESIDENTIAL", "");
+        String email = "test-" + unit.toLowerCase() + "@example.com";
+        addRow(wb.getSheet("Units"), "Tower A", "", unit, "BHK1", "760", "60000");
+        addRow(wb.getSheet("Renters"), "Test Tenant " + unit, "", email, "+97150123" + (5100 + unit.charAt(1)));
+        Sheet leaseSheet = wb.getSheet("Leases");
+        addRow(leaseSheet, "Tower A", "", unit, email, started.toString(),
+                started.plusYears(1).minusDays(1).toString(), "60000", "5000", "4", "CHEQUE", "", "", "", "",
+                "", "", "", "", depositMethod, started.minusDays(10).toString(), "ACTIVE", "", "", "", "");
+        int leaseRow = leaseSheet.getLastRowNum() + 1;
+        Sheet chq = wb.getSheet("Cheques");
+        chq.getRow(0).createCell(12).setCellValue("Status");
+        for (int n = 1; n <= 4; n++) {
+            LocalDate d = started.plusMonths(3L * (n - 1));
+            addRow(chq, "Tower A", unit, email, String.valueOf(n), d.toString(), d.toString(),
+                    "TA-" + unit + "-" + n, "FAB", "15000", "CHEQUE", "302620122", "0101234567001",
+                    statuses.length >= n ? statuses[n - 1] : "");
+        }
+        return leaseRow;
+    }
+
+    @Autowired SettlementService settlements;
+
+    /**
+     * Changeset 228 (Kunal's ruling, 15 Dec 2026): a Cheques sheet that does not add up
+     * is imported as given, at the typed rent. The difference is kept on the contract,
+     * the post expects it, the books balance, and the tenant's balance shows it: here a
+     * fils short, so a balance due of 0.01. (Review I3 had it refused; the post's
+     * exactness is kept by the stored difference, not by refusing.)
+     */
+    @Test
+    void aChequesSheetThatIsShort_isImportedAsGiven_andTheTenantOwesTheDifference() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
         // 201's second cheque 36,000 → 35,999.99.
         wb.getSheet("Cheques").getRow(6).getCell(8).setCellValue("35999.99");
         ImportJob job = runImport(wb);
-        assertThat(job.getStatus()).isEqualTo("VALIDATION_FAILED");
-        assertThat(job.getErrors()).contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short")
+                .contains("Imported as given; the difference stays on the tenant's account (a balance due of 0.01)");
+        assertAcceptedDifference("201", "72000", "-0.01");
+    }
+
+    /** The same, over: 500 more in cheques than the contract collects is a credit on the tenant's account. */
+    @Test
+    void aChequesSheetThatIsOver_isImportedAsGiven_andTheTenantHasACredit() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        wb.getSheet("Cheques").getRow(6).getCell(8).setCellValue("36500");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("difference 500.00 over")
+                .contains("the difference stays on the tenant's account (a credit of 500.00)");
+        assertAcceptedDifference("201", "72000", "500");
+    }
+
+    @Autowired com.datagami.rentaxis.core.service.lease.ChequeGenerationService chequeGeneration;
+    @Autowired LeaseService leaseService;
+
+    /**
+     * #556 review I1: lease 101 lands DRAFT (its generated deposit and fee cheques have
+     * no numbers) with its first cheque 100 short, so it keeps an accepted difference of
+     * -100. Staff number the generated rows and leave the amounts alone: it posts, the
+     * difference stays, and it survives an amendment and into the settlement.
+     */
+    @Test
+    void anImportedDraftWithADifference_postsOnceItsGeneratedRowsAreNumbered_andKeepsIt() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.saveRows(id, staffGrid(id, null, null)));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .as("a save that leaves the total alone keeps the difference").isEqualByComparingTo("-100"));
+        tx.executeWithoutResult(s -> leasePosting.post(id));
+        assertAcceptedDifference("101", "38000", "-100");
+
+        // An amendment's grid check still expects the lines plus the difference.
+        List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> same = tx.execute(s -> leaseService.getLines(id))
+                .stream().map(l -> new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(l.chargeTypeId(), null,
+                        l.grossAmount(), l.discountAmount(),
+                        (l.narration() == null ? "" : l.narration() + " ") + "(corrected)", l.vatApplicable(),
+                        l.creditAccountId(), l.periodStart(), l.periodEnd(), l.addendumId()))
+                .toList();
+        tx.executeWithoutResult(s -> leasePosting.amendLines(id, same, "Narration correction"));
+        assertAcceptedDifference("101", "38000", "-100");
     }
 
     /**
-     * Review I2: with a Cheques sheet the rent is what the rent cheques add up to,
-     * so twelve cheques of 8,166.67 make a rent of 98,000.04 — the grid matches the
-     * contract to the fils and the lease posts. (Without a sheet the same
-     * MonthlyRent is 98,000.00, above.)
+     * #556 review I1: the same draft, but staff correct the short cheque (9,400 back to
+     * 9,500) as they number the generated rows. The grid now collects the contract, so
+     * the imported difference is dropped and the post neither refuses nor keeps it.
      */
     @Test
-    void monthlyRentWithAChequesSheet_takesTheRentFromTheCheques() throws Exception {
-        Workbook wb = alWahaWorkbook(nextMonth());
-        // The deposit and fee in cash: a generated cheque has no MICR numbers and cannot post.
-        wb.getSheet("Leases").getRow(3).getCell(18).setCellValue("CASH");
-        Sheet sheet = wb.getSheet("Cheques");
-        for (int m = 0; m < 12; m++) {
-            String date = nextMonth().plusMonths(m).toString();
-            addRow(sheet, "Al Waha Towers", "301", "yousef@alwaha-sim.invalid", String.valueOf(m + 1), date, date,
-                    "AW-CHQ-30" + String.format("%02d", m + 1), "ADCB", "8166.67", "CHEQUE", "302620122", "0101234567001");
-        }
-        ImportJob job = runImport(wb);
-        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
-        PortfolioImportJobDetailsDTO details = new ObjectMapper()
-                .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
-        // 201 and 301; 101's generated deposit cheque keeps it a draft.
-        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
+    void anImportedDraftWhoseChequeStaffCorrect_dropsTheDifferenceAndPosts() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.saveRows(id, staffGrid(id, "9400", "9500")));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .isNull());
+        tx.executeWithoutResult(s -> leasePosting.post(id));
         tx.executeWithoutResult(s -> {
-            Lease l301 = leasesByUnit().get("301");
-            assertThat(l301.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
-            assertThat(rentLine(l301).getNetAmount()).isEqualByComparingTo("98000.04");
-            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(l301.getId());
-            // 12 sheet cheques + the deposit and admin-fee rows.
-            assertThat(grid).hasSize(14);
-            assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
-                    .isEqualByComparingTo("108800.04");
+            Lease lease = leases.findById(id).orElseThrow();
+            assertThat(lease.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(cheques.findByLease_IdOrderBySeqNoAsc(id).stream().map(Cheque::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("42800");
             assertTrialBalanceBalances();
         });
+        assertThat(settlements.statement(id).receivableBalance()).isEqualByComparingTo("0");
+    }
+
+    /** #556 review I1: regenerating the grid from the lines drops the imported difference too. */
+    @Test
+    void regeneratingAnImportedDraftsGrid_dropsTheDifference() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.generate(id,
+                new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(4, nextMonth(),
+                        com.datagami.rentaxis.domain.entity.enums.InstallmentDistribution.LAST_LARGER, null, null,
+                        false, null)));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .isNull());
+    }
+
+    private UUID draft101WithDifference() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        // 101's first cheque 9,500 → 9,400.
+        wb.getSheet("Cheques").getRow(1).getCell(8).setCellValue("9400");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        return tx.execute(s -> {
+            Lease l101 = leasesByUnit().get("101");
+            assertThat(l101.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+            assertThat(l101.getAcceptedChequeDifference()).isEqualByComparingTo("-100");
+            return l101.getId();
+        });
+    }
+
+    /**
+     * The grid as the cheque screen sends it back: each row as listed, the generated
+     * (unnumbered) ones given a number and MICR pair, and a row of {@code from} changed
+     * to {@code to} when given.
+     */
+    private List<com.datagami.rentaxis.api.dto.lease.ChequeRowInput> staffGrid(UUID leaseId, String from, String to) {
+        boolean[] changed = {false};
+        return chequeGeneration.list(leaseId).stream().map(c -> {
+            boolean generated = c.chequeNumber() == null;
+            BigDecimal amount = c.amount();
+            if (from != null && !changed[0] && amount.compareTo(new BigDecimal(from)) == 0) {
+                amount = new BigDecimal(to);
+                changed[0] = true;
+            }
+            return new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(c.id(), c.seqNo(), c.postingDate(),
+                    generated ? "TA-GEN-" + c.seqNo() : c.chequeNumber(), c.chequeDate(), c.payeeBank(),
+                    c.payerName(), c.debitAccountId(), amount, c.narration(), c.mode(), c.vatAmount(), c.rowKind(),
+                    generated ? "0101234567001" : c.draweeAccountNo(), generated ? "302620122" : c.routingNumber());
+        }).toList();
+    }
+
+    /** The lease posted at its typed rent, kept {@code difference}, and its receivable is minus it. */
+    private void assertAcceptedDifference(String unit, String rent, String difference) {
+        UUID leaseId = tx.execute(s -> {
+            Lease lease = leasesByUnit().get(unit);
+            assertThat(lease.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(rentLine(lease).getNetAmount()).isEqualByComparingTo(rent);
+            assertThat(lease.getAcceptedChequeDifference()).isEqualByComparingTo(difference);
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            List<LeaseLine> lines = leaseLines.findByLease_IdOrderBySeqNoAsc(lease.getId());
+            BigDecimal gross = lines.stream().map(LeaseLine::getNetAmount).reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .add(com.datagami.rentaxis.core.service.lease.InstalmentVat.contractVat(lines));
+            assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .as("the grid is the contract plus the accepted difference")
+                    .isEqualByComparingTo(gross.add(new BigDecimal(difference)));
+            assertTrialBalanceBalances();
+            return lease.getId();
+        });
+        // The tenant's balance: a shortfall is owed, an excess is a credit.
+        assertThat(settlements.statement(leaseId).receivableBalance())
+                .isEqualByComparingTo(new BigDecimal(difference).negate());
     }
 
     /**
@@ -567,6 +799,245 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                 .hasMessageContaining("ACTIVE but was never posted");
     }
 
+    // ---- Client report, 15 Dec 2026: Cheques rows that pay the fees and deposit too ----
+
+    /**
+     * Four contracts on a residential "Tower A" whose Cheques rows pay more than the
+     * rent, as the client's do, with DepositPaymentMethod blank:
+     * <ul>
+     *   <li>A1 — rent + admin fee, the fee a cheque of its own; the deposit paid in cash;</li>
+     *   <li>A2 — rent + admin fee + deposit, each a cheque of its own;</li>
+     *   <li>A3 — rent + admin fee + deposit, the deposit its own cheque and the fee folded
+     *       into the first instalment;</li>
+     *   <li>A4 — as A2, with a figure typed in RentVatApplicable.</li>
+     * </ul>
+     * Each imports, posts and leaves the books balanced; the rent is the typed one.
+     */
+    @Test
+    void chequesThatPayTheFeesAndDepositToo_postBalanced() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate start = nextMonth();
+        addRow(wb.getSheet("Properties"), "Tower A", "", "DUBAI", "Test Street", "RESIDENTIAL", "");
+        for (String u : List.of("A1", "A2", "A3", "A4")) {
+            addRow(wb.getSheet("Units"), "Tower A", "", u, "BHK1", "760", "60000");
+            addRow(wb.getSheet("Renters"), "Test Tenant " + u, "", "test-" + u.toLowerCase() + "@example.com",
+                    "+97150123" + (4100 + u.charAt(1)));
+        }
+        coverLease(wb, start, "A1", "", "CASH", "1000", "30000", "30000");
+        coverLease(wb, start, "A2", "", "", "5000", "1000", "30000", "30000");
+        coverLease(wb, start, "A3", "", "", "5000", "31000", "30000");
+        coverLease(wb, start, "A4", "56800", "", "5000", "1000", "30000", "30000");
+
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        PortfolioImportJobDetailsDTO details = new ObjectMapper()
+                .readValue(job.getErrors(), PortfolioImportJobDetailsDTO.class);
+        // 201 as ever, and the four.
+        assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(5);
+        assertThat(details.getWarnings()).anySatisfy(w -> {
+            assertThat(w.getField()).isEqualTo("RentVatApplicable");
+            assertThat(w.getMessage()).isEqualTo("RentVatApplicable should be Yes/No; '56800' was ignored, so VAT"
+                    + " on rent follows the property type (residential: no VAT)");
+        });
+
+        tx.executeWithoutResult(s -> {
+            Map<String, Lease> byUnit = leasesByUnit();
+            for (String u : List.of("A1", "A2", "A3", "A4")) {
+                Lease lease = byUnit.get(u);
+                assertThat(lease.getStatus()).as(u).isEqualTo(LeaseStatus.ACTIVE);
+                assertThat(rentLine(lease).getNetAmount()).as(u + " keeps the typed rent")
+                        .isEqualByComparingTo("60000");
+                assertThat(lease.isRentVatApplicable()).as(u).isFalse();
+                List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(lease.getId());
+                assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                        .as(u + ": rent 60,000 + admin 1,000 + deposit 5,000").isEqualByComparingTo("66000");
+            }
+            // A1: the fee is the sheet's own row; the deposit the generated cash row.
+            List<Cheque> a1 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("A1").getId());
+            assertThat(kindTotal(a1, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE))
+                    .isEqualByComparingTo("1000");
+            assertThat(a1).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("5000");
+                        assertThat(c.getMode()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeMode.CASH);
+                    });
+            // A2: each charge its own sheet row; nothing generated.
+            List<Cheque> a2 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("A2").getId());
+            assertThat(a2).hasSize(4);
+            assertThat(kindTotal(a2, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT))
+                    .isEqualByComparingTo("5000");
+            assertThat(kindTotal(a2, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE))
+                    .isEqualByComparingTo("1000");
+            assertThat(kindTotal(a2, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT))
+                    .isEqualByComparingTo("60000");
+            assertThat(a2).allSatisfy(c -> assertThat(c.getChequeNumber()).startsWith("TA-A2-"));
+            // A3: the fee rides on the first instalment, which says so.
+            List<Cheque> a3 = cheques.findByLease_IdOrderBySeqNoAsc(byUnit.get("A3").getId());
+            assertThat(a3).hasSize(3);
+            assertThat(a3).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("31000");
+                        assertThat(c.getNarration()).isEqualTo("Rent - 1st Installment | Admin");
+                    });
+            assertThat(byUnit.get("A3").getPaymentTerms()).as("two rent instalments").isEqualTo(2);
+            assertTrialBalanceBalances();
+        });
+    }
+
+    /**
+     * #556 review M1/M2, on one workbook:
+     * <ul>
+     *   <li>D1: rent 4 x 15,000 and a 15,000 deposit cheque "DEPOSIT-CHQ", InstallmentNo 5,
+     *       dated the start date like rent cheque 1. The deposit is that cheque, not rent 1.</li>
+     *   <li>D2: rent 60,000, deposit 5,000 (blank method), rows of 62,600 with none of
+     *       5,000. Rent and a credit of 2,600 — the deposit is the generated row, not
+     *       "in the sheet and 2,400 short".</li>
+     *   <li>D3 (the client probe's shape): rent 60,000, admin 1,500, no deposit; rows of
+     *       13,300 and 5 x 10,000. The fee rides on the 13,300 cheque (MIXED) and the
+     *       rest is a 1,800 credit; nothing is generated, so it posts.</li>
+     * </ul>
+     */
+    @Test
+    void aDepositChequeLikeARentCheque_andAnInexactSheetWithNoDepositRow() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate start = nextMonth();
+        addRow(wb.getSheet("Properties"), "Tower A", "", "DUBAI", "Test Street", "RESIDENTIAL", "");
+        for (String u : List.of("D1", "D2", "D3")) {
+            addRow(wb.getSheet("Units"), "Tower A", "", u, "BHK1", "760", "60000");
+            addRow(wb.getSheet("Renters"), "Test Tenant " + u, "", "test-" + u.toLowerCase() + "@example.com",
+                    "+97150123" + (4200 + u.charAt(1)));
+        }
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D1", "test-d1@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "15000", "4", "CHEQUE", "", "", "", "",
+                "", "", "", "", "CHEQUE", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 4; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 3L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D1", "test-d1@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D1-" + n, "FAB", "15000", "CHEQUE", "302620122", "0101234567001");
+        }
+        addRow(wb.getSheet("Cheques"), "Tower A", "D1", "test-d1@example.com", "5", start.toString(),
+                start.toString(), "DEPOSIT-CHQ", "FAB", "15000", "CHEQUE", "302620122", "0101234567001");
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D2", "test-d2@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "5000", "2", "CHEQUE", "", "", "", "",
+                "", "", "", "", "", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 2; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 6L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D2", "test-d2@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D2-" + n, "FAB", "31300", "CHEQUE", "302620122", "0101234567001");
+        }
+
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D3", "test-d3@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "0", "6", "CHEQUE", "", "", "1500", "",
+                "", "", "", "", "", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 6; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 2L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D3", "test-d3@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D3-" + n, "FAB", n == 1 ? "13300" : "10000", "CHEQUE", "302620122",
+                    "0101234567001");
+        }
+
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("difference 2,600.00 over").contains("difference 1,800.00 over");
+        tx.executeWithoutResult(s -> {
+            Lease d3 = leasesByUnit().get("D3");
+            assertThat(d3.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(d3.getAcceptedChequeDifference()).isEqualByComparingTo("1800");
+            List<Cheque> grid3 = cheques.findByLease_IdOrderBySeqNoAsc(d3.getId());
+            assertThat(grid3).hasSize(6).allSatisfy(c -> assertThat(c.getChequeNumber()).startsWith("TA-D3-"));
+            assertThat(grid3).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("13300");
+                        assertThat(c.getNarration()).isEqualTo("Rent - 1st Installment | Admin");
+                    });
+        });
+        UUID d2 = tx.execute(s -> {
+            Map<String, Lease> byUnit = leasesByUnit();
+            Lease d1 = byUnit.get("D1");
+            assertThat(d1.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(d1.getAcceptedChequeDifference()).isNull();
+            List<Cheque> grid1 = cheques.findByLease_IdOrderBySeqNoAsc(d1.getId());
+            assertThat(grid1).hasSize(5);
+            assertThat(grid1).filteredOn(c -> "DEPOSIT-CHQ".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> assertThat(c.getRowKind())
+                            .isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT));
+            assertThat(grid1).filteredOn(c -> "TA-D1-1".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> {
+                        assertThat(c.getRowKind()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+                        assertThat(c.getNarration()).isEqualTo("Rent - 1st Installment");
+                    });
+
+            Lease lease2 = byUnit.get("D2");
+            assertThat(lease2.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(lease2.getAcceptedChequeDifference()).isEqualByComparingTo("2600");
+            List<Cheque> grid2 = cheques.findByLease_IdOrderBySeqNoAsc(lease2.getId());
+            assertThat(kindTotal(grid2, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT))
+                    .isEqualByComparingTo("62600");
+            assertThat(grid2).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("5000");
+                        assertThat(c.getChequeNumber()).as("generated, not a sheet row").isNull();
+                    });
+            assertTrialBalanceBalances();
+            return lease2.getId();
+        });
+        assertThat(settlements.statement(d2).receivableBalance()).isEqualByComparingTo("-2600");
+    }
+
+    /**
+     * A commercial lease: 5% VAT on the rent and on the admin fee, both in the cheques.
+     * The fee's cheque carries the fee's VAT and the rent cheques the rent's.
+     */
+    @Test
+    void vatOnRentAndOnTheAdminFee_bothInTheCheques_posts() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate start = nextMonth();
+        addRow(wb.getSheet("Properties"), "Tower B", "", "DUBAI", "Test Street", "COMMERCIAL", "");
+        addRow(wb.getSheet("Units"), "Tower B", "", "B1", "OFFICE", "2000", "100000");
+        addRow(wb.getSheet("Renters"), "Test Tenant B1", "", "test-b1@example.com", "+971501234201");
+        addRow(wb.getSheet("Leases"), "Tower B", "", "B1", "test-b1@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "100000", "10000", "2", "CHEQUE", "", "", "1000", "",
+                "", "", "", "", "CASH", today().toString(), "ACTIVE", "", "", "", "");
+        int n = 1;
+        for (String amount : List.of("1050", "52500", "52500")) {
+            LocalDate d = start.plusMonths(n == 1 ? 0 : (n - 2) * 6L);
+            addRow(wb.getSheet("Cheques"), "Tower B", "B1", "test-b1@example.com", String.valueOf(n), d.toString(),
+                    d.toString(), "TB-B1-" + n, "FAB", amount, "CHEQUE", "302620122", "0101234567001");
+            n++;
+        }
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        tx.executeWithoutResult(s -> {
+            Lease b1 = leasesByUnit().get("B1");
+            assertThat(b1.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(rentLine(b1).getNetAmount()).isEqualByComparingTo("100000");
+            List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(b1.getId());
+            assertThat(grid.stream().map(Cheque::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .as("105,000 rent + 1,050 fee + 10,000 cash deposit").isEqualByComparingTo("116050");
+            assertThat(grid).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE)
+                    .singleElement().satisfies(c -> assertThat(c.getAmount()).isEqualByComparingTo("1050"));
+            assertTrialBalanceBalances();
+        });
+    }
+
+    /** A Tower A contract: rent 60,000 in two terms, 5,000 deposit, the cheques of {@code amounts} from the start. */
+    private static void coverLease(Workbook wb, LocalDate start, String unit, String rentVat, String depositMethod,
+                                   String... amounts) {
+        String email = "test-" + unit.toLowerCase() + "@example.com";
+        addRow(wb.getSheet("Leases"), "Tower A", "", unit, email, start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "5000", "2", "CHEQUE", "", "", "1000", "",
+                rentVat, "", "", "", depositMethod, today().toString(), "ACTIVE", "", "", "", "");
+        int n = 1;
+        LocalDate due = start;
+        for (String amount : amounts) {
+            addRow(wb.getSheet("Cheques"), "Tower A", unit, email, String.valueOf(n), due.toString(), due.toString(),
+                    "TA-" + unit + "-" + n, "FAB", amount, "CHEQUE", "302620122", "0101234567001");
+            // The deposit and fee cheques are dated at signing; the rent six months apart.
+            if (n >= amounts.length - 1) due = due.plusMonths(6);
+            n++;
+        }
+    }
+
     private Map<String, Lease> leasesByUnit() {
         return leases.findAll().stream()
                 .filter(l -> tenantId.equals(l.getTenantId()))
@@ -675,20 +1146,6 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             "SecurityDepositVatApplicable", "ParkingRemoteVatApplicable", "DepositPaymentMethod",
             "AgreementDate", "Status", "BookingDeposit_Amount", "BookingDeposit_Number",
             "BookingDeposit_Date", "BookingDeposit_Bank", "BookingDeposit_RoutingNo", "BookingDeposit_AccountNo"};
-
-    /** 101 as a tenancy already running: started on {@code started}, signed ten days before it. */
-    private static void retime101(Workbook wb, LocalDate started) {
-        Row lease = wb.getSheet("Leases").getRow(1);
-        lease.getCell(4).setCellValue(started.toString());
-        lease.getCell(5).setCellValue(started.plusYears(1).minusDays(1).toString());
-        lease.getCell(19).setCellValue(started.minusDays(10).toString());
-        Sheet cheques = wb.getSheet("Cheques");
-        for (int r = 1; r <= 4; r++) {
-            String date = started.plusMonths(3L * (r - 1)).toString();
-            cheques.getRow(r).getCell(4).setCellValue(date);
-            cheques.getRow(r).getCell(5).setCellValue(date);
-        }
-    }
 
     /**
      * A second, COMMERCIAL property with one office let for 100,000 a year plus 5%

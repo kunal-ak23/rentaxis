@@ -443,3 +443,5 @@ databaseChangeLog:
       file: db/changelog/changesets/226-settlement-termination-figures.yaml
   - include:
       file: db/changelog/changesets/227-property-building-archive-and-deletion-log.yaml
+  - include:
+      file: db/changelog/changesets/228-lease-accepted-cheque-difference.yaml

@@ -1083,6 +1083,12 @@ public class LeaseService {
         // cheque numbers and banks the user typed.
         if (!chequeBasisBefore.equals(chequeBasis(savedLease))) {
             deleteDraftCheques(savedLease.getId());
+            // #556 review I1: the grid an import accepted with a difference is gone, and
+            // the next one is cut from these lines, so the difference goes with it.
+            if (savedLease.getAcceptedChequeDifference() != null) {
+                savedLease.setAcceptedChequeDifference(null);
+                savedLease = leaseRepository.save(savedLease);
+            }
         }
 
         recordEvent(savedLease, LeaseStatus.DRAFT, LeaseStatus.DRAFT, "Lease updated");
@@ -2866,6 +2872,7 @@ public class LeaseService {
         dto.setInstallmentDistribution(lease.getInstallmentDistribution());
         dto.setPaymentMethod(lease.getPaymentMethod());
         dto.setDepositPaymentMethod(lease.getDepositPaymentMethod());
+        dto.setAcceptedChequeDifference(lease.getAcceptedChequeDifference());
         dto.setPaymentReferenceNumber(lease.getPaymentReferenceNumber());
         Property property = lease.getUnit().getProperty();
         dto.setPropertyId(property.getId());

@@ -270,13 +270,15 @@ class PortfolioImportServiceTest {
     }
 
     @Test
-    void vatToggle_invalidBool_isError() {
+    void vatToggle_invalidBool_isAWarning_notAnError() {
+        // Client report, 15 Dec 2026 (coordinator ruling): ignored, the property type decides.
         Workbook wb = buildLegacyWorkbook();
         setCell(wb, "Leases", 1, "RentVatApplicable", "maybe");
 
-        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        var result = service.validateAll(wb);
 
-        assertThat(errors).anySatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
+        assertThat(result.errors()).noneSatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
+        assertThat(result.warnings()).anySatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
     }
 
     @Test
@@ -335,7 +337,7 @@ class PortfolioImportServiceTest {
     }
 
     @Test
-    void chequesSheet_sumNotEqualTotalRent_isError() {
+    void chequesSheet_sumNotEqualTotalRent_isImportedAsGivenWithAWarning() {
         Workbook wb = buildLegacyWorkbook();
         addChequesSheet(wb);
         // legacy lease has RentAmount=60000 → expect cheques to sum to 60000.
@@ -344,15 +346,18 @@ class PortfolioImportServiceTest {
         addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
                 "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "20000", "CHEQUE");
 
-        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        var result = service.validateAll(wb);
 
-        assertThat(errors).anySatisfy(e -> {
+        // Changeset 228 (Kunal's ruling, 15 Dec 2026): imported as given, said in the dry run.
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(e -> {
             // On the contract's row (partial import drops the contract with its cheques).
             assertThat(e.getSheet()).isEqualTo("Leases");
             assertThat(e.getRow()).isEqualTo(2);
             assertThat(e.getField()).isEqualTo("Cheques");
             assertThat(e.getMessage()).contains("do not match its rent")
-                    .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short");
+                    .contains("rent total 60,000.00, Cheques rows add up to 40,000.00, difference 20,000.00 short")
+                    .contains("Imported as given; the difference stays on the tenant's account (a balance due of 20,000.00)");
         });
     }
 
@@ -874,31 +879,220 @@ class PortfolioImportServiceTest {
     }
 
     /**
+     * Changeset 228: the warning a sheet that does not add up gets (it is imported as
+     * given), or null when it adds up. Never a refusal.
+     */
+    static String difference(java.math.BigDecimal sum, PortfolioImportService.LeaseRowSummary lease) {
+        PortfolioImportService.SheetCheck c = PortfolioImportService.checkSheetTotal(sum, lease);
+        assertThat(c.problem()).isNull();
+        return c.notes().stream().filter(n -> n.contains("do not match")).findFirst().orElse(null);
+    }
+
+    /**
+     * Client report, 15 Dec 2026: Cheques rows that pay the admin fee as well as the
+     * rent were refused ("do not match its rent"). They are the rent and the fee now.
+     */
+    @Test
+    void chequesThatPayRentAndTheAdminFee_areAccepted_andSaySo() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "AdminFee", "1000");
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "31000", "CHEQUE");
+        addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
+                "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "30000", "CHEQUE");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(w -> {
+            assertThat(w.getField()).isEqualTo("Cheques");
+            assertThat(w.getMessage()).contains("add up to 61,000.00, which is rent + admin fee");
+        });
+    }
+
+    /**
+     * Client report, 15 Dec 2026 (coordinator ruling): a figure typed in a
+     * *VatApplicable column is a warning, never an error; the property type decides.
+     */
+    @Test
+    void aFigureInRentVatApplicable_isAWarningAndThePropertyTypeDecides() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "RentVatApplicable", "56800");
+        setCell(wb, "Leases", 1, "AdminFeeVatApplicable", "abc");
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getField()).isEqualTo("RentVatApplicable");
+            assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+            assertThat(w.getMessage()).isEqualTo("RentVatApplicable should be Yes/No; '56800' was ignored, so VAT on"
+                    + " rent follows the property type (residential: no VAT)");
+        });
+        assertThat(result.warnings()).anySatisfy(w -> assertThat(w.getField()).isEqualTo("AdminFeeVatApplicable"));
+    }
+
+    /** Today, fixed: 15 Dec 2026 in Dubai. */
+    private void onTheFifteenth() {
+        service.setClock(java.time.Clock.fixed(java.time.Instant.parse("2026-12-15T08:00:00Z"),
+                java.time.ZoneId.of("Asia/Dubai")));
+    }
+
+    /** The legacy fixture as Tower A, let to test@example.com. */
+    private static Workbook towerA() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Properties", 1, "PropertyName", "Tower A");
+        setCell(wb, "Units", 1, "PropertyName", "Tower A");
+        setCell(wb, "Renters", 1, "Name", "Test Tenant");
+        setCell(wb, "Renters", 1, "Email", "test@example.com");
+        setCell(wb, "Leases", 1, "PropertyName", "Tower A");
+        setCell(wb, "Leases", 1, "RenterEmail", "test@example.com");
+        addChequesSheet(wb);
+        return wb;
+    }
+
+    private static void towerACheque(Workbook wb, int n, String date, String amount, String method, String status) {
+        addChequeRow(wb, n, "Tower A", "101", "test@example.com", String.valueOf(n), date, date, "TA-" + n, "FAB",
+                amount, method);
+        setCell(wb, "Cheques", n, "Status", status);
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a Cheques row dated before today with no Status is
+     * taken as cleared when the contract posts — said once per contract, with the way
+     * to say otherwise. A Status says what the bank did, and is not counted.
+     */
+    @Test
+    void pastDatedRowsAreTakenAsCleared_saidOncePerContract_andAStatusSaysOtherwise() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
+        towerACheque(wb, 1, "2026-01-01", "15000", "CHEQUE", "");
+        towerACheque(wb, 2, "2026-04-01", "15000", "CHEQUE", "BOUNCED");
+        towerACheque(wb, 3, "2026-07-01", "15000", "CHEQUE", "in hand");
+        towerACheque(wb, 4, "2026-12-20", "15000", "CHEQUE", "DEPOSITED");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).filteredOn(w -> w.getMessage().contains("taken as cleared"))
+                .singleElement().satisfies(w -> {
+                    assertThat(w.getSheet()).isEqualTo("Leases");
+                    assertThat(w.getRow()).isEqualTo(2);
+                    assertThat(w.getMessage()).isEqualTo("1 past-dated cheque taken as cleared; add a Status column to"
+                            + " the Cheques sheet (CLEARED, DEPOSITED, BOUNCED or IN_HAND) to mark any that bounced"
+                            + " or are still held");
+                });
+
+        // A draft contract is not posted, so nothing is taken as cleared.
+        setCell(wb, "Leases", 1, "Status", "DRAFT");
+        assertThat(service.validateAll(wb).warnings()).noneSatisfy(w -> assertThat(w.getMessage())
+                .contains("taken as cleared"));
+    }
+
+    /** A Status the import cannot act on is refused on its row, with what it may be. */
+    @Test
+    void aStatusItCannotActOn_isAnErrorOnItsRow() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
+        towerACheque(wb, 1, "2026-01-01", "15000", "CHEQUE", "PAID");
+        towerACheque(wb, 2, "2026-04-01", "15000", "CASH", "BOUNCED");
+        towerACheque(wb, 3, "2026-07-01", "15000", "CHEQUE", "");
+        towerACheque(wb, 4, "2026-12-20", "15000", "CHEQUE", "CLEARED");
+
+        var errors = service.validateAll(wb).errors();
+
+        assertThat(errors).filteredOn(e -> "Status".equals(e.getField()))
+                .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getMessage)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(2, "Status must be CLEARED, DEPOSITED, BOUNCED or IN_HAND,"
+                                + " or blank; 'PAID' is not one"),
+                        org.assertj.core.groups.Tuple.tuple(3, "A CASH payment is never banked, so it cannot be"
+                                + " BOUNCED; a payment that arrived is CLEARED"),
+                        org.assertj.core.groups.Tuple.tuple(5, "This row is dated 2026-12-20, after today (2026-12-15):"
+                                + " it cannot have cleared yet. Leave Status blank or IN_HAND."));
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a deposit no Cheques row pays, with DepositPaymentMethod
+     * blank, is taken as received in cash and flagged — no longer a generated cheque that
+     * leaves the contract a draft. Named as a cheque, it still is one.
+     */
+    @Test
+    void aDepositNoRowPaysAndNoMethodNames_isTakenAsCash_andSaysSo() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "AdminFee", "1000");
+        towerACheque(wb, 1, "2026-01-01", "31000", "CHEQUE", "");
+        towerACheque(wb, 2, "2026-07-01", "30000", "CHEQUE", "");
+
+        var warnings = service.validateAll(wb).warnings();
+
+        assertThat(warnings).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getMessage()).isEqualTo("Security deposit assumed received in cash at import — confirm:"
+                    + " DepositPaymentMethod is blank and no Cheques row pays the security deposit (5,000.00), so it is"
+                    + " recorded as paid in cash, and the contract carries a note to confirm it.");
+        });
+        assertThat(warnings).noneSatisfy(w -> assertThat(w.getMessage()).contains("do not include"));
+
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CHEQUE");
+        var named = service.validateAll(wb).warnings();
+        assertThat(named).noneSatisfy(w -> assertThat(w.getMessage()).contains("assumed received in cash"));
+        assertThat(named).anySatisfy(w -> assertThat(w.getMessage())
+                .contains("do not include the security deposit (5,000.00)"));
+    }
+
+    /** The template's Cheques sheet carries the Status column, its values and its help. */
+    @Test
+    void theTemplatesChequesSheetHasAStatusColumnWithHelp() throws Exception {
+        byte[] template = new PortfolioTemplateService().generateTemplate();
+        try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(template))) {
+            Sheet cheques = wb.getSheet("Cheques");
+            Cell status = cheques.getRow(0).getCell(12);
+            assertThat(status.getStringCellValue()).isEqualTo("Status");
+            assertThat(status.getCellComment().getString().getString())
+                    .contains("taken as cleared").contains("IN_HAND");
+            assertThat(cheques.getDataValidations()).anySatisfy(v -> assertThat(
+                    v.getValidationConstraint().getExplicitListValues())
+                    .containsExactly("CLEARED", "DEPOSITED", "BOUNCED", "IN_HAND"));
+        }
+    }
+
+    /**
      * PR #344 review I1/I2/I3: the Cheques-sheet total is checked exactly, against
      * the rent including VAT when the rent carries it, and for MonthlyRent against
      * any rent whose monthly share rounds to the typed figure.
      */
     @Test
-    void sheetTotalProblem_isExact_vatInclusive_andAcceptsTheMonthlyRounding() {
+    void sheetTotal_isExact_vatInclusive_andAcceptsTheMonthlyRounding() {
         java.util.function.BiFunction<String, Boolean, PortfolioImportService.LeaseRowSummary> byAmount =
                 (rent, vat) -> new PortfolioImportService.LeaseRowSummary("CHEQUE", new java.math.BigDecimal(rent),
                         java.time.LocalDate.of(2027, 1, 1), java.time.LocalDate.of(2027, 12, 31), null, 12, vat);
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("72000"), byAmount.apply("72000", false)))
+        assertThat(difference(new java.math.BigDecimal("72000"), byAmount.apply("72000", false)))
                 .isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("71999.99"), byAmount.apply("72000", false)))
+        assertThat(difference(new java.math.BigDecimal("71999.99"), byAmount.apply("72000", false)))
                 .contains("rent total 72,000.00, Cheques rows add up to 71,999.99, difference 0.01 short");
         // VAT on rent: the cheques carry it.
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("105000"), byAmount.apply("100000", true)))
+        assertThat(difference(new java.math.BigDecimal("105000"), byAmount.apply("100000", true)))
                 .isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("100000"), byAmount.apply("100000", true)))
+        assertThat(difference(new java.math.BigDecimal("100000"), byAmount.apply("100000", true)))
                 .contains("105,000.00 incl. 5% VAT on rent");
 
         PortfolioImportService.LeaseRowSummary monthly = new PortfolioImportService.LeaseRowSummary("CHEQUE",
                 new java.math.BigDecimal("98000.00"), java.time.LocalDate.of(2027, 1, 1), java.time.LocalDate.of(2027, 12, 31),
                 new java.math.BigDecimal("8166.67"), 12, false);
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.04"), monthly)).isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.00"), monthly)).isNull();
-        assertThat(PortfolioImportService.sheetTotalProblem(new java.math.BigDecimal("98000.12"), monthly))
+        assertThat(difference(new java.math.BigDecimal("98000.04"), monthly)).isNull();
+        assertThat(difference(new java.math.BigDecimal("98000.00"), monthly)).isNull();
+        assertThat(difference(new java.math.BigDecimal("98000.12"), monthly))
                 .contains("MonthlyRent 8166.67 × 12 months");
     }
 

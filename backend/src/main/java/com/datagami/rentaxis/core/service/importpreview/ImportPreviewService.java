@@ -271,7 +271,10 @@ public class ImportPreviewService {
                 .filter(x -> x.getKind() == kind)
                 .orElseThrow(() -> new NotFoundException("Import preview not found"));
         ImportPlan.Preview plan = read(p.getPreview());
-        if (p.getFileBytes() == null || plan == null) {
+        // #555 review, minor 4: the file is kept 24 h; past expiresAt it is gone even
+        // before the sweep clears the bytes.
+        boolean expired = p.getExpiresAt() != null && p.getExpiresAt().isBefore(Instant.now());
+        if (expired || p.getFileBytes() == null || plan == null) {
             throw new NotFoundException("The file of this import is no longer kept; upload it again.");
         }
         return new FileAndPlan(p.getFileBytes(), plan);

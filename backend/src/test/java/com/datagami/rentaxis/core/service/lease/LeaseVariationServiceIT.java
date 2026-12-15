@@ -457,8 +457,10 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> posting.amendLines(leaseId, resend(leaseId, null, "52000"), "Rent corrected"))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("Cheque grid totals 67,000.00 but the amount to collect is 58,000.00")
-                .hasMessageContaining("confirmed cheque difference of 10,000.00 makes the rows' total 68,000.00");
+                // #556 review I1: the rows' required total first, never "totals X but the amount is X".
+                .hasMessageContaining("Cheque grid totals 67,000.00 but must total 68,000.00")
+                .hasMessageContaining("the amount to collect is 58,000.00 and the accepted cheque difference is"
+                        + " 10,000.00.");
     }
 
     /** A matched addendum keeps no difference. */

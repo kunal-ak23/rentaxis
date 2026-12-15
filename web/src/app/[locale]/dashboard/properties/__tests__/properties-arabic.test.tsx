@@ -34,7 +34,9 @@ const STATS = [{
 // are file-format and template names a user must match.
 // The CSV's optional column headers are file data, written as the file must carry them.
 const DATA = ["AED", "Excel", "xlsx", "CSV", "Properties وUnits وRenters وLeases", "Parking", "Marina Tower", "Units sheet row is bad",
-    "ParkingSpots", "DewaPremiseNo", "Status", "AreaUnit", "SQFT", "SQM"];
+    "ParkingSpots", "DewaPremiseNo", "Status", "AreaUnit", "SQFT", "SQM",
+    // The Cheques sheet's Status values, typed into the workbook as they are.
+    "Cheques", "CLEARED", "DEPOSITED", "BOUNCED", "IN_HAND"];
 // The workbook's own sheet name, as the server reports it.
 const SHEET = "Units";
 

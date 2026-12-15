@@ -128,4 +128,61 @@ describe("LeaseInteractionsPanel", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  const note = {
+    ...interactions[1],
+    id: "n1",
+    type: "NOTE",
+    direction: "INTERNAL",
+    summary: "Security deposit assumed received in cash at import — confirm",
+    outcome: null,
+    followUpDate: null,
+  };
+
+  it("a note (the import's flags) has a Clear button for an admin that deletes it; other entries do not", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: true, json: async () => ({ content: [...interactions, note] }) });
+    });
+    global.fetch = fetchMock;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<LeaseInteractionsPanel leaseId="L1" canClearNotes />);
+
+    await waitFor(() => screen.getByText(note.summary));
+    const buttons = screen.getAllByRole("button", { name: "clearNote" });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].closest("li")?.textContent).toContain(note.summary);
+
+    fireEvent.click(buttons[0]);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/proxy/v1/leases/L1/interactions/n1", { method: "DELETE" }));
+    expect(screen.queryByText("errors.clearFailed")).toBeNull();
+  });
+
+  it("offers no Clear to a role the DELETE refuses", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ content: [...interactions, note] }) });
+
+    render(<LeaseInteractionsPanel leaseId="L1" />);
+
+    await waitFor(() => screen.getByText(note.summary));
+    expect(screen.queryByRole("button", { name: "clearNote" })).toBeNull();
+  });
+
+  it("says so when the DELETE fails", async () => {
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return Promise.resolve({ ok: false, status: 403 });
+      return Promise.resolve({ ok: true, json: async () => ({ content: [...interactions, note] }) });
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<LeaseInteractionsPanel leaseId="L1" canClearNotes />);
+
+    await waitFor(() => screen.getByText(note.summary));
+    fireEvent.click(screen.getByRole("button", { name: "clearNote" }));
+
+    await waitFor(() => screen.getByText("errors.clearFailed"));
+    expect(screen.getByText(note.summary)).toBeTruthy();
+  });
 });

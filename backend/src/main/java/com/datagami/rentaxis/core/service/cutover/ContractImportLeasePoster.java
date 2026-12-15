@@ -68,13 +68,15 @@ public class ContractImportLeasePoster {
     private final com.datagami.rentaxis.domain.repository.JournalEntryRepository journals;
     private final com.datagami.rentaxis.core.service.ledger.PostingService posting;
     private final com.datagami.rentaxis.core.service.ledger.AccountResolver accountResolver;
+    private final com.datagami.rentaxis.domain.repository.LeaseInteractionRepository notes;
 
     public ContractImportLeasePoster(LeaseRepository leases, ChequeRepository cheques,
                                      LeasePostingService leasePosting, ChequeService chequeService,
                                      RecognitionService recognition, Clock clock,
                                      com.datagami.rentaxis.domain.repository.JournalEntryRepository journals,
                                      com.datagami.rentaxis.core.service.ledger.PostingService posting,
-                                     com.datagami.rentaxis.core.service.ledger.AccountResolver accountResolver) {
+                                     com.datagami.rentaxis.core.service.ledger.AccountResolver accountResolver,
+                                     com.datagami.rentaxis.domain.repository.LeaseInteractionRepository notes) {
         this.leases = leases;
         this.cheques = cheques;
         this.leasePosting = leasePosting;
@@ -84,18 +86,37 @@ public class ContractImportLeasePoster {
         this.journals = journals;
         this.posting = posting;
         this.accountResolver = accountResolver;
+        this.notes = notes;
     }
 
     /**
-     * Why a portfolio row with a cheque dated before today is left as a draft (PR
-     * #344 review C1). Shown to the landlord in the import result.
+     * What one lease's post did, for the caller's result row. {@code takenAsCleared}:
+     * the portfolio import's past-dated rows it took as cleared without the sheet
+     * saying so (Kunal's ruling, 15 Dec 2026); zero for a cut-over.
      */
-    public static final String RUNNING_TENANCY_REFUSAL = "Running tenancy with past-dated cheques — import it"
-            + " through the cut-over import (Contracts sheet), which records each cheque's status";
-
-    /** What one lease's post did, for the caller's result row. */
     public record Posted(int chequesDeposited, int chequesCleared, int chequesBounced,
-                         int recognitionEntriesPosted) {
+                         int recognitionEntriesPosted, int takenAsCleared) {
+        public Posted(int chequesDeposited, int chequesCleared, int chequesBounced, int recognitionEntriesPosted) {
+            this(chequesDeposited, chequesCleared, chequesBounced, recognitionEntriesPosted, 0);
+        }
+    }
+
+    /**
+     * What a portfolio import says of its rows' statuses (Kunal's ruling, 15 Dec 2026).
+     *
+     * @param stated   the Cheques sheet's own Status, where a row gave one
+     *                 (REGISTERED for IN_HAND).
+     * @param byDate   the rows the landlord stated without a Status — the Cheques
+     *                 sheet's and the booking cheque: dated before today, each is
+     *                 taken as cleared on its date, counted and noted on the contract.
+     */
+    public record PortfolioStatuses(java.util.Map<UUID, ChequeStatus> stated, Set<UUID> byDate) {
+        public static final PortfolioStatuses NONE = new PortfolioStatuses(java.util.Map.of(), Set.of());
+
+        public PortfolioStatuses {
+            stated = stated == null ? java.util.Map.of() : java.util.Map.copyOf(stated);
+            byDate = byDate == null ? Set.of() : Set.copyOf(byDate);
+        }
     }
 
     /**
@@ -303,29 +324,38 @@ public class ContractImportLeasePoster {
 
     /**
      * One lease of a <b>portfolio import</b> (the v1 Properties → Import Portfolio
-     * workbook) that the sheet marked ACTIVE, put on the books (gap #83).
+     * workbook) that the sheet marked ACTIVE (gap #83).
      *
      * <p>The same door and the same commit boundary as {@link #postOne}, for the
      * same reason: the fourth lease of the workbook failing to post must cost that
      * lease and nothing else, and it must leave no journals behind at all. What
-     * differs is only what the post is: no batch id (a portfolio import is not a
+     * differs is what the post is: no batch id (a portfolio import is not a
      * reversible cut-over batch, so its journals obey the period lock like any
      * interactive post), and no recognition catch-up — the nightly recognition run
-     * treats this lease exactly as it treats one posted by hand. The cheque replay
-     * is skipped, since a portfolio import never records an imported status.</p>
+     * treats this lease exactly as it treats one posted by hand.</p>
      *
-     * <p><b>So a lease with any cheque dated before today is not posted</b> (PR #344
-     * review C1). Posting registers every row as an outstanding PDC, and the v1
-     * sheet has no column saying which of a running tenancy's cheques have already
-     * been banked: the renter would be e-mailed as overdue and offered "pay now"
-     * for rent they paid months ago, and the dashboard would count that money twice.
-     * The truth is unknown here, so the lease stays DRAFT with
-     * {@link #RUNNING_TENANCY_REFUSAL}; the cut-over import is the door that
-     * records each instrument's status. Today is the app clock's (Asia/Dubai).</p>
+     * <p><b>A running tenancy</b> (Kunal's ruling, 15 Dec 2026). PR #344 review C1
+     * left a lease with any cheque dated before today as a draft: posting registers
+     * every row as an outstanding PDC, and the renter would be chased for rent paid
+     * months ago. Now each row ends where the sheet says, through the cut-over's own
+     * replay ({@link #replay}), quietly ({@link ChequeService.Replay#forPortfolioImport}):</p>
+     * <ul>
+     *   <li>a row with a Status on the Cheques sheet ends in it (IN_HAND stays a PDC);</li>
+     *   <li>a row the landlord stated without one — a Cheques row, the booking cheque —
+     *       dated before today is taken as cleared on its date: deposited and cleared
+     *       into the property's bank leaf, or received when it is cash or a transfer.
+     *       They are counted, and the contract carries a note to confirm them;</li>
+     *   <li>a cash or transfer row the import generated (a deposit paid in cash)
+     *       dated before today is received on its date;</li>
+     *   <li>anything dated today or later stays a PDC, as before.</li>
+     * </ul>
+     * <p>A transition is dated the row's own date, or its booking date when that is
+     * later (a receipt cannot settle a row before its PDR), never after today. With
+     * no bank leaf to clear into, nothing is written and the lease stays DRAFT with
+     * the reason ({@link #NO_BANK}). Today is the app clock's (Asia/Dubai).</p>
      *
      * <p>Its VAT stays on the lease's own model (INSTALMENT for a new draft): unlike
-     * a cut-over contract, this is a new tenancy whose cheques are all still to come,
-     * so no other system has declared its VAT.</p>
+     * a cut-over contract, no other system has declared its VAT.</p>
      *
      * @param importGeneratedRows the rows the import generated rather than read off
      *        the sheet — the only ones that may be registered without a number.
@@ -333,19 +363,106 @@ public class ContractImportLeasePoster {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Posted postPortfolioLease(UUID leaseId, Set<UUID> importGeneratedRows) {
-        return postAndReplay(leaseId, null, null, () -> {
-            requireNoPastDatedCheques(leaseId);
-            leasePosting.postForPortfolioImport(leaseId, importGeneratedRows);
-        });
+        return postPortfolioLease(leaseId, importGeneratedRows, PortfolioStatuses.NONE);
     }
 
-    private void requireNoPastDatedCheques(UUID leaseId) {
+    /** As {@link #postPortfolioLease(UUID, Set)}, with what the sheet said of each row's status. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Posted postPortfolioLease(UUID leaseId, Set<UUID> importGeneratedRows, PortfolioStatuses statuses) {
+        Lease lease = leases.findByIdScopedToTenant(leaseId).orElse(null);
+        if (lease == null) throw new BusinessRuleViolationException("This lease no longer exists");
+        if (!UNPOSTED.contains(lease.getStatus())) return null;
+        PortfolioStatuses said = statuses == null ? PortfolioStatuses.NONE : statuses;
         LocalDate today = LocalDate.now(clock);
-        boolean anyPast = cheques.findByLease_IdOrderBySeqNoAsc(leaseId).stream()
-                .anyMatch(c -> c.getChequeDate() != null && c.getChequeDate().isBefore(today));
-        if (anyPast) {
-            throw new BusinessRuleViolationException(RUNNING_TENANCY_REFUSAL);
+
+        // Decided on the draft grid, before anything is written.
+        java.util.Map<UUID, ChequeStatus> targets = new java.util.LinkedHashMap<>();
+        int taken = 0;
+        int toBank = 0;
+        UUID firstToBank = null;
+        for (Cheque c : cheques.findByLease_IdOrderBySeqNoAsc(leaseId)) {
+            ChequeStatus target = portfolioTarget(c, said, today);
+            targets.put(c.getId(), target);
+            if (target == ChequeStatus.CLEARED && !said.stated().containsKey(c.getId())
+                    && said.byDate().contains(c.getId())) {
+                taken++;
+            }
+            if (target == ChequeStatus.CLEARED && c.getMode() != ChequeMode.CASH) {
+                toBank++;
+                if (firstToBank == null) firstToBank = c.getId();
+            }
         }
+
+        // Where the money lands: the receipt's own resolution, read before anything is
+        // written, so a property with no bank leaf leaves the lease a draft that says so.
+        if (firstToBank != null && chequeService.settlementTarget(firstToBank).target() == null) {
+            throw new BusinessRuleViolationException(NO_BANK.formatted(toBank, toBank == 1 ? "" : "s"));
+        }
+
+        leasePosting.postForPortfolioImport(leaseId, importGeneratedRows);
+
+        ChequeService.Replay replay = ChequeService.Replay.forPortfolioImport();
+        int[] n = new int[3];
+        for (Cheque c : cheques.findByLease_IdOrderBySeqNoAsc(leaseId)) {
+            ChequeStatus target = targets.getOrDefault(c.getId(), ChequeStatus.REGISTERED);
+            LocalDate on = portfolioDate(c, today);
+            replay(c, target, on, on, on, replay, n);
+        }
+        if (taken > 0) {
+            note(lease, takenAsClearedNote(taken));
+        }
+        log.debug("Portfolio lease {} posted: {} deposited, {} cleared ({} taken as cleared by date), {} bounced",
+                leaseId, n[0], n[1], taken, n[2]);
+        return new Posted(n[0], n[1], n[2], 0, taken);
+    }
+
+    /** Why a lease whose past-dated rows would clear into no bank stays a draft. */
+    public static final String NO_BANK = "%d past-dated cheque%s would be taken as cleared, but this property has no"
+            + " bank account to receive them into. Set up a bank account for it (Bank reconciliation), or mark those"
+            + " rows IN_HAND in the Cheques sheet's Status column, then post the contract.";
+
+    /** The contract's note for the rows taken as cleared; staff clear it once checked. */
+    public static String takenAsClearedNote(int n) {
+        return n + " past-dated cheque" + (n == 1 ? " was" : "s were") + " taken as cleared at import, each on its"
+                + " date — confirm none bounced or is still held";
+    }
+
+    /**
+     * A staff-only note on the contract's Activity tab (lease interactions), which staff
+     * can clear. A system note: {@code created_by} is a user's id (fk_interaction_user),
+     * and the import's caller need not be one.
+     */
+    private void note(Lease lease, String text) {
+        com.datagami.rentaxis.domain.entity.LeaseInteraction i = new com.datagami.rentaxis.domain.entity.LeaseInteraction();
+        i.setTenantId(lease.getTenantId());
+        i.setLease(lease);
+        i.setType(com.datagami.rentaxis.domain.entity.enums.InteractionType.NOTE);
+        i.setDirection(com.datagami.rentaxis.domain.entity.enums.InteractionDirection.INTERNAL);
+        i.setOccurredAt(java.time.Instant.now(clock));
+        i.setSummary(text);
+        notes.save(i);
+    }
+
+    /** Where one row of a portfolio import ends: see {@link #postPortfolioLease(UUID, Set, PortfolioStatuses)}. */
+    static ChequeStatus portfolioTarget(Cheque c, PortfolioStatuses said, LocalDate today) {
+        ChequeStatus stated = said.stated().get(c.getId());
+        if (stated != null) return stated;
+        boolean past = c.getChequeDate() != null && c.getChequeDate().isBefore(today);
+        if (!past) return ChequeStatus.REGISTERED;
+        return said.byDate().contains(c.getId()) || c.getMode() != ChequeMode.PDC
+                ? ChequeStatus.CLEARED : ChequeStatus.REGISTERED;
+    }
+
+    /**
+     * The day a portfolio row's transition is dated: the row's date, or its booking
+     * date when that is later (a receipt cannot settle a row before its PDR debited
+     * the receivable), never after today.
+     */
+    static LocalDate portfolioDate(Cheque c, LocalDate today) {
+        LocalDate on = c.getChequeDate() != null ? c.getChequeDate() : today;
+        LocalDate booked = c.getPostingDate();
+        if (booked != null && booked.isAfter(on) && !booked.isAfter(today)) on = booked;
+        return on.isAfter(today) ? today : on;
     }
 
     private Posted postAndReplay(UUID leaseId, UUID batchId, LocalDate recogniseThrough, Runnable post) {
@@ -389,13 +506,23 @@ public class ContractImportLeasePoster {
 
     /** One instrument replayed to the status the sheet asked for, on its own dates; counts into {@code n}. */
     private void replay(Cheque c, ChequeService.Replay replay, int[] n) {
-        switch (replayTarget(c)) {
+        replay(c, replayTarget(c), c.getImportedDepositedOn(), c.getImportedClearedOn(), c.getImportedBouncedOn(),
+                replay, n);
+    }
+
+    /**
+     * One instrument taken to {@code target} on the dates given — the cut-over's
+     * imported dates, or a portfolio row's own date.
+     */
+    private void replay(Cheque c, ChequeStatus target, LocalDate depositedOn, LocalDate clearedOn,
+                        LocalDate bouncedOn, ChequeService.Replay replay, int[] n) {
+        switch (target) {
             case REGISTERED -> {
                 // The lease post already registered it and wrote its PDR; the
                 // spreadsheet says nothing else happened to this instrument.
             }
             case DEPOSITED -> {
-                chequeService.deposit(c.getId(), on(c.getImportedDepositedOn()), replay);
+                chequeService.deposit(c.getId(), on(depositedOn), replay);
                 n[0]++;
             }
             case CLEARED -> {
@@ -404,13 +531,13 @@ public class ContractImportLeasePoster {
                     // is the sheet's, or the day it cleared when PACT exported only
                     // that — ContractImportValidator.depositedOnFor owns that rule
                     // and wrote this column with it.
-                    chequeService.deposit(c.getId(), on(c.getImportedDepositedOn()), replay);
-                    chequeService.clear(c.getId(), on(c.getImportedClearedOn()), replay);
+                    chequeService.deposit(c.getId(), on(depositedOn), replay);
+                    chequeService.clear(c.getId(), on(clearedOn), replay);
                 } else {
                     // Cash and transfers are received straight to CLEARED and never
                     // go near a bank; ChequeService.requireDepositable refuses to
                     // deposit one.
-                    chequeService.receive(c.getId(), on(c.getImportedClearedOn()), replay);
+                    chequeService.receive(c.getId(), on(clearedOn), replay);
                 }
                 n[1]++;
             }
@@ -418,12 +545,12 @@ public class ContractImportLeasePoster {
                 // Never via CLEARED: a cleared cheque does not bounce (ruling
                 // 2026-11-10), and the validator refuses a BOUNCED row with a
                 // ClearedDate.
-                chequeService.deposit(c.getId(), on(c.getImportedDepositedOn()), replay);
-                chequeService.bounce(c.getId(), on(c.getImportedBouncedOn()), replay);
+                chequeService.deposit(c.getId(), on(depositedOn), replay);
+                chequeService.bounce(c.getId(), on(bouncedOn), replay);
                 n[2]++;
             }
             default -> throw new BusinessRuleViolationException(
-                    "Cheque " + label(c) + " asks to be imported as " + c.getImportedStatus()
+                    "Cheque " + label(c) + " asks to be imported as " + target
                             + ", which the replay cannot reach from a new contract");
         }
     }

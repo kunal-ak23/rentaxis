@@ -91,6 +91,16 @@ public class Lease extends BaseTenantEntity {
     @Column(name = "deposit_payment_method", length = 20)
     private PaymentMethod depositPaymentMethod = PaymentMethod.CHEQUE;
 
+    /**
+     * Changeset 228 (client report, 15 Dec 2026): a portfolio-import contract whose
+     * Cheques rows did not add up to what it collects, imported as given. Cheques minus
+     * the contract's gross, signed (positive over, negative short); null when they
+     * matched. Every check of the grid against the lines expects the lines' gross plus
+     * this, and the difference stays on the tenant's receivable.
+     */
+    @Column(name = "accepted_cheque_difference", precision = 14, scale = 2)
+    private java.math.BigDecimal acceptedChequeDifference;
+
     @Column(name = "payment_reference_number")
     private String paymentReferenceNumber;
 

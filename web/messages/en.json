@@ -306,6 +306,7 @@
     "templateDownloadFailed": "Failed to download template. Please try again.",
     "dropXlsx": "Drop .xlsx file here or click to browse",
     "portfolioSheets": "Sheets: Properties, Units, Tenants, Tenancy Contracts (optional: Parking)",
+    "portfolioChequesStatusHelp": "Cheques sheet: a row dated before today is taken as cleared on its date when the contract is posted. Add a Status column (CLEARED, DEPOSITED, BOUNCED or IN_HAND) to say otherwise.",
     "fileSizeKb": "{size} KB",
     "uploading": "Uploading...",
     "uploadAndImport": "Upload & Import",
@@ -1452,6 +1453,7 @@
     "followUpDueBadge": "{count} follow-ups due",
     "cannotEditSystemEntry": "System entries cannot be edited",
     "confirmDelete": "Delete this interaction?",
+    "clearNote": "Clear",
     "fields": {
       "type": "Type",
       "direction": "Direction",
@@ -1472,7 +1474,8 @@
     "errors": {
       "summaryRequired": "Summary is required.",
       "saveFailed": "Failed to log interaction.",
-      "loadFailed": "Failed to load interactions."
+      "loadFailed": "Failed to load interactions.",
+      "clearFailed": "The note could not be cleared. Only a company admin can clear notes; try again."
     }
   },
   "followUpsWidget": {
@@ -3009,6 +3012,9 @@
     "draftSavedGenerateCheques": "Draft saved. Generate the cheque grid, then review and post.",
     "cancel": "Cancel",
     "noPenalties": "No penalties raised against this contract.",
+    "amendAcceptedDifference": "The cheques were imported with an accepted difference of {amount} from the contract, which they keep.",
+    "acceptedDifferenceDraft": "Imported with an accepted cheque difference of {amount}: the cheques total the contract plus this, and it stays on the tenant’s account. Saving a corrected grid with a different total, or regenerating it, drops the difference.",
+    "acceptedDifferencePosted": "Accepted cheque difference of {amount}, recorded at import: the cheques total the contract plus this, and it stays on the tenant’s account.",
     "amendCannotReprice": "An amendment redistributes the contract value between the lines; it cannot change the total. To charge more, use Add charge — it posts an addendum for the new charge alone.",
     "lineRecognition": {
       "RENT_LIKE": "Deferred — earned over the term",
@@ -6297,6 +6303,7 @@
     "willBeAddedCounts": "{create} new · {reuse} existing",
     "willBeAddedTotal": "{count, plural, one {# row} other {# rows}} will be added",
     "alreadyInSystem": "{count, plural, one {# row is} other {# rows are}} already in the system and will not be added again. Nothing to fix.",
+    "emptyRows": "{count, plural, one {# row has} other {# rows have}} nothing to import (a vacant unit's empty contract or cheque row). Nothing to fix.",
     "willNotBeAdded": "Will not be added (fix and re-upload)",
     "willNotBeAddedCount": "{count, plural, =0 {Every row can be added.} one {# row will not be added} other {# rows will not be added}}",
     "dependentHint": "Greyed rows have no error of their own: they need a row that is not added. Fixing that row fixes them too.",

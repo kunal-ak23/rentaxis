@@ -183,6 +183,29 @@ class PartialImportTest {
         }
     }
 
+    /** #555 review, minor 7: the download in Arabic — the header, the kept-row note and the coded reasons. */
+    @Test
+    void theDownloadSpeaksArabicWhereItCan() throws Exception {
+        Workbook wb = portfolio();
+        List<ImportErrorDTO> why = PartialImport.spread(PartialImport.graph(wb),
+                new LinkedHashSet<>(List.of(r("Units", 4))), List.of(r("Units", 4)));
+        assertThat(PartialImport.reasonText(why.get(0), true))
+                .isEqualTo("لم يُضف: يحتاج إلى السطر 4 من Units، وهذا السطر لم يُضف.");
+        assertThat(PartialImport.reasonText(why.get(0), false)).isEqualTo(why.get(0).getMessage());
+        ImportErrorDTO own = new ImportErrorDTO("Units", 4, "UnitType", "UnitType is not one of the unit types");
+        assertThat(PartialImport.reasonText(own, true)).as("no Arabic for the validator's own sentence")
+                .isEqualTo("UnitType is not one of the unit types");
+
+        Map<Ref, String> notAdded = new LinkedHashMap<>();
+        notAdded.put(r("Tenancy Contracts", 3), "RentAmount: must be numeric");
+        byte[] file = PartialImport.notAddedWorkbook(portfolio(), notAdded, true);
+        try (Workbook out = new XSSFWorkbook(new ByteArrayInputStream(file))) {
+            Row header = out.getSheet("Units").getRow(0);
+            assertThat(SheetCells.getCellString(header, 7)).isEqualTo("السبب");
+            assertThat(SheetCells.getCellString(out.getSheet("Units").getRow(1), 7)).startsWith("استُورد أو كان موجودًا");
+        }
+    }
+
     /** Each data row: PropertyName, UnitNumber, RenterEmail / Email (where the sheet has them), Reason. */
     private static List<List<String>> rows(Sheet s) {
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(s);

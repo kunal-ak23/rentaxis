@@ -167,11 +167,31 @@ public class ChequeService {
      * <p>{@code null} everywhere a user is driving. Every public no-{@code Replay}
      * overload below is that door.</p>
      */
-    public record Replay(UUID batchId) {
+    public record Replay(UUID batchId, boolean portfolioImport) {
         public Replay {
-            if (batchId == null) {
+            if (batchId == null && !portfolioImport) {
                 throw new IllegalArgumentException("A replay must name the import batch it belongs to");
             }
+            if (batchId != null && portfolioImport) {
+                throw new IllegalArgumentException("A portfolio import is not a cut-over batch");
+            }
+        }
+
+        public Replay(UUID batchId) {
+            this(batchId, false);
+        }
+
+        /**
+         * Kunal's ruling, 15 Dec 2026: a <b>portfolio import</b> (Properties → Import
+         * Portfolio) records the cheques of a running tenancy that were banked before
+         * the import, so the renter is not told about them again and no late fee is
+         * proposed — the replay's quiet. It is not a cut-over batch: its journals carry
+         * no batch id, so the period lock applies to them as to the contract's own
+         * post, and a receipt lands where a live one would ({@code reconcilableLeaf}:
+         * the property's bank leaf a bank account owns, the default bank account's).
+         */
+        public static Replay forPortfolioImport() {
+            return new Replay(null, true);
         }
 
         /** The batch id to stamp on a journal, or null when this is an ordinary action. */
@@ -1836,7 +1856,7 @@ public class ChequeService {
                         ? account(debitAccountId)
                         : requireOwnedIfBank(settlementAccount(debitAccountId, cheque.getProperty())))
                 : requireSettlementAccount(cheque.getDebitAccount());
-        if (debitAccountId == null && replay == null && !accountChosen) {
+        if (debitAccountId == null && (replay == null || replay.portfolioImport()) && !accountChosen) {
             debit = reconcilableLeaf(debit, cheque);
         }
         // No resolveOrNull fallback and no try/catch: when the row names no account

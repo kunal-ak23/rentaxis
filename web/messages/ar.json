@@ -306,6 +306,7 @@
     "templateDownloadFailed": "تعذّر تنزيل النموذج. يُرجى المحاولة مرة أخرى.",
     "dropXlsx": "أفلت ملف xlsx هنا أو انقر للاستعراض",
     "portfolioSheets": "أوراق المصنف: Properties وUnits وRenters وLeases (اختياري: Parking)",
+    "portfolioChequesStatusHelp": "ورقة Cheques: الصف المؤرخ قبل اليوم يُعتبر مُحصَّلاً في تاريخه عند ترحيل العقد. أضف عمود Status (CLEARED أو DEPOSITED أو BOUNCED أو IN_HAND) لتحديد غير ذلك.",
     "fileSizeKb": "{size} ك.ب",
     "uploading": "جارٍ الرفع...",
     "uploadAndImport": "رفع واستيراد",
@@ -1452,6 +1453,7 @@
     "followUpDueBadge": "{count} متابعات مستحقة",
     "cannotEditSystemEntry": "لا يمكن تعديل الإدخالات التلقائية",
     "confirmDelete": "هل تريد حذف هذا التفاعل؟",
+    "clearNote": "إزالة",
     "fields": {
       "type": "النوع",
       "direction": "الاتجاه",
@@ -1472,7 +1474,8 @@
     "errors": {
       "summaryRequired": "الملخص مطلوب.",
       "saveFailed": "فشل تسجيل التفاعل.",
-      "loadFailed": "فشل تحميل التفاعلات."
+      "loadFailed": "فشل تحميل التفاعلات.",
+      "clearFailed": "تعذّر إزالة الملاحظة. لا يمكن إزالة الملاحظات إلا لمسؤول المؤسسة؛ حاول مرة أخرى."
     }
   },
   "followUpsWidget": {
@@ -3009,6 +3012,9 @@
     "draftSavedGenerateCheques": "تم حفظ المسودة. أنشئ جدول الشيكات ثم راجع ورحّل.",
     "cancel": "إلغاء",
     "noPenalties": "لا توجد غرامات على هذا العقد.",
+    "amendAcceptedDifference": "استُوردت الشيكات بفرق مقبول قدره {amount} عن العقد، وتحتفظ به.",
+    "acceptedDifferenceDraft": "استُورد العقد بفرق شيكات مقبول قدره {amount}: مجموع الشيكات هو قيمة العقد زائد هذا الفرق، ويبقى في حساب المستأجر. حفظ جدول مصحّح بمجموع مختلف، أو إعادة إنشائه، يلغي الفرق.",
+    "acceptedDifferencePosted": "فرق شيكات مقبول قدره {amount} سُجّل عند الاستيراد: مجموع الشيكات هو قيمة العقد زائد هذا الفرق، ويبقى في حساب المستأجر.",
     "amendCannotReprice": "التعديل يعيد توزيع قيمة العقد بين البنود ولا يغيّر إجماليها. لإضافة رسوم جديدة استخدم «إضافة رسوم» — إذ يُرحَّل ملحق للرسوم الجديدة وحدها.",
     "lineRecognition": {
       "RENT_LIKE": "مؤجَّل — يُكتسب على مدى العقد",
@@ -6297,6 +6303,7 @@
     "willBeAddedCounts": "{create} جديد · {reuse} موجود",
     "willBeAddedTotal": "{count, plural, =0 {لن يُضاف أي سطر} one {سيُضاف سطر واحد} two {سيُضاف سطران} few {ستُضاف # أسطر} many {سيُضاف # سطرًا} other {سيُضاف # سطر}}",
     "alreadyInSystem": "موجود بالفعل في النظام ولن يُضاف مرة أخرى: {count, plural, one {سطر واحد} two {سطران} few {# أسطر} many {# سطرًا} other {# سطر}}. لا حاجة لتصحيح شيء.",
+    "emptyRows": "لا شيء للاستيراد في {count, plural, one {سطر واحد} two {سطرين} few {# أسطر} many {# سطرًا} other {# سطر}} (سطر عقد أو شيك فارغ لوحدة شاغرة). لا حاجة لتصحيح شيء.",
     "willNotBeAdded": "لن يُضاف (صحّحه وأعد الرفع)",
     "willNotBeAddedCount": "{count, plural, =0 {يمكن إضافة كل الأسطر.} one {سطر واحد لن يُضاف} two {سطران لن يُضافا} few {# أسطر لن تُضاف} many {# سطرًا لن يُضاف} other {# سطر لن يُضاف}}",
     "dependentHint": "الأسطر الباهتة ليس فيها خطأ خاص بها: إنها تحتاج إلى سطر لن يُضاف. تصحيح ذلك السطر يصحّحها أيضًا.",

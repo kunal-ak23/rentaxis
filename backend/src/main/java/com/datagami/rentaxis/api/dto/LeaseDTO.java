@@ -53,6 +53,12 @@ public class LeaseDTO {
     private InstallmentDistribution installmentDistribution;
     private PaymentMethod paymentMethod;
     private PaymentMethod depositPaymentMethod;
+    /**
+     * Changeset 228: cheques minus what the contract collects, accepted at import
+     * (positive over, negative short); null when they matched. The grid is checked
+     * against the lines plus this.
+     */
+    private java.math.BigDecimal acceptedChequeDifference;
     private String paymentReferenceNumber;
     private UUID propertyId;
     private String propertyName;

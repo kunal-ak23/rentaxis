@@ -1049,6 +1049,14 @@ export default function LeaseDetailPage() {
                             <div className="space-y-2">
                                 {/* Plan A6: the whole set handed over at posting, on one receipt (staff who run cheques). */}
                                 {posted && canCheques && <ContractReceiptButton leaseId={leaseId} />}
+                                {/* Changeset 228 (#556 review I1): an imported difference between the cheques and the contract. */}
+                                {lease.acceptedChequeDifference ? (
+                                    <p data-testid="lease-accepted-difference"
+                                       className="rounded-[var(--radius-md)] border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                                        {t(drafting ? "acceptedDifferenceDraft" : "acceptedDifferencePosted",
+                                            { amount: fmtAmount(lease.acceptedChequeDifference) })}
+                                    </p>
+                                ) : null}
                                 <ChequeGrid
                                     cheques={cheques}
                                     leaseId={leaseId}
@@ -1306,7 +1314,7 @@ export default function LeaseDetailPage() {
                 {tab === "activity" && (
                     <div className="space-y-4">
                         <LeaseSection id="interactions" title={tA("sectionInteractions")} defaultOpen={true} forceOpen={focus.section === "interactions"} focusSeq={focus.seq}>
-                            <LeaseInteractionsPanel leaseId={leaseId} />
+                            <LeaseInteractionsPanel leaseId={leaseId} canClearNotes={hasRole(userRole, ["SUPER_ADMIN", "TENANT_ADMIN"])} />
                         </LeaseSection>
                         <LeaseSection id="maintenance" title={tA("sectionMaintenance")} defaultOpen={true} forceOpen={focus.section === "maintenance"} focusSeq={focus.seq}>
                             <div className="bg-surface rounded-xl border border-border">

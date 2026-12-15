@@ -328,6 +328,12 @@ export type LeaseDetail = {
   installmentDistribution: InstallmentDistribution | null;
   paymentMethod: PaymentMethod | null;
   depositPaymentMethod: PaymentMethod | null;
+  /**
+   * Changeset 228: cheques minus what the contract collects, accepted at import
+   * (positive over, negative short); missing or null when they matched. An amendment's
+   * grid check expects the lines plus this, as the server's does.
+   */
+  acceptedChequeDifference?: number | null;
   paymentReferenceNumber: string | null;
   propertyId: string | null;
   propertyName: string | null;

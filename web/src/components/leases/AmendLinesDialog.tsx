@@ -90,7 +90,9 @@ export default function AmendLinesDialog({ open, lease, cheques, chargeTypes, on
 
     const totals = totalsOf(rows, chargeTypes);
     const chequeTotal = cheques.reduce((s, c) => round2(s + (c.amount || 0)), 0);
-    const matches = Math.abs(round2(totals.inclVat - chequeTotal)) < 0.005;
+    // Changeset 228: a contract imported with an accepted cheque difference keeps it.
+    const accepted = lease.acceptedChequeDifference ?? 0;
+    const matches = Math.abs(round2(totals.inclVat + accepted - chequeTotal)) < 0.005;
     const postedSignature = useMemo(() => amendSignature(toRows(lease.lines)), [lease.lines]);
     const unchanged = amendSignature(rows) === postedSignature;
 
@@ -156,6 +158,11 @@ export default function AmendLinesDialog({ open, lease, cheques, chargeTypes, on
                     {matches
                         ? t("chequesMatch", { contract: fmtAmount(totals.inclVat) })
                         : t("chequesMustEqual", { cheques: fmtAmount(chequeTotal), contract: fmtAmount(totals.inclVat) })}
+                    {accepted !== 0 && (
+                        <span className="block font-normal mt-0.5" data-testid="amend-accepted-difference">
+                            {t("amendAcceptedDifference", { amount: fmtAmount(accepted) })}
+                        </span>
+                    )}
                     {!matches && <span className="block font-normal mt-0.5">{t("amendCannotReprice")}</span>}
                 </div>
 

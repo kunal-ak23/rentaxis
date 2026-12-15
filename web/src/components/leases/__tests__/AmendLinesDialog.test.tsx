@@ -58,12 +58,12 @@ function cheque(status: Cheque["status"], seqNo = 1): Cheque {
     };
 }
 
-function renderDialog(cheques: Cheque[]) {
+function renderDialog(cheques: Cheque[], lease: LeaseDetail = LEASE) {
     return render(
         <NextIntlClientProvider locale="en" messages={en}>
             <AmendLinesDialog
                 open
-                lease={LEASE}
+                lease={lease}
                 cheques={cheques}
                 chargeTypes={CHARGE_TYPES}
                 onClose={() => {}}
@@ -119,6 +119,23 @@ describe("AmendLinesDialog", () => {
             ],
             reason: "Parking removed at renewal",
         });
+    });
+
+    it("expects the grid to keep a cheque difference accepted at import (changeset 228)", () => {
+        // Imported with cheques 500.00 over the contract: the grid is 63,500.00.
+        const over = [...MATCHING_CHEQUES.slice(0, 3), { ...cheque("REGISTERED", 4), amount: 16250 }];
+        renderDialog(over, { ...LEASE, acceptedChequeDifference: 500 } as LeaseDetail);
+        fireEvent.change(screen.getByTestId("amend-reason"), { target: { value: "Split moved" } });
+        fireEvent.change(screen.getByTestId("lease-line-amount-0"), { target: { value: "45000" } });
+        fireEvent.change(screen.getByTestId("lease-line-amount-1"), { target: { value: "15000" } });
+        expect(screen.getByTestId("amend-match")).toHaveAttribute("data-match", "true");
+        expect(screen.getByTestId("amend-accepted-difference")).toHaveTextContent("accepted difference of 500.00");
+        expect(screen.getByTestId("amend-lines-confirm")).toBeEnabled();
+        cleanup();
+        // Without it the same grid is 500.00 over and refused.
+        renderDialog(over);
+        expect(screen.getByTestId("amend-match")).toHaveAttribute("data-match", "false");
+        expect(screen.queryByTestId("amend-accepted-difference")).toBeNull();
     });
 
     it("blocks an amendment that re-prices the contract, and says why (#267)", () => {

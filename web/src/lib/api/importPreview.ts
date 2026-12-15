@@ -120,23 +120,70 @@ export type NotAddedRow = {
 };
 
 /**
- * What a partial Approve does, from the plan's summary: `add` rows created or reused,
- * `skip` rows left out (errors) or already in the system.
+ * The reasons the planner gives a vacant unit's empty contract or cheque row
+ * (`PortfolioSheets.VACANT_CONTRACT` / `VACANT_CHEQUE` on the server). Such a row has
+ * nothing to import; it is not "already in the system" (#555 review, minor 8).
+ */
+export const VACANT_REASONS = [
+    "No tenant: the unit is imported as vacant",
+    "No tenant and no cheque on this row, so there is nothing to import",
+];
+
+/** What happens to one sheet row on a partial Approve. */
+export type SheetRowOutcome = "ADD" | "ALREADY" | "NOTHING" | "NOT_ADDED";
+
+export type SheetRowGroup = { key: string; sheet: string; row: number | null; rows: PreviewRow[]; outcome: SheetRowOutcome };
+
+/**
+ * The plan's rows grouped by sheet row (#555 review, important #1). One Units row is a
+ * BUILDING and a UNIT in the plan, so counting plan rows counted it twice. A sheet row
+ * is not added when any of its plan rows is an ERROR (the server leaves the whole row
+ * out); added when one creates or reuses something; else already there, or empty.
+ */
+export function sheetRowGroups(plan: PreviewPlan): SheetRowGroup[] {
+    const groups = new Map<string, SheetRowGroup>();
+    for (const r of plan.rows) {
+        const key = r.row != null ? `${r.sheet}#${r.row}` : `${r.sheet}#${r.kind}#${r.label}`;
+        let g = groups.get(key);
+        if (!g) {
+            g = { key, sheet: r.sheet, row: r.row, rows: [], outcome: "ALREADY" };
+            groups.set(key, g);
+        }
+        g.rows.push(r);
+    }
+    for (const g of groups.values()) {
+        if (g.rows.some(r => r.action === "ERROR")) g.outcome = "NOT_ADDED";
+        else if (g.rows.some(r => r.action === "CREATE" || r.action === "REUSE")) g.outcome = "ADD";
+        else if (g.rows.every(r => r.reason != null && VACANT_REASONS.includes(r.reason))) g.outcome = "NOTHING";
+        else g.outcome = "ALREADY";
+    }
+    return [...groups.values()];
+}
+
+/**
+ * What a partial Approve does, in sheet rows: `add` rows that create or reuse
+ * something, `skip` rows left out (errors), already in the system or empty.
  */
 export function partialCounts(plan: PreviewPlan): { add: number; skip: number } {
     let add = 0;
     let skip = 0;
-    for (const c of Object.values(plan.summary)) {
-        if (!c) continue;
-        add += c.create + c.reuse;
-        skip += c.error + c.skip;
+    for (const g of sheetRowGroups(plan)) {
+        if (g.outcome === "ADD") add++;
+        else skip++;
     }
     return { add, skip };
 }
 
+/** How many distinct sheet rows a list of not-added messages names (several messages may name one row). */
+export function distinctRowCount(rows: { sheet: string | null; row: number | null }[]): number {
+    return new Set(rows.map((r, i) => (r.row != null ? `${r.sheet}#${r.row}` : `#${i}`))).size;
+}
+
 /** The not-added rows of a portfolio preview, as a workbook with a Reason column. */
-export function notAddedUrl(previewId: string): string {
-    return `${BASE}/import/portfolio/preview/${encodeURIComponent(previewId)}/not-added`;
+export function notAddedUrl(previewId: string, locale?: string): string {
+    const url = `${BASE}/import/portfolio/preview/${encodeURIComponent(previewId)}/not-added`;
+    // #555 review, minor 7: the Reason column in the reader's language where the server has it.
+    return locale ? `${url}?locale=${encodeURIComponent(locale)}` : url;
 }
 
 export const NOT_ADDED_FILE_NAME = "not-added-rows.xlsx";
@@ -146,8 +193,8 @@ export const NOT_ADDED_FILE_NAME = "not-added-rows.xlsx";
  * {@link ApiError} on a refusal: 404 when there is nothing to download or the
  * preview's file is no longer kept (24 h).
  */
-export async function downloadNotAddedRows(previewId: string): Promise<void> {
-    const res = await fetch(notAddedUrl(previewId));
+export async function downloadNotAddedRows(previewId: string, locale?: string): Promise<void> {
+    const res = await fetch(notAddedUrl(previewId, locale));
     await throwIfNotOk(res);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

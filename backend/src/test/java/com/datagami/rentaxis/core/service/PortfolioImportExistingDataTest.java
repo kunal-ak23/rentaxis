@@ -569,8 +569,13 @@ class PortfolioImportExistingDataTest {
 
     // ---- 7. Cheques-sheet messages ----
 
+    /**
+     * Client report, 15 Dec 2026: Cheques rows that pay the rent and the deposit, with
+     * DepositPaymentMethod blank, are taken as the deposit paid by cheque — said, not
+     * refused. (Before, the 7 Dec message told them to move the deposit out of Cheques.)
+     */
     @Test
-    void aChequesTotalOffByTheDepositSaysWhereTheDepositGoes() {
+    void aChequesTotalOverByTheDeposit_withNoDepositMethod_isTheDepositPaidByCheque() {
         Workbook wb = buildLegacyWorkbook();
         addChequesSheet(wb);
         for (int i = 1; i <= 4; i++) {
@@ -580,9 +585,34 @@ class PortfolioImportExistingDataTest {
         addChequeRow(wb, 5, "Marina Heights", "101", "ahmed@email.com",
                 "5", "2026-01-01", "", "C-5", "ENBD", "5000", "CHEQUE");
 
-        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        var result = service.validateAll(wb);
 
-        assertThat(errors).anySatisfy(e -> {
+        assertThat(result.errors()).noneSatisfy(e -> assertThat(e.getField()).isEqualTo("Cheques"));
+        assertThat(result.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getField()).isEqualTo("Cheques");
+            assertThat(w.getMessage()).isEqualTo("The Cheques rows for unit 101 / ahmed@email.com (Leases row 2) add up"
+                    + " to 65,000.00, which is rent + security deposit: they are taken to pay those charges too, so no"
+                    + " separate row is added for them. DepositPaymentMethod was blank, so the security deposit is taken"
+                    + " as paid by cheque.");
+        });
+    }
+
+    /** The same rows when the row says the deposit is paid in cash: imported as given, and the warning says why. */
+    @Test
+    void aChequesTotalOverByACashDeposit_saysTheDepositMethodDisagrees() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
+        addChequesSheet(wb);
+        for (int i = 1; i <= 4; i++) {
+            addChequeRow(wb, i, "Marina Heights", "101", "ahmed@email.com",
+                    String.valueOf(i), "2026-0" + (i * 2) + "-01", "", "C-" + i, "ENBD", "15000", "CHEQUE");
+        }
+        addChequeRow(wb, 5, "Marina Heights", "101", "ahmed@email.com",
+                "5", "2026-01-01", "", "C-5", "ENBD", "5000", "CHEQUE");
+
+        assertThat(service.validateAll(wb).warnings()).anySatisfy(e -> {
             assertThat(e.getSheet()).isEqualTo("Leases");
             assertThat(e.getRow()).isEqualTo(2);
             assertThat(e.getField()).isEqualTo("Cheques");
@@ -590,8 +620,9 @@ class PortfolioImportExistingDataTest {
                     .contains("unit 101 / ahmed@email.com (Leases row 2)")
                     .contains("rent total 60,000.00")
                     .contains("add up to 65,000.00")
-                    .contains("difference 5,000.00")
-                    .contains("The security deposit goes in Leases › DepositAmount / DepositPaymentMethod, not in Cheques");
+                    .contains("difference 5,000.00 over")
+                    .contains("The difference is the security deposit, and DepositPaymentMethod says it is paid"
+                            + " another way");
         });
     }
 
@@ -602,7 +633,7 @@ class PortfolioImportExistingDataTest {
         addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
                 "1", "2026-01-01", "", "C-1", "ENBD", "59000", "CHEQUE");
 
-        assertThat(service.validateAll(wb).errors()).anySatisfy(e -> assertThat(e.getMessage())
+        assertThat(service.validateAll(wb).warnings()).anySatisfy(e -> assertThat(e.getMessage())
                 .contains("difference 1,000.00 short").doesNotContain("security deposit"));
     }
 
