@@ -136,6 +136,57 @@ describe("PortfolioSection — building tiles", () => {
         }
     });
 
+    // Plain anchors stand in for the sidebar's Next Link (the href is all the section reads).
+    const UNIT_STATUS_LINK = "/dashboard#unit-status";
+    const OTHER_PAGE_LINK = "/dashboard/properties#unit-status";
+
+    it("opens the first building when the sidebar's Unit Status is clicked on Home itself (pushState, no hashchange)", async () => {
+        window.history.replaceState(null, "", "/dashboard");
+        try {
+            render(
+                <NextIntlClientProvider locale="en" messages={en}>
+                    {/* As a Next Link: the click is handled in script and the hash pushed, so no hashchange fires. */}
+                    <a href={UNIT_STATUS_LINK} data-testid="sidebar-unit-status"
+                        onClick={e => { e.preventDefault(); window.history.pushState(null, "", "/dashboard#unit-status"); }}>
+                        Unit Status
+                    </a>
+                    <PortfolioSection properties={[property(1), property(2)]} canOpenProperty onRefresh={() => {}} />
+                </NextIntlClientProvider>,
+            );
+            expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+            fireEvent.click(screen.getByTestId("sidebar-unit-status"));
+            expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "true");
+            await waitFor(() => expect(calls.at(-1)).toContain("/dashboard/properties/p1/units"));
+            // Closed, then the link clicked again: open again.
+            fireEvent.click(screen.getByTestId("portfolio-close"));
+            expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+            fireEvent.click(screen.getByTestId("sidebar-unit-status"));
+            expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "true");
+            // A modified click (a new tab) is not an arrival here.
+            fireEvent.click(screen.getByTestId("portfolio-close"));
+            fireEvent.click(screen.getByTestId("sidebar-unit-status"), { ctrlKey: true });
+            expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+        } finally {
+            window.history.replaceState(null, "", "/");
+        }
+    });
+
+    it("leaves the tiles closed for a click on a link elsewhere", () => {
+        window.history.replaceState(null, "", "/dashboard");
+        try {
+            render(
+                <NextIntlClientProvider locale="en" messages={en}>
+                    <a href={OTHER_PAGE_LINK} data-testid="other" onClick={e => e.preventDefault()}>x</a>
+                    <PortfolioSection properties={[property(1)]} canOpenProperty onRefresh={() => {}} />
+                </NextIntlClientProvider>,
+            );
+            fireEvent.click(screen.getByTestId("other"));
+            expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+        } finally {
+            window.history.replaceState(null, "", "/");
+        }
+    });
+
     it("offers a search box only past 30 buildings, and it narrows the tiles", () => {
         const { unmount } = renderSection(Array.from({ length: 30 }, (_, i) => property(i + 1)));
         expect(screen.queryByTestId("portfolio-search")).toBeNull();

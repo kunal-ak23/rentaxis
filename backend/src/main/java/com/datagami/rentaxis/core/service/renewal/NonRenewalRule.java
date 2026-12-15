@@ -11,9 +11,10 @@ import java.time.LocalDate;
  *   <li>went on the books and was not terminated early: status ACTIVE, NOTICE_GIVEN, ON_HOLD (a holdover) or
  *       EXPIRED, with no termination date; the report also takes CLOSED (an expiry settled and closed), so a past
  *       month lists the contracts that ran out in it whether or not they have been closed since;</li>
- *   <li>leaves inside the window asked for, where the day it leaves ({@link #LEAVES}) is the intended move-out date
- *       of a contract under notice when one is on file, and its end date otherwise. The window is today to three
- *       months ahead on the dashboard, the months picked on the report (past months allowed);</li>
+ *   <li>leaves inside the window asked for, where the day it leaves ({@link #LEAVES}) is, under notice, the
+ *       earlier of the intended move-out date (when on file) and the end date, and its end date otherwise. The
+ *       window is today to three months ahead on the dashboard, the months picked on the report (past months
+ *       allowed);</li>
  *   <li>carries an explicit signal that it will not be renewed, any one of:
  *     <ul>
  *       <li>the staff "Not renewing" mark ({@code leases.not_renewing_at}, changeset 174);</li>
@@ -40,10 +41,14 @@ public final class NonRenewalRule {
     /** The dashboard card's window: contracts ending within this many months from today. */
     public static final int DASHBOARD_MONTHS = 3;
 
-    /** The day the contract leaves: the intended move-out date under notice when on file, else the end date. */
+    /**
+     * The day the contract leaves: under notice, the earlier of the intended move-out date and the end date (a
+     * move-out given as after the end cannot carry the contract past it, out of the window); else the end date.
+     * {@code least} ignores a null, so a notice with no move-out date on file leaves on the end date.
+     */
     public static final String LEAVES =
-            "(case when l.status = 'NOTICE_GIVEN' and l.intended_move_out_date is not null"
-                    + " then l.intended_move_out_date else l.end_date end)";
+            "(case when l.status = 'NOTICE_GIVEN' then least(l.intended_move_out_date, l.end_date)"
+                    + " else l.end_date end)";
 
     /** A holdover: ON_HOLD with its end date before the window's first day. */
     public static final String HOLDOVER = "(l.status = 'ON_HOLD' and l.end_date < :nrFrom)";

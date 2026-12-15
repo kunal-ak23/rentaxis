@@ -57,9 +57,9 @@ import java.util.stream.Collectors;
  * that went on the books and was not terminated early (ACTIVE, NOTICE_GIVEN, ON_HOLD, EXPIRED, or CLOSED after its
  * expiry, so a past month is complete whether or not its contracts have been closed since), leaving in the months
  * picked, carrying a "Not renewing" mark, a notice to vacate or the renter's "Move out" answer, from which no renewal
- * has been drafted or posted. The <b>end date</b> shown, and the month a row falls in, is the day it leaves
- * ({@link NonRenewalRule#LEAVES}): the intended move-out date of a contract under notice when one is on file, else
- * the contract's end date.</p>
+ * has been drafted or posted. The <b>Leaves on</b> date shown, and the month a row falls in, is the day it leaves
+ * ({@link NonRenewalRule#LEAVES}): under notice, the earlier of the intended move-out date (when on file) and the
+ * contract's end date; otherwise the end date.</p>
  *
  * <p><b>Annual rent</b> is the Rent Roll's: the rent charged now ({@code current_rent_amount}, else
  * {@code rent_amount}) over one year ({@link RentRollReportService#annual}).</p>
@@ -106,7 +106,7 @@ public class NonRenewalReportService {
             ReportColumn.text("tower", "col.tower", 14),
             ReportColumn.text("tenant", "col.tenant", 28),
             ReportColumn.idText("contractNo", "col.contractNo", 18, "lease"),
-            ReportColumn.date("endDate", "col.endDate", 12, DAY),
+            ReportColumn.date("endDate", "col.leavesOn", 12, DAY),
             ReportColumn.money("annualRent", "col.annualRent", 16),
             ReportColumn.text("reason", "col.nonRenewalReason", 24),
             ReportColumn.integer("units", "col.nonRenewalUnits", 8, TotalRule.COUNT));
