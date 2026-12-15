@@ -67,7 +67,36 @@ public record TerminationPreviewDTO(LocalDate terminationDate,
                                     /* #369 R1 nit: what terminate would refuse (e.g. no TRN for the credit note), listed rather than thrown. */
                                     List<String> problems,
                                     /* Break-it round 2 F1: what terminate will also do that is not a refusal (e.g. discard a renewal draft). */
-                                    List<String> notices) {
+                                    List<String> notices,
+                                    /* 14 Dec 2026: income already recognised that this date takes back; null when none. */
+                                    Backdating backdating) {
+
+    /**
+     * A termination dated before the last recognised day, or inside the period lock
+     * (client feedback, 14 Dec 2026): what it reverses and when.
+     *
+     * @param lastRecognisedDay the latest period end the lease's income is recognised to
+     * @param backdated         {@code T} is before it: income for days after {@code T} is in the books
+     * @param revenueReversed   that income, reversed ({@code Dr income / Cr advance rent}) and then
+     *                          handed back to the tenant with the rest of the unearned rent on the TCR
+     * @param reversedFrom      the first day reversed ({@code T + 1}), null when not back-dated
+     * @param reversedTo        the last ({@code lastRecognisedDay}), null when not back-dated
+     * @param postingDate       the date the reversal and the TCR post on: {@code T}, or the first
+     *                          open day when {@code T} is in a closed period
+     * @param periodClosed      {@code T} is on or before {@code booksLockedThrough}
+     * @param booksLockedThrough the period lock (moved by a user or by the year-end close)
+     * @param callerMayBackdate the caller is TENANT_ADMIN or SUPER_ADMIN; others are refused
+     */
+    public record Backdating(LocalDate lastRecognisedDay,
+                             boolean backdated,
+                             BigDecimal revenueReversed,
+                             LocalDate reversedFrom,
+                             LocalDate reversedTo,
+                             LocalDate postingDate,
+                             boolean periodClosed,
+                             LocalDate booksLockedThrough,
+                             boolean callerMayBackdate) {
+    }
 
     /** See {@code VatTaxPointService.TerminationVat}; amounts are positive. */
     public record VatSettlement(BigDecimal dueByTerminationDate,

@@ -118,5 +118,74 @@ public record SettlementStatementDTO(
         /* #15: what finalise credits to FORFEITED_INCOME; already taken off netRefund and refundPayable. */
         BigDecimal depositForfeited,
         /* Review #534 I1: overstay charges still PROPOSED on this contract; finalise waits for them. */
-        BigDecimal overstayPending) {
+        BigDecimal overstayPending,
+        /* 14 Dec 2026 meeting: how a terminated contract's balance is made up, figure by figure;
+           null unless the contract was terminated. */
+        TerminationFigures terminationFigures) {
+
+    /**
+     * Client feedback, 14 Dec 2026: the settlement screen after a termination, as the
+     * client works it out by hand. Each figure is read on its own from the ledger, the
+     * register or the recognition schedule; only {@code adjustments} is what is left
+     * over, and it is shown on its own line (review #550):
+     *
+     * <pre>
+     *   earnedToTermination + charges − feesReversed + vatCharged − vatReversed
+     *     − collected − stillHeld + adjustments = tenantAccount
+     * </pre>
+     *
+     * where {@code tenantAccount} is the lease's rent receivable (+ve the tenant owes,
+     * −ve the landlord does) and the deposit held is refunded or applied on top of it.
+     * A FINALIZED settlement keeps the figures it was finalised with
+     * ({@code SettlementResponseDTO.terminationFigures}).
+     *
+     * @param terminationDate     the effective date {@code T}
+     * @param termDays            the contract's days, start to end inclusive
+     * @param daysOccupied        start to {@code T} inclusive
+     * @param contractRent        the rent the contract billed (net): its {@code TCO}s' credits to
+     *                            Rent Received in Advance
+     * @param earnedToTermination the rent earned through {@code T}, per day (rent ÷ term days):
+     *                            the rent schedule after the termination cut it, posted or not
+     * @param advanceReversed     the rent billed for after {@code T} (net), taken back out of
+     *                            Rent Received in Advance by the termination's {@code TCR}
+     * @param feesReversed        periodic fees billed for after {@code T}, taken back by that
+     *                            {@code TCR}
+     * @param vatCharged          the VAT the contract billed, rent and fees ({@code TCO} credits to
+     *                            output VAT)
+     * @param vatReversed         the VAT the {@code TCR} handed back on what was not supplied
+     * @param pdcsReturned        Σ the cheques this termination handed back: never collected,
+     *                            their registration reversed. A cheque returned earlier (a credit
+     *                            addendum) is not counted
+     * @param pdcsReturnedCount   how many
+     * @param charges             the deposit, fees and other charges billed to the tenant's
+     *                            account, net of VAT: the {@code TCO}s' other credits, plus
+     *                            penalties ({@code PEN})
+     * @param collected           Σ the cleared register rows — rent, deposit and fees alike
+     *                            ({@code receivedTotal})
+     * @param stillHeld           uncleared instruments still on the register
+     *                            ({@code instrumentsOutstanding})
+     * @param adjustments         everything else on the tenant's account: credit notes,
+     *                            write-offs, receipts off the register, manual journals.
+     *                            Zero when nothing of that kind was posted
+     * @param tenantAccount       the lease's rent receivable ({@code receivableBalance})
+     * @param depositHeld         the security deposit held ({@code depositsHeld})
+     */
+    public record TerminationFigures(LocalDate terminationDate,
+                                     int termDays,
+                                     int daysOccupied,
+                                     BigDecimal contractRent,
+                                     BigDecimal earnedToTermination,
+                                     BigDecimal advanceReversed,
+                                     BigDecimal feesReversed,
+                                     BigDecimal vatCharged,
+                                     BigDecimal vatReversed,
+                                     BigDecimal pdcsReturned,
+                                     int pdcsReturnedCount,
+                                     BigDecimal charges,
+                                     BigDecimal collected,
+                                     BigDecimal stillHeld,
+                                     BigDecimal adjustments,
+                                     BigDecimal tenantAccount,
+                                     BigDecimal depositHeld) {
+    }
 }

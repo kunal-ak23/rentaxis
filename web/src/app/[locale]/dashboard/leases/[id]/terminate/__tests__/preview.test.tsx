@@ -388,3 +388,82 @@ describe("VAT settlement", () => {
         expect(screen.queryByTestId("terminate-vat-settlement")).toBeNull();
     });
 });
+
+/**
+ * Client feedback, 14 Dec 2026: a termination dated before the last recognition run
+ * says what it reverses and when it posts before anyone confirms; only an organisation
+ * admin may confirm it (`LeaseTerminationService.requireMayBackdate`).
+ */
+describe("Back-dated termination", () => {
+    const BACKDATED: TerminationPreview = {
+        ...PREVIEW,
+        terminationDate: "2026-11-15",
+        backdating: {
+            lastRecognisedDay: "2026-11-30", backdated: true, revenueReversed: 3000,
+            reversedFrom: "2026-11-16", reversedTo: "2026-11-30", postingDate: "2026-12-01",
+            periodClosed: true, booksLockedThrough: "2026-11-30", callerMayBackdate: true,
+        },
+    };
+
+    it("tells the admin what is reversed and that it posts on the first open day", async () => {
+        role = "TENANT_ADMIN";
+        api.preview.mockResolvedValue(BACKDATED);
+        renderPage();
+        const box = await screen.findByTestId("terminate-backdating");
+        expect(screen.getByTestId("terminate-backdating-body")).toHaveTextContent("3,000.00");
+        expect(box).toHaveTextContent(/16\/11\/2026|2026-11-16|16 Nov/);
+        expect(screen.getByTestId("terminate-backdating-posting")).toHaveTextContent(/01\/12\/2026|2026-12-01|1 Dec/);
+        expect(screen.queryByTestId("terminate-backdating-admin-only")).toBeNull();
+        expect(screen.getByTestId("terminate-submit")).not.toBeDisabled();
+    });
+
+    it("opens the date picker to the term's start for an admin even with the books locked", async () => {
+        role = "TENANT_ADMIN";
+        api.fiscal.mockResolvedValue({ fiscalYearStartMonth: 1, booksStartDate: null, booksLockedThrough: "2026-05-31" });
+        renderPage();
+        expect(await screen.findByTestId("terminate-date")).toHaveAttribute("min", "2026-01-01");
+    });
+
+    it("keeps the lock as the picker's floor for an accountant", async () => {
+        api.fiscal.mockResolvedValue({ fiscalYearStartMonth: 1, booksStartDate: null, booksLockedThrough: "2026-05-31" });
+        renderPage();
+        expect(await screen.findByTestId("terminate-date")).toHaveAttribute("min", "2026-06-01");
+    });
+
+    it("refuses an accountant: says only an admin may, and disables the button", async () => {
+        api.preview.mockResolvedValue({
+            ...BACKDATED,
+            backdating: { ...BACKDATED.backdating!, periodClosed: false, postingDate: "2026-11-15", callerMayBackdate: false },
+            problems: ["Only an organisation admin can terminate on 2026-11-15."],
+        });
+        renderPage();
+        expect(await screen.findByTestId("terminate-backdating-admin-only")).toBeInTheDocument();
+        expect(screen.getByTestId("terminate-submit")).toBeDisabled();
+    });
+
+    it("translates the server's coded refusal of a closed-period date (Arabic)", async () => {
+        const { ApiError } = await import("@/lib/api/leasing");
+        api.preview.mockRejectedValue(new ApiError(422, "Cannot terminate on 2026-11-15: books are locked through 2026-11-30.",
+            // dd/MM/yyyy, as the server sends it (BackdatedTerminationIT pins the arguments).
+            JSON.stringify({ code: "termination.backdatedNeedsAdmin", args: { date: "15/11/2026", lockedThrough: "30/11/2026" } })));
+        render(
+            <NextIntlClientProvider locale="ar" messages={ar}>
+                <TerminateLeasePage />
+            </NextIntlClientProvider>,
+        );
+        expect(await screen.findByTestId("terminate-preview-error"))
+            .toHaveTextContent(ar.Common.errors.termination.backdatedNeedsAdmin.replace("{date}", "15/11/2026"));
+    });
+
+    it("has the wording in Arabic", async () => {
+        role = "TENANT_ADMIN";
+        api.preview.mockResolvedValue(BACKDATED);
+        render(
+            <NextIntlClientProvider locale="ar" messages={ar}>
+                <TerminateLeasePage />
+            </NextIntlClientProvider>,
+        );
+        expect(await screen.findByTestId("terminate-backdating")).toHaveTextContent(ar.Termination.backdatedTitle);
+        expect(ar.Termination.backdatedTitle).not.toEqual(en.Termination.backdatedTitle);
+    });
+});

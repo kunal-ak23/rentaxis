@@ -1007,6 +1007,27 @@ export type TerminationPreview = {
   problems?: string[];
   /** Break-it round 2 F1: what terminate also does that is not a refusal — e.g. discard a renewal draft. */
   notices?: string[];
+  /**
+   * 14 Dec 2026: the date is before the last recognised day, or inside the period lock.
+   * Null/absent when neither: nothing already recognised is taken back.
+   */
+  backdating?: TerminationBackdating | null;
+};
+
+/** TerminationPreviewDTO.Backdating — income already recognised that the date takes back. */
+export type TerminationBackdating = {
+  lastRecognisedDay: string | null;
+  backdated: boolean;
+  /** Reversed Dr income / Cr advance rent, then handed back to the tenant with the TCR. */
+  revenueReversed: number;
+  reversedFrom: string | null;
+  reversedTo: string | null;
+  /** T, or the first open day when T is in a closed period. */
+  postingDate: string;
+  periodClosed: boolean;
+  booksLockedThrough: string | null;
+  /** TENANT_ADMIN / SUPER_ADMIN only; anyone else is refused. */
+  callerMayBackdate: boolean;
 };
 
 export type TerminationVatSettlement = {
@@ -1159,6 +1180,37 @@ export type SettlementStatement = {
   depositForfeited?: number;
   /** Review #534 I1: overstay charges still PROPOSED; finalise is refused while above 0. */
   overstayPending?: number;
+  /** 14 Dec 2026: how a terminated contract's balance is made up; null unless terminated. */
+  terminationFigures?: TerminationFigures | null;
+};
+
+/**
+ * SettlementStatementDTO.TerminationFigures. Each is read from the ledger on its own;
+ * `adjustments` is what is left over (credit notes, write-offs, receipts off the
+ * register). They add up:
+ * earnedToTermination + charges − feesReversed + vatCharged − vatReversed
+ *   − collected − stillHeld + adjustments = tenantAccount.
+ */
+export type TerminationFigures = {
+  terminationDate: string;
+  termDays: number;
+  daysOccupied: number;
+  contractRent: number;
+  earnedToTermination: number;
+  /** The rent alone, net of VAT. */
+  advanceReversed: number;
+  feesReversed: number;
+  vatCharged: number;
+  vatReversed: number;
+  /** Only the cheques this termination handed back. */
+  pdcsReturned: number;
+  pdcsReturnedCount: number;
+  charges: number;
+  collected: number;
+  stillHeld: number;
+  adjustments: number;
+  tenantAccount: number;
+  depositHeld: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */
@@ -1249,6 +1301,12 @@ export type SettlementResponse = {
   forfeitAmount?: number | null;
   /** #15: credited to forfeited income (once FINALIZED, by the STL). */
   depositForfeited?: number | null;
+  /**
+   * Review #550: the terminated contract's figures frozen with this row. A FINALIZED
+   * settlement shows these, never the live statement's (the STL zeroes the account).
+   * Null before they were stored: the page then shows no breakdown.
+   */
+  terminationFigures?: TerminationFigures | null;
   deductions: SettlementLine[];
 };
 
