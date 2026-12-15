@@ -13,8 +13,8 @@ import { useReportQuery } from "@/components/reports/useReportQuery";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import { ApiError } from "@/lib/api/facilities";
 import {
-    summaryReportsApi, type AgeingBasis, type AgeingBuckets, type AgeingView, type ReportGrid, type SummaryQuery,
-    type SummaryReportKey,
+    summaryReportsApi, type AgeingBasis, type AgeingBuckets, type AgeingView, type LeaseState, type ReportGrid,
+    type SummaryQuery, type SummaryReportKey,
 } from "@/lib/api/reports";
 import { businessTodayIso } from "@/lib/businessDate";
 import { hasPermission, type Permission, type UserRole } from "@/lib/rbac";
@@ -27,10 +27,10 @@ const field = "bg-surface text-foreground border border-border rounded-lg px-3 p
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
 type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "revenueRecognition"
-    | "leaseDump" | "supplierLedger";
+    | "leaseDump" | "supplierLedger" | "rentRoll";
 type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid"
-    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger";
-type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts";
+    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger" | "descRentRoll";
+type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts" | "sumUnits";
 
 interface ReportConfig {
     title: TitleKey;
@@ -38,6 +38,8 @@ interface ReportConfig {
     permission: Permission;
     /** `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump). */
     dates: "asOf" | "period" | "none";
+    /** With `dates: "none"`: an as-of day the user may add, blank by default (Lease Dump: contracts made till then). */
+    optionalAsOf?: boolean;
     /** The label of a period's first day (a key in `Reports`). */
     fromLabel?: "returnedFrom" | "periodFrom";
     property: boolean;
@@ -52,6 +54,12 @@ interface ReportConfig {
     groupByBuilding?: boolean;
     /** A contract status pick (Lease Dump). */
     status?: boolean;
+    /** A pick of where each contract stood on the as-of day: active, expired, renewed, terminated (Lease Dump). */
+    leaseState?: boolean;
+    /** A tower pick under the building pick (Rent Roll). */
+    tower?: boolean;
+    /** A "vacant units too" switch (Rent Roll). */
+    includeVacant?: boolean;
     /** A supplier pick, required: the report waits for one (Supplier Ledger). */
     vendor?: boolean;
     /** The file formats the report exports (default: Excel, both PDFs and CSV). */
@@ -81,11 +89,16 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
         hideable: ["leaseType", "unitType", "building", "contractRent", "recognisedBefore", "otherIncome", "status"], count: "sumRows" },
     // Mirrors LeaseDumpReportService.HIDEABLE. Finance roles see every building; a property manager their own (server-side).
     "lease-dump": { title: "leaseDump", desc: "descLeaseDump", permission: "canViewLeases", dates: "none",
-        property: true, onlyWithBalance: false, status: true, formats: ["xlsx", "csv"], count: "sumContracts",
+        optionalAsOf: true, property: true, onlyWithBalance: false, status: true, leaseState: true,
+        formats: ["xlsx", "csv"], count: "sumContracts",
         hideable: ["externalRef", "unitType", "tenantPhone", "tenantEmail", "agreementDate", "contractDate", "termDays",
             "noticeDate", "terminatedOn", "rent", "discounts", "otherCharges", "vat", "deposit", "paymentMethod",
             "instalments", "graceDays", "freeFrom", "freeTo", "ejari", "parking", "createdBy", "createdAt", "postedBy",
             "postedAt"] },
+    // Mirrors RentRollReportService.HIDEABLE; the lease readers, a property manager narrowed to their buildings.
+    "rent-roll": { title: "rentRoll", desc: "descRentRoll", permission: "canViewLeases", dates: "asOf",
+        property: true, tower: true, includeVacant: true, onlyWithBalance: false, count: "sumUnits",
+        hideable: ["tower", "unitType", "contractNo", "contractAmount", "depositHeld", "tenantSince"] },
     // Accounts Payable (backend: SupplierLedgerReportService); hideable mirrors its HIDEABLE.
     "supplier-ledger": { title: "supplierLedger", desc: "descSupplierLedger", permission: "canManagePayables",
         dates: "period", fromLabel: "periodFrom", property: false, onlyWithBalance: false, vendor: true,
@@ -96,6 +109,9 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
 export const LEASE_STATUSES = ["DRAFT", "PENDING_SIGNATURE", "ACTIVE", "NOTICE_GIVEN", "ON_HOLD", "EXPIRED",
     "TERMINATED", "RENEWED", "CLOSED"] as const;
 
+/** Where a contract stood on the as-of day (`LeaseDumpReportService.State`). */
+export const LEASE_STATES: readonly LeaseState[] = ["ACTIVE", "EXPIRED", "RENEWED", "TERMINATED"];
+
 /** The first day of the month `iso` falls in. */
 function monthStart(iso: string): string {
     return `${iso.slice(0, 8)}01`;
@@ -105,7 +121,7 @@ function monthStart(iso: string): string {
 export const AGEING_DEFAULTS = { basis: "INVOICE", buckets: "MONTHLY", view: "TENANT" } as const;
 
 const BASES: readonly AgeingBasis[] = ["INVOICE", "DUE"];
-const BUCKET_SETS: readonly AgeingBuckets[] = ["MONTHLY", "STANDARD"];
+const BUCKET_SETS: readonly AgeingBuckets[] = ["MONTHLY", "STANDARD", "NINETY"];
 const VIEWS: readonly AgeingView[] = ["TENANT", "CONTRACT"];
 
 /** `v` when it is one of `allowed`, else nothing (the backend default applies). */
@@ -125,10 +141,14 @@ export function calendarYear(year: number): { from: string; to: string } {
 }
 
 /** The filter the URL names, with the report's defaults (today; this month) for what it leaves out. */
-export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "dates" | "ageing">, today = businessTodayIso()): SummaryQuery {
+export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "dates" | "ageing" | "optionalAsOf">,
+    today = businessTodayIso()): SummaryQuery {
     const q: SummaryQuery = {};
     if (cfg.dates === "asOf") {
         q.asOf = sp.get("asOf") || today;
+    } else if (cfg.dates === "none" && cfg.optionalAsOf) {
+        const asOf = sp.get("asOf");
+        if (asOf) q.asOf = asOf;
     } else if (cfg.dates === "period") {
         q.from = sp.get("from") || monthStart(today);
         q.to = sp.get("to") || today;
@@ -151,6 +171,11 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     if (status && (LEASE_STATUSES as readonly string[]).includes(status)) q.status = status;
     const vendorId = sp.get("vendorId");
     if (vendorId) q.vendorId = vendorId;
+    const state = pick(sp.get("state"), LEASE_STATES);
+    if (state) q.state = state;
+    const buildingId = sp.get("buildingId");
+    if (buildingId) q.buildingId = buildingId;
+    if (sp.get("includeVacant") === "true") q.includeVacant = true;
     return q;
 }
 
@@ -160,7 +185,8 @@ function writeSummaryQuery(q: SummaryQuery): Record<string, string | undefined> 
         asOf: q.asOf, from: q.from, to: q.to, propertyId: q.propertyId,
         onlyWithBalance: q.onlyWithBalance ? "true" : undefined, search: q.search?.trim() || undefined,
         groupBy: q.groupBy || undefined, status: q.status, vendorId: q.vendorId || undefined,
-        basis: q.basis, buckets: q.buckets, view: q.view, page: undefined,
+        basis: q.basis, buckets: q.buckets, view: q.view, state: q.state, buildingId: q.buildingId || undefined,
+        includeVacant: q.includeVacant ? "true" : undefined, page: undefined,
     };
 }
 
@@ -180,7 +206,7 @@ type Result = { key: string; grid: ReportGrid | null; error: string | null };
 
 /**
  * One of the accountant's summary reports (Tenant Outstanding, AR Ageing, Unit-wise
- * Receivables, Cheque Bounce, Advance Paid, Lease Dump) on the shared report grid: the filter bar
+ * Receivables, Cheque Bounce, Advance Paid, Lease Dump, Rent Roll) on the shared report grid: the filter bar
  * (a day or a period, the building, "only with a balance"), the table a page at a time
  * with its totals from the server, columns the viewer may hide (remembered in this
  * browser and left out of the files), and Excel, PDF (English or Arabic) and CSV of
@@ -227,6 +253,7 @@ function SummaryReport({ report, summary }: {
     const [run, setRun] = useState(0);
     const [year, setYear] = useState(() => Number((draft.from ?? businessTodayIso()).slice(0, 4)));
     const [result, setResult] = useState<Result | null>(null);
+    const towers = useTowers(cfg.tower && allowed ? draft.propertyId : undefined);
 
     // A report that needs a supplier waits for one: nothing loads, the page says to pick one.
     const waiting = !!cfg.vendor && !applied.vendorId;
@@ -281,7 +308,8 @@ function SummaryReport({ report, summary }: {
         })
         : undefined;
 
-    const period = cfg.dates === "none" ? undefined
+    const period = cfg.dates === "none"
+        ? (cfg.optionalAsOf && applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
         : cfg.dates === "asOf"
             ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
             : (applied.from && applied.to ? tLedger("periodLabel", { from: fmtReportDate(applied.from), to: fmtReportDate(applied.to) }) : undefined);
@@ -297,7 +325,16 @@ function SummaryReport({ report, summary }: {
                 <>
                 <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
                     <div className="flex flex-wrap items-end gap-4">
-                        {cfg.dates === "none" ? null : cfg.dates === "asOf" ? (
+                        {cfg.dates === "none" ? (cfg.optionalAsOf ? (
+                            <div>
+                                <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
+                                <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}
+                                    data-testid="summary-optional-as-of" title={t("asOfOptionalHint")}
+                                    aria-describedby="sr-as-of-hint"
+                                    onChange={ev => setDraft({ ...draft, asOf: ev.target.value || undefined })} />
+                                <span id="sr-as-of-hint" className="sr-only">{t("asOfOptionalHint")}</span>
+                            </div>
+                        ) : null) : cfg.dates === "asOf" ? (
                             <div>
                                 <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
                                 <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}
@@ -352,9 +389,24 @@ function SummaryReport({ report, summary }: {
                                 <label className={label} htmlFor="sr-property">{tLedger("propertyFilter")}</label>
                                 <select id="sr-property" className={`${field} w-full sm:w-auto sm:min-w-[12rem]`}
                                     value={draft.propertyId ?? ""}
-                                    onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined })}>
+                                    // A tower belongs to one building: a new building drops the tower picked under the last.
+                                    onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined, buildingId: undefined })}>
                                     <option value="">{tLedger("selectProperty")}</option>
                                     {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                </select>
+                            </div>
+                        )}
+                        {cfg.tower && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-tower">{t("towerFilter")}</label>
+                                <select id="sr-tower" data-testid="summary-tower"
+                                    className={`${field} w-full sm:w-auto sm:min-w-[10rem]`}
+                                    value={draft.buildingId ?? ""} disabled={!draft.propertyId || towers.length === 0}
+                                    onChange={ev => setDraft({ ...draft, buildingId: ev.target.value || undefined })}>
+                                    <option value="">{t("allTowers")}</option>
+                                    {towers.map(b => (
+                                        <option key={b.id} value={b.id}>{locale === "ar" && b.nameAr ? b.nameAr : b.nameEn}</option>
+                                    ))}
                                 </select>
                             </div>
                         )}
@@ -376,6 +428,7 @@ function SummaryReport({ report, summary }: {
                                         onChange={ev => setDraft({ ...draft, buckets: ev.target.value as AgeingBuckets })}>
                                         <option value="MONTHLY">{t("ageingBucketsMonthly")}</option>
                                         <option value="STANDARD">{t("ageingBucketsStandard")}</option>
+                                        <option value="NINETY">{t("ageingBucketsNinety")}</option>
                                     </select>
                                 </div>
                                 <div>
@@ -419,6 +472,26 @@ function SummaryReport({ report, summary }: {
                                     {LEASE_STATUSES.map(s => <option key={s} value={s}>{t(`ls${s}`)}</option>)}
                                 </select>
                             </div>
+                        )}
+                        {cfg.leaseState && (
+                            <div className="w-full sm:w-auto">
+                                <label className={label} htmlFor="sr-state">{t("leaseStateFilter")}</label>
+                                <select id="sr-state" data-testid="summary-lease-state"
+                                    className={`${field} w-full sm:w-auto sm:min-w-[12rem]`}
+                                    value={draft.state ?? ""}
+                                    onChange={ev => setDraft({ ...draft, state: (ev.target.value || undefined) as LeaseState | undefined })}>
+                                    <option value="">{t("allContracts")}</option>
+                                    {LEASE_STATES.map(s => <option key={s} value={s}>{t(`lst${s}`)}</option>)}
+                                </select>
+                            </div>
+                        )}
+                        {cfg.includeVacant && (
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
+                                <input type="checkbox" className="accent-primary" data-testid="summary-include-vacant"
+                                    checked={!!draft.includeVacant}
+                                    onChange={ev => setDraft({ ...draft, includeVacant: ev.target.checked || undefined })} />
+                                {t("includeVacant")}
+                            </label>
                         )}
                         {cfg.onlyWithBalance && (
                             <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer pb-2">
@@ -473,4 +546,25 @@ function useSuppliers(enabled: boolean): Supplier[] {
         return () => { alive = false; };
     }, [enabled]);
     return rows;
+}
+
+type Tower = { id: string; nameEn: string; nameAr: string | null };
+
+/** The towers of one building for the tower pick (`GET /v1/buildings/property/{id}`), by name; none without a building. */
+function useTowers(propertyId: string | undefined): Tower[] {
+    const [state, setState] = useState<{ propertyId: string; rows: Tower[] } | null>(null);
+    useEffect(() => {
+        if (!propertyId) return;
+        let alive = true;
+        fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}`)
+            .then(r => (r.ok ? r.json() : []))
+            .then((data: unknown) => {
+                if (!alive || !Array.isArray(data)) return;
+                const rows = [...(data as Tower[])].sort((a, b) => (a.nameEn ?? "").localeCompare(b.nameEn ?? ""));
+                setState({ propertyId, rows });
+            })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [propertyId]);
+    return propertyId && state?.propertyId === propertyId ? state.rows : [];
 }

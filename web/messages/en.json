@@ -6642,7 +6642,21 @@
     "lsEXPIRED": "Expired",
     "lsTERMINATED": "Terminated",
     "lsRENEWED": "Renewed",
-    "lsCLOSED": "Closed"
+    "lsCLOSED": "Closed",
+    "rentRoll": "Rent Roll",
+    "descRentRoll": "One row per occupied unit on a day: building, tower, unit, tenant, contract dates, annual rent, contract amount, deposit held and the day the tenant first moved in. Vacant units can be listed after them.",
+    "sumUnits": "Units {from}–{to} of {total}",
+    "towerFilter": "Tower",
+    "allTowers": "All towers",
+    "includeVacant": "Include vacant units",
+    "leaseStateFilter": "Status on the day",
+    "allContracts": "All contracts",
+    "lstACTIVE": "Active",
+    "lstEXPIRED": "Expired",
+    "lstRENEWED": "Renewed (expired and replaced)",
+    "lstTERMINATED": "Terminated",
+    "asOfOptionalHint": "Leave blank for every contract ever created; pick a day for the contracts made till then.",
+    "ageingBucketsNinety": "0-30 / 31-60 / 61-90 / 90+ days"
   },
   "SuperadminApiKeys": {
     "subtitle": "Find a promoter API key across every organisation and revoke it if it has leaked.",

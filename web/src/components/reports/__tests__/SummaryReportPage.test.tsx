@@ -38,7 +38,7 @@ describe("summary reports", () => {
         const backendKey: Record<string, string> = {
             "tenant-outstanding": "tenant-outstanding", "ar-ageing": "ar-ageing", "unit-receivables": "unit-receivables",
             "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid", "revenue-recognition": "revenue-recognition",
-            "lease-dump": "lease-dump", "supplier-ledger": "supplier-ledger",
+            "lease-dump": "lease-dump", "supplier-ledger": "supplier-ledger", "rent-roll": "rent-roll",
         };
         for (const key of Object.keys(SUMMARY_REPORTS)) {
             const entry = REPORT_CATALOG.find(r => r.key === backendKey[key]);
@@ -70,6 +70,9 @@ describe("summary reports", () => {
         expect(readSummaryQuery(new URLSearchParams("basis=DUE&buckets=STANDARD&view=CONTRACT"), cfg, "2027-12-31"))
             .toEqual({ asOf: "2027-12-31", basis: "DUE", buckets: "STANDARD", view: "CONTRACT" });
         expect(readSummaryQuery(new URLSearchParams("basis=weekly&view=x"), cfg, "2027-12-31")).toEqual({ asOf: "2027-12-31" });
+        // The client's 0-30 / 31-60 / 61-90 / 90+ set (14 Dec 2026).
+        expect(readSummaryQuery(new URLSearchParams("buckets=NINETY"), cfg, "2027-12-31"))
+            .toEqual({ asOf: "2027-12-31", buckets: "NINETY" });
         // Another report never picks them up.
         expect(readSummaryQuery(new URLSearchParams("basis=DUE"), SUMMARY_REPORTS["tenant-outstanding"], "2027-12-31"))
             .toEqual({ asOf: "2027-12-31" });
@@ -148,8 +151,12 @@ describe("summary reports", () => {
             }) as typeof fetch;
         };
 
-        it("takes no date and reads the status from the address", () => {
+        it("takes no date unless one is given and reads the status from the address", () => {
             expect(readSummaryQuery(new URLSearchParams(""), SUMMARY_REPORTS["lease-dump"], "2026-12-10")).toEqual({});
+            expect(readSummaryQuery(new URLSearchParams("asOf=2027-11-01&state=RENEWED"), SUMMARY_REPORTS["lease-dump"], "2026-12-10"))
+                .toEqual({ asOf: "2027-11-01", state: "RENEWED" });
+            // A state the backend does not know is dropped, not sent.
+            expect(readSummaryQuery(new URLSearchParams("state=CLOSED"), SUMMARY_REPORTS["lease-dump"], "2026-12-10")).toEqual({});
             expect(readSummaryQuery(new URLSearchParams("status=TERMINATED&propertyId=p1"), SUMMARY_REPORTS["lease-dump"], "2026-12-10"))
                 .toEqual({ propertyId: "p1", status: "TERMINATED" });
             // A status the backend does not know is dropped, not sent.
@@ -161,6 +168,8 @@ describe("summary reports", () => {
                 .toBe("/api/proxy/v1/finance/reports/lease-dump.xlsx?propertyId=p1&status=ACTIVE&hide=ejari&lang=ar");
             expect(summaryReportsApi.fileUrl("lease-dump", "csv", {}, "en"))
                 .toBe("/api/proxy/v1/finance/reports/lease-dump.csv?lang=en");
+            expect(summaryReportsApi.fileUrl("lease-dump", "xlsx", { asOf: "2027-11-01", state: "ACTIVE" }, "en"))
+                .toBe("/api/proxy/v1/finance/reports/lease-dump.xlsx?asOf=2027-11-01&state=ACTIVE&lang=en");
         });
 
         it("is open to the lease readers, a property manager included, and to nobody else", () => {
@@ -177,8 +186,8 @@ describe("summary reports", () => {
             render(<SummaryReportPage report="lease-dump" />);
             await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
             expect(calls[0]).toBe("/api/proxy/v1/finance/reports/lease-dump?page=0&lang=en");
-            // No date field: the report runs from the beginning.
-            expect(screen.queryByLabelText("As of")).toBeNull();
+            // The day is optional and blank: the report runs from the beginning.
+            expect((screen.getByLabelText("As of") as HTMLInputElement).value).toBe("");
 
             fireEvent.change(screen.getByLabelText("Property"), { target: { value: "p1" } });
             fireEvent.change(screen.getByLabelText("Contract status"), { target: { value: "TERMINATED" } });
@@ -186,6 +195,15 @@ describe("summary reports", () => {
             await waitFor(() => expect(calls).toHaveLength(2));
             expect(calls[1]).toContain("propertyId=p1");
             expect(calls[1]).toContain("status=TERMINATED");
+            expect(calls[1]).not.toContain("asOf=");
+
+            // Till a day, and only the contracts renewed by then.
+            fireEvent.change(screen.getByLabelText("As of"), { target: { value: "2027-11-01" } });
+            fireEvent.change(screen.getByLabelText("Status on the day"), { target: { value: "RENEWED" } });
+            fireEvent.click(screen.getByTestId("summary-apply"));
+            await waitFor(() => expect(calls).toHaveLength(3));
+            expect(calls[2]).toContain("asOf=2027-11-01");
+            expect(calls[2]).toContain("state=RENEWED");
 
             fireEvent.click(screen.getByRole("button", { name: /Export/ }));
             expect(screen.getByText("Excel (PACT layout)")).toBeInTheDocument();
@@ -197,6 +215,71 @@ describe("summary reports", () => {
             role.current = "TENANT_USER";
             global.fetch = vi.fn() as typeof fetch;
             render(<SummaryReportPage report="lease-dump" />);
+            expect(global.fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("Rent Roll", () => {
+        const towers = [{ id: "t2", nameEn: "Tower B", nameAr: null }, { id: "t1", nameEn: "Tower A", nameAr: "البرج أ" }];
+        const respond = (calls: string[]) => {
+            global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+                calls.push(String(url));
+                const body = String(url).includes("/v1/buildings/property/") ? towers : grid;
+                return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+            }) as typeof fetch;
+        };
+
+        it("is open to the lease readers, a property manager included, in every format", () => {
+            const entry = REPORT_CATALOG.find(r => r.key === "rent-roll")!;
+            expect(entry.permission).toBe("canViewLeases");
+            expect(entry.pmScoped).toBe(true);
+            expect(entry.formats).toEqual(["xlsx", "pdf", "csv"]);
+            expect(entry.href).toBe("/dashboard/finance/reports/rent-roll");
+        });
+
+        it("runs on today by default and reads the tower and the vacant switch from the address", () => {
+            const cfg = SUMMARY_REPORTS["rent-roll"];
+            expect(readSummaryQuery(new URLSearchParams(""), cfg, "2026-12-15")).toEqual({ asOf: "2026-12-15" });
+            expect(readSummaryQuery(new URLSearchParams("asOf=2026-11-30&propertyId=p1&buildingId=t1&includeVacant=true"), cfg, "2026-12-15"))
+                .toEqual({ asOf: "2026-11-30", propertyId: "p1", buildingId: "t1", includeVacant: true });
+            expect(summaryReportsApi.fileUrl("rent-roll", "pdf", { asOf: "2026-11-30", propertyId: "p1", buildingId: "t1", includeVacant: true }, "ar", ["tenantSince"]))
+                .toBe("/api/proxy/v1/finance/reports/rent-roll.pdf?asOf=2026-11-30&propertyId=p1&buildingId=t1&includeVacant=true&hide=tenantSince&lang=ar");
+        });
+
+        it("loads at once, picks a tower of the chosen building, lists vacant units on request and exports every format", async () => {
+            role.current = "PROPERTY_MANAGER";
+            const calls: string[] = [];
+            respond(calls);
+            render(<SummaryReportPage report="rent-roll" />);
+            await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+            expect(calls[0]).toMatch(/^\/api\/proxy\/v1\/finance\/reports\/rent-roll\?asOf=\d{4}-\d{2}-\d{2}&page=0&lang=en$/);
+            // No building yet: no tower to pick.
+            expect((screen.getByTestId("summary-tower") as HTMLSelectElement).disabled).toBe(true);
+
+            fireEvent.change(screen.getByLabelText("Property"), { target: { value: "p1" } });
+            await waitFor(() => expect(screen.getByRole("option", { name: "Tower A" })).toBeInTheDocument());
+            expect(calls).toContain("/api/proxy/v1/buildings/property/p1");
+            fireEvent.change(screen.getByTestId("summary-tower"), { target: { value: "t1" } });
+            fireEvent.click(screen.getByTestId("summary-include-vacant"));
+            fireEvent.click(screen.getByTestId("summary-apply"));
+            await waitFor(() => expect(calls.filter(c => c.includes("/finance/reports/rent-roll"))).toHaveLength(2));
+            const applied = calls.filter(c => c.includes("/finance/reports/rent-roll"))[1];
+            expect(applied).toContain("propertyId=p1&buildingId=t1&includeVacant=true");
+
+            // A new building drops the tower picked under the last.
+            fireEvent.change(screen.getByLabelText("Property"), { target: { value: "" } });
+            expect((screen.getByTestId("summary-tower") as HTMLSelectElement).value).toBe("");
+
+            fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+            expect(screen.getByText("Excel (PACT layout)")).toBeInTheDocument();
+            expect(screen.getAllByText(/PDF/).length).toBe(2);
+            expect(screen.getByText("CSV")).toBeInTheDocument();
+        });
+
+        it("refuses a role that cannot read contracts, and asks the server nothing", () => {
+            role.current = "TENANT_USER";
+            global.fetch = vi.fn() as typeof fetch;
+            render(<SummaryReportPage report="rent-roll" />);
             expect(global.fetch).not.toHaveBeenCalled();
         });
     });

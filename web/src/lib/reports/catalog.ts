@@ -65,6 +65,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     // Every contract ever created, one row each (client accountant, 9 Dec 2026). A property manager sees their own buildings.
     entry("lease-dump", "registers", { ns: "Reports", key: "leaseDump" }, "descLeaseDump", `${F}/reports/lease-dump`,
         "canViewLeases", ["xlsx", "csv"], true, { group: "reports", testId: "sidebar-lease-dump" }),
+    // One row per occupied unit on a day (client accountant, 14 Dec 2026). A property manager sees their own buildings.
+    entry("rent-roll", "registers", { ns: "Reports", key: "rentRoll" }, "descRentRoll", `${F}/reports/rent-roll`,
+        "canViewLeases", ["xlsx", "pdf", "csv"], true, { group: "reports", testId: "sidebar-rent-roll" }),
     entry("trial-balance", "registers", { ns: "Ledger", key: "trialBalance" }, "descTrialBalance", `${F}/trial-balance`,
         "canAccessFinance", ["csv"], false, { group: "reports", testId: "sidebar-trial-balance" }),
     entry("company-pl", "final", { ns: "PropertyReports", key: "companyPl" }, "descCompanyPl", `${F}/reports/company-pl`,
