@@ -1,5 +1,4 @@
 import AuthenticatedLayout from "@/components/layout/AuthenticatedLayout";
-import IdleTimeout from "@/components/layout/IdleTimeout";
 import { serverIdleMs } from "@/lib/session/idle";
 
 // Read per request, not at build: SESSION_IDLE_TIMEOUT_MINUTES is a run-time setting.
@@ -11,8 +10,7 @@ export default function DashboardLayout({
     children: React.ReactNode;
 }) {
     return (
-        <AuthenticatedLayout>
-            <IdleTimeout idleMs={serverIdleMs()} />
+        <AuthenticatedLayout idleMs={serverIdleMs()}>
             {children}
         </AuthenticatedLayout>
     );

@@ -14,6 +14,8 @@ describe("parseIdleMinutes", () => {
         expect(parseIdleMinutes("0")).toBe(0);
         expect(parseIdleMinutes("abc")).toBe(15);
         expect(parseIdleMinutes("-5")).toBe(15);
+        expect(parseIdleMinutes("0.5")).toBe(1);
+        expect(parseIdleMinutes("7.9")).toBe(7);
     });
 });
 

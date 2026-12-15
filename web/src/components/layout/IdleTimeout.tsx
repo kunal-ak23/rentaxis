@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { signOut, useSession } from "next-auth/react";
+import { getCsrfToken, signOut } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { Clock } from "lucide-react";
 import { loginUrlFor } from "@/lib/session/proxyFetchGuard";
@@ -10,6 +10,7 @@ import {
     IDLE_ROLES,
     IDLE_WARNING_MS,
     LAST_ACTIVITY_KEY,
+    clearLastActivity,
 } from "@/lib/session/idle";
 
 const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "wheel"] as const;
@@ -41,10 +42,8 @@ function writeLast(at: number): void {
  * tab reads on its own tick. While the warning is up, passive input does not
  * dismiss it; only the button (in any tab) does.
  */
-export default function IdleTimeout({ idleMs }: { idleMs: number }) {
+export default function IdleTimeout({ idleMs, role }: { idleMs: number; role?: string }) {
     const t = useTranslations("IdleTimeout");
-    const { data: session, update } = useSession();
-    const role = session?.user?.role;
     const active = idleMs > 0 && !!role && IDLE_ROLES.has(role);
 
     const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -52,12 +51,22 @@ export default function IdleTimeout({ idleMs }: { idleMs: number }) {
     const lastWrite = useRef(0);
     const lastReport = useRef(0);
     const endedRef = useRef(false);
-    const updateRef = useRef(update);
-    useEffect(() => { updateRef.current = update; });
 
+    // Heartbeat: the same POST useSession().update() sends (the jwt callback runs with
+    // trigger "update" and the cookie is re-issued), made by hand because update() flips
+    // the provider to "loading", which unmounts the page.
     const report = useCallback((now: number) => {
         lastReport.current = now;
-        void Promise.resolve(updateRef.current()).catch(() => undefined);
+        void (async () => {
+            const csrfToken = await getCsrfToken();
+            if (!csrfToken) return;
+            await fetch("/api/auth/session", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({ csrfToken, data: {} }),
+            });
+        })().catch(() => undefined);
     }, []);
 
     const markActive = useCallback((force: boolean) => {
@@ -74,15 +83,12 @@ export default function IdleTimeout({ idleMs }: { idleMs: number }) {
 
     useEffect(() => {
         if (!active) return;
-        // A fresh page load is itself activity, unless a quieter tab already
-        // shows the window is nearly spent (then the tick below ends it).
-        const start = Date.now();
-        const last = readLast();
-        if (last === 0 || start - last < idleMs - IDLE_WARNING_MS) {
-            lastWrite.current = start;
-            writeLast(start);
-            report(start);
-        }
+                const start = Date.now();
+        // Mounting is activity: the user just loaded a page. A stale stamp from an
+        // earlier session must not end this one; the server ends truly idle sessions.
+        lastWrite.current = start;
+        writeLast(start);
+        report(start);
 
         const onActivity = () => markActive(false);
         for (const e of ACTIVITY_EVENTS) window.addEventListener(e, onActivity, { passive: true, capture: true });
@@ -92,6 +98,7 @@ export default function IdleTimeout({ idleMs }: { idleMs: number }) {
             const left = idleMs - (Date.now() - Math.max(readLast(), 0));
             if (left <= 0) {
                 endedRef.current = true;
+                clearLastActivity();
                 const url = loginUrlFor(window.location) ?? "/en/auth/login";
                 void signOut({ callbackUrl: url });
                 return;

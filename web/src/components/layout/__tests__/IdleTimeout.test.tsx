@@ -2,12 +2,12 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signOut = vi.fn();
-const update = vi.fn(() => Promise.resolve(null));
+const heartbeat = vi.fn(() => Promise.resolve(new Response("{}")));
 let role: string | undefined = "TENANT_ADMIN";
 
 vi.mock("next-auth/react", () => ({
     signOut: (...a: unknown[]) => signOut(...a),
-    useSession: () => ({ data: role ? { user: { role } } : null, update }),
+    getCsrfToken: () => Promise.resolve("csrf"),
 }));
 vi.mock("next-intl", () => ({
     useTranslations: () => (k: string, v?: Record<string, unknown>) => (v ? `${k}:${v.seconds}` : k),
@@ -27,14 +27,15 @@ beforeEach(() => {
     window.localStorage.clear();
     window.history.pushState({}, "", "/ar/dashboard/finance?x=1");
     signOut.mockClear();
-    update.mockClear();
+    heartbeat.mockClear();
     role = "TENANT_ADMIN";
+    vi.stubGlobal("fetch", heartbeat);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("IdleTimeout", () => {
     it("shows nothing while active, warns in the last 60 s, then signs out to login with callbackUrl", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE - MIN - 5000);
         expect(screen.queryByRole("alertdialog")).toBeNull();
         advance(6000);
@@ -47,8 +48,24 @@ describe("IdleTimeout", () => {
         });
     });
 
+    it("a stale stamp from an earlier session does not sign a fresh page out", () => {
+        window.localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now() - 3 * 60 * MIN));
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        advance(5000);
+        expect(signOut).not.toHaveBeenCalled();
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(Number(window.localStorage.getItem(LAST_ACTIVITY_KEY))).toBeGreaterThan(Date.now() - 10_000);
+    });
+
+    it("clears the shared stamp before signing out", () => {
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        advance(IDLE);
+        expect(signOut).toHaveBeenCalledTimes(1);
+        expect(window.localStorage.getItem(LAST_ACTIVITY_KEY)).toBeNull();
+    });
+
     it("activity before the warning restarts the window", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(10 * MIN);
         fireEvent.keyDown(window);
         advance(10 * MIN);
@@ -58,19 +75,21 @@ describe("IdleTimeout", () => {
         expect(signOut).toHaveBeenCalledTimes(1);
     });
 
-    it("Stay signed in dismisses the warning and tells the server", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
+    it("Stay signed in dismisses the warning and tells the server", async () => {
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        await act(async () => { await Promise.resolve(); });
         advance(IDLE - 30_000);
-        update.mockClear();
+        heartbeat.mockClear();
         fireEvent.click(screen.getByText("stay"));
+        await act(async () => { await Promise.resolve(); });
         expect(screen.queryByRole("alertdialog")).toBeNull();
-        expect(update).toHaveBeenCalledTimes(1);
+        expect(heartbeat).toHaveBeenCalledTimes(1);
         advance(IDLE - MIN);
         expect(signOut).not.toHaveBeenCalled();
     });
 
     it("passive input does not dismiss the warning", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE - 30_000);
         fireEvent.mouseMove(window);
         advance(2000);
@@ -78,7 +97,7 @@ describe("IdleTimeout", () => {
     });
 
     it("activity in another tab (shared timestamp) postpones this tab and clears its warning", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE - 30_000);
         expect(screen.getByRole("alertdialog")).toBeInTheDocument();
         window.localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
@@ -88,27 +107,29 @@ describe("IdleTimeout", () => {
         expect(signOut).not.toHaveBeenCalled();
     });
 
-    it("reports activity to the server at most every 30 s", () => {
-        render(<IdleTimeout idleMs={IDLE} />);
-        update.mockClear();
+    it("reports activity to the server at most every 30 s", async () => {
+        render(<IdleTimeout idleMs={IDLE} role={role} />);
+        await act(async () => { await Promise.resolve(); });
+        heartbeat.mockClear();
         for (let i = 0; i < 5; i++) { advance(2000); fireEvent.keyDown(window); }
-        expect(update).not.toHaveBeenCalled();
+        expect(heartbeat).not.toHaveBeenCalled();
         advance(30_000);
         fireEvent.keyDown(window);
-        expect(update).toHaveBeenCalledTimes(1);
+        await act(async () => { await Promise.resolve(); });
+        expect(heartbeat).toHaveBeenCalledTimes(1);
     });
 
     it("does nothing for a renter, a signed-out user, or when disabled", () => {
         role = "RENTER";
-        const { unmount } = render(<IdleTimeout idleMs={IDLE} />);
+        const { unmount } = render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE + MIN);
         unmount();
         role = undefined;
-        const b = render(<IdleTimeout idleMs={IDLE} />);
+        const b = render(<IdleTimeout idleMs={IDLE} role={role} />);
         advance(IDLE + MIN);
         b.unmount();
         role = "TENANT_ADMIN";
-        render(<IdleTimeout idleMs={0} />);
+        render(<IdleTimeout idleMs={0} role={role} />);
         advance(IDLE + MIN);
         expect(signOut).not.toHaveBeenCalled();
     });

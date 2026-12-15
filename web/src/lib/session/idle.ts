@@ -28,11 +28,26 @@ export const IDLE_ROLES: ReadonlySet<string> = new Set([
     "TENANT_USER",
 ]);
 
-/** Minutes from SESSION_IDLE_TIMEOUT_MINUTES; blank or invalid is the default, 0 turns it off. */
+/**
+ * Minutes from SESSION_IDLE_TIMEOUT_MINUTES. Blank, negative or non-numeric is the
+ * default 15; 0 turns the timeout off; a fraction is floored to whole minutes, at
+ * least 1 (so 0.5 means 1, 7.9 means 7).
+ */
 export function parseIdleMinutes(raw: string | undefined | null): number {
     if (raw === undefined || raw === null || raw.trim() === "") return DEFAULT_IDLE_MINUTES;
     const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? n : DEFAULT_IDLE_MINUTES;
+    if (!Number.isFinite(n) || n < 0) return DEFAULT_IDLE_MINUTES;
+    if (n === 0) return 0;
+    return Math.max(1, Math.floor(n));
+}
+
+/** Forget the shared last-activity time (sign-out, sign-in). */
+export function clearLastActivity(): void {
+    try {
+        window.localStorage.removeItem(LAST_ACTIVITY_KEY);
+    } catch {
+        // Storage blocked: nothing to clear.
+    }
 }
 
 /** Idle window in ms (0 = disabled), read from the server environment at run time. */

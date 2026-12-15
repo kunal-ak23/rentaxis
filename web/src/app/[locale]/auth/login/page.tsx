@@ -1,5 +1,6 @@
 "use client";
 
+import { clearLastActivity } from "@/lib/session/idle";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { signIn } from "next-auth/react";
@@ -40,12 +41,15 @@ export default function LoginPage() {
     const [tenantCandidates, setTenantCandidates] = useState<Array<{ tenantId: string; tenantName: string }>>([]);
 
     const attemptSignIn = async (tenantId?: string) => {
-        return signIn("credentials", {
+        const result = await signIn("credentials", {
             email,
             password,
             ...(tenantId ? { tenantId } : {}),
             redirect: false,
         });
+        // A new session starts a new idle window; drop any stamp an earlier one left behind.
+        if (result?.ok && !result.error) clearLastActivity();
+        return result;
     };
 
     const handleLogin = async (e: React.FormEvent) => {
