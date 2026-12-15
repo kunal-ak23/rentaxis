@@ -152,13 +152,18 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
     /**
      * Client ask 14 Dec 2026: the renter's cheques that carry both MICR numbers, newest
      * first, so the next contract or charge can offer the bank details they last paid
-     * from. Through the lease's renter, which every row has; the caller filters what it
-     * may read and takes the first.
+     * from. By the row's own payer (review r1): after an assignment the lease's renter
+     * is the new one, and the old renter's account must not be offered to them. A
+     * draft, a bounced and a cancelled cheque are left out: not paper in hand, or an
+     * account that did not pay. The caller filters what it may read and takes the first.
      */
     @Query("""
         select c from Cheque c
-        where c.tenantId = :tenantId and c.lease.renter.id = :renterId
+        where c.tenantId = :tenantId and c.renter.id = :renterId
           and c.mode = com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC
+          and c.status not in (com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.BOUNCED,
+                               com.datagami.rentaxis.domain.entity.enums.ChequeStatus.CANCELLED)
           and c.routingNumber is not null and c.draweeAccountNo is not null
         order by c.createdAt desc, c.seqNo desc
         """)

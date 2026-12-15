@@ -113,7 +113,7 @@ describe("Leases list click-through", () => {
     it("gives each TABLE row a real link, so the browser can open it in a new tab itself", async () => {
         render(<LeasesPage />);
         await screen.findByText("Jane Tenant");
-        const link = screen.getByTestId("lease-row-link-lease-123");
+        const link = screen.getByTestId("lease-link-lease-123");
         expect(link.tagName).toBe("A");
         expect(link).toHaveAttribute("href", DETAIL_PATH);
         // A plain click on it still opens in place, once.

@@ -189,7 +189,7 @@ export default function ReceiveCashDialog({ open, initialLeaseId, onClose, onDon
             title={t("recordPaymentTitle")}
             onClose={onClose}
             onConfirm={submit}
-            confirmText={aboveOutstanding && !needsAdvanceConfirm ? tm("recordAnyway") : t("cashReceipt")}
+            confirmText={aboveOutstanding && !needsAdvanceConfirm ? tm("recordAnyway") : t("recordPaymentTitle")}
             cancelText={tl("cancel")}
             busy={busy}
             confirmDisabled={!lease || leaseTakesRow !== true || amount <= 0 || dateTooFar}

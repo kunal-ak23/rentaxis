@@ -5,6 +5,7 @@ import com.datagami.rentaxis.api.dto.PortfolioUnitsPageDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
+import com.datagami.rentaxis.core.security.PropertyScope;
 import com.datagami.rentaxis.core.service.cheque.ChequeQueryService;
 import com.datagami.rentaxis.core.util.Search;
 import com.datagami.rentaxis.core.util.UnitFloors;
@@ -73,6 +74,7 @@ public class PortfolioDashboardService {
     private final LeaseRepository leaseRepository;
     private final ChequeRepository chequeRepository;
     private final LeaseAccessPolicy leaseAccessPolicy;
+    private final PropertyScope propertyScope;
 
     /** Every property the caller may see, oldest first, with its occupancy and {@code month}'s money (null: this month). */
     @Transactional(readOnly = true)
@@ -187,6 +189,19 @@ public class PortfolioDashboardService {
         if (scope.blocked() || (!scope.unrestricted() && !scope.propertyIds().contains(propertyId))
                 || propertyRepository.findInTenant(propertyId, tenant.tenantId(), tenant.allTenants()).isEmpty()) {
             throw new NotFoundException("Property not found");
+        }
+        // PR #548 review r1: the same answer through the property scope, which is what
+        // PropertyScopeCoverageTest reads for, and for the building filter's property.
+        propertyScope.requireCanAccessProperty(propertyId);
+        if (buildingId != null) {
+            UUID buildingProperty = buildingRepository.findById(buildingId)
+                    .filter(b -> tenant.allTenants() || java.util.Objects.equals(b.getTenantId(), tenant.tenantId()))
+                    .map(b -> b.getProperty() == null ? null : b.getProperty().getId())
+                    .orElse(null);
+            if (!propertyId.equals(buildingProperty)) {
+                throw new NotFoundException("Building not found");
+            }
+            propertyScope.requireCanAccessProperty(buildingProperty, "Building not found");
         }
         String wantedStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
         if (wantedStatus != null && !STATUSES.contains(wantedStatus)) {

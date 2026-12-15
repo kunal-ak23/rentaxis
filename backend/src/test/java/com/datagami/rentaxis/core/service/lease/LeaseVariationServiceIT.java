@@ -424,6 +424,50 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         assertThat(journalEntryRows()).isEqualTo(journalsBefore);
     }
 
+    /** The lease's lines as an amend re-sends them; a non-null narration or gross replaces the RENT line's. */
+    private List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> resend(UUID leaseId, String rentNarration,
+                                                                             String rentGross) {
+        return tx.execute(s -> lineRepo.findByLease_IdOrderBySeqNoAsc(leaseId).stream().map(l -> {
+            boolean rent = "RENT".equals(l.getChargeType().getCode());
+            return new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(l.getChargeType().getId(), null,
+                    rent && rentGross != null ? new BigDecimal(rentGross) : l.getGrossAmount(),
+                    l.getDiscountAmount(), rent && rentNarration != null ? rentNarration : l.getNarration(),
+                    l.isVatApplicable(), l.getCreditAccount() == null ? null : l.getCreditAccount().getId(),
+                    l.getPeriodStart(), l.getPeriodEnd(), l.getAddendumId());
+        }).toList());
+    }
+
+    /**
+     * Review r1 I4: the confirmed difference is kept on the addendum (changeset 225), so
+     * a later amendment of the lines that keeps the charge still balances: lines 57,000,
+     * cheques 67,000, and 10,000 confirmed. A new difference made by the amendment itself
+     * is still refused.
+     */
+    @Test
+    void anAmendmentAfterAConfirmedMismatchBalancesButANewMismatchIsRefused() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null,
+                "Parking bay P-12", List.of(line("PARKING_FEE", "4000")),
+                List.of(chequeRow("14000", LocalDate.of(2027, 3, 1))), true));
+        assertThat(addendaOf(leaseId).getFirst().getAcceptedChequeDifference()).isEqualByComparingTo("10000");
+
+        assertThatThrownBy(() -> posting.amendLines(leaseId, resend(leaseId, null, "52000"), "Rent corrected"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Cheque grid totals 67,000.00 but the amount to collect is 58,000.00")
+                .hasMessageContaining("confirmed cheque difference of 10,000.00 makes the rows' total 68,000.00");
+
+        posting.amendLines(leaseId, resend(leaseId, "Rent, as signed", null), "Narration corrected");
+        assertThat(leaseLines(leaseId)).hasSize(3);
+    }
+
+    /** A matched addendum keeps no difference. */
+    @Test
+    void aMatchedAddendumKeepsNoDifference() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, parking("6000", "6000"));
+        assertThat(addendaOf(leaseId).getFirst().getAcceptedChequeDifference()).isNull();
+    }
+
     /** Client ask 14 Dec 2026: the renter's last bank details, read off their newest cheque that carries them. */
     @Test
     void theRentersLastBankDetailsComeFromTheirNewestCheque() {
@@ -442,6 +486,35 @@ class LeaseVariationServiceIT extends AbstractPostgresIT {
         assertThat(after.routingNumber()).isEqualTo("033120017");
         assertThat(after.draweeAccountNo()).isEqualTo("1987654321");
         assertThat(after.chequeDate()).isEqualTo(LocalDate.of(2027, 3, 1));
+    }
+
+    /** Review r1 M1: a bounced cheque's account is not offered; the newest good one is. */
+    @Test
+    void aBouncedChequesBankDetailsAreNotOffered() {
+        UUID leaseId = postedWithFee();
+        variations.addCharge(leaseId, new AddChargeRequest(EFFECTIVE, ADDENDUM_DATE, null, "Parking bay P-12",
+                List.of(line("PARKING_FEE", "6000")),
+                List.of(new ChequeRowInput(null, null, null, "880001", LocalDate.of(2027, 3, 1), "Mashreq", null, null,
+                        new BigDecimal("6000"), null, null).withMicr("033120017", "1987654321"))));
+        jdbc.update("update cheques set status = 'BOUNCED' where lease_id = ? and routing_number = '033120017'", leaseId);
+
+        LastBankDetailsDTO last = renterBank.lastForLease(leaseId).orElseThrow();
+        assertThat(last.routingNumber()).isEqualTo(LeaseTestFixtures.ROUTING);
+        assertThat(last.draweeAccountNo()).isEqualTo(LeaseTestFixtures.ACCOUNT);
+    }
+
+    /**
+     * Review r1 M1: after an assignment the lease's renter is someone else, and the old
+     * renter's account is not offered to them. The rows keep their own payer.
+     */
+    @Test
+    void anAssigneeIsNotOfferedTheOutgoingRentersAccount() {
+        UUID leaseId = postedWithFee();
+        assertThat(renterBank.lastForLease(leaseId)).isPresent();
+        UUID assignee = fixtures.createRenter("Assignee").getId();
+        jdbc.update("update leases set renter_id = ? where id = ?", assignee, leaseId);
+
+        assertThat(renterBank.lastForLease(leaseId)).isEmpty();
     }
 
     /**

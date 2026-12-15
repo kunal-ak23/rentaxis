@@ -111,6 +111,12 @@ describe("AddChargeDialog", () => {
 
         fireEvent.click(screen.getByTestId("add-charge-mismatch-ack"));
         expect(confirm).not.toBeDisabled();
+        // Any edit to the cheques needs confirming again, even one that keeps the difference (review r1 M5).
+        fireEvent.change(screen.getByLabelText("Payee Bank 1"), { target: { value: "Mashreq" } });
+        expect(confirm).toBeDisabled();
+        expect(screen.getByTestId("add-charge-mismatch-ack")).not.toBeChecked();
+        fireEvent.click(screen.getByTestId("add-charge-mismatch-ack"));
+        expect(confirm).not.toBeDisabled();
         // A different difference needs confirming again.
         fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "5000" } });
         expect(confirm).toBeDisabled();

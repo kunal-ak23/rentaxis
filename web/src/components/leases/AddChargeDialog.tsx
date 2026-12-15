@@ -51,8 +51,11 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
     const [cheques, setCheques] = useState<ChequeDraft[]>([]);
     const [busy, setBusy] = useState(false);
     const [errors, setErrors] = useState<string[]>([]);
-    /** The cheques-minus-charge difference the user confirmed; a different one needs confirming again. */
-    const [mismatchAckFor, setMismatchAckFor] = useState<number | null>(null);
+    /**
+     * The charge lines and cheque rows the user confirmed the difference for. Any edit
+     * to either makes new arrays, so the confirmation has to be given again.
+     */
+    const [mismatchAckFor, setMismatchAckFor] = useState<{ rows: LineRow[]; cheques: ChequeDraft[] } | null>(null);
 
     useEffect(() => {
         if (!open) return;
@@ -69,7 +72,7 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
     const totals = totalsOf(rows, chargeTypes);
     const difference = round2(chequeTotalOf(cheques) - totals.inclVat);
     const matches = Math.abs(difference) < 0.005;
-    const mismatchAccepted = !matches && mismatchAckFor === difference;
+    const mismatchAccepted = !matches && mismatchAckFor?.rows === rows && mismatchAckFor?.cheques === cheques;
     const chequeRows = cheques.map(stripKey);
     const inTenancy = !!effectiveFrom && effectiveFrom >= lease.startDate && effectiveFrom <= lease.endDate;
     const term = { start: fmtIsoDate(lease.startDate, locale), end: fmtIsoDate(lease.endDate, locale) };
@@ -155,7 +158,7 @@ export default function AddChargeDialog({ open, lease, chargeTypes, onClose, onA
                     <ChequeRowsEditor rows={cheques} onChange={setCheques} propertyId={lease.propertyId}
                                       expectedTotal={totals.inclVat} testIdPrefix="add-charge" leaseId={lease.id}
                                       mismatchAccepted={mismatchAccepted}
-                                      onMismatchAcceptedChange={ok => setMismatchAckFor(ok ? difference : null)} />
+                                      onMismatchAcceptedChange={ok => setMismatchAckFor(ok ? { rows, cheques } : null)} />
                 </section>
 
                 {rest.length > 0 && (

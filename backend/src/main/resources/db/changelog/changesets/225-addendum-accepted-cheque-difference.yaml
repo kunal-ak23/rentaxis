@@ -1,0 +1,19 @@
+# Client ask 14 Dec 2026 (PR #548): an addendum's cheques may differ from its charge
+# once the user confirms the difference; the shortfall stays on the renter's
+# receivable and an excess sits there as a credit. The confirmed difference
+# (cheques minus charge, signed) is kept on the addendum so a later amendment of the
+# lease's lines still balances: the amend's grid check expects the lines' gross plus
+# every confirmed difference. Null on every addendum whose cheques matched.
+databaseChangeLog:
+  - changeSet:
+      id: 225-addendum-accepted-cheque-difference
+      author: claude
+      changes:
+        - addColumn:
+            tableName: lease_addenda
+            columns:
+              - column:
+                  name: accepted_cheque_difference
+                  type: numeric(14,2)
+      rollback:
+        - dropColumn: { tableName: lease_addenda, columnName: accepted_cheque_difference }

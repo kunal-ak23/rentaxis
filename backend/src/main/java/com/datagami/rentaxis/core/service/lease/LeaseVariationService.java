@@ -253,6 +253,8 @@ public class LeaseVariationService {
         addendum.setTcoJournalId(tco.getId());
         addendum.setTcoEntryNumber(tco.getEntryNumber());
         addendum.setCreatedBy(currentUserId());
+        // Review r1 I4 (changeset 225): kept so a later amendment of the lines still balances.
+        addendum.setAcceptedChequeDifference(mismatchAccepted ? mismatch : null);
         addendum = addendumRepository.save(addendum);
         if (lease.getVatTiming() == VatTiming.CONTRACT && addendumVat.signum() > 0) {
             // S16-04: the TCO credited OUTPUT_VAT for the new lines; that is the tax

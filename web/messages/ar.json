@@ -3493,6 +3493,9 @@
         "clearBeforeChequeDate": "{row} مؤرخ بـ {chequeDate}؛ لا يمكن تحصيله بتاريخ {date}",
         "depositBeforeBooked": "أُدرج {row} في الدفاتر بتاريخ {booked}؛ ولا يمكن إيداعه بتاريخ {date} السابق لذلك. أودعه بتاريخ {booked} أو بعده.",
         "depositInLockedPeriod": "لا يمكن إيداع {row} بتاريخ {date}: الدفاتر مقفلة حتى {locked}. أودعه بعد {locked}.",
+        "depositBeforeContract": "لا يمكن إيداع {row} بتاريخ {date}: يبدأ عقده بتاريخ {floor}. أودعه بتاريخ {floor} أو بعده.",
+        "bounceBeforeBooked": "أُدرج {row} في الدفاتر بتاريخ {booked}؛ ولا يمكن تسجيل إرجاعه من البنك بتاريخ {date} السابق لذلك. سجّل الإرجاع بتاريخ {booked} أو بعده.",
+        "bounceBeforeDeposit": "أُودع {row} بتاريخ {deposited}؛ ولا يمكن تسجيل إرجاعه من البنك بتاريخ {date} قبل إيداعه. سجّل الإرجاع بتاريخ {deposited} أو بعده.",
         "receiveBeforeBooked": "أُدرج {row} في الدفاتر بتاريخ {booked}؛ ولا يمكن استلامه أو تحصيله بتاريخ {date} السابق لذلك. استلمه بتاريخ {booked} أو بعده.",
         "writeOffPending": "شطب الشيك {cheque} بانتظار الموافقة. وافق عليه أو ارفضه قبل استبدال الشيك."
       },

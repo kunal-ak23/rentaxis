@@ -1119,7 +1119,7 @@ function LeasesList() {
                                                 )}
                                                 <td className="px-4 py-3 text-xs font-medium text-foreground">
                                                     {/* A real link: the browser opens it in a new tab natively (client ask 14 Dec 2026). */}
-                                                    <Link href={`/dashboard/leases/${lease.id}`} data-testid={`lease-row-link-${lease.id}`}
+                                                    <Link href={`/dashboard/leases/${lease.id}`} data-testid={`lease-link-${lease.id}`}
                                                         className="hover:text-primary hover:underline"
                                                         onClick={linkClickThrough(() => openContract(lease.id))}>
                                                         {lease.unitIdentifier}

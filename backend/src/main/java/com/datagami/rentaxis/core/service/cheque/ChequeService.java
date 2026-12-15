@@ -398,6 +398,8 @@ public class ChequeService {
             // clearing still waits for the PDR (requireNotBeforeBooked), because the CRT
             // credits the PDC receivable the PDR debited.
             requireDepositOutsideLockedPeriod(cheque, r.dateOrToday());
+            // Review r1 (14 Dec PR): but not before the contract existed.
+            requireDepositNotBeforeContract(cheque, lease, r.dateOrToday());
         }
 
         applyDeposit(cheque, r.dateOrToday(), r.debitAccountId(), r.notes());
@@ -471,6 +473,9 @@ public class ChequeService {
                 // Client ask 14 Dec 2026: a slip may predate the row's PDR (nothing posts),
                 // but not fall inside a closed period.
                 problems.add(depositLockProblem(c, request.dateFor(c.getChequeDate())));
+            } else if (depositBeforeContractProblem(c, lease, request.dateFor(c.getChequeDate())) != null) {
+                // Review r1 (14 Dec PR): nor before the contract existed.
+                problems.add(depositBeforeContractProblem(c, lease, request.dateFor(c.getChequeDate())));
             }
         }
         if (!problems.isEmpty()) {
@@ -865,6 +870,10 @@ public class ChequeService {
         // (and a 2126 typo used to take CBR-26/1 and block every 2026 bounce).
         if (replay == null) {
             manualDates.require(com.datagami.rentaxis.core.service.ledger.PostingDatePath.CHEQUE_BOUNCE, date);
+            // Review r1 (14 Dec PR): a deposit may now predate the PDR, so the return
+            // needs its own floor. The CBR credits the PDC receivable the PDR debited,
+            // and the bank cannot return a cheque before it was banked.
+            requireBounceNotBefore(cheque, bookedOn(cheque), cheque.getDepositedAt(), date);
         }
         BigDecimal amount = cheque.getAmount();
         String narration = LeaseChequeRegistrar.narrationOf(cheque);
@@ -1974,6 +1983,30 @@ public class ChequeService {
     }
 
     /**
+     * A return cannot be dated before the row's PDR (the CBR would credit a PDC
+     * receivable not yet debited) nor before the deposit (the bank cannot return a
+     * cheque it was not given). Live actions only; a cut-over replay records what
+     * PACT did.
+     */
+    static void requireBounceNotBefore(Cheque cheque, LocalDate booked, LocalDate depositedAt, LocalDate date) {
+        if (date == null) return;
+        if (booked != null && date.isBefore(booked)) {
+            throw new BusinessRuleViolationException(label(cheque) + " was put on the books on "
+                    + booked.format(DMY) + "; it cannot be returned by the bank on " + date.format(DMY)
+                    + ", before that date. Record the return on or after " + booked.format(DMY) + ".",
+                    "cheque.bounceBeforeBooked",
+                    Map.of("row", label(cheque), "booked", booked.format(DMY), "date", date.format(DMY)));
+        }
+        if (depositedAt != null && date.isBefore(depositedAt)) {
+            throw new BusinessRuleViolationException(label(cheque) + " was deposited on "
+                    + depositedAt.format(DMY) + "; it cannot be returned by the bank on " + date.format(DMY)
+                    + ", before it was banked. Record the return on or after " + depositedAt.format(DMY) + ".",
+                    "cheque.bounceBeforeDeposit",
+                    Map.of("row", label(cheque), "deposited", depositedAt.format(DMY), "date", date.format(DMY)));
+        }
+    }
+
+    /**
      * Client ask 14 Dec 2026, replacing F14-64's "not before the row was booked": a
      * deposit slip may not be dated inside a closed period. The deposit itself posts
      * nothing; the lock is the accountant's statement that those months are final,
@@ -1982,24 +2015,50 @@ public class ChequeService {
     private void requireDepositOutsideLockedPeriod(Cheque cheque, LocalDate date) {
         String problem = depositLockProblem(cheque, date);
         if (problem != null) {
-            LocalDate locked = booksLockedThrough();
+            LocalDate locked = booksLockedThrough(cheque);
             throw new BusinessRuleViolationException(problem + ". Deposit it after " + locked.format(DMY) + ".",
                     "cheque.depositInLockedPeriod",
                     Map.of("row", label(cheque), "date", date.format(DMY), "locked", locked.format(DMY)));
         }
     }
 
+    /**
+     * Review r1 (14 Dec PR): a deposit slip may predate the PDR, but not the contract.
+     * The floor is the lease's earliest event date: its contract date, or the tenancy
+     * start if that is earlier.
+     */
+    static void requireDepositNotBeforeContract(Cheque cheque, Lease lease, LocalDate date) {
+        String problem = depositBeforeContractProblem(cheque, lease, date);
+        if (problem != null) {
+            LocalDate floor = lease.earliestEventDate();
+            throw new BusinessRuleViolationException(problem + ". Deposit it on or after " + floor.format(DMY) + ".",
+                    "cheque.depositBeforeContract",
+                    Map.of("row", label(cheque), "date", date.format(DMY), "floor", floor.format(DMY)));
+        }
+    }
+
+    /** Why this deposit date predates the contract, or null when it does not. */
+    static String depositBeforeContractProblem(Cheque cheque, Lease lease, LocalDate date) {
+        LocalDate floor = lease == null ? null : lease.earliestEventDate();
+        if (floor == null || date == null || !date.isBefore(floor)) return null;
+        return label(cheque) + " cannot be deposited on " + date.format(DMY)
+                + ": its contract starts on " + floor.format(DMY);
+    }
+
     /** Why this deposit date is refused by the period lock, or null when it is not. */
     private String depositLockProblem(Cheque cheque, LocalDate date) {
-        LocalDate locked = booksLockedThrough();
+        LocalDate locked = booksLockedThrough(cheque);
         if (locked == null || date == null || date.isAfter(locked)) return null;
         return label(cheque) + " cannot be deposited on " + date.format(DMY)
                 + ": the books are locked through " + locked.format(DMY);
     }
 
-    /** The tenant's period lock, or null. */
-    private LocalDate booksLockedThrough() {
-        UUID tenantId = TenantContextHolder.getTenantId();
+    /**
+     * The period lock of the tenant that owns the cheque, or null. Read off the row, not
+     * the request context, so a call without a tenant context is still held to it.
+     */
+    private LocalDate booksLockedThrough(Cheque cheque) {
+        UUID tenantId = cheque.getTenantId() != null ? cheque.getTenantId() : TenantContextHolder.getTenantId();
         if (tenantId == null) return null;
         com.datagami.rentaxis.domain.entity.TenantFiscalSettings settings =
                 entityManager.find(com.datagami.rentaxis.domain.entity.TenantFiscalSettings.class, tenantId);

@@ -3493,6 +3493,9 @@
         "clearBeforeChequeDate": "{row} is dated {chequeDate}; it cannot clear on {date}",
         "depositBeforeBooked": "{row} was put on the books on {booked}; it cannot be deposited on {date}, before that date. Deposit it on or after {booked}.",
         "depositInLockedPeriod": "{row} cannot be deposited on {date}: the books are locked through {locked}. Deposit it after {locked}.",
+        "depositBeforeContract": "{row} cannot be deposited on {date}: its contract starts on {floor}. Deposit it on or after {floor}.",
+        "bounceBeforeBooked": "{row} was put on the books on {booked}; it cannot be returned by the bank on {date}, before that date. Record the return on or after {booked}.",
+        "bounceBeforeDeposit": "{row} was deposited on {deposited}; it cannot be returned by the bank on {date}, before it was banked. Record the return on or after {deposited}.",
         "receiveBeforeBooked": "{row} was put on the books on {booked}; it cannot be received or cleared on {date}, before that date. Receive it on or after {booked}.",
         "writeOffPending": "A write-off of {cheque} is pending approval. Approve or reject it before replacing the cheque."
       },

@@ -528,6 +528,82 @@ class ChequeServiceIT extends AbstractPostgresIT {
                 .isEqualTo(ChequeStatus.DEPOSITED);
     }
 
+    /**
+     * Review r1 M3: a slip may predate the PDR, but not the contract. posted()'s contract
+     * is dated 16/09/2026 and its tenancy starts 02/10/2026; the floor is the earlier.
+     */
+    @Test
+    void depositingBeforeTheContractIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646404", REPLACE_DATE, CONTRACT_DATE, "1500", ChequeMode.PDC));
+
+        assertThatThrownBy(() -> service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE.minusDays(1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("its contract starts on 16/09/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.depositBeforeContract");
+        assertThatThrownBy(() -> service.depositBatch(new DepositBatchRequest(
+                List.of(pdc.id()), CONTRACT_DATE.minusDays(1), null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("its contract starts on 16/09/2026");
+        assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+
+        assertThat(service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE)).status())
+                .isEqualTo(ChequeStatus.DEPOSITED);
+    }
+
+    /**
+     * Review r1 I3: with a deposit allowed before the PDR, a return dated between the two
+     * would post its CBR (Cr PDC receivable) before the PDR debited it. Refused, and no
+     * CBR; the PDR's own day is fine.
+     */
+    @Test
+    void aBounceBeforeTheRowWasBookedIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646405", REPLACE_DATE, REPLACE_DATE.minusDays(14), "1500", ChequeMode.PDC));
+        service.deposit(pdc.id(), ChequeActionRequest.on(REPLACE_DATE.minusDays(7)));
+
+        assertThatThrownBy(() -> service.bounce(pdc.id(),
+                new ChequeActionRequest(REPLACE_DATE.minusDays(5), null, ChequeFailureReason.BOUNCE, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("was put on the books on 15/10/2026; it cannot be returned by the bank on 10/10/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.bounceBeforeBooked");
+        assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(entryCount(JournalDocType.CBR, pdc.id())).isZero();
+
+        assertThat(service.bounce(pdc.id(),
+                new ChequeActionRequest(REPLACE_DATE, null, ChequeFailureReason.BOUNCE, null)).status())
+                .isEqualTo(ChequeStatus.BOUNCED);
+    }
+
+    /** Review r1 I3: nor before the deposit — the bank cannot return a cheque it was not given. */
+    @Test
+    void aBounceBeforeTheDepositIsRefused() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        LocalDate booked = LocalDate.of(2026, 9, 28);
+        ChequeDTO pdc = service.addRowToPostedLease(leaseId,
+                row("646406", booked, booked, "1500", ChequeMode.PDC));
+        service.deposit(pdc.id(), ChequeActionRequest.on(LocalDate.of(2026, 10, 8)));
+
+        assertThatThrownBy(() -> service.bounce(pdc.id(),
+                new ChequeActionRequest(LocalDate.of(2026, 10, 5), null, ChequeFailureReason.BOUNCE, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("was deposited on 08/10/2026; it cannot be returned by the bank on 05/10/2026")
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("cheque.bounceBeforeDeposit");
+        assertThat(entryCount(JournalDocType.CBR, pdc.id())).isZero();
+
+        assertThat(service.bounce(pdc.id(),
+                new ChequeActionRequest(LocalDate.of(2026, 10, 8), null, ChequeFailureReason.BOUNCE, null)).status())
+                .isEqualTo(ChequeStatus.BOUNCED);
+    }
+
     @Test
     void receivingATransferLandsInTheBank() {
         PostLeaseResponse r = posted();
