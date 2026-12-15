@@ -1,13 +1,17 @@
 package com.datagami.rentaxis.api;
 
+import com.datagami.rentaxis.api.dto.DashboardActivityPageDTO;
 import com.datagami.rentaxis.api.dto.DashboardSummaryDTO;
+import com.datagami.rentaxis.api.dto.DashboardVacancyDTO;
 import com.datagami.rentaxis.api.dto.MonthlyCollectionDTO;
+import com.datagami.rentaxis.api.dto.NonRenewalBuildingsDTO;
 import com.datagami.rentaxis.api.dto.PortfolioPropertyDTO;
 import com.datagami.rentaxis.api.dto.PortfolioUnitsPageDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.DashboardService;
 import com.datagami.rentaxis.core.service.PortfolioDashboardService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.List;
@@ -75,6 +80,42 @@ public class DashboardController {
                                                   @RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "10") int size) {
         return portfolioDashboardService.units(propertyId, floor, status, buildingId, page, size);
+    }
+
+    /**
+     * Home's "Building-wise Vacancy" card: units by occupancy today, overall and per building, on the Unit Status
+     * card's definitions. Same roles and property scope as the summary.
+     */
+    @GetMapping("/vacancy")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardVacancyDTO getVacancy() {
+        return portfolioDashboardService.vacancy();
+    }
+
+    /**
+     * Home's "Non Renewal Buildings" card: the buildings with non-renewal units whose contracts end within
+     * {@code months} (default 3, at most 12), by {@code NonRenewalRule}. Same roles and property scope as the summary.
+     */
+    @GetMapping("/non-renewals")
+    @PreAuthorize(HOME_ROLES)
+    public NonRenewalBuildingsDTO getNonRenewals(@RequestParam(required = false) Integer months) {
+        return portfolioDashboardService.nonRenewals(months);
+    }
+
+    /**
+     * Home's "Daily Activities": new contracts and renewals as they were posted, newest first, paged; optionally
+     * between two days (inclusive, Dubai) and of one type ({@code NEW_CONTRACT} or {@code RENEWAL}). Same roles and
+     * property scope as the summary.
+     */
+    @GetMapping("/activities")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardActivityPageDTO getActivities(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String type,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return portfolioDashboardService.activities(from, to, type, page, size);
     }
 
     /** {@code YYYY-MM}, or null (this month) when the caller says nothing. */

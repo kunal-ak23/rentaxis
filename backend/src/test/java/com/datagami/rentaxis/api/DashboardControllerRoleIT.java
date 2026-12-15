@@ -140,6 +140,31 @@ class DashboardControllerRoleIT extends AbstractPostgresIT {
         User caller = user(role, orgA);
         assertThat(get("/api/v1/dashboard/summary", caller).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(get("/api/v1/dashboard/monthly-collections", caller).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        // Home's lower cards (15 Dec 2026) keep the summary's roles.
+        for (String card : List.of("/api/v1/dashboard/vacancy", "/api/v1/dashboard/non-renewals", "/api/v1/dashboard/activities")) {
+            assertThat(get(card, caller).getStatusCode()).as(card).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /** The lower cards answer the summary's roles, each for its own organisation only. */
+    @Test
+    void theHomeCardsAnswerEachOrganisationsOwnFigures() {
+        for (UserRole role : List.of(UserRole.ACCOUNTANT, UserRole.TENANT_ADMIN)) {
+            JsonNode va = body(get("/api/v1/dashboard/vacancy", user(role, orgA)), HttpStatus.OK);
+            assertThat(va.get("totalUnits").asInt()).as(role.name()).isEqualTo(1);
+            assertThat(va.get("buildings").size()).isEqualTo(1);
+            JsonNode nr = body(get("/api/v1/dashboard/non-renewals", user(role, orgA)), HttpStatus.OK);
+            assertThat(nr.get("months").asInt()).isEqualTo(3);
+            JsonNode a = body(get("/api/v1/dashboard/activities", user(role, orgA)), HttpStatus.OK);
+            JsonNode b = body(get("/api/v1/dashboard/activities", user(role, orgB)), HttpStatus.OK);
+            assertThat(a.get("totalElements").asInt()).isEqualTo(1);
+            assertThat(b.get("totalElements").asInt()).isEqualTo(1);
+            assertThat(a.get("content").get(0).get("leaseId").asText())
+                    .isNotEqualTo(b.get("content").get(0).get("leaseId").asText());
+            assertThat(a.get("content").get(0).get("type").asText()).isEqualTo("NEW_CONTRACT");
+        }
+        assertThat(get("/api/v1/dashboard/activities?type=PAYMENT", user(UserRole.ACCOUNTANT, orgA)).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
     // ------------------------------------------------------------------

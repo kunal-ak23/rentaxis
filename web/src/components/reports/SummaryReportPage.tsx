@@ -19,6 +19,7 @@ import {
 import { businessTodayIso } from "@/lib/businessDate";
 import { hasPermission, type Permission, type UserRole } from "@/lib/rbac";
 import { fmtReportDate } from "@/lib/reports/format";
+import { addMonths, monthLabel, monthOf } from "@/lib/dashboard/portfolio";
 
 /** Group and row numbers print with Latin digits in both languages, like the amounts. */
 const COUNT = new Intl.NumberFormat("en-US");
@@ -27,17 +28,20 @@ const field = "bg-surface text-foreground border border-border rounded-lg px-3 p
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
 type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "revenueRecognition"
-    | "leaseDump" | "supplierLedger" | "rentRoll";
+    | "leaseDump" | "supplierLedger" | "rentRoll" | "nonRenewal";
 type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid"
-    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger" | "descRentRoll";
+    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger" | "descRentRoll" | "descNonRenewal";
 type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts" | "sumUnits";
 
 interface ReportConfig {
     title: TitleKey;
     desc: DescKey;
     permission: Permission;
-    /** `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump). */
-    dates: "asOf" | "period" | "none";
+    /**
+     * `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump);
+     * `months`: a from–to range of months, `YYYY-MM` (Non-renewal; default this month and the five after it).
+     */
+    dates: "asOf" | "period" | "none" | "months";
     /** With `dates: "none"`: an as-of day the user may add, blank by default (Lease Dump: contracts made till then). */
     optionalAsOf?: boolean;
     /** The label of a period's first day (a key in `Reports`). */
@@ -99,6 +103,9 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "rent-roll": { title: "rentRoll", desc: "descRentRoll", permission: "canViewLeases", dates: "asOf",
         property: true, tower: true, includeVacant: true, onlyWithBalance: false, count: "sumUnits",
         hideable: ["tower", "unitType", "contractNo", "contractAmount", "depositHeld", "tenantSince"] },
+    // Mirrors NonRenewalReportService.HIDEABLE; the Rent Roll's lease readers, a property manager narrowed to their buildings.
+    "non-renewal": { title: "nonRenewal", desc: "descNonRenewal", permission: "canViewLeases", dates: "months",
+        property: true, tower: true, onlyWithBalance: false, count: "sumBuildings", hideable: ["tower", "reason"] },
     // Accounts Payable (backend: SupplierLedgerReportService); hideable mirrors its HIDEABLE.
     "supplier-ledger": { title: "supplierLedger", desc: "descSupplierLedger", permission: "canManagePayables",
         dates: "period", fromLabel: "periodFrom", property: false, onlyWithBalance: false, vendor: true,
@@ -152,6 +159,12 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     } else if (cfg.dates === "period") {
         q.from = sp.get("from") || monthStart(today);
         q.to = sp.get("to") || today;
+    } else if (cfg.dates === "months") {
+        const ym = /^\d{4}-\d{2}$/;
+        const from = sp.get("from");
+        const to = sp.get("to");
+        q.from = from && ym.test(from) ? from : monthOf(today);
+        q.to = to && ym.test(to) ? to : addMonths(q.from, 5);
     }
     const propertyId = sp.get("propertyId");
     if (propertyId) q.propertyId = propertyId;
@@ -308,7 +321,9 @@ function SummaryReport({ report, summary }: {
         })
         : undefined;
 
-    const period = cfg.dates === "none"
+    const period = cfg.dates === "months"
+        ? (applied.from && applied.to ? tLedger("periodLabel", { from: monthLabel(applied.from, locale), to: monthLabel(applied.to, locale) }) : undefined)
+        : cfg.dates === "none"
         ? (cfg.optionalAsOf && applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
         : cfg.dates === "asOf"
             ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
@@ -325,7 +340,22 @@ function SummaryReport({ report, summary }: {
                 <>
                 <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
                     <div className="flex flex-wrap items-end gap-4">
-                        {cfg.dates === "none" ? (cfg.optionalAsOf ? (
+                        {cfg.dates === "months" ? (
+                            <>
+                                <div>
+                                    <label className={label} htmlFor="sr-from-month">{t("fromMonth")}</label>
+                                    <input id="sr-from-month" type="month" className={field} value={draft.from ?? ""}
+                                        data-testid="summary-from-month"
+                                        onChange={ev => setDraft({ ...draft, from: ev.target.value || undefined })} />
+                                </div>
+                                <div>
+                                    <label className={label} htmlFor="sr-to-month">{t("toMonth")}</label>
+                                    <input id="sr-to-month" type="month" className={field} value={draft.to ?? ""}
+                                        data-testid="summary-to-month"
+                                        onChange={ev => setDraft({ ...draft, to: ev.target.value || undefined })} />
+                                </div>
+                            </>
+                        ) : cfg.dates === "none" ? (cfg.optionalAsOf ? (
                             <div>
                                 <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
                                 <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}

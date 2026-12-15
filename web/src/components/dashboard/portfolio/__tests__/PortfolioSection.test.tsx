@@ -71,33 +71,55 @@ function renderSection(properties: PortfolioProperty[], locale: "en" | "ar" = "e
     );
 }
 
+/** Home opens with the tiles only (client mockup, 15 Dec 2026); a tile opens its building's units. */
+function renderOpen(properties: PortfolioProperty[], locale: "en" | "ar" = "en", canOpenProperty = true) {
+    const r = renderSection(properties, locale, canOpenProperty);
+    fireEvent.click(screen.getByTestId(`building-tile-${properties[0].id}`));
+    return r;
+}
+
 const text = (el: HTMLElement) => (el.textContent ?? "").replace(/[⁨⁩]/g, "").replace(/ /g, " ");
 
 describe("PortfolioSection — building tiles", () => {
-    it("shows one tile per building with its occupancy, the first selected", async () => {
+    it("shows one tile per building with its units and occupancy under a dark bar, none open", () => {
         renderSection([property(1), property(2, { occupancyRate: 61.6, totalUnits: 20 })]);
         const tiles = within(screen.getByTestId("portfolio-tiles")).getAllByRole("button");
         expect(tiles).toHaveLength(2);
-        expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "true");
-        expect(screen.getByTestId("building-tile-p2")).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByTestId("building-tile-p2")).toHaveAttribute("aria-expanded", "false");
         expect(screen.getByTestId("building-tile-p2")).toHaveTextContent("62% occupied");
         expect(screen.getByTestId("building-tile-p2")).toHaveTextContent("20 units");
+        expect(text(screen.getByRole("heading", { level: 2 }))).toBe("Our Buildings (2)");
+        expect(screen.getByTestId("portfolio-view-all")).toHaveAttribute("href", "/dashboard/properties");
+        // Five to a row on a desktop, as the mockup.
+        expect(screen.getByTestId("portfolio-tiles").className).toContain("xl:grid-cols-5");
         expect(document.getElementById("unit-status")).toBe(screen.getByTestId("portfolio-buildings"));
-        await screen.findByTestId("portfolio-unit-row-u1");
-        expect(calls[0]).toBe("/api/proxy/v1/dashboard/properties/p1/units?page=0&size=10");
+        // Home opens short: no unit details and no units read until a tile is clicked.
+        expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+        expect(calls).toEqual([]);
     });
 
-    it("selecting a tile loads that building's units and remembers it", async () => {
+    it("a tile opens that building's units; clicking it again, or Close, closes them", async () => {
         renderSection([property(1), property(2)]);
-        await screen.findByTestId("portfolio-unit-row-u1");
         fireEvent.click(screen.getByTestId("building-tile-p2"));
         expect(screen.getByTestId("building-tile-p2")).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "false");
-        await waitFor(() => expect(calls.at(-1)).toContain("/dashboard/properties/p2/units"));
+        await waitFor(() => expect(calls.at(-1)).toBe("/api/proxy/v1/dashboard/properties/p2/units?page=0&size=10"));
         expect(screen.getByRole("heading", { name: "Building 2 – Unit Details" })).toBeInTheDocument();
-        expect(window.localStorage.getItem("portfolio.propertyId")).toBe("p2");
         // The building select and the tiles are one choice.
         expect(screen.getByTestId("portfolio-filter-building")).toHaveValue("p2");
+        fireEvent.change(screen.getByTestId("portfolio-filter-building"), { target: { value: "p1" } });
+        expect(screen.getByTestId("building-tile-p1")).toHaveAttribute("aria-pressed", "true");
+        fireEvent.click(screen.getByTestId("building-tile-p1"));
+        expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+        fireEvent.click(screen.getByTestId("building-tile-p2"));
+        fireEvent.click(screen.getByTestId("portfolio-close"));
+        expect(screen.queryByTestId("portfolio-open-building")).toBeNull();
+    });
+
+    it("leaves View All out for a role that cannot open the property pages", () => {
+        renderSection([property(1)], "en", false);
+        expect(screen.queryByTestId("portfolio-view-all")).toBeNull();
     });
 
     it("offers a search box only past 30 buildings, and it narrows the tiles", () => {
@@ -115,7 +137,7 @@ describe("PortfolioSection — building tiles", () => {
 
 describe("PortfolioSection — unit details", () => {
     it("tabulates the units with status pills, notes and the contract link", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         const occupied = await screen.findByTestId("portfolio-unit-row-u1");
         expect(occupied).toHaveAttribute("data-status", "OCCUPIED");
         expect(text(occupied)).toContain("Tenant 1");
@@ -127,7 +149,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("filters by floor and status, from page one", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         await screen.findByTestId("portfolio-unit-row-u1");
         fireEvent.click(screen.getByTestId("portfolio-next"));
         await waitFor(() => expect(calls.at(-1)).toContain("page=1"));
@@ -142,7 +164,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("calls a booking a renewal only when it renews the current contract", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         await screen.findByTestId("portfolio-unit-row-u1");
         expect(text(screen.getByTestId("portfolio-unit-row-u2"))).toContain("Renewal from 01/02/2027");
         expect(text(screen.getByTestId("portfolio-unit-row-u3"))).toContain("Next contract from 01/02/2027");
@@ -150,7 +172,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("marks a tenancy on its way out (notice given or terminated) as leaving, in amber", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         const row = await screen.findByTestId("portfolio-unit-row-u4");
         expect(text(row)).toContain("Leaving on 15/01/2027");
         const note = within(row).getByText((_, el) => el?.tagName === "TD" && text(el as HTMLElement) === "Leaving on 15/01/2027");
@@ -158,7 +180,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("Refresh goes back to page one", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         await screen.findByTestId("portfolio-unit-row-u1");
         fireEvent.click(screen.getByTestId("portfolio-next"));
         await screen.findByTestId("portfolio-unit-row-u11");
@@ -169,7 +191,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("pages forward and back", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         await screen.findByTestId("portfolio-unit-row-u1");
         expect(screen.getByTestId("portfolio-prev")).toBeDisabled();
         fireEvent.click(screen.getByTestId("portfolio-next"));
@@ -183,7 +205,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("states the building's key insights and the month's collection", async () => {
-        renderSection([property(1)]);
+        renderOpen([property(1)]);
         await screen.findByTestId("portfolio-unit-row-u1");
         expect(text(screen.getByTestId("portfolio-insight-collection"))).toBe("Collection up 8.3% vs last month");
         expect(text(screen.getByTestId("portfolio-insight-expiring"))).toBe("2 contracts expiring in the next 90 days");
@@ -197,7 +219,7 @@ describe("PortfolioSection — unit details", () => {
     });
 
     it("hides View full report from a role that cannot open the property", async () => {
-        renderSection([property(1)], "en", false);
+        renderOpen([property(1)], "en", false);
         await screen.findByTestId("portfolio-unit-row-u1");
         expect(screen.queryByTestId("portfolio-view-report")).toBeNull();
     });
@@ -205,7 +227,7 @@ describe("PortfolioSection — unit details", () => {
 
 describe("PortfolioSection — Arabic (RTL)", () => {
     it("renders in Arabic with numbers isolated left-to-right and logical spacing only", async () => {
-        const { container } = renderSection([property(1)], "ar");
+        const { container } = renderOpen([property(1)], "ar");
         const row = await screen.findByTestId("portfolio-unit-row-u1");
         expect(screen.getByTestId("building-tile-p1")).toHaveTextContent("المبنى 1");
         expect(screen.getByTestId("building-tile-p1")).toHaveTextContent(ar.Portfolio.occupiedPct.replace("{percent}", "92"));
@@ -217,7 +239,8 @@ describe("PortfolioSection — Arabic (RTL)", () => {
         for (const physical of [/\bml-\d/, /\bmr-\d/, /\bpl-\d/, /\bpr-\d/, /\btext-left\b/, /\btext-right\b/, /\bleft-\d/, /\bright-\d/]) {
             expect(html, String(physical)).not.toMatch(physical);
         }
-        for (const english of ["Occupied", "Vacant", "Key insights", "Unit Details", "Showing", "Filters", "Our Buildings"]) {
+        expect(screen.getByTestId("portfolio-view-all")).toHaveTextContent(ar.Portfolio.viewAll);
+        for (const english of ["Occupied", "Vacant", "Key insights", "Unit Details", "Showing", "Filters", "Our Buildings", "View All", "Close"]) {
             expect(container.textContent).not.toContain(english);
         }
     });

@@ -133,7 +133,7 @@ export const reportsApi = {
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
 export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid"
-    | "revenue-recognition" | "lease-dump" | "supplier-ledger" | "rent-roll";
+    | "revenue-recognition" | "lease-dump" | "supplier-ledger" | "rent-roll" | "non-renewal";
 
 /**
  * A summary report's filter. `asOf` for the balance reports, `from`/`to` for the period reports (the
@@ -142,7 +142,9 @@ export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receiv
  */
 export interface SummaryQuery {
     asOf?: string;
+    /** A period's first day; on the Non-renewal report, its first month (`YYYY-MM`). */
     from?: string;
+    /** A period's last day; on the Non-renewal report, its last month (`YYYY-MM`). */
     to?: string;
     propertyId?: string;
     onlyWithBalance?: boolean;

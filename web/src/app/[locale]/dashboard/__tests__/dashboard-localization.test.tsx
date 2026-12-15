@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import * as fs from "node:fs";
@@ -66,6 +66,24 @@ const UNITS = {
     statusCounts: { OCCUPIED: 1, RESERVED: 1, VACANT: 1, MAINTENANCE: 0 },
 };
 
+// Home's lower cards (client request, 15 Dec 2026).
+const VACANCY = {
+    totalUnits: 3, occupiedUnits: 1, vacantUnits: 1, reservedUnits: 1, maintenanceUnits: 0, vacancyRate: 33.3,
+    buildings: [{ propertyId: "p1", nameEn: "Tower A", nameAr: "البرج أ", totalUnits: 3, occupiedUnits: 1, vacantUnits: 1,
+        reservedUnits: 1, maintenanceUnits: 0, vacancyRate: 33.3 }],
+};
+const NON_RENEWALS = {
+    months: 3, from: "2026-12-15", to: "2027-03-15",
+    buildings: [{ propertyId: "p1", nameEn: "Tower A", nameAr: "البرج أ", totalUnits: 3, nonRenewalUnits: 1, percent: 33.3,
+        lastEnd: "2027-01-31", monthsAhead: 2 }],
+};
+const ACTIVITIES = {
+    content: [{ leaseId: "l1", at: "2026-12-15T06:45:00Z", userId: "u1", userName: "Test User", type: "RENEWAL",
+        contractNo: "TA-1", unitNumber: "101", propertyId: "p1", propertyNameEn: "Tower A", propertyNameAr: "البرج أ",
+        tenantNameEn: "Test Tenant", tenantNameAr: null }],
+    page: 0, size: 10, totalElements: 1, totalPages: 1,
+};
+
 beforeEach(() => {
     global.fetch = vi.fn(async (url: unknown) => {
         const u = String(url);
@@ -74,6 +92,9 @@ beforeEach(() => {
         if (u.includes("/dashboard/summary")) return { ok: true, json: async () => SUMMARY } as Response;
         if (u.includes("/units?")) return { ok: true, json: async () => UNITS } as Response;
         if (u.includes("/dashboard/properties")) return { ok: true, json: async () => PROPERTIES } as Response;
+        if (u.includes("/dashboard/vacancy")) return { ok: true, json: async () => VACANCY } as Response;
+        if (u.includes("/dashboard/non-renewals")) return { ok: true, json: async () => NON_RENEWALS } as Response;
+        if (u.includes("/dashboard/activities")) return { ok: true, json: async () => ACTIVITIES } as Response;
         return { ok: true, json: async () => [] } as Response;
     }) as unknown as typeof fetch;
 });
@@ -106,7 +127,12 @@ describe("dashboard home localization", () => {
         expect(screen.getByTestId("kpi-unit-status")).toHaveTextContent(ar.Today.unitStatus);
         expect(await screen.findByTestId("portfolio-buildings")).toHaveTextContent(ar.Portfolio.ourBuildings);
         expect(screen.getByText(ar.Dashboard.portfolioTitle)).toBeInTheDocument();
+        // Home opens with the tiles only; a tile opens its units.
+        fireEvent.click(await screen.findByTestId("building-tile-p1"));
         expect(await screen.findByTestId("portfolio-unit-row-u1")).toHaveTextContent(ar.Portfolio.status.OCCUPIED);
+        expect(await screen.findByTestId("home-vacancy")).toHaveTextContent(ar.HomeCards.vacancyTitle);
+        expect(screen.getByTestId("home-non-renewal-table")).toHaveTextContent("البرج أ");
+        expect(await screen.findByTestId("home-activities-table")).toHaveTextContent(ar.HomeCards.typeRenewal);
         expect(screen.getByText(ar.Dashboard.newLease)).toBeInTheDocument();
     });
 
@@ -115,7 +141,9 @@ describe("dashboard home localization", () => {
         await waitFor(() =>
             expect(screen.getByText(ar.Dashboard.collectedAgainstDues)).toBeInTheDocument(),
         );
+        fireEvent.click(await screen.findByTestId("building-tile-p1"));
         await screen.findByTestId("portfolio-unit-row-u3");
+        await screen.findByTestId("home-activities-table");
         const text = container.textContent ?? "";
 
         for (const literal of [
@@ -131,6 +159,9 @@ describe("dashboard home localization", () => {
             // The buildings section (client request, Dec 2026).
             "Our Buildings", "Unit Details", "Key insights", "Ready to let", "Booking", "Reserved", "Filters",
             "Monthly collection", "Building overview", "Showing", "Portfolio Dashboard", "Performance", "vs last month",
+            // Home's lower cards (15 Dec 2026).
+            "Building-wise Vacancy", "Non Renewal Buildings", "Daily Activities", "Remarks", "Expiring in next",
+            "Contract Renewal", "Renewal processed", "View All", "View report",
         ]) {
             expect(text, `"${literal}" should not appear on the Arabic dashboard`).not.toContain(literal);
         }
