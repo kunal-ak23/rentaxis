@@ -10,7 +10,7 @@ import { useLocale } from "next-intl";
  */
 export type LookupKind = "properties";
 
-export type LookupEntry = { id: string; en: string; ar: string };
+export type LookupEntry = { id: string; en: string; ar: string; archived?: boolean };
 
 /**
  * Rows and filters carry a property id; the report prints the property's name.
@@ -33,7 +33,8 @@ type RawRow = {
     nameAr?: string;
     name?: string;
     /** `GET /v1/properties` returns portfolio-summary rows that wrap the property. */
-    property?: { id?: string; nameEn?: string; nameAr?: string; name?: string };
+    property?: { id?: string; nameEn?: string; nameAr?: string; name?: string; archivedAt?: string | null };
+    archivedAt?: string | null;
 };
 
 function normalise(data: unknown): LookupEntry[] {
@@ -47,14 +48,17 @@ function normalise(data: unknown): LookupEntry[] {
             const source: RawRow = row.property ?? row;
             const en = source.nameEn ?? source.name ?? "";
             const ar = source.nameAr ?? en;
-            return { id: source.id ?? "", en: en || (source.id ?? ""), ar: ar || en || (source.id ?? "") };
+            return { id: source.id ?? "", en: en || (source.id ?? ""), ar: ar || en || (source.id ?? ""),
+                archived: !!source.archivedAt };
         })
         .filter(e => e.id);
 }
 
 export function loadNames(kind: LookupKind): Promise<LookupEntry[]> {
     if (!cache[kind]) {
-        cache[kind] = fetch(`/api/proxy/v1/${kind}`)
+        // Archived properties too (changeset 227): a report or ledger row on an archived
+        // property still prints its name. `options` (the pickers) leaves them out.
+        cache[kind] = fetch(`/api/proxy/v1/${kind}?includeArchived=true`)
             .then(res => (res.ok ? res.json() : []))
             .then(data => normalise(data))
             .catch(err => {
@@ -75,7 +79,7 @@ export function invalidateNames(kind?: LookupKind) {
 export type NameLookup = {
     /** The display name for an id, or "" when the id is null or not (yet) known. */
     name: (id: string | null | undefined) => string;
-    /** The same rows, locale-resolved and name-sorted, for `<select>` options. */
+    /** The same rows, locale-resolved and name-sorted, for `<select>` options; archived properties are not offered. */
     options: { id: string; label: string }[];
     loading: boolean;
 };
@@ -113,6 +117,7 @@ export function useNameLookup(kind: LookupKind, enabled = true): NameLookup {
         const isAr = locale === "ar";
         const byId = new Map(entries.map(e => [e.id, isAr ? e.ar : e.en]));
         const options = entries
+            .filter(e => !e.archived)
             .map(e => ({ id: e.id, label: isAr ? e.ar : e.en }))
             .sort((a, b) => a.label.localeCompare(b.label, locale));
         return {

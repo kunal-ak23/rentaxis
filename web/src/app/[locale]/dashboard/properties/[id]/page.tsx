@@ -30,6 +30,8 @@ import { ExpectedRentCell } from "@/components/units/ExpectedRentCell";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
 import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
 import { importPreviewApi, refusalCode, type ImportPreview } from "@/lib/api/importPreview";
+import { DeletePortfolioDialog } from "@/components/properties/DeletePortfolioDialog";
+import { Toast, useToast } from "@/components/ui/Toast";
 
 type PropertyContact = {
     id: string;
@@ -120,6 +122,11 @@ export default function PropertyDetailPage() {
     // canViewPropertyManagers. Gate both the fetch and the card on it so an
     // ACCOUNTANT visit doesn't log a 403 on every load.
     const canViewManagers = hasPermission(userRole, 'canViewPropertyManagers');
+    // Safe delete / archive (changeset 227): admins only, as the endpoints are.
+    const canDelete = hasPermission(userRole, 'canDeleteProperties');
+    const tSafe = useTranslations("SafeDelete");
+    const { toast, showToast } = useToast();
+    const [showDelete, setShowDelete] = useState(false);
 
     const [activeTab, setActiveTab] = useState<"overview" | "buildings" | "units" | "leases" | "amenities" | "parking" | "accounts" | "rentalIndex">("overview");
     const [property, setProperty] = useState<any>(null);
@@ -316,6 +323,11 @@ export default function PropertyDetailPage() {
                     <div>
                         <div className="flex items-center gap-3 mb-2">
                             <h1 className="text-2xl font-bold text-foreground tracking-tight">{displayName}</h1>
+                            {property.archivedAt && (
+                                <span data-testid="property-archived-badge" className="text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-warning/10 text-warning rounded-lg border border-warning/30">
+                                    {tSafe("archived")}
+                                </span>
+                            )}
                             <span className="text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-primary/10 text-primary rounded-lg border border-primary/20">
                                 {property.type && t.has(`propertyType${property.type}`) ? t(`propertyType${property.type}`) : property.type}
                             </span>
@@ -491,6 +503,27 @@ export default function PropertyDetailPage() {
                     </div>
                 </div>
 
+                {canDelete && (
+                    <div className="mt-6 bg-background rounded-xl p-6 border border-error/30" data-testid="property-danger-zone">
+                        <p className="text-xs font-semibold text-error uppercase tracking-[0.15em] mb-2 flex items-center gap-2">
+                            <Trash2 size={12} />
+                            {tSafe("dangerZone")}
+                        </p>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <p className="text-xs text-muted">{tSafe("dangerZoneHint")}</p>
+                            <button
+                                type="button"
+                                data-testid="property-delete"
+                                onClick={() => setShowDelete(true)}
+                                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border border-error/40 text-error hover:bg-error/10 transition-all duration-200 cursor-pointer focus:ring-2 focus:ring-error/30 focus:outline-none"
+                            >
+                                <Trash2 size={14} />
+                                {tSafe("deleteOrArchive")}
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 {/* Contact Form Modal */}
                 {showContactForm && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowContactForm(false)} onKeyDown={(e) => { if (e.key === 'Escape') setShowContactForm(false); }}>
@@ -602,7 +635,8 @@ export default function PropertyDetailPage() {
             </>)}
 
             {activeTab === "buildings" && (
-                <BuildingsTab buildings={buildings} propertyId={propertyId} canCreate={canCreate} onUpdate={fetchBuildings} />
+                <BuildingsTab buildings={buildings} propertyId={propertyId} canCreate={canCreate} onUpdate={fetchBuildings}
+                    canDelete={canDelete} onToast={showToast} onUnitsChanged={fetchUnits} />
             )}
 
             {activeTab === "units" && (
@@ -637,14 +671,53 @@ export default function PropertyDetailPage() {
             {activeTab === "rentalIndex" && showRentalIndex && (
                 <RentalIndexTab propertyId={propertyId} buildings={buildings} emirate={property?.emirate} />
             )}
+
+            {canDelete && (
+                <DeletePortfolioDialog
+                    kind="property"
+                    id={propertyId}
+                    displayName={displayName}
+                    open={showDelete}
+                    onClose={() => setShowDelete(false)}
+                    onDeleted={() => { setShowDelete(false); router.push("/dashboard/properties"); }}
+                    onArchivedChange={(archivedAt) => setProperty((p: any) => (p ? { ...p, archivedAt } : p))}
+                    onToast={showToast}
+                />
+            )}
+            <Toast toast={toast} />
         </div>
     );
 }
 
 // ------ BUILDINGS TAB SUB-COMPONENT ------
 
-function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
+function BuildingsTab({ buildings, propertyId, canCreate, onUpdate, canDelete, onToast, onUnitsChanged }: any) {
     const t = useTranslations("MasterData");
+    const tSafe = useTranslations("SafeDelete");
+    const locale = useLocale();
+    // Archived buildings are left out of the list the rest of the page (unit forms,
+    // amenities, parking) uses; this tab can show them on request, badged.
+    const [showArchived, setShowArchived] = useState(false);
+    const [withArchived, setWithArchived] = useState<any[] | null>(null);
+    const [deleting, setDeleting] = useState<any | null>(null);
+    const loadWithArchived = async () => {
+        try {
+            const res = await fetch(`/api/proxy/v1/buildings/property/${propertyId}?includeArchived=true`);
+            if (res.ok) setWithArchived(await res.json());
+        } catch {
+            // the live list stays on screen
+        }
+    };
+    useEffect(() => {
+        if (showArchived) loadWithArchived();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showArchived, propertyId]);
+    const shown: any[] = showArchived && withArchived ? withArchived : buildings;
+    const refresh = () => {
+        onUpdate();
+        onUnitsChanged?.();
+        if (showArchived) loadWithArchived();
+    };
     const [showForm, setShowForm] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
@@ -683,6 +756,14 @@ function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
         <div>
             <div className="flex justify-between items-center mb-6">
                 <h2 className="text-lg font-bold">{t("tabBuildings")}</h2>
+                <div className="flex items-center gap-4">
+                {canDelete && (
+                    <label className="flex items-center gap-2 text-xs font-semibold text-muted cursor-pointer">
+                        <input type="checkbox" data-testid="buildings-show-archived" checked={showArchived}
+                            onChange={ev => setShowArchived(ev.target.checked)} className="accent-primary" />
+                        {tSafe("showArchived")}
+                    </label>
+                )}
                 {canCreate && (
                     <button
                         onClick={() => setShowForm(true)}
@@ -691,6 +772,7 @@ function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
                         <Plus size={14} /> {t("addBuilding")}
                     </button>
                 )}
+                </div>
             </div>
 
             {showForm && (
@@ -720,21 +802,54 @@ function BuildingsTab({ buildings, propertyId, canCreate, onUpdate }: any) {
             )}
 
             <div className="grid grid-cols-3 gap-4">
-                {buildings.map((b: any) => (
-                    <div key={b.id} className="bg-surface rounded-xl p-4 border border-border flex justify-between items-center hover:shadow-md transition-all duration-200">
-                        <div>
-                            <p className="font-bold text-sm text-foreground">{b.nameEn}</p>
+                {shown.map((b: any) => (
+                    <div key={b.id} data-testid={`building-card-${b.id}`} className={cn("bg-surface rounded-xl p-4 border border-border flex justify-between items-center gap-2 hover:shadow-md transition-all duration-200", b.archivedAt && "opacity-70")}>
+                        <div className="min-w-0">
+                            <p className="font-bold text-sm text-foreground flex items-center gap-2">
+                                {b.nameEn}
+                                {b.archivedAt && (
+                                    <span data-testid="building-archived-badge" className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 bg-warning/10 text-warning rounded border border-warning/30">
+                                        {tSafe("archived")}
+                                    </span>
+                                )}
+                            </p>
                             {b.nameAr && <p className="text-xs text-muted font-medium" dir="rtl">{b.nameAr}</p>}
                         </div>
-                        <div className="text-xs font-bold text-muted bg-background px-2 py-1 rounded-md border border-border">
-                            {t("buildingFloorsCount", { count: b.floors })}
+                        <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-xs font-bold text-muted bg-background px-2 py-1 rounded-md border border-border">
+                                {t("buildingFloorsCount", { count: b.floors })}
+                            </div>
+                            {canDelete && (
+                                <button
+                                    type="button"
+                                    data-testid={`building-delete-${b.id}`}
+                                    aria-label={tSafe("deleteBuilding", { name: b.nameEn })}
+                                    title={tSafe("deleteBuilding", { name: b.nameEn })}
+                                    onClick={() => setDeleting(b)}
+                                    className="p-1.5 rounded-lg text-muted hover:text-error hover:bg-error/10 transition-all duration-200 cursor-pointer focus:ring-2 focus:ring-error/30 focus:outline-none"
+                                >
+                                    <Trash2 size={14} />
+                                </button>
+                            )}
                         </div>
                     </div>
                 ))}
-                {buildings.length === 0 && !showForm && (
+                {shown.length === 0 && !showForm && (
                     <div className="col-span-3 text-center py-12 text-muted font-medium text-xs">{t("noBuildingsYet")}</div>
                 )}
             </div>
+            {canDelete && deleting && (
+                <DeletePortfolioDialog
+                    kind="building"
+                    id={deleting.id}
+                    displayName={(locale === "ar" && deleting.nameAr) || deleting.nameEn}
+                    open
+                    onClose={() => setDeleting(null)}
+                    onDeleted={() => { setDeleting(null); refresh(); }}
+                    onArchivedChange={() => refresh()}
+                    onToast={onToast}
+                />
+            )}
         </div>
     );
 }

@@ -94,7 +94,7 @@ beforeEach(() => {
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
-        if (url.endsWith("/api/proxy/v1/properties")) {
+        if (/\/api\/proxy\/v1\/properties(\?includeArchived=true)?$/.test(url)) {
             return ok([{ id: "p1", nameEn: "Desert Rose Gardens", nameAr: "حدائق وردة الصحراء" }, { id: "p2", nameEn: "Palm Ridge" }]);
         }
         if (url.endsWith("/v1/buildings/property/p1")) return ok([{ id: "b1", nameEn: "Tower A" }, { id: "b2", nameEn: "Tower B", nameAr: "البرج ب" }]);

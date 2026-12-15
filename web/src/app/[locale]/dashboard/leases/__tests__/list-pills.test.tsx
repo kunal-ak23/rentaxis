@@ -81,7 +81,7 @@ beforeEach(() => {
     api.statsByLeases.mockImplementation(async () => []);
     global.fetch = vi.fn(async (u: RequestInfo | URL) => ({
         ok: true, status: 200,
-        json: async () => (String(u).endsWith("/v1/properties") ? [{ property: { id: "11111111-1111-4111-8111-111111111111", nameEn: "Marina" } }, { property: { id: "22222222-2222-4222-8222-222222222222", nameEn: "Sample Heights" } }] : []),
+        json: async () => (/\/v1\/properties(\?includeArchived=true)?$/.test(String(u)) ? [{ property: { id: "11111111-1111-4111-8111-111111111111", nameEn: "Marina" } }, { property: { id: "22222222-2222-4222-8222-222222222222", nameEn: "Sample Heights" } }] : []),
     })) as unknown as typeof fetch;
 });
 
