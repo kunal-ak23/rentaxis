@@ -1,4 +1,5 @@
 import { getToken } from "next-auth/jwt";
+import { isIdleExpired, serverIdleMs } from "@/lib/session/idle";
 import createIntlMiddleware from "next-intl/middleware";
 import { routing } from "./i18n/routing";
 import { NextRequest, NextResponse } from "next/server";
@@ -87,7 +88,7 @@ async function signedOutPageRedirect(req: NextRequest): Promise<NextResponse | n
     // reach the form even when the browser still holds another account's session.
     if (!page || req.nextUrl.searchParams.has('welcome')) return null;
     const token = await getToken({ req });
-    if (!token || token.revoked === true || !token.id) return null;
+    if (!token || token.revoked === true || !token.id || isIdleExpired(token, serverIdleMs())) return null;
     const back = safeCallbackUrl(req.nextUrl.searchParams.get('callbackUrl'), origin);
     return NextResponse.redirect(new URL(back ?? `/${page[1] ?? 'en'}/dashboard`, origin), 307);
 }

@@ -1,5 +1,6 @@
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+import { isIdleExpired, serverIdleMs } from "@/lib/session/idle";
 
 /** Error codes authorize() surfaces to the login page (besides LOGIN_AMBIGUOUS). */
 const LOGIN_ERROR_CODES = ["ACCOUNT_INACTIVE", "ORG_INACTIVE", "RATE_LIMITED"];
@@ -228,14 +229,28 @@ export const authOptions: NextAuthOptions = {
         }),
     ],
     callbacks: {
-        async jwt({ token, user }) {
+        async jwt({ token, user, trigger }) {
             if (user) {
+                token.activeAt = Date.now();
                 token.tenantId = user.tenantId;
                 token.role = user.role;
                 token.id = user.id;
                 token.tenantIds = user.tenantIds || [];
                 token.revalidatedAt = Date.now();
                 return token;
+            }
+
+            // Idle timeout (PR F): a staff session whose last reported activity
+            // is older than the idle window ends here, before anything can
+            // refresh it. Sticky: revoked stays set, so no later update revives it.
+            if (token.idleExpired === true || isIdleExpired(token, serverIdleMs())) {
+                token.idleExpired = true;
+                token.revoked = true;
+                return token;
+            }
+            // The browser reports activity through useSession().update().
+            if (trigger === "update" || typeof token.activeAt !== "number") {
+                token.activeAt = Date.now();
             }
 
             // Re-validate an existing session against current user state.
