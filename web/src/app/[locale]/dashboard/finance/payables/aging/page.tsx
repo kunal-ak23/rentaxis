@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, ChevronDown, ChevronRight, Download, Filter, PieChart, ShieldCheck } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError } from "@/lib/api/facilities";
 import { fmtAmount } from "@/lib/api/ledger";
@@ -41,6 +42,7 @@ function Amount({ v, strong }: { v: number | null | undefined; strong?: boolean 
  */
 export default function PayablesAgingPage() {
     const t = useTranslations("Payables");
+    const tSafe = useTranslations("SafeDelete");
     const tCommon = useTranslations("Common");
     const locale = useLocale();
     const { data: session } = useSession();
@@ -126,7 +128,7 @@ export default function PayablesAgingPage() {
                     <span className="block mb-1">{t("property")}</span>
                     <select data-testid="aging-property" className={field} value={propertyId} onChange={e => setPropertyId(e.target.value)}>
                         <option value="">{manager ? t("chooseProperty") : t("allProperties")}</option>
-                        {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                        {reportOptionsOf(properties).map(p => <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>)}
                     </select>
                 </label>
                 <button type="submit" className={button} disabled={loading || (manager && !propertyId)} data-testid="aging-apply">

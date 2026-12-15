@@ -29,6 +29,8 @@ const ticketsAllow = (role: UserRole) =>
 export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(D, "authenticated"), r(`${D}/help`, "authenticated"), r(`${D}/help/[slug]`, "authenticated"), r(`${D}/help/videos`, "authenticated"),
     r(`${D}/notifications`, "authenticated"), r(`${D}/profile`, "authenticated"),
+    // Home › Daily Activities › View all: GET /dashboard/activities admits the summary's roles.
+    r(`${D}/activities`, "canViewDashboardSummary"),
     // ACCOUNTANT reads properties and renters (PropertyController / RenterController
     // GETs admit it); the pages render read-only for that role.
     r(`${D}/properties`, propertyReadAllow), r(`${D}/properties/[id]`, propertyReadAllow), r(`${D}/properties/[id]/units`, propertyReadAllow),
@@ -72,6 +74,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/reports/lease-dump`, "canViewLeases"),
     // Rent Roll: RentRollReportController admits the same lease readers; a property manager is narrowed to their buildings.
     r(`${F}/reports/rent-roll`, "canViewLeases"),
+    // Non-renewal: NonRenewalReportController admits the Rent Roll's lease readers; a property manager is narrowed to their buildings.
+    r(`${F}/reports/non-renewal`, "canViewLeases"),
     // Tenant credit note: picks a contract and posts an SCN (TenantCreditNoteController: the voucher roles).
     r(`${F}/vouchers/tenant-credit-note`, "canManageVouchers"),
     r(`${F}/import-batches`, "canManageImportBatches"),

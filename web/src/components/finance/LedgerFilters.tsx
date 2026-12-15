@@ -7,6 +7,7 @@ import AccountPicker, { loadAccounts } from "./AccountPicker";
 import AccountMatchPicker from "./AccountMatchPicker";
 import PropertyMultiSelect from "./PropertyMultiSelect";
 import { useNameLookup } from "./useNameLookup";
+import { optionText, reportOptionsOf } from "./reportOptions";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { UnitPicker } from "@/components/pickers/UnitPicker";
 import type { Account, LedgerQuery } from "@/lib/api/ledger";
@@ -73,7 +74,10 @@ export default function LedgerFilters({
     showHideReversed = false,
 }: Props) {
     const t = useTranslations("Ledger");
+    const tSafe = useTranslations("SafeDelete");
     const properties = useNameLookup("properties", showProperty);
+    // A ledger filter: archived properties too, marked (changeset 227).
+    const propertyOptions = reportOptionsOf(properties);
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [refused, setRefused] = useState(false);
 
@@ -188,7 +192,7 @@ export default function LedgerFilters({
                         <PropertyMultiSelect
                             id="ledger-property"
                             className={`${field} min-w-[12rem] max-w-[16rem]`}
-                            options={properties.options}
+                            options={propertyOptions}
                             value={pickedProperties}
                             onChange={ids => onChange(withProperties(ids))}
                         />
@@ -205,8 +209,8 @@ export default function LedgerFilters({
                             onChange={ev => onChange(withProperty(ev.target.value || undefined))}
                         >
                             <option value="">{t("selectProperty")}</option>
-                            {properties.options.map(p => (
-                                <option key={p.id} value={p.id}>{p.label}</option>
+                            {propertyOptions.map(p => (
+                                <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>
                             ))}
                         </select>
                     </div>

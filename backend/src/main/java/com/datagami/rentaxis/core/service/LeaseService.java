@@ -813,9 +813,26 @@ public class LeaseService {
         }
     }
 
+    /**
+     * Changeset 227: no new contract on a unit of an archived property or building.
+     * Archived rows are out of the pickers; this is the door for a caller that names
+     * the unit directly. Unarchive first.
+     */
+    static void requireNotArchived(Unit unit) {
+        if (unit.getProperty() != null && unit.getProperty().getArchivedAt() != null) {
+            throw new BusinessRuleViolationException("This property is archived. Unarchive it before adding a contract.",
+                    "property.archived", java.util.Map.of());
+        }
+        if (unit.getBuilding() != null && unit.getBuilding().getArchivedAt() != null) {
+            throw new BusinessRuleViolationException("This building is archived. Unarchive it before adding a contract.",
+                    "building.archived", java.util.Map.of());
+        }
+    }
+
     private LeaseDTO createDraft(CreateLeaseDTO dto, Lease predecessor, boolean carryDepositForward) {
         Unit unit = unitRepository.findById(dto.getUnitId())
                 .orElseThrow(() -> new NotFoundException("Unit not found"));
+        requireNotArchived(unit);
 
         // A renewal of the unit's own sitting tenant is the one case where an
         // occupied unit is not an obstacle: the renter has not moved out, and
@@ -894,6 +911,7 @@ public class LeaseService {
         Unit unit = unitRepository.findById(dto.getUnitId())
                 .filter(u -> from.getTenantId().equals(u.getTenantId()))
                 .orElseThrow(() -> new NotFoundException("Unit not found"));
+        requireNotArchived(unit);
         requireUnitFreeFor(unit, dto.getStartDate(), dto.getEndDate(), null, null,
                 "Cannot create lease. Unit is not vacant.");
         Lease lease = new Lease();
@@ -1023,6 +1041,9 @@ public class LeaseService {
         Unit targetUnit = unitChanged
                 ? unitRepository.findById(dto.getUnitId()).orElseThrow(() -> new NotFoundException("Unit not found"))
                 : lease.getUnit();
+        // Changeset 227: a draft is not moved onto, or edited on, an archived unit (archive
+        // is refused while drafts exist, so a draft there predates nothing but a race).
+        requireNotArchived(targetUnit);
         requireUnitFreeFor(targetUnit, newStart, newEnd, lease.getId(), lease.getRenewedFromLeaseId(),
                 unitChanged ? "Cannot assign lease. Unit is not vacant." : "Cannot update lease. Unit is not vacant.");
         if (unitChanged) lease.setUnit(targetUnit);

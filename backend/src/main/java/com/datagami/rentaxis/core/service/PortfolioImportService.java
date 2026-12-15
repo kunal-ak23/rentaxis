@@ -43,6 +43,18 @@ public class PortfolioImportService {
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
+    /**
+     * Safe delete (changeset 227): the existing properties' buildings, so a row naming an
+     * archived building is refused. Setter-injected so the unit tests' hand-built service
+     * keeps its constructor; without it only the buildings of the loaded units are checked.
+     */
+    private com.datagami.rentaxis.domain.repository.BuildingRepository buildingRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBuildingRepository(com.datagami.rentaxis.domain.repository.BuildingRepository buildingRepository) {
+        this.buildingRepository = buildingRepository;
+    }
+
     // --- Validation Phase (no DB writes) ---
 
     /**
@@ -102,6 +114,7 @@ public class PortfolioImportService {
         // which the organisation may already have (knownProperty).
         PortfolioExisting existing = PortfolioExisting.load(TenantContextHolder.getTenantId(),
                 propertyRepository, unitRepository, PortfolioSheets.referencedPropertyNames(workbook));
+        existing.withBuildings(buildingRepository);
         Set<String> reusedOffSheet = new HashSet<>();
 
         // Validate Properties sheet
@@ -243,6 +256,13 @@ public class PortfolioImportService {
     private static boolean knownProperty(String sheet, int rowNum, String propertyName, Set<String> propertyNames,
                                          PortfolioExisting existing, Set<String> reusedOffSheet,
                                          List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        String archived = existing.archivedProblem(propertyName, null);
+        if (archived != null) {
+            // Changeset 227: every row naming an archived property is refused, so a
+            // partial import drops it rather than writing into a hidden property.
+            errors.add(new ImportErrorDTO(sheet, rowNum, "PropertyName", archived));
+            return false;
+        }
         if (propertyNames.contains(propertyName)) return true;
         int named = existing.propertiesNamed(propertyName);
         if (named > 1) {
@@ -293,6 +313,10 @@ public class PortfolioImportService {
                         + " properties of this organisation are named '" + nameEn + "', so the sheet cannot say which"
                         + " one it adds to. Rename one of them first."));
                 continue;
+            } else if (existing.archivedProblem(nameEn, null) != null) {
+                // Changeset 227: an archived property is neither reused nor duplicated.
+                errors.add(new ImportErrorDTO("Properties", rowNum, "PropertyName", existing.archivedProblem(nameEn, null)));
+                continue;
             } else if (existing.property(nameEn) != null) {
                 // 7 Dec 2026 meeting: used, not refused. Its own fields are not touched, so
                 // its Emirate and Type need not be on the row at all.
@@ -342,7 +366,11 @@ public class PortfolioImportService {
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName", "Property name is required"));
             } else {
-                knownProperty("Units", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings);
+                if (knownProperty("Units", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings)
+                        && !buildingName.isEmpty() && existing.archivedProblem(propertyName, buildingName) != null) {
+                    errors.add(new ImportErrorDTO("Units", rowNum, "BuildingName",
+                            existing.archivedProblem(propertyName, buildingName)));
+                }
             }
 
             if (unitNumber.isEmpty()) {
@@ -516,7 +544,11 @@ public class PortfolioImportService {
             if (propertyName.isEmpty()) {
                 errors.add(new ImportErrorDTO("Leases", rowNum, "PropertyName", "Property name is required"));
             } else {
-                knownProperty("Leases", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings);
+                if (knownProperty("Leases", rowNum, propertyName, propertyNames, existing, reusedOffSheet, errors, warnings)
+                        && !buildingName.isEmpty() && existing.archivedProblem(propertyName, buildingName) != null) {
+                    errors.add(new ImportErrorDTO("Leases", rowNum, "BuildingName",
+                            existing.archivedProblem(propertyName, buildingName)));
+                }
             }
 
             if (unitNumber.isEmpty()) {

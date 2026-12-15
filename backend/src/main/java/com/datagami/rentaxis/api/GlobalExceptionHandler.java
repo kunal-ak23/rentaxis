@@ -85,6 +85,22 @@ public class GlobalExceptionHandler {
         ));
     }
 
+    /**
+     * Safe delete: a property or building with accounting or history behind it is
+     * refused with its blockers, and the client offers Archive instead.
+     */
+    @ExceptionHandler(com.datagami.rentaxis.api.exception.DeleteBlockedException.class)
+    public ResponseEntity<Map<String, Object>> handleDeleteBlocked(com.datagami.rentaxis.api.exception.DeleteBlockedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "error", true,
+                "message", ex.getReason() != null ? ex.getReason() : "This cannot be deleted.",
+                "status", 409,
+                "code", ex.getCode(),
+                "blockers", ex.getBlockers(),
+                "archiveAvailable", true
+        ));
+    }
+
     @ExceptionHandler(BusinessRuleViolationException.class)
     public ResponseEntity<Map<String, Object>> handleBusinessRule(BusinessRuleViolationException ex) {
         if (ex.getCode() == null) {

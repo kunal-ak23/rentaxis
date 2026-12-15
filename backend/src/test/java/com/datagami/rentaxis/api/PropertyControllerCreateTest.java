@@ -32,7 +32,7 @@ class PropertyControllerCreateTest {
 
     @BeforeEach
     void setUp() {
-        controller = new PropertyController(service);
+        controller = new PropertyController(service, null);
         when(service.createProperty(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 

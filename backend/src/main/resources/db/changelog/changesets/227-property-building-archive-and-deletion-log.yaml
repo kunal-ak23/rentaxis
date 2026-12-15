@@ -1,0 +1,55 @@
+# Safe delete for properties and buildings. A live client created a building by
+# mistake and wants it gone; a property or building with accounting history cannot
+# be deleted (reverse is the only mutation of the ledger), so it can be archived
+# instead.
+#
+# archived_at / archived_by: null is live. An archived row is hidden from the
+# property and building lists, the pickers and the dashboard counts by default, and
+# stays where history is read (reports, ledgers). archived_by is the user's id with
+# no foreign key, as with gate_passes.approved_by_user_id: deleting that login later
+# must not be blocked by, or erase, the record of who archived what.
+#
+# portfolio_audit_log: who deleted, archived or unarchived which property or
+# building, when, and (for a delete) how many rows of each kind went with it. The
+# deleted row is gone, so its name is copied here; entity_id has no foreign key for
+# the same reason.
+databaseChangeLog:
+  - changeSet:
+      id: 227-property-building-archive-and-deletion-log
+      author: claude
+      changes:
+        - addColumn:
+            tableName: properties
+            columns:
+              - column: { name: archived_at, type: timestamptz }
+              - column: { name: archived_by, type: uuid }
+        - addColumn:
+            tableName: buildings
+            columns:
+              - column: { name: archived_at, type: timestamptz }
+              - column: { name: archived_by, type: uuid }
+        - createTable:
+            tableName: portfolio_audit_log
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: entity_type, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: entity_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: entity_name, type: varchar(255) }
+              - column: { name: action, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: counts, type: jsonb }
+              - column: { name: performed_by, type: uuid }
+              - column: { name: performed_by_role, type: varchar(30) }
+              - column: { name: performed_at, type: timestamptz, constraints: { nullable: false }, defaultValueComputed: now() }
+        - createIndex:
+            tableName: portfolio_audit_log
+            indexName: idx_portfolio_audit_log_tenant
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: performed_at }
+      rollback:
+        - dropTable: { tableName: portfolio_audit_log }
+        - dropColumn: { tableName: buildings, columnName: archived_by }
+        - dropColumn: { tableName: buildings, columnName: archived_at }
+        - dropColumn: { tableName: properties, columnName: archived_by }
+        - dropColumn: { tableName: properties, columnName: archived_at }

@@ -64,11 +64,13 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
      * <p>Returns {@code [UnitStatus, Long count]}. Statuses with no units are
      * absent; the caller zero-fills. Scoping is the register's shape, and a caller
      * scoped to nothing is answered without a query, so {@code propertyIds} is
-     * never empty.</p>
+     * never empty. Units of an archived property or building (changeset 227) are not
+     * counted.</p>
      */
     @Query("""
-        select u.status, count(u) from Unit u
+        select u.status, count(u) from Unit u left join u.building b
         where (:unrestricted = true or u.property.id in :propertyIds)
+          and u.property.archivedAt is null and (b is null or b.archivedAt is null)
         group by u.status
         """)
     List<Object[]> countByStatusInScope(@Param("unrestricted") boolean unrestricted,
@@ -76,8 +78,9 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
 
     /** {@link #countByStatusInScope} per property: {@code [UUID propertyId, UnitStatus, Long count]}. */
     @Query("""
-        select u.property.id, u.status, count(u) from Unit u
+        select u.property.id, u.status, count(u) from Unit u left join u.building b
         where (:unrestricted = true or u.property.id in :propertyIds)
+          and u.property.archivedAt is null and (b is null or b.archivedAt is null)
         group by u.property.id, u.status
         """)
     List<Object[]> countByPropertyAndStatusInScope(@Param("unrestricted") boolean unrestricted,
@@ -90,9 +93,10 @@ public interface UnitRepository extends JpaRepository<Unit, UUID> {
      * MAINTENANCE flag, see {@code LeaseService.applyHolder}), so it needs the ids.
      */
     @Query("""
-        select u.id, u.property.id from Unit u
+        select u.id, u.property.id from Unit u left join u.building b
         where u.status = :status
           and (:unrestricted = true or u.property.id in :propertyIds)
+          and u.property.archivedAt is null and (b is null or b.archivedAt is null)
         """)
     List<Object[]> unitPropertyIdsWithStatusInScope(@Param("status") UnitStatus status,
                                                     @Param("unrestricted") boolean unrestricted,

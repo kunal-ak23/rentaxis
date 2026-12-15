@@ -22,7 +22,13 @@ import ContractPipeline from "@/components/dashboard/ContractPipeline";
 import GettingStarted from "@/components/dashboard/GettingStarted";
 import TodayList from "@/components/dashboard/TodayList";
 import PortfolioSection from "@/components/dashboard/portfolio/PortfolioSection";
-import { fetchPortfolioProperties, type PortfolioProperty } from "@/lib/api/portfolioDashboard";
+import {
+  fetchActivities, fetchNonRenewals, fetchPortfolioProperties, fetchVacancy,
+  type DashboardActivity, type DashboardVacancy, type NonRenewalBuildings, type PortfolioProperty,
+} from "@/lib/api/portfolioDashboard";
+import VacancyCard from "@/components/dashboard/home/VacancyCard";
+import NonRenewalCard from "@/components/dashboard/home/NonRenewalCard";
+import DailyActivitiesCard from "@/components/dashboard/home/DailyActivitiesCard";
 import { monthLabel, monthOf, monthOptions, pendingSeries, percentChange, propertyName } from "@/lib/dashboard/portfolio";
 
 type DashboardSummary = {
@@ -301,6 +307,12 @@ export default function DashboardPage() {
   // Break round 3, F1: aborted on unmount (navigating away mid-load), silently.
   const beginSummary = useLatestRequest();
   const beginProperties = useLatestRequest();
+  // Home's lower cards (client mockup, 15 Dec 2026): positions as of today, not the picked month.
+  // null while loading; "failed" says so in the card instead of loading for ever.
+  const [vacancy, setVacancy] = useState<DashboardVacancy | null | "failed">(null);
+  const [nonRenewals, setNonRenewals] = useState<NonRenewalBuildings | null | "failed">(null);
+  const [activities, setActivities] = useState<DashboardActivity[] | null | "failed">(null);
+  const beginCards = useLatestRequest();
 
   useEffect(() => {
     if (sessionLoading) return;
@@ -351,6 +363,19 @@ export default function DashboardPage() {
       .then(rows => { if (isCurrent()) { setProperties(rows); setPropertiesFailed(false); } })
       .catch(err => { if (!isAbortError(err) && isCurrent()) { setProperties([]); setPropertiesFailed(true); } });
   }, [beginProperties, sessionLoading, noSummary, month, reload, propertiesReload]);
+
+  // Building-wise vacancy, non-renewal buildings and the day's new contracts and renewals.
+  // Each card loads on its own; one that fails shows empty rather than holding up the others.
+  useEffect(() => {
+    if (sessionLoading || noSummary) return;
+    const { signal, isCurrent } = beginCards();
+    const failed = (set: (v: "failed") => void) => (err: unknown) => { if (!isAbortError(err) && isCurrent()) set("failed"); };
+    fetchVacancy(signal).then(v => { if (isCurrent()) setVacancy(v); }).catch(failed(setVacancy));
+    fetchNonRenewals(signal).then(v => { if (isCurrent()) setNonRenewals(v); }).catch(failed(setNonRenewals));
+    fetchActivities({ page: 0, size: 10 }, signal)
+      .then(v => { if (isCurrent()) setActivities(Array.isArray(v.content) ? v.content : []); })
+      .catch(failed(setActivities));
+  }, [beginCards, sessionLoading, noSummary, reload]);
 
   // Spec §1a: the contract pipeline, from counts and bounded pages of GET /leases/paged.
   useEffect(() => {
@@ -586,6 +611,11 @@ export default function DashboardPage() {
           onRefresh={() => setReload((r) => r + 1)}
         />
       )}
+
+      {/* Client mockup, 15 Dec 2026: under the buildings, vacancy, non-renewals, then the day's contracts. */}
+      <VacancyCard data={vacancy} />
+      <NonRenewalCard data={nonRenewals} canOpenReport={canViewLeases} />
+      <DailyActivitiesCard rows={activities} />
 
       {/* The client's "keep all the performance stuff down below". */}
       <div className="flex items-center gap-3 pt-2" data-testid="home-performance">

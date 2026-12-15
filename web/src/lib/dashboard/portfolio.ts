@@ -81,3 +81,28 @@ export function buildingInsights(p: PortfolioProperty): Insight[] {
         : { id: "overdue", key: "insightNothingOverdue", values: {}, tone: "good" });
     return out;
 }
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * "15-Dec-2026 10:45 AM" (the client's mockup, dd-MMM-yyyy hh:mm a) for an instant, in the business zone
+ * (Asia/Dubai), whatever the viewer's own zone. Arabic takes Arabic month names and ص/م, digits stay Latin.
+ */
+export function activityStamp(iso: string, locale: string): string {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+    }).formatToParts(new Date(iso));
+    const get = (t: string) => Number(parts.find(p => p.type === t)?.value ?? 0);
+    const h24 = get("hour") % 24;
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const month = locale === "ar"
+        ? new Date(Date.UTC(2000, get("month") - 1, 15)).toLocaleDateString("ar-AE", { month: "long", timeZone: "UTC" })
+        : MONTHS_EN[get("month") - 1];
+    const ampm = locale === "ar" ? (h24 < 12 ? "ص" : "م") : (h24 < 12 ? "AM" : "PM");
+    return `${pad(get("day"))}-${month}-${get("year")} ${pad(h12)}:${pad(get("minute"))} ${ampm}`;
+}
+
+/** One decimal, e.g. 5.2 → "5.2%". */
+export const pct1 = (v: number): string => `${(Math.round(v * 10) / 10).toFixed(1)}%`;

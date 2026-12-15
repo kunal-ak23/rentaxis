@@ -11,6 +11,7 @@ import { GroupedReportTable } from "@/components/reports/GroupedReportTable";
 import { ReportShell, type ReportState } from "@/components/reports/ReportShell";
 import { useReportQuery } from "@/components/reports/useReportQuery";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { ApiError } from "@/lib/api/facilities";
 import {
     summaryReportsApi, type AgeingBasis, type AgeingBuckets, type AgeingView, type LeaseState, type ReportGrid,
@@ -19,6 +20,7 @@ import {
 import { businessTodayIso } from "@/lib/businessDate";
 import { hasPermission, type Permission, type UserRole } from "@/lib/rbac";
 import { fmtReportDate } from "@/lib/reports/format";
+import { addMonths, monthLabel, monthOf } from "@/lib/dashboard/portfolio";
 
 /** Group and row numbers print with Latin digits in both languages, like the amounts. */
 const COUNT = new Intl.NumberFormat("en-US");
@@ -27,17 +29,20 @@ const field = "bg-surface text-foreground border border-border rounded-lg px-3 p
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 
 type TitleKey = "tenantOutstanding" | "arAgeing" | "unitReceivables" | "chequeBounces" | "advancesPaid" | "revenueRecognition"
-    | "leaseDump" | "supplierLedger" | "rentRoll";
+    | "leaseDump" | "supplierLedger" | "rentRoll" | "nonRenewal";
 type DescKey = "descTenantOutstanding" | "descArAgeing" | "descUnitReceivables" | "descChequeBounces" | "descAdvancesPaid"
-    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger" | "descRentRoll";
+    | "descRevenueRecognition" | "descLeaseDump" | "descSupplierLedger" | "descRentRoll" | "descNonRenewal";
 type CountKey = "sumRows" | "sumTenants" | "sumBuildings" | "sumVendors" | "sumContracts" | "sumUnits";
 
 interface ReportConfig {
     title: TitleKey;
     desc: DescKey;
     permission: Permission;
-    /** `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump). */
-    dates: "asOf" | "period" | "none";
+    /**
+     * `asOf`: a balance on a day; `period`: a from–to range; `none`: every date (Lease Dump);
+     * `months`: a from–to range of months, `YYYY-MM` (Non-renewal; default this month and the five after it).
+     */
+    dates: "asOf" | "period" | "none" | "months";
     /** With `dates: "none"`: an as-of day the user may add, blank by default (Lease Dump: contracts made till then). */
     optionalAsOf?: boolean;
     /** The label of a period's first day (a key in `Reports`). */
@@ -99,6 +104,9 @@ export const SUMMARY_REPORTS: Record<SummaryReportKey, ReportConfig> = {
     "rent-roll": { title: "rentRoll", desc: "descRentRoll", permission: "canViewLeases", dates: "asOf",
         property: true, tower: true, includeVacant: true, onlyWithBalance: false, count: "sumUnits",
         hideable: ["tower", "unitType", "contractNo", "contractAmount", "depositHeld", "tenantSince"] },
+    // Mirrors NonRenewalReportService.HIDEABLE; the Rent Roll's lease readers, a property manager narrowed to their buildings.
+    "non-renewal": { title: "nonRenewal", desc: "descNonRenewal", permission: "canViewLeases", dates: "months",
+        property: true, tower: true, onlyWithBalance: false, count: "sumBuildings", hideable: ["tower", "reason"] },
     // Accounts Payable (backend: SupplierLedgerReportService); hideable mirrors its HIDEABLE.
     "supplier-ledger": { title: "supplierLedger", desc: "descSupplierLedger", permission: "canManagePayables",
         dates: "period", fromLabel: "periodFrom", property: false, onlyWithBalance: false, vendor: true,
@@ -152,6 +160,12 @@ export function readSummaryQuery(sp: URLSearchParams, cfg: Pick<ReportConfig, "d
     } else if (cfg.dates === "period") {
         q.from = sp.get("from") || monthStart(today);
         q.to = sp.get("to") || today;
+    } else if (cfg.dates === "months") {
+        const ym = /^\d{4}-\d{2}$/;
+        const from = sp.get("from");
+        const to = sp.get("to");
+        q.from = from && ym.test(from) ? from : monthOf(today);
+        q.to = to && ym.test(to) ? to : addMonths(q.from, 5);
     }
     const propertyId = sp.get("propertyId");
     if (propertyId) q.propertyId = propertyId;
@@ -242,6 +256,7 @@ function SummaryReport({ report, summary }: {
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
     const allowed = hasPermission(userRole, cfg.permission);
+    const tSafe = useTranslations("SafeDelete");
     const properties = useNameLookup("properties");
     const suppliers = useSuppliers(!!cfg.vendor && allowed);
 
@@ -308,7 +323,9 @@ function SummaryReport({ report, summary }: {
         })
         : undefined;
 
-    const period = cfg.dates === "none"
+    const period = cfg.dates === "months"
+        ? (applied.from && applied.to ? tLedger("periodLabel", { from: monthLabel(applied.from, locale), to: monthLabel(applied.to, locale) }) : undefined)
+        : cfg.dates === "none"
         ? (cfg.optionalAsOf && applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
         : cfg.dates === "asOf"
             ? (applied.asOf ? t("asOfLabel", { date: fmtReportDate(applied.asOf) }) : undefined)
@@ -325,7 +342,22 @@ function SummaryReport({ report, summary }: {
                 <>
                 <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6" data-testid="summary-filters">
                     <div className="flex flex-wrap items-end gap-4">
-                        {cfg.dates === "none" ? (cfg.optionalAsOf ? (
+                        {cfg.dates === "months" ? (
+                            <>
+                                <div>
+                                    <label className={label} htmlFor="sr-from-month">{t("fromMonth")}</label>
+                                    <input id="sr-from-month" type="month" className={field} value={draft.from ?? ""}
+                                        data-testid="summary-from-month"
+                                        onChange={ev => setDraft({ ...draft, from: ev.target.value || undefined })} />
+                                </div>
+                                <div>
+                                    <label className={label} htmlFor="sr-to-month">{t("toMonth")}</label>
+                                    <input id="sr-to-month" type="month" className={field} value={draft.to ?? ""}
+                                        data-testid="summary-to-month"
+                                        onChange={ev => setDraft({ ...draft, to: ev.target.value || undefined })} />
+                                </div>
+                            </>
+                        ) : cfg.dates === "none" ? (cfg.optionalAsOf ? (
                             <div>
                                 <label className={label} htmlFor="sr-as-of">{tLedger("asOf")}</label>
                                 <input id="sr-as-of" type="date" className={field} value={draft.asOf ?? ""}
@@ -392,7 +424,7 @@ function SummaryReport({ report, summary }: {
                                     // A tower belongs to one building: a new building drops the tower picked under the last.
                                     onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined, buildingId: undefined })}>
                                     <option value="">{tLedger("selectProperty")}</option>
-                                    {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                    {reportOptionsOf(properties).map(p => <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>)}
                                 </select>
                             </div>
                         )}
@@ -405,7 +437,7 @@ function SummaryReport({ report, summary }: {
                                     onChange={ev => setDraft({ ...draft, buildingId: ev.target.value || undefined })}>
                                     <option value="">{t("allTowers")}</option>
                                     {towers.map(b => (
-                                        <option key={b.id} value={b.id}>{locale === "ar" && b.nameAr ? b.nameAr : b.nameEn}</option>
+                                        <option key={b.id} value={b.id}>{optionText({ id: b.id, label: (locale === "ar" && b.nameAr ? b.nameAr : b.nameEn) ?? "", archived: !!b.archivedAt }, tSafe("archived"))}</option>
                                     ))}
                                 </select>
                             </div>
@@ -548,19 +580,23 @@ function useSuppliers(enabled: boolean): Supplier[] {
     return rows;
 }
 
-type Tower = { id: string; nameEn: string; nameAr: string | null };
+type Tower = { id: string; nameEn: string; nameAr: string | null; archivedAt?: string | null };
 
-/** The towers of one building for the tower pick (`GET /v1/buildings/property/{id}`), by name; none without a building. */
+/**
+ * The towers of one building for the tower pick (`GET /v1/buildings/property/{id}`), by name; none without a building.
+ * Archived towers too, last (changeset 227): a report on their history must still be runnable.
+ */
 function useTowers(propertyId: string | undefined): Tower[] {
     const [state, setState] = useState<{ propertyId: string; rows: Tower[] } | null>(null);
     useEffect(() => {
         if (!propertyId) return;
         let alive = true;
-        fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}`)
+        fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}?includeArchived=true`)
             .then(r => (r.ok ? r.json() : []))
             .then((data: unknown) => {
                 if (!alive || !Array.isArray(data)) return;
-                const rows = [...(data as Tower[])].sort((a, b) => (a.nameEn ?? "").localeCompare(b.nameEn ?? ""));
+                const rows = [...(data as Tower[])].sort((a, b) =>
+                    Number(!!a.archivedAt) - Number(!!b.archivedAt) || (a.nameEn ?? "").localeCompare(b.nameEn ?? ""));
                 setState({ propertyId, rows });
             })
             .catch(() => {});

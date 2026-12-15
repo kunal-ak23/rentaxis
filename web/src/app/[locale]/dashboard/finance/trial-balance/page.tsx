@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, Download, Filter, Info, Scale, ShieldCheck } from "lucide-react";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { ApiError } from "@/lib/api/facilities";
 import { downloadCsv, toCsv } from "@/lib/csv";
@@ -29,6 +30,7 @@ const todayIso = () => businessTodayIso();
 
 export default function TrialBalancePage() {
     const t = useTranslations("Ledger");
+    const tSafe = useTranslations("SafeDelete");
     const tFiscal = useTranslations("FiscalYears");
     const locale = useLocale();
     const tCommon = useTranslations("Common");
@@ -167,8 +169,8 @@ export default function TrialBalancePage() {
                             onChange={ev => setDraft({ ...draft, propertyId: ev.target.value })}
                         >
                             <option value="">{t("selectProperty")}</option>
-                            {properties.options.map(p => (
-                                <option key={p.id} value={p.id}>{p.label}</option>
+                            {reportOptionsOf(properties).map(p => (
+                                <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>
                             ))}
                         </select>
                     </div>

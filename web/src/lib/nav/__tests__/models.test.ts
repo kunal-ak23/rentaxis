@@ -20,7 +20,7 @@ describe("buildAccountingNav", () => {
             ["masters", ["vendors", "customers"]],
             ["generalLedger", ["accounts", "journals", "general-ledger", "opening-balances", "recognition", "revenue-recognition", "bank-accounts",
                 "bank-reconciliation"]],
-            ["reports", ["reports-hub", "lease-dump", "rent-roll", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]],
+            ["reports", ["reports-hub", "lease-dump", "rent-roll", "non-renewal", "trial-balance", "company-pl", "property-pl", "property-statement", "balance-sheet", "vat-return"]],
             ["yearEnd", ["fiscal"]],
             ["setup", ["account-template", "charge-types", "import-batches", "reconciliation"]],
         ]);
@@ -92,13 +92,14 @@ describe("buildAccountingNav", () => {
         ]));
     });
 
-    it("offers a property manager the property reports, balance sheet, payables aging, the Lease Dump, the Rent Roll and the Reports hub only", () => {
+    it("offers a property manager the property reports, balance sheet, payables aging, the Lease Dump, the Rent Roll, the Non-renewal report and the Reports hub only", () => {
         const own = buildAccountingNav("PROPERTY_MANAGER", { booksLive: true })
             .flatMap(g => g.items).filter(i => !i.crossLink).map(i => i.href);
         expect(own.sort()).toEqual([
             "/dashboard/finance/payables/aging",
             "/dashboard/finance/reports/balance-sheet",
             "/dashboard/finance/reports/lease-dump",
+            "/dashboard/finance/reports/non-renewal",
             "/dashboard/finance/reports/property-pl",
             "/dashboard/finance/reports/property-statement",
             "/dashboard/finance/reports/rent-roll",
