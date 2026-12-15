@@ -368,7 +368,7 @@ public class WorkbookPlanner {
     }
 
     private static String lower(String s) {
-        return s == null ? "" : s.trim().toLowerCase(Locale.ROOT);
+        return SheetCells.nameKey(s);
     }
 
     private static void requireTenant(UUID tenantId) {

@@ -224,8 +224,12 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         UUID propertyId = jdbc.queryForObject("select id from properties where tenant_id = ?", UUID.class, tenantId);
 
         Workbook wb = second();
-        // The client's blank row: every cell emptied, so it is skipped without a word.
-        writeRow(wb.getSheet("Properties"), 1, "", "", "", "", "", "");
+        // The client's "blank" row: only non-breaking spaces, as pasted from a web page,
+        // so it is skipped without a word; and the Units rows name the property with a
+        // trailing one, which still matches.
+        writeRow(wb.getSheet("Properties"), 1, "\u00A0", "", "\u00A0 ", "", "\u00A0", "");
+        PortfolioImportServiceTest.setCell(wb, "Units", 1, "PropertyName", "Marina Heights\u00A0");
+        PortfolioImportServiceTest.setCell(wb, "Units", 2, "PropertyName", "\u00A0Marina Heights");
         UUID previewId = preview(wb);
         ImportPlan.Preview p = plan(previewId);
         assertThat(p.errors()).isEmpty();

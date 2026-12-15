@@ -69,12 +69,13 @@ public final class PortfolioExisting {
         PortfolioExisting out = new PortfolioExisting(tenantId);
         Set<String> lower = new HashSet<>();
         for (String n : sheetPropertyNames) {
-            if (n != null && !n.isBlank()) lower.add(n.trim().toLowerCase(Locale.ROOT));
+            String key = SheetCells.nameKey(n);
+            if (!key.isEmpty()) lower.add(key);
         }
         if (lower.isEmpty()) return out;
         for (Property p : properties.findByTenantIdAndNameEnLowerIn(tenantId, lower)) {
             if (p.getNameEn() == null) continue;
-            out.propertiesByName.computeIfAbsent(p.getNameEn().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(p);
+            out.propertiesByName.computeIfAbsent(SheetCells.nameKey(p.getNameEn()), k -> new ArrayList<>()).add(p);
         }
         List<UUID> usable = out.propertiesByName.values().stream()
                 .filter(l -> l.size() == 1).map(l -> l.get(0).getId()).filter(Objects::nonNull).toList();
@@ -213,6 +214,6 @@ public final class PortfolioExisting {
     }
 
     private static String lower(String s) {
-        return s == null ? "" : s.trim().toLowerCase(Locale.ROOT);
+        return SheetCells.nameKey(s);
     }
 }

@@ -221,6 +221,25 @@ class PortfolioImportExistingDataTest {
     }
 
     @Test
+    void aPropertiesRowOfOnlyNonBreakingSpacesIsSkipped_andTheUnitsUseTheExistingProperty() {
+        existingProperty("Marina Heights");
+        Workbook wb = buildLegacyWorkbook();
+        writeRow(wb.getSheet("Properties"), 1, "\u00A0", "\u2007", "\u00A0 \u202F", "", "\uFEFF", "\u200B");
+        setCell(wb, "Units", 1, "PropertyName", "\u00A0Marina Heights\u00A0");
+        setCell(wb, "Leases", 1, "PropertyName", "Marina Heights\u00A0");
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(wb);
+
+        assertThat(out.errors()).isEmpty();
+        assertThat(out.warnings()).filteredOn(w -> "PropertyName".equals(w.getField())).singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).isEqualTo(
+                        com.datagami.rentaxis.core.service.importpreview.ImportPlan.reusedProperty("Marina Heights")));
+        assertThat(SheetCells.clean("\u00A0 Tower A\u00A0\u202F")).isEqualTo("Tower A");
+        assertThat(SheetCells.clean("Tower\u00A0A")).as("inner spaces are kept").isEqualTo("Tower\u00A0A");
+        assertThat(SheetCells.isRowEmpty(wb.getSheet("Properties").getRow(1))).isTrue();
+    }
+
+    @Test
     void aBlankPropertiesRowIsSkipped_butARowWithCellsAndNoNameIsStillAnError() {
         existingProperty("Marina Heights");
         Workbook blank = buildLegacyWorkbook();

@@ -254,7 +254,7 @@ public class PortfolioImportPersistService {
             if (!heldPropertyIds.contains(e.getValue().getId())) continue;
             for (Building b : buildingRepository.findByPropertyId(e.getValue().getId())) {
                 if (b.getNameEn() == null) continue;
-                buildingMap.putIfAbsent(e.getKey() + "|" + b.getNameEn().trim().toLowerCase(), b);
+                buildingMap.putIfAbsent(e.getKey() + "|" + SheetCells.nameKey(b.getNameEn()), b);
             }
         }
         int buildingsCreated = 0;
@@ -1129,7 +1129,7 @@ public class PortfolioImportPersistService {
                     Cell cell = header.getCell(c);
                     if (cell == null) continue;
                     String v = cell.getCellType() == CellType.STRING
-                            ? cell.getStringCellValue().trim()
+                            ? SheetCells.clean(cell.getStringCellValue())
                             : "";
                     if (!v.isEmpty()) m.put(v.toLowerCase(Locale.ROOT), c);
                 }

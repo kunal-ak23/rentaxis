@@ -52,7 +52,7 @@ public final class SheetCells {
         Cell cell = row.getCell(col);
         if (cell == null) return "";
         return switch (cell.getCellType()) {
-            case STRING -> cell.getStringCellValue().trim();
+            case STRING -> clean(cell.getStringCellValue());
             case NUMERIC -> {
                 if (DateUtil.isCellDateFormatted(cell)) {
                     yield cell.getLocalDateTimeCellValue().toLocalDate().toString();
@@ -93,7 +93,7 @@ public final class SheetCells {
         }
         try {
             return switch (result) {
-                case STRING -> cell.getStringCellValue().trim();
+                case STRING -> clean(cell.getStringCellValue());
                 case NUMERIC -> String.valueOf(cell.getNumericCellValue());
                 case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
                 case ERROR -> {
@@ -170,7 +170,7 @@ public final class SheetCells {
 
     /**
      * Start recording the Excel error cells this thread reads through
-     * {@link #getCellString} (and so {@link #cell}, {@link #isRowEmpty}). Every
+     * {@link #getCellString} (and so {@link #cell}; never {@link #isRowEmpty}). Every
      * reader of every sheet goes through it, so a validator need not know about error
      * cells: it sees a blank, and the recorder turns the cell into a row error naming
      * the sheet, the row and the column. Re-entrant: an inner recorder shares the
@@ -218,9 +218,44 @@ public final class SheetCells {
         }
     }
 
-    /** True when every cell of the row reads as empty — the "blank line in the middle" case. */
+    /**
+     * Text with every kind of blank at either end removed (15 Dec 2026): what
+     * {@code trim()} leaves — a non-breaking space (U+00A0) pasted from a web page or a
+     * PDF, the other Unicode spaces, a zero-width space, a byte-order mark — goes too.
+     * A Properties row holding only a non-breaking space was read as a row with no
+     * name instead of a blank row. Inner spaces are kept.
+     */
+    public static String clean(String s) {
+        if (s == null) return "";
+        int start = 0;
+        int end = s.length();
+        while (start < end && blank(s.charAt(start))) start++;
+        while (end > start && blank(s.charAt(end - 1))) end--;
+        return s.substring(start, end);
+    }
+
+    private static boolean blank(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u200B' || c == '\uFEFF';
+    }
+
+    /** {@link #clean}, lower-cased: how a property or building name is compared. */
+    public static String nameKey(String s) {
+        return clean(s).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * True when every cell of the row reads as empty — the "blank line in the middle" case.
+     *
+     * <p>Records nothing (review of #553): this looks at every column, the ones no
+     * importer reads included, and a pasted {@code #N/A} in a helper column must not
+     * block an import. An Excel error cell makes the row non-empty; whether it is an
+     * error is decided only where an importer reads its column.</p>
+     */
     public static boolean isRowEmpty(Row row) {
         for (int i = 0; i < row.getLastCellNum(); i++) {
+            Cell cell = row.getCell(i);
+            if (cell == null) continue;
+            if (excelError(cell) != null) return false;
             if (!getCellString(row, i).isEmpty()) return false;
         }
         return true;
@@ -356,7 +391,7 @@ public final class SheetCells {
                     Cell cell = header.getCell(c);
                     if (cell == null) continue;
                     String v = cell.getCellType() == CellType.STRING
-                            ? cell.getStringCellValue().trim()
+                            ? clean(cell.getStringCellValue())
                             : "";
                     if (!v.isEmpty()) m.put(v.toLowerCase(Locale.ROOT), c);
                 }
