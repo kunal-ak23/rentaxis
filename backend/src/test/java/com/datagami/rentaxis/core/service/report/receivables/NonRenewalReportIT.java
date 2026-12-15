@@ -155,6 +155,9 @@ class NonRenewalReportIT extends AbstractPostgresIT {
         ReportGridDTO g = json(new Filter(FEB, MAR, null, null, "en"));
         assertThat(g.columns()).extracting(ReportGridDTO.Column::key)
                 .containsExactly("unit", "tower", "tenant", "contractNo", "endDate", "annualRent", "reason", "units");
+        // The date printed is the day the contract leaves, so it is labelled so.
+        assertThat(g.columns()).filteredOn(c -> c.key().equals("endDate")).extracting(ReportGridDTO.Column::label)
+                .containsExactly("Leaves on");
         List<String> shape = g.items().stream()
                 .map(i -> i.type() + ":" + i.level() + ":" + (i.label() != null ? i.label() : i.cells().get("unit")))
                 .toList();
@@ -213,7 +216,8 @@ class NonRenewalReportIT extends AbstractPostgresIT {
 
     /**
      * A past month is complete: an expiry closed since still shows, a termination does not. A contract under notice
-     * falls in the month its renter leaves (the intended move-out date), not the month the contract would have ended.
+     * falls in the month its renter leaves (the intended move-out date), not the month the contract would have ended;
+     * a move-out given as after the end leaves on the end date, so it cannot carry the contract out of its month.
      */
     @Test
     void pastMonthsKeepClosedExpiriesAndANoticeFallsInItsMoveOutMonth() {
@@ -225,13 +229,17 @@ class NonRenewalReportIT extends AbstractPostgresIT {
                 terminated);
         UUID leaving = posted(fx, fx.createUnit(b, "204"), "Test Tenant 204", LocalDate.parse("2027-06-30"), "9000");
         jdbc.update("update leases set status = 'NOTICE_GIVEN', intended_move_out_date = '2027-02-14' where id = ?", leaving);
+        UUID late = posted(fx, fx.createUnit(b, "205"), "Test Tenant 205", LocalDate.parse("2027-02-20"), "9000");
+        jdbc.update("update leases set status = 'NOTICE_GIVEN', intended_move_out_date = '2027-04-10' where id = ?", late);
 
         assertThat(rows(json(new Filter(nov, nov, null, null, "en")))).extracting(r -> r.get("unit"))
                 .containsExactly("202");
         ReportGridDTO feb = json(new Filter(FEB, FEB, b.getId(), null, "en"));
-        assertThat(rows(feb)).extracting(r -> r.get("unit")).containsExactly("204");
+        assertThat(rows(feb)).extracting(r -> r.get("unit")).containsExactly("204", "205");
         assertThat(rows(feb).get(0)).containsEntry("endDate", "2027-02-14").containsEntry("reason", "Notice to vacate");
+        assertThat(rows(feb).get(1)).containsEntry("endDate", "2027-02-20");
         assertThat(rows(json(new Filter(YearMonth.of(2027, 6), YearMonth.of(2027, 6), b.getId(), null, "en")))).isEmpty();
+        assertThat(rows(json(new Filter(YearMonth.of(2027, 4), YearMonth.of(2027, 4), b.getId(), null, "en")))).isEmpty();
     }
 
     @Test
@@ -270,7 +278,7 @@ class NonRenewalReportIT extends AbstractPostgresIT {
             byte[] xlsx = s.file(ExportFormat.XLSX, labels, 50_000, List.of());
             assertThat(new XSSFWorkbook(new ByteArrayInputStream(xlsx)).getSheetAt(0).isRightToLeft()).isEqualTo(ar);
             assertThat(XlsxText.of(xlsx)).contains(ar ? "تقرير عدم التجديد" : "Non-renewal Report",
-                    ar ? "فبراير 2027" : "February 2027");
+                    ar ? "فبراير 2027" : "February 2027", ar ? "تاريخ المغادرة" : "Leaves on");
             String csv = new String(s.file(ExportFormat.CSV, labels, 50_000, List.of("reason")), StandardCharsets.UTF_8);
             assertThat(csv).contains("Test Tenant 101", "36000.00", "50000.00", ar ? "المبنى أ" : buildingA)
                     .contains(ar ? "الإيجار السنوي" : "Annual rent")

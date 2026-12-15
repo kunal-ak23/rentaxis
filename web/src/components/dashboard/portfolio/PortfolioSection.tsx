@@ -72,15 +72,35 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
     // before Home started with the tiles only. Once per arrival: closing it again stays closed.
     const hashOpened = useRef(false);
     useEffect(() => {
-        const open = () => {
-            if (hashOpened.current || window.location.hash !== "#unit-status" || properties.length === 0) return;
+        const openFirst = () => {
+            if (properties.length === 0) return;
             hashOpened.current = true;
             setPicked(cur => cur || properties[0].id);
         };
-        const arrive = () => { hashOpened.current = false; open(); };
-        open();
-        window.addEventListener("hashchange", arrive);
-        return () => window.removeEventListener("hashchange", arrive);
+        // Landing on the page with the hash (a fresh load, or a link from another page).
+        const landed = () => {
+            if (!hashOpened.current && window.location.hash === "#unit-status") openFirst();
+        };
+        // The hash typed or changed by the browser, or back/forward onto it.
+        const arrived = () => { hashOpened.current = false; landed(); };
+        // A Next Link to /dashboard#unit-status from /dashboard itself sets the hash with history.pushState, which
+        // fires neither hashchange nor popstate: the click on a link to this page's #unit-status is the arrival.
+        const clicked = (e: MouseEvent) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+            if (!a) return;
+            const url = new URL(a.href, window.location.href);
+            if (url.hash === "#unit-status" && url.pathname === window.location.pathname) openFirst();
+        };
+        landed();
+        window.addEventListener("hashchange", arrived);
+        window.addEventListener("popstate", arrived);
+        document.addEventListener("click", clicked);
+        return () => {
+            window.removeEventListener("hashchange", arrived);
+            window.removeEventListener("popstate", arrived);
+            document.removeEventListener("click", clicked);
+        };
     }, [properties]);
 
     const pick = (id: string) => {
