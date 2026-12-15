@@ -87,13 +87,13 @@ class PlanApplierTest {
     }
 
     @Test
-    void contractsHaveIsoDatesPlainAmountsAndMappedModes() {
+    void contractsHaveDayFirstDatesPlainAmountsAndMappedModes() {
         assertThat(out.rowCount("Tenancy Contracts")).isEqualTo(4);
-        assertThat(cell("Tenancy Contracts", 0, "StartDate")).isEqualTo("2025-03-01");
-        assertThat(cell("Tenancy Contracts", 0, "EndDate")).isEqualTo("2026-02-28");
+        assertThat(cell("Tenancy Contracts", 0, "StartDate")).isEqualTo("01/03/2025");
+        assertThat(cell("Tenancy Contracts", 0, "EndDate")).isEqualTo("28/02/2026");
         assertThat(cell("Tenancy Contracts", 0, "RentAmount")).isEqualTo("60000");
         assertThat(cell("Tenancy Contracts", 2, "RentAmount")).isEqualTo("36500");
-        assertThat(cell("Tenancy Contracts", 2, "StartDate")).isEqualTo("2025-06-01");
+        assertThat(cell("Tenancy Contracts", 2, "StartDate")).isEqualTo("01/06/2025");
         assertThat(cell("Tenancy Contracts", 0, "PaymentMethod")).isEqualTo("CHEQUE");
         assertThat(cell("Tenancy Contracts", 1, "PaymentMethod")).isEqualTo("BANK_TRANSFER");
         assertThat(cell("Tenancy Contracts", 2, "PaymentMethod")).isEqualTo("CASH");
@@ -106,12 +106,12 @@ class PlanApplierTest {
         // Omar, first contract: two cheques numbered 1 and 2.
         assertThat(cell("Cheques", 0, "UniqueId")).isEqualTo("000101");
         assertThat(cell("Cheques", 0, "InstallmentNo")).isEqualTo("1");
-        assertThat(cell("Cheques", 0, "DueDate")).isEqualTo("2025-03-01");
+        assertThat(cell("Cheques", 0, "DueDate")).isEqualTo("01/03/2025");
         assertThat(cell("Cheques", 0, "Amount")).isEqualTo("30000");
         assertThat(cell("Cheques", 0, "Method")).isEqualTo("CHEQUE");
         assertThat(cell("Cheques", 1, "UniqueId")).isEqualTo("000102");
         assertThat(cell("Cheques", 1, "InstallmentNo")).isEqualTo("2");
-        assertThat(cell("Cheques", 1, "DueDate")).isEqualTo("2025-09-01");
+        assertThat(cell("Cheques", 1, "DueDate")).isEqualTo("01/09/2025");
         // Lina: one transfer; Karim: cash with no number; Omar's second contract: one cheque.
         assertThat(cell("Cheques", 2, "Method")).isEqualTo("BANK_TRANSFER");
         assertThat(cell("Cheques", 3, "Method")).isEqualTo("CASH");
@@ -178,10 +178,47 @@ class PlanApplierTest {
         var p = MappingPlanParser.parse(plan, schema, List.of(t));
         FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
         int start = schema.sheet("Tenancy Contracts").orElseThrow().column("StartDate").orElseThrow().index();
-        assertThat(o.rowsBySheet().get("Tenancy Contracts").get(0).values()[start]).isEqualTo("2025-04-03");
+        assertThat(o.rowsBySheet().get("Tenancy Contracts").get(0).values()[start]).isEqualTo("03/04/2025");
         assertThat(o.rowsBySheet().get("Tenancy Contracts").get(0).flags()[start]).contains("day/month/year");
-        assertThat(o.rowsBySheet().get("Tenancy Contracts").get(1).values()[start]).isEqualTo("2025-04-25");
+        assertThat(o.rowsBySheet().get("Tenancy Contracts").get(1).values()[start]).isEqualTo("25/04/2025");
         assertThat(o.rowsBySheet().get("Tenancy Contracts").get(1).flags()[start]).isNull();
+    }
+
+    /**
+     * 15 Dec 2026: a client's files carry year-first and month-name dates. The formatter
+     * writes every date it reads as DD/MM/YYYY, whether the plan asked for the DATE
+     * transform (StartDate) or the column is a date column read as-is (EndDate), and
+     * leaves a date it cannot read as it was, highlighted, for the validator to report.
+     */
+    @Test
+    void yearFirstAndMonthNameDatesAreWrittenDayFirst() {
+        SourceTable t = new SourceTable("S", List.of(
+                List.of("Unit", "Start", "End"),
+                List.of("101", "2026/01/15", "Jan 15, 2027"),
+                List.of("102", "Jan 15, 2026", "2027.01.14"),
+                List.of("103", "sometime soon", "2027-01-14")));
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Tenancy Contracts","sourceSheet":"S","dedupeBy":[],"groups":[],
+                  "columns":[%s,%s,%s]}]}""".formatted(
+                ClientStyleFixture.src("UnitNumber", "A"),
+                ClientStyleFixture.col("StartDate", "SOURCE", "B", "", "DATE", "AUTO", "", 0, "[]", "HIGH"),
+                ClientStyleFixture.src("EndDate", "C"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        var sheet = schema.sheet("Tenancy Contracts").orElseThrow();
+        int start = sheet.column("StartDate").orElseThrow().index();
+        int end = sheet.column("EndDate").orElseThrow().index();
+        var rows = o.rowsBySheet().get("Tenancy Contracts");
+        assertThat(rows.get(0).values()[start]).isEqualTo("15/01/2026");
+        assertThat(rows.get(0).flags()[start]).isNull();
+        assertThat(rows.get(0).values()[end]).isEqualTo("15/01/2027");
+        assertThat(rows.get(0).flags()[end]).isNull();
+        assertThat(rows.get(1).values()[start]).isEqualTo("15/01/2026");
+        assertThat(rows.get(1).values()[end]).isEqualTo("14/01/2027");
+        assertThat(rows.get(2).values()[start]).as("unreadable: kept as typed").isEqualTo("sometime soon");
+        assertThat(rows.get(2).flags()[start]).contains("unreadable date");
+        assertThat(rows.get(2).values()[end]).isEqualTo("14/01/2027");
     }
 
     /**

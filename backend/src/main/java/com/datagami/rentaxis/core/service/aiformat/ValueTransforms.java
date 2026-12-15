@@ -147,6 +147,26 @@ public final class ValueTransforms {
         };
     }
 
+    /** How the formatter writes a date it read: the importer's first-named, day-first form. */
+    private static final java.time.format.DateTimeFormatter DAY_MONTH_YEAR =
+            java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT);
+
+    /**
+     * {@link #date}, written DD/MM/YYYY for a template date column. A date that was read
+     * (an ambiguous one too, still with its note) is rewritten; one that could not be read
+     * keeps the text it had, so the importer's validator reports it as the user typed it.
+     */
+    public static Result templateDate(String raw, DateOrder order) {
+        Result r = date(raw, order);
+        if (r.value().isEmpty()) return r;
+        if (!r.ok() && (r.value().equals(raw) || r.value().equals(asciiDigits(raw).trim()))) return r;
+        try {
+            return new Result(LocalDate.parse(r.value()).format(DAY_MONTH_YEAR), r.problem());
+        } catch (java.time.format.DateTimeParseException e) {
+            return r;
+        }
+    }
+
     private static int fullYear(int y, String token) {
         if (token != null && token.length() <= 2 && y < 100) return 2000 + y;
         return y;

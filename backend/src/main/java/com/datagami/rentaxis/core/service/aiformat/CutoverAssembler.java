@@ -636,6 +636,9 @@ public final class CutoverAssembler {
 
     static LocalDate date(String v) {
         if (v == null || v.isBlank()) return null;
+        // The applier writes DD/MM/YYYY (15 Dec 2026): read it day-first, as the importer will.
+        LocalDate read = com.datagami.rentaxis.core.service.SheetCells.parseDateOrNull(v);
+        if (read != null) return read;
         try {
             return LocalDate.parse(v.trim());
         } catch (DateTimeParseException e) {

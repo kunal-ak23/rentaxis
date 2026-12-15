@@ -293,15 +293,75 @@ public final class SheetCells {
     // Still day-first and still STRICT, so 12/31/2026 (month-first) and 31/2/26 are refused.
     // PR #524 review: the two-digit year only as dd/MM/yy — 1/2/26 is refused, so the
     // shortest form that can be read either way is at least written out in full.
+    //
+    // 15 Dec 2026, a client's AI-formatted workbooks: year-first dates (2026/01/15,
+    // 2026.01.15), DD.MM.YYYY, English month names (15-Jan-2026, Jan 15, 2026) and Excel
+    // date serials typed as plain numbers. Every one of them names the month or puts the
+    // year first, so none can be read two ways; month-first numbers are still refused.
     private static final List<DateTimeFormatter> DATE_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE,
             dayFirst('/', false), dayFirst('-', false),
-            dayFirst('/', true), dayFirst('-', true));
+            dayFirst('/', true), dayFirst('-', true),
+            dayFirst('.', false),
+            yearFirst('-'), yearFirst('/'), yearFirst('.'));
 
     /** What {@link #parseDateOrNull} accepts, for the error a refused cell gets. */
     public static final String DATE_FORMATS_HELP =
             "DD/MM/YYYY, D/M/YYYY, DD/MM/YY (a two-digit year is always 20YY, and needs a two-digit day and month),"
-                    + " the same with '-', YYYY-MM-DD, or an Excel date cell";
+                    + " the same with '-' or (four-digit year only) '.', YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD,"
+                    + " a month in English (15-Jan-2026, 15 January 2026, Jan 15, 2026),"
+                    + " or an Excel date cell or date number";
+
+    /**
+     * Year, month, day, separated by {@code sep}: a four-digit year, then a month and a
+     * day of one or two digits. Nobody writes year/day/month, so year-first is never
+     * ambiguous.
+     */
+    private static DateTimeFormatter yearFirst(char sep) {
+        return new java.time.format.DateTimeFormatterBuilder()
+                .appendValue(java.time.temporal.ChronoField.YEAR, 4, 4, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendLiteral(sep)
+                .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .appendLiteral(sep)
+                .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 1, 2, java.time.format.SignStyle.NOT_NEGATIVE)
+                .toFormatter(Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT);
+    }
+
+    /** 15-Jan-2026, 15 Jan 2026, 15 January 2026 (a dot after an abbreviation allowed). */
+    private static final java.util.regex.Pattern DAY_MONTH_NAME_YEAR = java.util.regex.Pattern.compile(
+            "(\\d{1,2})(?:\\s+|-)(\\p{Alpha}+)\\.?(?:\\s+|-)(\\d{4})");
+    /** Jan 15, 2026, January 15 2026. */
+    private static final java.util.regex.Pattern MONTH_NAME_DAY_YEAR = java.util.regex.Pattern.compile(
+            "(\\p{Alpha}+)\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})");
+    /** An ISO date with a time of day after it, as a date-time pasted as text prints: 2026-01-15 00:00:00. */
+    private static final java.util.regex.Pattern ISO_WITH_TIME = java.util.regex.Pattern.compile(
+            "(\\d{4}-\\d{2}-\\d{2})[T ]\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,9})?)?");
+    /**
+     * An Excel date serial as {@link #getCellString} renders a number: a date column whose
+     * cells lost their date format reads "46037", a formula's date result "46037.0".
+     * Five digits only, so a year (2026) or a day count is never taken for a date.
+     */
+    private static final java.util.regex.Pattern EXCEL_SERIAL = java.util.regex.Pattern.compile("\\d{5}(?:\\.\\d+)?");
+    /**
+     * The serials read as dates lie strictly between these: 4 Oct 1954 to 10 Jan 2119. The AI formatter's
+     * {@code ValueTransforms.date} uses the same window, so the two agree on a number.
+     */
+    static final int EXCEL_SERIAL_MIN = 20000;
+    static final int EXCEL_SERIAL_MAX = 80000;
+
+    /** English month names, full and three-letter (and "sept"), lower case. */
+    private static final Map<String, Integer> MONTH_NAMES = monthNames();
+
+    private static Map<String, Integer> monthNames() {
+        Map<String, Integer> m = new HashMap<>();
+        for (java.time.Month month : java.time.Month.values()) {
+            m.put(month.getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH).toLowerCase(Locale.ROOT),
+                    month.getValue());
+            m.put(month.name().substring(0, 3).toLowerCase(Locale.ROOT), month.getValue());
+        }
+        m.put("sept", 9);
+        return Map.copyOf(m);
+    }
 
     /**
      * Day, month, year, separated by {@code sep}: a day and a month of one or two digits
@@ -324,7 +384,11 @@ public final class SheetCells {
         return b.toFormatter(Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT);
     }
 
-    /** The date this cell holds, or null when it is blank or in none of {@link #DATE_FORMATS}. */
+    /**
+     * The date this cell holds, or null when it is blank or none of: {@link #DATE_FORMATS},
+     * a day and an English month name and a year in either order, an ISO date with a time
+     * after it, or a five-digit Excel date serial.
+     */
     public static LocalDate parseDateOrNull(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String value = raw.trim();
@@ -335,7 +399,31 @@ public final class SheetCells {
                 // try the next shape; an unparseable value is the caller's error to report
             }
         }
+        java.util.regex.Matcher m = DAY_MONTH_NAME_YEAR.matcher(value);
+        if (m.matches()) return dateOrNull(m.group(3), m.group(2), m.group(1));
+        m = MONTH_NAME_DAY_YEAR.matcher(value);
+        if (m.matches()) return dateOrNull(m.group(3), m.group(1), m.group(2));
+        m = ISO_WITH_TIME.matcher(value);
+        if (m.matches()) return parseDateOrNull(m.group(1));
+        if (EXCEL_SERIAL.matcher(value).matches()) {
+            double serial = Double.parseDouble(value);
+            if (serial > EXCEL_SERIAL_MIN && serial < EXCEL_SERIAL_MAX) {
+                // Excel's day 0 is 30 Dec 1899 once its phantom 29 Feb 1900 is behind it.
+                return LocalDate.of(1899, 12, 30).plusDays((long) serial);
+            }
+        }
         return null;
+    }
+
+    /** The date of a year, an English month name and a day; null when the name is no month or the day does not exist. */
+    private static LocalDate dateOrNull(String year, String monthName, String day) {
+        Integer month = MONTH_NAMES.get(monthName.toLowerCase(Locale.ROOT));
+        if (month == null) return null;
+        try {
+            return LocalDate.of(Integer.parseInt(year), month, Integer.parseInt(day));
+        } catch (java.time.DateTimeException e) {
+            return null;
+        }
     }
 
     /** A text date with a one-digit day or month and a four-digit year: 3/4/2026, 3-04-2026. */
