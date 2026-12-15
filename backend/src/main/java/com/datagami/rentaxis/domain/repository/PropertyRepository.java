@@ -19,7 +19,7 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     java.util.List<Object[]> booksStartOf(@org.springframework.data.repository.query.Param("ids") java.util.Collection<UUID> ids);
 
     /**
-     * How many properties the caller may see — the dashboard's first tile.
+     * How many live (not archived) properties the caller may see — the dashboard's first tile.
      *
      * <p>{@code unrestricted}/{@code propertyIds} are the register's scoping shape
      * ({@code LeaseAccessPolicy.visiblePropertyIds}). A caller scoped to nothing is
@@ -28,6 +28,7 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     @Query("""
         select count(p) from Property p
         where (:unrestricted = true or p.id in :propertyIds)
+          and p.archivedAt is null
         """)
     long countInScope(@Param("unrestricted") boolean unrestricted,
                       @Param("propertyIds") Collection<UUID> propertyIds);
@@ -42,6 +43,7 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
         select p.id, p.name_en, p.name_ar, p.code from properties p
         where (:allTenants = true or p.tenant_id = :tenantId)
           and (:unrestricted = true or p.id in (:propertyIds))
+          and p.archived_at is null
         order by p.created_at asc, p.name_en asc, p.id asc
         """, nativeQuery = true)
     List<Object[]> dashboardTilesInScope(@Param("tenantId") UUID tenantId,
