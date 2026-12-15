@@ -47,7 +47,8 @@ export default function PropertyPlPage() {
     // S16-02: "By tower" — only possible with exactly one property picked, and
     // only shown once that property is known to have towers (Buildings).
     const singlePropertyId = applied.propertyIds.length === 1 ? applied.propertyIds[0] : null;
-    const { hasBuildings } = useBuildings(singlePropertyId);
+    // A report: an archived tower's history still splits out (changeset 227).
+    const { hasBuildings } = useBuildings(singlePropertyId, { includeArchived: true });
     const [byTower, setByTower] = useState(false);
     const [buildingData, setBuildingData] = useState<PropertyPnl | null>(null);
     const [buildingLoading, setBuildingLoading] = useState(false);

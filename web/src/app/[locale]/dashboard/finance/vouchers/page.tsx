@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { Pagination } from "@/components/ui/Pagination";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import VoucherPrintMenu from "@/components/finance/VoucherPrintMenu";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { ApiError } from "@/lib/api/facilities";
@@ -60,6 +61,7 @@ function typeLabel(t: (key: string) => string, docType: VoucherType): string {
 
 export default function VoucherListPage() {
     const t = useTranslations("Vouchers");
+    const tSafe = useTranslations("SafeDelete");
     const tLedger = useTranslations("Ledger");
     const tCommon = useTranslations("Common");
     const locale = useLocale();
@@ -225,9 +227,9 @@ export default function VoucherListPage() {
                     }}
                 >
                     <option value="">{t("allProperties")}</option>
-                    {properties.options.map(p => (
+                    {reportOptionsOf(properties).map(p => (
                         <option key={p.id} value={p.id}>
-                            {p.label}
+                            {optionText(p, tSafe("archived"))}
                         </option>
                     ))}
                 </select>

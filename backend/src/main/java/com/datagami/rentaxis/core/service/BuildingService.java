@@ -70,17 +70,33 @@ public class BuildingService {
 
     @Transactional(readOnly = true)
     public List<Building> getBuildingsByProperty(UUID propertyId) {
+        return getBuildingsByProperty(propertyId, false);
+    }
+
+    /** The property's buildings; archived ones (changeset 227) only when asked for. */
+    @Transactional(readOnly = true)
+    public List<Building> getBuildingsByProperty(UUID propertyId, boolean includeArchived) {
         // Property managers: their own buildings only (audit D-F7).
         if (!propertyScope.canAccessProperty(propertyId)) {
             return List.of();
         }
-        return Loaded.all(repository.findByPropertyId(propertyId), Building::getProperty);
+        return Loaded.all(repository.findByPropertyId(propertyId).stream()
+                .filter(b -> includeArchived || b.getArchivedAt() == null).toList(), Building::getProperty);
     }
 
     @Transactional(readOnly = true)
     public List<Building> getAllBuildings() {
+        return getAllBuildings(false);
+    }
+
+    /** Every building the caller may see; archived ones, or those of an archived property, only when asked for. */
+    @Transactional(readOnly = true)
+    public List<Building> getAllBuildings(boolean includeArchived) {
         return Loaded.all(propertyScope.filter(repository.findAll(),
-                b -> b.getProperty() != null ? b.getProperty().getId() : null), Building::getProperty);
+                b -> b.getProperty() != null ? b.getProperty().getId() : null).stream()
+                .filter(b -> includeArchived || (b.getArchivedAt() == null
+                        && (b.getProperty() == null || b.getProperty().getArchivedAt() == null)))
+                .toList(), Building::getProperty);
     }
 
     @Transactional(readOnly = true)
@@ -91,13 +107,7 @@ public class BuildingService {
         return Loaded.with(building, Building::getProperty);
     }
 
-    /**
-     * Loads through {@link #getBuildingById} first: another tenant's or a missing
-     * building is a 404. {@code deleteById} on a filtered repository quietly did
-     * nothing for a foreign id and the endpoint answered 200, as if it had worked.
-     */
-    @Transactional
-    public void deleteBuilding(UUID id) {
-        repository.delete(getBuildingById(id));
-    }
+    // Delete moved to PortfolioDeletionService: BuildingController's DELETE goes
+    // through its blocker check (contracts past DRAFT, the ledger, history) and its
+    // tenant-scoped, dependency-ordered delete. There is no unguarded delete here.
 }

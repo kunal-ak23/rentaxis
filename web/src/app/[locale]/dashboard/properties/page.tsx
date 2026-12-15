@@ -33,6 +33,8 @@ type Property = {
     makaniNumber: string;
     type: string;
     fixedExpenses?: number;
+    /** Changeset 227: set when archived; archived properties are listed only with "Show archived". */
+    archivedAt?: string | null;
 };
 
 type PropertyManager = {
@@ -121,6 +123,17 @@ function PropertiesPageInner() {
     // or silently exceeds what the server will actually return.
     const itemsPerPage = Math.min(200, Math.max(1, parseInt(sizeParam, 10) || 25));
     const [searchQuery, setSearchQueryParam] = useUrlState("q", "");
+    // "Show archived": archived properties are left out of the list (and every picker
+    // built on it) unless asked for. Read through a ref so the tab-visible refresh
+    // fetches the list the user is looking at.
+    const [archivedParam, setArchivedParam] = useUrlState("archived", "0");
+    // The "Show archived" toggle is the admins' (they archive and unarchive); for anyone
+    // else ?archived=1 is ignored and the list stays live-only.
+    const canSeeArchived = hasPermission(userRole, 'canDeleteProperties');
+    const showArchived = canSeeArchived && archivedParam === "1";
+    const showArchivedRef = useRef(showArchived);
+    showArchivedRef.current = showArchived;
+    const tSafe = useTranslations("SafeDelete");
     const setSearchQuery = (v: string) => { setSearchQueryParam(v); setPageParam("1"); };
     const [confirmDialog, setConfirmDialog] = useState<{
         title: string;
@@ -178,13 +191,21 @@ function PropertiesPageInner() {
         return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     }, []);
 
+    const archivedToggled = useRef(false);
+    useEffect(() => {
+        // The mount effect above made the first fetch; refetch only on a toggle.
+        if (!archivedToggled.current) { archivedToggled.current = true; return; }
+        fetchStats();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showArchived]);
+
     // Break round 3, F1: a refresh (tab back in view, after a save) supersedes
     // the one in flight, and unmount aborts it — silently.
     const beginStats = useLatestRequest();
     const fetchStats = async () => {
         const { signal, isCurrent } = beginStats();
         try {
-            const res = await fetch("/api/proxy/v1/properties", { signal });
+            const res = await fetch(showArchivedRef.current ? "/api/proxy/v1/properties?includeArchived=true" : "/api/proxy/v1/properties", { signal });
             if (res.ok) {
                 const data = await res.json();
                 if (!isCurrent()) return;
@@ -439,6 +460,9 @@ function PropertiesPageInner() {
         setNotAddedDownloadError(null);
     };
 
+    // Pickers on this page (add a unit, bulk expected rent) never offer an archived property.
+    const liveStats = stats.filter(s => !s.property.archivedAt);
+
     // Partial import (15 Dec 2026): rows a COMPLETED job left out; missing on older servers.
     const portfolioNotAdded: NotAddedRow[] =
         portfolioResult?.status === "COMPLETED" && Array.isArray(portfolioResult.notAdded) ? portfolioResult.notAdded : [];
@@ -549,6 +573,14 @@ function PropertiesPageInner() {
                         />
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
+                    {canSeeArchived && (
+                    <label className="flex items-center gap-2 text-xs font-medium text-muted cursor-pointer">
+                        <input type="checkbox" data-testid="properties-show-archived" checked={showArchived}
+                            onChange={ev => { setArchivedParam(ev.target.checked ? "1" : "0"); setPageParam("1"); }}
+                            className="accent-primary" />
+                        {tSafe("showArchived")}
+                    </label>
+                    )}
                     <div className="flex items-center bg-input rounded-lg p-0.5 border border-border">
                         <button
                             onClick={() => setViewMode("table")}
@@ -573,7 +605,7 @@ function PropertiesPageInner() {
                         <>
                             <button
                                 onClick={() => {
-                                    if (stats.length === 0) {
+                                    if (liveStats.length === 0) {
                                         setConfirmDialog({
                                             title: t("noProjects"),
                                             description: t("addProjectFirst"),
@@ -584,7 +616,7 @@ function PropertiesPageInner() {
                                         });
                                         return;
                                     }
-                                    setPropertyFormData(prev => ({ ...prev, propertyId: stats[0].property.id }));
+                                    setPropertyFormData(prev => ({ ...prev, propertyId: liveStats[0].property.id }));
                                     setPropertyFormError(null);
                                     setShowPropertyForm(true);
                                 }}
@@ -618,7 +650,7 @@ function PropertiesPageInner() {
                     open
                     onClose={() => setShowBulkRent(false)}
                     onDone={fetchStats}
-                    projects={stats.map(s => ({ id: s.property.id, label: (locale === "ar" && s.property.nameAr) || s.property.nameEn }))}
+                    projects={liveStats.map(s => ({ id: s.property.id, label: (locale === "ar" && s.property.nameAr) || s.property.nameEn }))}
                 />
             )}
 
@@ -705,7 +737,7 @@ function PropertiesPageInner() {
                                     {t("selectProject")}
                                 </label>
                                 <select className="w-full bg-input border border-border p-3 rounded-xl text-xs focus:ring-2 focus:ring-primary/30 focus:outline-none" value={propertyFormData.propertyId} onChange={ev => setPropertyFormData({ ...propertyFormData, propertyId: ev.target.value })}>
-                                    {stats.map(s => (
+                                    {liveStats.map(s => (
                                         <option key={s.property.id} value={s.property.id}>{locale === 'ar' ? s.property.nameAr : s.property.nameEn}</option>
                                     ))}
                                 </select>
@@ -1141,6 +1173,11 @@ function PropertiesPageInner() {
                                                 <tr key={s.property.id} className="border-b border-border hover:bg-input/30 transition-colors">
                                                     <td className="px-5 py-3.5 text-sm text-foreground font-medium">
                                                         {locale === 'ar' && s.property.nameAr ? s.property.nameAr : s.property.nameEn}
+                                                        {s.property.archivedAt && (
+                                                            <span data-testid="property-archived-badge" className="ms-2 text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 bg-warning/10 text-warning rounded border border-warning/30">
+                                                                {tSafe("archived")}
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     <td className="px-5 py-3.5 text-sm text-foreground">
                                                         {s.property.address || e(s.property.emirate)}
@@ -1207,6 +1244,11 @@ function PropertiesPageInner() {
                                             </div>
                                             <h3 className="text-base font-bold text-foreground tracking-tight mb-1">
                                                 {locale === 'ar' && s.property.nameAr ? s.property.nameAr : s.property.nameEn}
+                                                {s.property.archivedAt && (
+                                                    <span data-testid="property-archived-badge" className="ms-2 align-middle text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 bg-warning/10 text-warning rounded border border-warning/30">
+                                                        {tSafe("archived")}
+                                                    </span>
+                                                )}
                                             </h3>
                                             <p className="text-xs text-muted font-medium flex items-center gap-1.5">
                                                 <MapPin size={11} className="text-muted/50" />

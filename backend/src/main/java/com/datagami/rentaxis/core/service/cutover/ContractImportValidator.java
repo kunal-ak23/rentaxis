@@ -228,6 +228,14 @@ public class ContractImportValidator {
             return null;
         }
 
+        /**
+         * Changeset 227: the refusal for a row naming an archived property or building
+         * (blank: none) of the organisation, or null.
+         */
+        default String archivedProblem(String propertyName, String buildingName) {
+            return null;
+        }
+
         /** The existing property's building of that name (case ignored), or null. */
         default UUID buildingAt(String propertyName, String buildingName) {
             return null;
@@ -391,6 +399,12 @@ public class ContractImportValidator {
                     plan.add("Properties", rowNum, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.ERROR, null);
                     continue;
                 }
+                String archived = existing == null ? null : lk.archivedProblem(name, null);
+                if (archived != null) {
+                    errors.add(new ImportErrorDTO("Properties", rowNum, "PropertyName", archived));
+                    plan.add("Properties", rowNum, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.ERROR, archived);
+                    continue;
+                }
             }
 
             if (existing != null) {
@@ -540,6 +554,11 @@ public class ContractImportValidator {
             } else if (!propertyNames.contains(propertyName.toLowerCase(Locale.ROOT))) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "PropertyName",
                         "Property '" + propertyName + "' is not on the Properties sheet"));
+            }
+            String archived = propertyName.isEmpty() ? null : lk.archivedProblem(propertyName, buildingName);
+            if (archived != null) {
+                // Changeset 227: neither reused nor made again; a partial import drops the row.
+                errors.add(new ImportErrorDTO("Units", rowNum, buildingName.isEmpty() ? "PropertyName" : "BuildingName", archived));
             }
             if (unitNumber.isEmpty()) {
                 errors.add(new ImportErrorDTO("Units", rowNum, "UnitNumber", "UnitNumber is required"));
@@ -1459,6 +1478,10 @@ public class ContractImportValidator {
                         : new AccountMatch(m.accountId(), m.accountName(), false, true, null, false));
             }
             return new PropertyMatch(p.getId(), p.getNameEn(), 1, mapped);
+        }
+
+        @Override public String archivedProblem(String propertyName, String buildingName) {
+            return existing(propertyName).archivedProblem(propertyName, buildingName);
         }
 
         @Override public UUID buildingAt(String propertyName, String buildingName) {

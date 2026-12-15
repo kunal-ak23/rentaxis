@@ -9,6 +9,9 @@ export const PERMISSIONS = {
     canManageTenants: ['SUPER_ADMIN'] as UserRole[],
     canManageUsers: ['SUPER_ADMIN', 'TENANT_ADMIN'] as UserRole[],
     canCreateProperties: ['SUPER_ADMIN', 'TENANT_ADMIN'] as UserRole[],
+    // Safe delete / archive of a property or building: mirrors PropertyController's and
+    // BuildingController's delete-check, DELETE, archive and unarchive (SUPER_ADMIN, TENANT_ADMIN).
+    canDeleteProperties: ['SUPER_ADMIN', 'TENANT_ADMIN'] as UserRole[],
     canViewProperties: ['SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER'] as UserRole[],
     // The property detail page's "Property Manager" card and its
     // GET /properties/{id}/managers fetch. Narrower than canViewProperties

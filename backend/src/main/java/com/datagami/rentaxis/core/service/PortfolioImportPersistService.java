@@ -198,6 +198,7 @@ public class PortfolioImportPersistService {
             if (row == null || isRowEmpty(row)) continue;
 
             Property held = existing.property(getCellString(row, 0));
+            refuseArchived("Properties", i + 1, "PropertyName", held, null);
             if (held != null) {
                 // Its fields are not overwritten. Its ledger leaves are made if missing,
                 // as for a new one: the leases about to be written post against them.
@@ -238,6 +239,7 @@ public class PortfolioImportPersistService {
             String key = name.toLowerCase();
             if (propertyMap.containsKey(key)) continue;
             Property held = existing.property(name);
+            refuseArchived("Properties", null, "PropertyName", held, null);
             if (held == null || heldPropertyIds.contains(held.getId())) {
                 if (held != null) propertyMap.put(key, held);
                 continue;
@@ -267,6 +269,7 @@ public class PortfolioImportPersistService {
             if (buildingName.isEmpty()) continue;
 
             String key = propertyName.toLowerCase() + "|" + buildingName.toLowerCase();
+            refuseArchived("Units", i + 1, "BuildingName", null, buildingMap.get(key));
             if (!buildingMap.containsKey(key)) {
                 Property property = propertyMap.get(propertyName.toLowerCase());
                 Building b = new Building();
@@ -454,6 +457,11 @@ public class PortfolioImportPersistService {
                     leaseKey(propertyName, unitNumber, renterEmail), List.of());
             BigDecimal totalRent = contractRent(rentAmountStr, monthlyRentStr, monthsBetween, chequeRows, rentVat);
 
+            String archived = PortfolioExisting.archivedProblem(unit);
+            if (archived != null) {
+                throw new com.datagami.rentaxis.core.service.cutover.ImportRowRefusedException(
+                        new ImportErrorDTO("Leases", i + 1, "PropertyName", archived));
+            }
             Lease lease = new Lease();
             lease.setUnit(unit);
             lease.setRenter(renter);
@@ -1150,6 +1158,24 @@ public class PortfolioImportPersistService {
 
         boolean has(String name) {
             return byName.containsKey(name.toLowerCase(Locale.ROOT));
+        }
+    }
+
+    /**
+     * Changeset 227 backstop: the validator refuses every row naming an archived
+     * property or building; one archived between validation and persist is refused
+     * here as that row's error, and the persist transaction rolls back.
+     */
+    private static void refuseArchived(String sheet, Integer row, String field, Property property, Building building) {
+        String why = property != null && property.getArchivedAt() != null
+                ? PortfolioExisting.archivedPropertySentence(property.getNameEn())
+                : building != null && building.getArchivedAt() != null
+                ? PortfolioExisting.archivedBuildingSentence(building.getNameEn(),
+                        building.getProperty() == null ? "" : building.getProperty().getNameEn())
+                : null;
+        if (why != null) {
+            throw new com.datagami.rentaxis.core.service.cutover.ImportRowRefusedException(
+                    new ImportErrorDTO(sheet, row, field, why));
         }
     }
 }

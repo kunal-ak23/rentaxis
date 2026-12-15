@@ -130,8 +130,21 @@ public class PropertyService {
 
     @Transactional(readOnly = true)
     public List<PropertyStatsDTO> getAllPropertiesWithStats() {
+        return getAllPropertiesWithStats(false);
+    }
+
+    /**
+     * The properties list. Archived properties (changeset 227) are left out unless
+     * asked for: the list feeds every property picker, and an archived property is
+     * not somewhere new work goes.
+     */
+    @Transactional(readOnly = true)
+    public List<PropertyStatsDTO> getAllPropertiesWithStats(boolean includeArchived) {
         List<Property> properties = repository.findAll();
         properties = filterByRole(properties);
+        if (!includeArchived) {
+            properties = properties.stream().filter(p -> p.getArchivedAt() == null).collect(Collectors.toList());
+        }
         if (properties.isEmpty()) return new ArrayList<>();
         // One aggregate for every property's units and one batch for their managers
         // (scale: two queries per property before — 121 statements for 60 properties).

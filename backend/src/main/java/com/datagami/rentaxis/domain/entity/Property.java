@@ -58,4 +58,20 @@ public class Property extends BaseTenantEntity {
      */
     @Column(name = "books_start_date")
     private java.time.LocalDate booksStartDate;
+
+    /**
+     * Changeset 227: when this was archived (null: live). An archived row is hidden from
+     * the lists, pickers and dashboard counts by default and stays in reports and ledgers.
+     * Set and cleared only by {@code PortfolioDeletionService}, never from a request body.
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty(
+            access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    @Column(name = "archived_at")
+    private java.time.Instant archivedAt;
+
+    /** The user who archived it; no foreign key (changeset 227). */
+    @com.fasterxml.jackson.annotation.JsonProperty(
+            access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    @Column(name = "archived_by")
+    private UUID archivedBy;
 }

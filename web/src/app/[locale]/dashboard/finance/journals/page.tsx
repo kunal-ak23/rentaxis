@@ -10,6 +10,7 @@ import WorkspaceLink from "@/components/workspace/WorkspaceLink";
 import { Pagination } from "@/components/ui/Pagination";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { journalStatusClass } from "@/components/finance/journalStatus";
 import { ApiError } from "@/lib/api/facilities";
 import { fmtAmount, ledgerApi, type JournalDocType, type JournalEntry, type Page } from "@/lib/api/ledger";
@@ -37,6 +38,7 @@ export default function JournalsPage() {
 
 function Journals() {
     const t = useTranslations("Ledger");
+    const tSafe = useTranslations("SafeDelete");
     const tCommon = useTranslations("Common");
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
@@ -183,8 +185,8 @@ function Journals() {
                             onChange={ev => setDraft({ ...draft, propertyId: ev.target.value })}
                         >
                             <option value="">{t("selectProperty")}</option>
-                            {properties.options.map(p => (
-                                <option key={p.id} value={p.id}>{p.label}</option>
+                            {reportOptionsOf(properties).map(p => (
+                                <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>
                             ))}
                         </select>
                     </div>

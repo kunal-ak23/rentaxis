@@ -4,6 +4,9 @@ import com.datagami.rentaxis.api.dto.BulkPropertyImportResultDTO;
 import com.datagami.rentaxis.api.dto.CreatePropertyDTO;
 import com.datagami.rentaxis.api.dto.PropertyStatsDTO;
 import com.datagami.rentaxis.core.service.PropertyService;
+import com.datagami.rentaxis.core.service.portfolio.PortfolioDeletionService;
+import com.datagami.rentaxis.api.dto.PortfolioDeleteCheckDTO;
+import com.datagami.rentaxis.api.dto.PortfolioDeleteResultDTO;
 import com.datagami.rentaxis.domain.entity.Property;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -21,9 +24,11 @@ import java.util.UUID;
 public class PropertyController {
 
     private final PropertyService service;
+    private final PortfolioDeletionService deletion;
 
-    public PropertyController(PropertyService service) {
+    public PropertyController(PropertyService service, PortfolioDeletionService deletion) {
         this.service = service;
+        this.deletion = deletion;
     }
 
     @PostMapping
@@ -55,8 +60,11 @@ public class PropertyController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT')")
-    public ResponseEntity<List<PropertyStatsDTO>> getAllProperties() {
-        return ResponseEntity.ok(service.getAllPropertiesWithStats());
+    public ResponseEntity<List<PropertyStatsDTO>> getAllProperties(
+            @RequestParam(name = "includeArchived", defaultValue = "false") boolean includeArchived) {
+        // Archived properties are hidden from the list and every picker built on it;
+        // the properties page's "Show archived" and the report name lookups ask for them.
+        return ResponseEntity.ok(service.getAllPropertiesWithStats(includeArchived));
     }
 
     @GetMapping("/{id}")
@@ -69,6 +77,36 @@ public class PropertyController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'PROPERTY_MANAGER')")
     public ResponseEntity<List<com.datagami.rentaxis.api.dto.ManagerSummaryDTO>> getPropertyManagers(@PathVariable UUID id) {
         return ResponseEntity.ok(service.getPropertyManagers(id));
+    }
+
+    /**
+     * Safe delete, step 1: what a delete would remove and what blocks it (contracts
+     * past DRAFT, the ledger, cheques, invoices, vouchers, history). Admin only.
+     */
+    @GetMapping("/{id}/delete-check")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<PortfolioDeleteCheckDTO> deleteCheck(@PathVariable UUID id) {
+        return ResponseEntity.ok(deletion.check(PortfolioDeletionService.Kind.PROPERTY, id));
+    }
+
+    /** Hard delete when nothing blocks it; otherwise 409 {@code property.deleteBlocked} with the blockers. */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<PortfolioDeleteResultDTO> deleteProperty(@PathVariable UUID id) {
+        return ResponseEntity.ok(deletion.delete(PortfolioDeletionService.Kind.PROPERTY, id));
+    }
+
+    /** Hide it from lists, pickers and the dashboard; reports and ledgers keep it. */
+    @PostMapping("/{id}/archive")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<PortfolioDeleteCheckDTO> archiveProperty(@PathVariable UUID id) {
+        return ResponseEntity.ok(deletion.archive(PortfolioDeletionService.Kind.PROPERTY, id));
+    }
+
+    @PostMapping("/{id}/unarchive")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN')")
+    public ResponseEntity<PortfolioDeleteCheckDTO> unarchiveProperty(@PathVariable UUID id) {
+        return ResponseEntity.ok(deletion.unarchive(PortfolioDeletionService.Kind.PROPERTY, id));
     }
 
     @PostMapping("/import")

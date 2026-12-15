@@ -26,7 +26,7 @@ import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 
 /** GET /v1/properties wraps each property in a portfolio-summary row. */
-type PropertySummary = { property: { id: string; nameEn: string; nameAr?: string | null } };
+type PropertySummary = { property: { id: string; nameEn: string; nameAr?: string | null; archivedAt?: string | null } };
 
 const TYPE_ORDER: AccountType[] = ["ASSET", "LIABILITY", "INCOME", "EXPENSE", "EQUITY"];
 
@@ -154,7 +154,8 @@ export default function AccountsPage() {
     const fetchProperties = useCallback(async () => {
         const { signal, isCurrent } = beginProperties();
         try {
-            const res = await fetch("/api/proxy/v1/properties", { signal });
+            // Archived properties too: their accounts are history, and the filter must still name them.
+            const res = await fetch("/api/proxy/v1/properties?includeArchived=true", { signal });
             if (!res.ok) return;
             const rows = await res.json();
             if (isCurrent()) setProperties(rows);
@@ -510,7 +511,8 @@ export default function AccountsPage() {
                     onChange={ev => setFormData({ ...formData, propertyId: ev.target.value })}
                 >
                     <option value="">{tl("tenantWide")}</option>
-                    {properties.map(p => (
+                    {/* A new account is never tagged to an archived property; an existing tag stays listed. */}
+                    {properties.filter(p => !p.property.archivedAt || p.property.id === formData.propertyId).map(p => (
                         <option key={p.property.id} value={p.property.id}>{propertyName(p.property.id)}</option>
                     ))}
                 </select>

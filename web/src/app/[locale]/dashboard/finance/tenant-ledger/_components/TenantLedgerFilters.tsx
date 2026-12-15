@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { Filter, X } from "lucide-react";
 import AccountPicker, { loadAccounts } from "@/components/finance/AccountPicker";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { LeasePicker } from "@/components/pickers/LeasePicker";
 import { RenterPicker } from "@/components/pickers/RenterPicker";
 import { accountName, type Account } from "@/lib/api/ledger";
@@ -34,6 +35,7 @@ type Props = {
 export default function TenantLedgerFilters({ value, onChange, onApply }: Props) {
     const t = useTranslations("Reports");
     const tLedger = useTranslations("Ledger");
+    const tSafe = useTranslations("SafeDelete");
     const locale = useLocale();
     const properties = useNameLookup("properties");
     const [receivable, setReceivable] = useState<ReceivableAccount[]>([]);
@@ -141,8 +143,8 @@ export default function TenantLedgerFilters({ value, onChange, onApply }: Props)
                         onChange={ev => onChange(withProperty(ev.target.value || undefined))}
                     >
                         <option value="">{tLedger("selectProperty")}</option>
-                        {properties.options.map(p => (
-                            <option key={p.id} value={p.id}>{p.label}</option>
+                        {reportOptionsOf(properties).map(p => (
+                            <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>
                         ))}
                     </select>
                 </div>

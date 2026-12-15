@@ -337,6 +337,11 @@ public class ContractImportPersistService {
             int rowNum = i + 1;
 
             Property held = existing.property(SheetCells.getCellString(row, 0));
+            if (held != null && held.getArchivedAt() != null) {
+                // Changeset 227 backstop: the validator refuses an archived property's rows.
+                throw new ImportRowRefusedException(new ImportErrorDTO("Properties", rowNum, "PropertyName",
+                        com.datagami.rentaxis.core.service.PortfolioExisting.archivedPropertySentence(held.getNameEn())));
+            }
             if (held != null) {
                 // Ruling 10 Dec 2026: the organisation's own property, used as it is. Not
                 // linked to the batch — so neither a discard nor a reverse can ever touch
@@ -437,6 +442,11 @@ public class ContractImportPersistService {
                 if (building == null) {
                     // Ruling 10 Dec 2026: an existing property's own building of this name.
                     building = existing.building(propertyName, buildingName);
+                    if (building != null && building.getArchivedAt() != null) {
+                        throw new ImportRowRefusedException(new ImportErrorDTO("Units", i + 1, "BuildingName",
+                                com.datagami.rentaxis.core.service.PortfolioExisting.archivedBuildingSentence(
+                                        building.getNameEn(), propertyName)));
+                    }
                     if (building != null) buildingByKey.put(bKey, building);
                 }
                 if (building == null) {
@@ -695,6 +705,10 @@ public class ContractImportPersistService {
             if (renter != null) renterByEmail.put(renterEmail.toLowerCase(Locale.ROOT), renter);
         }
 
+        String archived = com.datagami.rentaxis.core.service.PortfolioExisting.archivedProblem(unit);
+        if (archived != null) {
+            throw new ImportRowRefusedException(new ImportErrorDTO("Contracts", row.getRowNum() + 1, "PropertyName", archived));
+        }
         Lease lease = new Lease();
         lease.setUnit(unit);
         lease.setRenter(renter);

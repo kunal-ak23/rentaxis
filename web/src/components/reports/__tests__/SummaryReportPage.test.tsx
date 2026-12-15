@@ -221,7 +221,8 @@ describe("summary reports", () => {
     });
 
     describe("Rent Roll", () => {
-        const towers = [{ id: "t2", nameEn: "Tower B", nameAr: null }, { id: "t1", nameEn: "Tower A", nameAr: "البرج أ" }];
+        const towers = [{ id: "t2", nameEn: "Tower B", nameAr: null }, { id: "t1", nameEn: "Tower A", nameAr: "البرج أ" },
+            { id: "t0", nameEn: "Tower C", nameAr: null, archivedAt: "2026-12-01T00:00:00Z" }];
         const respond = (calls: string[]) => {
             global.fetch = vi.fn(async (url: RequestInfo | URL) => {
                 calls.push(String(url));
@@ -259,7 +260,10 @@ describe("summary reports", () => {
 
             fireEvent.change(screen.getByLabelText("Property"), { target: { value: "p1" } });
             await waitFor(() => expect(screen.getByRole("option", { name: "Tower A" })).toBeInTheDocument());
-            expect(calls).toContain("/api/proxy/v1/buildings/property/p1");
+            // Changeset 227: a report offers archived towers too, last and marked.
+            expect(calls).toContain("/api/proxy/v1/buildings/property/p1?includeArchived=true");
+            expect(Array.from((screen.getByTestId("summary-tower") as HTMLSelectElement).options).map(o => o.textContent))
+                .toEqual(["All towers", "Tower A", "Tower B", "Tower C (Archived)"]);
             fireEvent.change(screen.getByTestId("summary-tower"), { target: { value: "t1" } });
             fireEvent.click(screen.getByTestId("summary-include-vacant"));
             fireEvent.click(screen.getByTestId("summary-apply"));
