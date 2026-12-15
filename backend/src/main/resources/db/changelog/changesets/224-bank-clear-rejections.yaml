@@ -1,0 +1,27 @@
+# Bank reconciliation, statement first (client meeting 14 Dec 2026).
+#
+#   - bank_clear_rejections: a statement credit line whose proposed cheque clearing the user
+#     rejected on the review screen. Proposals are worked out live and never stored, so the
+#     rejection is what keeps the line off the review screen; the line stays unmatched and is
+#     matched by hand as before. Deleting the line (its import) deletes the rejection.
+databaseChangeLog:
+  - changeSet:
+      id: 224-bank-clear-rejections
+      author: claude
+      changes:
+        - createTable:
+            tableName: bank_clear_rejections
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_bank_clear_rejections_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: bank_account_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_bank_clear_rejections_bank, referencedTableName: bank_accounts, referencedColumnNames: id } }
+              - column: { name: statement_line_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_bank_clear_rejections_line, referencedTableName: bank_statement_lines, referencedColumnNames: id, deleteCascade: true } }
+              - column: { name: rejected_by, type: uuid }
+              - column: { name: rejected_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: bank_clear_rejections
+            columnNames: tenant_id, statement_line_id
+            constraintName: uq_bank_clear_rejections_line
+        - createIndex: { tableName: bank_clear_rejections, indexName: idx_bank_clear_rejections_bank, columns: [ { column: { name: tenant_id } }, { column: { name: bank_account_id } } ] }
+      rollback:
+        - dropTable: { tableName: bank_clear_rejections }
