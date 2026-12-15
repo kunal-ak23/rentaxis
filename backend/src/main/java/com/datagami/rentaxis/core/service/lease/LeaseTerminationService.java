@@ -154,9 +154,19 @@ public class LeaseTerminationService {
      */
     @Transactional(readOnly = true)
     public TerminationPreviewDTO preview(UUID leaseId, LocalDate t) {
+        return preview(leaseId, t, true);
+    }
+
+    /**
+     * @param closedPeriodForAdmins false for the bulk screen: a contract ending inside the
+     *                              period lock is refused there for everyone, and back-dated one
+     *                              at a time on the single termination page (14 Dec 2026).
+     */
+    @Transactional(readOnly = true)
+    public TerminationPreviewDTO preview(UUID leaseId, LocalDate t, boolean closedPeriodForAdmins) {
         Lease lease = lease(leaseId);
         leaseAccessPolicy.requireReadable(lease);
-        validate(lease, t, false);
+        validate(lease, t, false, closedPeriodForAdmins);
 
         Split split = defaultSplit(chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId), t);
         RecognitionService.TerminationRecognition plan = recognitionService.previewTermination(leaseId, t);
@@ -165,6 +175,10 @@ public class LeaseTerminationService {
         // #372 review P2-1: listed here, refused by terminate with the same words.
         String amended = leasePostingService.beforeAmendmentProblem(leaseId, t, "a termination");
         if (amended != null) problems.add(amended);
+        // 14 Dec 2026: a date before the last recognised day takes income back; the screen
+        // says what, and who may confirm it.
+        TerminationPreviewDTO.Backdating backdating = backdating(lease, t);
+        if (backdating != null && !backdating.callerMayBackdate()) problems.add(backdatingRefusal(t, backdating));
         try {
             requireTrnForCreditNote(lease, plan.unearnedVat(), plan.unearnedVatContract());
         } catch (BusinessRuleViolationException e) {
@@ -184,7 +198,71 @@ public class LeaseTerminationService {
                 new TerminationPreviewDTO.VatSettlement(vat.dueByT(), vat.pending(), vat.reversedFromDeferred(),
                         vat.declaredAtT(), vat.creditedBack()),
                 problems,
-                renewalNotices(leaseId));
+                renewalNotices(leaseId),
+                backdating);
+    }
+
+    // ------------------------------------------------------------------
+    // back-dated termination (client feedback, 14 Dec 2026)
+    // ------------------------------------------------------------------
+
+    /** The 422 code of a back-dated termination by a role that may not back-date. */
+    public static final String BACKDATED_NEEDS_ADMIN = "termination.backdatedNeedsAdmin";
+
+    /**
+     * What ending the lease on {@code t} does to income already recognised, or null when
+     * nothing: {@code t} is on or after the last recognised day and outside the period lock.
+     */
+    private TerminationPreviewDTO.Backdating backdating(Lease lease, LocalDate t) {
+        LocalDate lastRecognised = recognitionService.lastRecognisedDay(lease.getId());
+        LocalDate locked = booksLockedThrough();
+        boolean closed = locked != null && !t.isAfter(locked);
+        boolean backdated = lastRecognised != null && t.isBefore(lastRecognised);
+        if (!backdated && !closed) return null;
+        BigDecimal reversed = backdated ? recognitionService.overRecognisedAfter(lease.getId(), t)
+                : BigDecimal.ZERO.setScale(2);
+        return new TerminationPreviewDTO.Backdating(lastRecognised, backdated, reversed,
+                backdated ? t.plusDays(1) : null, backdated ? lastRecognised : null,
+                postingDate(t), closed, locked, callerIsOrgAdmin());
+    }
+
+    /**
+     * The date this termination's journals post on: {@code t}, or — when {@code t} is
+     * inside the period lock — the first open day. The lock (moved by a user or by the
+     * year-end close) is never written into; the reversal of a closed month's income
+     * lands in the first month that is still open.
+     */
+    private LocalDate postingDate(LocalDate t) {
+        LocalDate locked = booksLockedThrough();
+        return locked != null && !t.isAfter(locked) ? locked.plusDays(1) : t;
+    }
+
+    private static String backdatingRefusal(LocalDate t, TerminationPreviewDTO.Backdating b) {
+        if (b.periodClosed()) {
+            return "Cannot terminate on " + t + ": books are locked through " + b.booksLockedThrough()
+                    + ". Only an organisation admin can end a contract on a date inside a closed period.";
+        }
+        return "Only an organisation admin can terminate on " + t + ": income is already recognised through "
+                + b.lastRecognisedDay() + ", and ending the contract earlier reverses "
+                + b.revenueReversed().toPlainString() + " of it.";
+    }
+
+    /** TENANT_ADMIN or SUPER_ADMIN: the roles that may end a contract before its last recognised day. */
+    static boolean callerIsOrgAdmin() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null) return false;
+        return auth.getAuthorities().stream().map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .anyMatch(a -> a.equals("ROLE_TENANT_ADMIN") || a.equals("ROLE_SUPER_ADMIN"));
+    }
+
+    private void requireMayBackdate(Lease lease, LocalDate t) {
+        TerminationPreviewDTO.Backdating b = backdating(lease, t);
+        if (b != null && !b.callerMayBackdate()) {
+            throw new BusinessRuleViolationException(backdatingRefusal(t, b), BACKDATED_NEEDS_ADMIN,
+                    Map.of("date", t.toString(),
+                            "lastRecognised", b.lastRecognisedDay() == null ? "" : b.lastRecognisedDay().toString()));
+        }
     }
 
     // ------------------------------------------------------------------
@@ -194,6 +272,12 @@ public class LeaseTerminationService {
     /** End the contract on {@code r.terminationDate()}. One transaction; see the class note. */
     @Transactional
     public LeaseDTO terminate(UUID leaseId, TerminateLeaseRequest r, UUID byUser) {
+        return terminate(leaseId, r, byUser, true);
+    }
+
+    /** @param closedPeriodForAdmins see {@link #preview(UUID, LocalDate, boolean)}. */
+    @Transactional
+    public LeaseDTO terminate(UUID leaseId, TerminateLeaseRequest r, UUID byUser, boolean closedPeriodForAdmins) {
         if (r == null || r.terminationDate() == null) {
             throw new BusinessRuleViolationException("A termination needs a date");
         }
@@ -201,7 +285,12 @@ public class LeaseTerminationService {
 
         Lease lease = leasePostingService.lockLease(leaseId);
         leaseAccessPolicy.requireManageable(lease);
-        validate(lease, t);
+        validate(lease, t, true, closedPeriodForAdmins);
+        // 14 Dec 2026: ending the contract before its last recognised day takes income
+        // back — an organisation admin's call, not every finance role's.
+        requireMayBackdate(lease, t);
+        // T itself, unless T is inside the period lock: then the first open day.
+        LocalDate on = postingDate(t);
 
         List<Cheque> register = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId);
         List<Cheque> toReturn = chosenReturns(register, r, t);
@@ -210,7 +299,8 @@ public class LeaseTerminationService {
         // (see RecognitionService.reversalDate), so a month closed after T files
         // on its own month-end, and that date has to be open too.
         RecognitionService.TerminationRecognition priced = recognitionService.previewTermination(leaseId, t);
-        requireOpenPeriod(priced.latestPostingDate(), t);
+        LocalDate latest = priced.latestPostingDate();
+        requireOpenPeriod(latest == null || latest.isBefore(on) ? on : latest, t);
         requireTrnForCreditNote(lease, priced.unearnedVat(), priced.unearnedVatContract());
 
         for (Cheque cheque : toReturn) {
@@ -220,14 +310,14 @@ public class LeaseTerminationService {
             if (cheque.getStatus() == ChequeStatus.ONLINE_PENDING) {
                 chequeService.revertOnlinePending(cheque.getId());
             }
-            chequeService.returnToTenant(cheque.getId(), t, "Contract terminated " + t);
+            chequeService.returnToTenant(cheque.getId(), on, "Contract terminated " + t);
         }
 
-        RecognitionService.TerminationRecognition plan = recognitionService.truncateForTermination(leaseId, t);
+        RecognitionService.TerminationRecognition plan = recognitionService.truncateForTermination(leaseId, t, on);
         // Steps 1–2 of spec 2026-09-24 §1: the tax points due by T post now, the rest
         // are cancelled and their total P is settled on the TCR below.
         VatTaxPointService.TerminationVat vat = vatTaxPoints.settleForTermination(lease, t, plan.unearnedVat());
-        UUID tcrId = postUnearnedReversal(lease, plan, vat, t);
+        UUID tcrId = postUnearnedReversal(lease, plan, vat, on, t);
 
         String withdrawn = discardRenewalDrafts(lease);
         return leaseService.markTerminated(leaseId, t, r.notes(), tcrId, byUser, withdrawn);
@@ -332,7 +422,7 @@ public class LeaseTerminationService {
         }
         RecognitionService.TerminationRecognition plan = recognitionService.truncateForTermination(lease.getId(), t);
         VatTaxPointService.TerminationVat vat = vatTaxPoints.settleForTermination(lease, t, plan.unearnedVat());
-        return postUnearnedReversal(lease, plan, vat, t);
+        return postUnearnedReversal(lease, plan, vat, t, t);
     }
 
     /** S16-14 (#376 P1-1): the previous owner's VAT on an acquired lease. Setter-injected. */
@@ -389,13 +479,16 @@ public class LeaseTerminationService {
      *         VAT to credit back where there is no unearned rent to credit it on.
      */
     private UUID postUnearnedReversal(Lease lease, RecognitionService.TerminationRecognition plan,
-                                      VatTaxPointService.TerminationVat vat, LocalDate t) {
+                                      VatTaxPointService.TerminationVat vat, LocalDate t, LocalDate effective) {
         boolean instalment = lease.getVatTiming() == VatTiming.INSTALMENT;
         boolean vatToSettle = instalment && (vat.pending().signum() > 0 || vat.unearnedVat().signum() > 0);
         if (plan.unearned().signum() <= 0 && !vatToSettle) {
             return null;
         }
-        String narration = "Unearned rent reversed on termination";
+        // t is the posting date; a termination back-dated into a closed period posts on
+        // the first open day and says which day the contract actually ended.
+        String narration = t.equals(effective) ? "Unearned rent reversed on termination"
+                : "Unearned rent reversed on termination effective " + effective;
         // Merged by account, not one pair per segment. An extended lease has two
         // RENT lines and both normally defer into the same leaf; a pair each would
         // put the same account on two debit lines of one journal, which is legal,
@@ -586,10 +679,15 @@ public class LeaseTerminationService {
     // ------------------------------------------------------------------
 
     private void validate(Lease lease, LocalDate t) {
-        validate(lease, t, true);
+        validate(lease, t, true, false);
     }
 
-    private void validate(Lease lease, LocalDate t, boolean amendment) {
+    /**
+     * @param closedForAdmins 14 Dec 2026: a termination (not a transfer) may be dated inside
+     *                        the period lock by an organisation admin — its journals then post
+     *                        on the first open day. Everyone else is refused as before.
+     */
+    private void validate(Lease lease, LocalDate t, boolean amendment, boolean closedForAdmins) {
         if (amendment && t != null) {
             // #372 review P2-1: an amendment restated the elapsed period in one catch-up
             // dated its own day; ending the lease before that day would leave the catch-up
@@ -617,8 +715,15 @@ public class LeaseTerminationService {
             // Checked here rather than left to PostingService so the refusal arrives
             // before the first cheque is handed back, and names the date finance has
             // to move rather than the fourth journal that happened to hit it.
-            throw new BusinessRuleViolationException(
-                    "Cannot terminate on " + t + ": books are locked through " + locked + ".");
+            if (!closedForAdmins) {
+                throw new BusinessRuleViolationException(
+                        "Cannot terminate on " + t + ": books are locked through " + locked + ".");
+            }
+            if (!callerIsOrgAdmin()) {
+                throw new BusinessRuleViolationException("Cannot terminate on " + t + ": books are locked through "
+                        + locked + ". Only an organisation admin can end a contract on a date inside a closed period.",
+                        BACKDATED_NEEDS_ADMIN, Map.of("date", t.toString(), "lockedThrough", locked.toString()));
+            }
         }
     }
 

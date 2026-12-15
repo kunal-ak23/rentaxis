@@ -469,7 +469,9 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
         org.mockito.Mockito.doAnswer(inv -> {
             seen.set(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly());
             return inv.callRealMethod();
-        }).when(terminationSpy).preview(org.mockito.ArgumentMatchers.eq(a), org.mockito.ArgumentMatchers.any());
+        }).when(terminationSpy).preview(org.mockito.ArgumentMatchers.eq(a), org.mockito.ArgumentMatchers.any(),
+                // The bulk screen refuses a closed-period date for everyone (14 Dec 2026).
+                org.mockito.ArgumentMatchers.eq(false));
         batch.previewTerminations(new LeaseBatch.TerminateRequest(List.of(a), LocalDate.of(2027, 6, 30), null));
         assertThat(seen.get()).isTrue();
     }

@@ -867,13 +867,33 @@ public class RecognitionService {
      */
     @Transactional
     public TerminationRecognition truncateForTermination(UUID leaseId, LocalDate t) {
+        return truncateForTermination(leaseId, t, t);
+    }
+
+    /**
+     * The same cut, with every journal it writes dated no earlier than {@code floor}.
+     *
+     * <p>Client feedback, 14 Dec 2026: a termination dated inside a closed month (the
+     * tenant left on 15 Nov, November was recognised in full and the books are locked
+     * through 30 Nov) cannot reverse November's income in November. {@code floor} is
+     * then the first open day: the {@code CIL}s after {@code T} are reversed on it and
+     * the month containing {@code T} is re-posted on it at its cut amount, so the net
+     * movement on that day is {@code Dr income / Cr advance rent} for the days after
+     * {@code T} that had been recognised. With {@code floor == t} this is exactly the
+     * two-argument cut.</p>
+     */
+    @Transactional
+    public TerminationRecognition truncateForTermination(UUID leaseId, LocalDate t, LocalDate floor) {
         Lease lease = lease(leaseId);
         List<RentSegment> live = liveSegments(leaseId);
         TerminationRecognition summary = summarise(lease, live, t);
+        LocalDate on = floor == null || floor.isBefore(t) ? t : floor;
+        String reason = on.equals(t) ? "Lease terminated " + t
+                : "Lease terminated " + t + " (back-dated into a closed period; posted on " + on + ")";
 
         for (RentSegment segment : live) {
             if (segment.getFromDate().isAfter(t)) {
-                cancelWholeSegment(segment, t);
+                cancelWholeSegment(segment, on, reason);
             } else if (!segment.getToDate().isAfter(t)) {
                 // The segment ran its course before the termination took effect.
                 // Nothing to re-slice, nothing unearned, no status change: it is not
@@ -881,10 +901,54 @@ public class RecognitionService {
                 log.debug("Segment {} ended {} on or before termination date {}; left as is",
                         segment.getId(), segment.getToDate(), t);
             } else {
-                truncateSegment(segment, t, t, "Lease terminated " + t);
+                truncateSegment(segment, t, on, reason);
             }
         }
         return summary;
+    }
+
+    /**
+     * The last day the lease's income has been recognised to: the latest period end of
+     * its POSTED rows, or null when nothing has been recognised yet. A termination dated
+     * before it reverses income already taken (client feedback, 14 Dec 2026).
+     */
+    @Transactional(readOnly = true)
+    public LocalDate lastRecognisedDay(UUID leaseId) {
+        return entries.findByLease_IdAndStatusInOrderByPeriodStartAsc(leaseId, EnumSet.of(RecognitionStatus.POSTED))
+                .stream().map(RecognitionEntry::getPeriodEnd).max(LocalDate::compareTo).orElse(null);
+    }
+
+    /**
+     * The income a termination at {@code t} takes back: for every live segment, the
+     * POSTED rows after {@code t} in full and, for the posted row containing {@code t},
+     * the part past its cut — the same arithmetic {@link #truncateSegment} posts.
+     * Zero when nothing after {@code t} has been recognised.
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal overRecognisedAfter(UUID leaseId, LocalDate t) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (RentSegment segment : liveSegments(leaseId)) {
+            List<RecognitionEntry> rows = entries.findBySegment_IdOrderByPeriodStartAsc(segment.getId()).stream()
+                    .filter(e -> e.getStatus() == RecognitionStatus.PLANNED || e.getStatus() == RecognitionStatus.POSTED)
+                    .toList();
+            if (rows.isEmpty() || !segment.getToDate().isAfter(t)) continue;
+            if (segment.getFromDate().isAfter(t)) {
+                for (RecognitionEntry e : rows) {
+                    if (e.getStatus() == RecognitionStatus.POSTED) total = total.add(e.getAmount());
+                }
+                continue;
+            }
+            List<ProrationEngine.Slice> kept = ProrationEngine.truncate(rows.stream()
+                    .map(e -> new ProrationEngine.Slice(e.getPeriodStart(), e.getPeriodEnd(), e.getDays(), e.getAmount()))
+                    .toList(), segment.getDayRate(), t);
+            int cut = kept.size() - 1;
+            for (int i = Math.max(cut, 0); i < rows.size(); i++) {
+                RecognitionEntry e = rows.get(i);
+                if (e.getStatus() != RecognitionStatus.POSTED) continue;
+                total = total.add(i == cut ? e.getAmount().subtract(kept.get(cut).amount()) : e.getAmount());
+            }
+        }
+        return total.setScale(2, RoundingMode.HALF_UP);
     }
 
     // ------------------------------------------------------------------
@@ -1286,7 +1350,12 @@ public class RecognitionService {
         replacement.setAmount(cut.amount());
         replacement.setStatus(RecognitionStatus.PLANNED);
         replacement = entries.saveAndFlush(replacement);
-        poster.postJoining(replacement.getId());
+        // Client feedback, 14 Dec 2026: a cut month inside the period lock cannot be
+        // re-posted on its own period end; it is re-posted on the floor (the first open
+        // day), beside the reversal it replaces. Outside the lock nothing changes.
+        LocalDate locked = booksLockedThrough();
+        boolean inLock = locked != null && !cut.periodEnd().isAfter(locked);
+        poster.postJoining(replacement.getId(), null, inLock && t.isAfter(locked) ? t : null);
     }
 
     // ------------------------------------------------------------------

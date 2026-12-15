@@ -20,6 +20,7 @@ import {
     unclearedRows,
     type ChequeDecisions,
 } from "@/components/leases/terminationMath";
+import { serverText } from "@/components/finance/bankrec/serverText";
 import { ApiError, leaseApi, terminationApi, type LeaseDetail, type TerminationPreview } from "@/lib/api/leasing";
 
 /**
@@ -37,7 +38,8 @@ import { ApiError, leaseApi, terminationApi, type LeaseDetail, type TerminationP
  *  - status: `LeaseTerminationService.TERMINABLE` (:83) — ACTIVE or
  *    NOTICE_GIVEN, nothing else;
  *  - date: inside `[startDate, endDate]` and after `books_locked_through`
- *    (`validate`, :327-364);
+ *    (`validate`, :327-364) — except for an organisation admin, who may date it
+ *    inside the lock (14 Dec 2026; the entries then post on the first open day);
  *  - role: previewing is SA/TA/ACCOUNTANT/PM, terminating is SA/TA/ACCOUNTANT
  *    (`LeaseController` :273-274 vs :287-288).
  */
@@ -77,11 +79,19 @@ export default function TerminateLeasePage() {
     const t = useTranslations("Termination");
     const tLeasing = useTranslations("Leasing");
     const tLedger = useTranslations("Ledger");
+    /** Coded refusals (Common.errors.<code>) in the user's language; English text otherwise. */
+    const tCommon = useTranslations("Common");
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
 
     const canPreview = hasPermission(userRole, "canPreviewTermination");
     const canTerminate = hasPermission(userRole, "canTerminateLeases");
+    /**
+     * 14 Dec 2026: an organisation admin may end a contract on a date inside the
+     * period lock (its entries post on the first open day); the picker opens up to
+     * the term's start for them only. The server checks the role either way.
+     */
+    const mayBackdate = userRole === "TENANT_ADMIN" || userRole === "SUPER_ADMIN";
 
     const [lease, setLease] = useState<LeaseDetail | null>(null);
     const [lockedThrough, setLockedThrough] = useState<string | null>(null);
@@ -127,7 +137,9 @@ export default function TerminateLeasePage() {
     const terminable = !!lease && TERMINABLE.includes(lease.status);
 
     /** `validate`'s bounds, as the picker's own. */
-    const minDate = lease ? maxIso(lease.startDate, isoDayAfter(lockedThrough)) : undefined;
+    const minDate = lease
+        ? (mayBackdate ? lease.startDate : maxIso(lease.startDate, isoDayAfter(lockedThrough)))
+        : undefined;
     const maxDate = lease?.endDate;
 
     // Today, pulled inside the term — the date a move-out is nearly always on.
@@ -161,14 +173,14 @@ export default function TerminateLeasePage() {
             } catch (e) {
                 if (!current()) return;
                 setPreview(null);
-                setPreviewError(e instanceof ApiError ? e.message : t("previewFailed"));
+                setPreviewError(e instanceof ApiError ? serverText(tCommon, e) : t("previewFailed"));
             } finally {
                 // A superseded price leaves the flag alone: the one that
                 // replaced it is still running, and the screen is still busy.
                 if (current()) setPricing(false);
             }
         },
-        [leaseId, t],
+        [leaseId, t, tCommon],
     );
 
     useEffect(() => {
@@ -185,6 +197,8 @@ export default function TerminateLeasePage() {
     const problems = preview?.problems ?? [];
     /** Break-it R2 F1: what terminate also does (e.g. discards a renewal draft); informs, never blocks. */
     const notices = preview?.notices ?? [];
+    /** 14 Dec 2026: income already recognised that this date takes back, and when it posts. */
+    const backdating = preview?.backdating ?? null;
     const returnedCount = rows.filter(c => decisions[c.id] === "RETURN").length;
 
     const submit = async () => {
@@ -206,7 +220,7 @@ export default function TerminateLeasePage() {
             // §9.1 just left behind.
             router.push(`/dashboard/leases/${leaseId}/settlement`);
         } catch (e) {
-            setSubmitError(e instanceof ApiError ? e.message : t("terminateFailed"));
+            setSubmitError(e instanceof ApiError ? serverText(tCommon, e) : t("terminateFailed"));
         } finally {
             setSubmitting(false);
         }
@@ -388,6 +402,42 @@ export default function TerminateLeasePage() {
                                 </div>
                             )}
 
+                            {backdating && (
+                                <div
+                                    role="note"
+                                    data-testid="terminate-backdating"
+                                    className="bg-warning/10 border border-warning/30 text-warning rounded-xl px-5 py-3 text-sm space-y-1"
+                                >
+                                    {backdating.backdated && (
+                                        <>
+                                            <p className="font-semibold">{t("backdatedTitle")}</p>
+                                            <p data-testid="terminate-backdating-body">
+                                                {t("backdatedBody", {
+                                                    last: fmtIsoDate(backdating.lastRecognisedDay, locale),
+                                                    date: fmtIsoDate(preview.terminationDate, locale),
+                                                    amount: fmtAmount(backdating.revenueReversed),
+                                                    from: fmtIsoDate(backdating.reversedFrom, locale),
+                                                    to: fmtIsoDate(backdating.reversedTo, locale),
+                                                })}
+                                            </p>
+                                        </>
+                                    )}
+                                    <p data-testid="terminate-backdating-posting">
+                                        {backdating.periodClosed
+                                            ? t("backdatedClosed", {
+                                                locked: fmtIsoDate(backdating.booksLockedThrough, locale),
+                                                date: fmtIsoDate(backdating.postingDate, locale),
+                                            })
+                                            : t("backdatedPostedOn", { date: fmtIsoDate(backdating.postingDate, locale) })}
+                                    </p>
+                                    {!backdating.callerMayBackdate && (
+                                        <p className="font-semibold" data-testid="terminate-backdating-admin-only">
+                                            {t("backdatedAdminOnly")}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
                             {problems.length > 0 && (
                                 <ul
                                     role="alert"
@@ -441,7 +491,8 @@ export default function TerminateLeasePage() {
                                         <button
                                             type="button"
                                             data-testid="terminate-submit"
-                                            disabled={pricing || submitting || problems.length > 0}
+                                            disabled={pricing || submitting || problems.length > 0
+                                                || (backdating != null && !backdating.callerMayBackdate)}
                                             onClick={() => setConfirmOpen(true)}
                                             className="flex items-center gap-2 bg-error text-white px-4 py-2 rounded-lg text-xs font-semibold hover:bg-error/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
@@ -469,7 +520,12 @@ export default function TerminateLeasePage() {
                 isDestructive
                 isLoading={submitting}
                 title={t("confirmTitle", { date: fmtIsoDate(preview?.terminationDate, locale) })}
-                description={t("confirmBody", { returned: returnedCount })}
+                description={backdating?.backdated
+                    ? `${t("confirmBody", { returned: returnedCount })} ${t("confirmBackdated", {
+                        amount: fmtAmount(backdating.revenueReversed),
+                        date: fmtIsoDate(backdating.postingDate, locale),
+                    })}`
+                    : t("confirmBody", { returned: returnedCount })}
                 confirmText={t("terminate")}
                 cancelText={tLedger("cancel")}
                 confirmTestId="terminate-confirm"

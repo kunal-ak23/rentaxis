@@ -118,5 +118,53 @@ public record SettlementStatementDTO(
         /* #15: what finalise credits to FORFEITED_INCOME; already taken off netRefund and refundPayable. */
         BigDecimal depositForfeited,
         /* Review #534 I1: overstay charges still PROPOSED on this contract; finalise waits for them. */
-        BigDecimal overstayPending) {
+        BigDecimal overstayPending,
+        /* 14 Dec 2026 meeting: how a terminated contract's balance is made up, figure by figure;
+           null unless the contract was terminated. */
+        TerminationFigures terminationFigures) {
+
+    /**
+     * Client feedback, 14 Dec 2026: the settlement screen after a termination, as the
+     * client works it out by hand. Every figure is read from the ledger, the register or
+     * the recognition schedule, and they add up:
+     *
+     * <pre>
+     *   earnedToTermination + otherCharges − collected − stillHeld = receivableBalance
+     * </pre>
+     *
+     * where {@code receivableBalance} is the tenant's account (+ve the tenant owes, −ve
+     * the landlord does) and the deposit held is refunded or applied on top of it.
+     *
+     * @param terminationDate     the effective date {@code T}
+     * @param termDays            the contract's days, start to end inclusive
+     * @param daysOccupied        start to {@code T} inclusive
+     * @param contractRent        Σ the contract's rent lines (net) — what was billed in advance
+     * @param earnedToTermination the rent earned through {@code T}, per day (rent ÷ term days):
+     *                            the rent schedule after the termination cut it, posted or not
+     * @param advanceReversed     what the termination's {@code TCR} took off the tenant's account:
+     *                            the rent billed for after {@code T} (and the VAT on it), out of
+     *                            Rent Received in Advance
+     * @param pdcsReturned        Σ the cheques handed back (RETURNED): never collected, their
+     *                            registration reversed
+     * @param pdcsReturnedCount   how many
+     * @param collected           Σ the cleared register rows — rent, deposit and fees alike
+     *                            ({@code receivedTotal})
+     * @param stillHeld           uncleared instruments still on the register
+     *                            ({@code instrumentsOutstanding})
+     * @param otherCharges        the deposit, fees, VAT and any other charge on the tenant's
+     *                            account: {@code receivableBalance + collected + stillHeld −
+     *                            earnedToTermination}
+     */
+    public record TerminationFigures(LocalDate terminationDate,
+                                     int termDays,
+                                     int daysOccupied,
+                                     BigDecimal contractRent,
+                                     BigDecimal earnedToTermination,
+                                     BigDecimal advanceReversed,
+                                     BigDecimal pdcsReturned,
+                                     int pdcsReturnedCount,
+                                     BigDecimal collected,
+                                     BigDecimal stillHeld,
+                                     BigDecimal otherCharges) {
+    }
 }

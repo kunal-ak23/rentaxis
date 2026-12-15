@@ -1005,6 +1005,27 @@ export type TerminationPreview = {
   problems?: string[];
   /** Break-it round 2 F1: what terminate also does that is not a refusal — e.g. discard a renewal draft. */
   notices?: string[];
+  /**
+   * 14 Dec 2026: the date is before the last recognised day, or inside the period lock.
+   * Null/absent when neither: nothing already recognised is taken back.
+   */
+  backdating?: TerminationBackdating | null;
+};
+
+/** TerminationPreviewDTO.Backdating — income already recognised that the date takes back. */
+export type TerminationBackdating = {
+  lastRecognisedDay: string | null;
+  backdated: boolean;
+  /** Reversed Dr income / Cr advance rent, then handed back to the tenant with the TCR. */
+  revenueReversed: number;
+  reversedFrom: string | null;
+  reversedTo: string | null;
+  /** T, or the first open day when T is in a closed period. */
+  postingDate: string;
+  periodClosed: boolean;
+  booksLockedThrough: string | null;
+  /** TENANT_ADMIN / SUPER_ADMIN only; anyone else is refused. */
+  callerMayBackdate: boolean;
 };
 
 export type TerminationVatSettlement = {
@@ -1157,6 +1178,26 @@ export type SettlementStatement = {
   depositForfeited?: number;
   /** Review #534 I1: overstay charges still PROPOSED; finalise is refused while above 0. */
   overstayPending?: number;
+  /** 14 Dec 2026: how a terminated contract's balance is made up; null unless terminated. */
+  terminationFigures?: TerminationFigures | null;
+};
+
+/**
+ * SettlementStatementDTO.TerminationFigures. They add up:
+ * earnedToTermination + otherCharges − collected − stillHeld = receivableBalance.
+ */
+export type TerminationFigures = {
+  terminationDate: string;
+  termDays: number;
+  daysOccupied: number;
+  contractRent: number;
+  earnedToTermination: number;
+  advanceReversed: number;
+  pdcsReturned: number;
+  pdcsReturnedCount: number;
+  collected: number;
+  stillHeld: number;
+  otherCharges: number;
 };
 
 /** UnearnedFeeRefundDTO (ruling R1). */

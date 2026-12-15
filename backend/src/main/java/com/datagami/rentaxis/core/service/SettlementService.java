@@ -443,7 +443,54 @@ public class SettlementService {
                 forfeit.on(),
                 forfeitable,
                 money(forfeited),
-                money(penaltyAssessmentService.proposedOverstay(lease.getId())));
+                money(penaltyAssessmentService.proposedOverstay(lease.getId())),
+                terminationFigures(lease, schedule, register, receivedTotal, receivableBalance,
+                        instrumentsOutstanding));
+    }
+
+    /**
+     * Client feedback, 14 Dec 2026: the figures of a terminated contract the way the
+     * client checks them by hand (see {@code SettlementStatementDTO.TerminationFigures}).
+     * Null for a contract that was not terminated.
+     */
+    private SettlementStatementDTO.TerminationFigures terminationFigures(
+            Lease lease, List<RecognitionEntryDTO> schedule, List<Cheque> register, BigDecimal collected,
+            BigDecimal receivableBalance, BigDecimal stillHeld) {
+        LocalDate t = lease.getTerminatedOn();
+        if (t == null || lease.getStartDate() == null || lease.getEndDate() == null) return null;
+        // What the rent is worth to T: the schedule the termination cut, posted or still to post.
+        BigDecimal earned = money(schedule.stream()
+                .filter(r -> r.rent() && (r.status() == RecognitionStatus.POSTED || r.status() == RecognitionStatus.PLANNED))
+                .map(RecognitionEntryDTO::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        BigDecimal contractRent = leaseLines == null ? BigDecimal.ZERO : money(leaseLines
+                .findByLease_IdOrderBySeqNoAsc(lease.getId()).stream()
+                .filter(l -> l.getChargeType() != null
+                        && l.getChargeType().getBehaviour() == com.datagami.rentaxis.domain.entity.enums.ChargeBehaviour.RENT)
+                .map(l -> l.getNetAmount() == null ? BigDecimal.ZERO : l.getNetAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        // The TCR's credits to the tenant's account: the advance rent (and its VAT) handed back.
+        BigDecimal advanceReversed = BigDecimal.ZERO;
+        if (lease.getTerminationJournalId() != null) {
+            UUID receivable = receivableAccountOf(lease);
+            advanceReversed = journalEntryRepository.findById(lease.getTerminationJournalId())
+                    .map(j -> j.getLines().stream()
+                            .filter(l -> receivable.equals(l.getAccountId()) && l.getCredit() != null)
+                            .map(com.datagami.rentaxis.domain.entity.JournalLine::getCredit)
+                            .reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .orElse(BigDecimal.ZERO);
+        }
+        List<Cheque> returned = register.stream().filter(c -> c.getStatus() == ChequeStatus.RETURNED).toList();
+        BigDecimal pdcsReturned = returned.stream().map(Cheque::getAmount).filter(a -> a != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal other = money(receivableBalance).add(money(collected)).add(money(stillHeld)).subtract(earned);
+        return new SettlementStatementDTO.TerminationFigures(t,
+                (int) com.datagami.rentaxis.core.service.recognition.ProrationEngine.daysInclusive(
+                        lease.getStartDate(), lease.getEndDate()),
+                (int) com.datagami.rentaxis.core.service.recognition.ProrationEngine.daysInclusive(
+                        lease.getStartDate(), t.isAfter(lease.getEndDate()) ? lease.getEndDate() : t),
+                contractRent, earned, money(advanceReversed), money(pdcsReturned), returned.size(),
+                money(collected), money(stillHeld), money(other));
     }
 
     /** Review #534 I1: the 422 code for a finalise while an overstay charge waits for approval. */
