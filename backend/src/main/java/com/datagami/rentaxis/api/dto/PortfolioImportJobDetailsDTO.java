@@ -22,6 +22,12 @@ import java.util.List;
 public class PortfolioImportJobDetailsDTO {
     private List<ImportErrorDTO> errors = new ArrayList<>();
     private List<ImportErrorDTO> warnings = new ArrayList<>();
+
+    /** 15 Dec 2026: whatever is put in {@code warnings} is stored as a WARNING. */
+    public void setWarnings(List<ImportErrorDTO> warnings) {
+        ImportErrorDTO.markWarnings(warnings);
+        this.warnings = warnings;
+    }
     private Integer chequesFromSheet;
     private Integer bookingDepositsCreated;
 

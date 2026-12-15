@@ -183,13 +183,9 @@ public class PortfolioImportPersistService {
         // 7 Dec 2026 meeting: what the organisation already holds of the properties this
         // workbook names — the same answer the validator acted on (PortfolioExisting).
         UUID tenantId = com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId();
-        Set<String> sheetPropertyNames = new LinkedHashSet<>();
-        for (int i = 1; i <= propertiesSheet.getLastRowNum(); i++) {
-            Row row = propertiesSheet.getRow(i);
-            if (row != null && !isRowEmpty(row) && !getCellString(row, 0).isEmpty()) {
-                sheetPropertyNames.add(getCellString(row, 0));
-            }
-        }
+        // 15 Dec 2026: the names the Units / Contracts / Cheques rows use too, as the
+        // validator loads them, so an existing property named only there is used.
+        Set<String> sheetPropertyNames = PortfolioSheets.referencedPropertyNames(workbook);
         PortfolioExisting existing = PortfolioExisting.load(tenantId, propertyRepository, unitRepository,
                 sheetPropertyNames);
 
@@ -233,6 +229,23 @@ public class PortfolioImportPersistService {
             propertiesCreated++;
         }
         job.setPropertiesCreated(propertiesCreated);
+
+        // 15 Dec 2026: a property the Properties sheet leaves out (a client blanked its
+        // row so it would not be made twice) but the organisation has: the validator
+        // accepted its Units / Contracts rows on that basis, so they attach to it here.
+        // Never created: a name that is neither was refused before persist ran.
+        for (String name : sheetPropertyNames) {
+            String key = name.toLowerCase();
+            if (propertyMap.containsKey(key)) continue;
+            Property held = existing.property(name);
+            if (held == null || heldPropertyIds.contains(held.getId())) {
+                if (held != null) propertyMap.put(key, held);
+                continue;
+            }
+            propertyAccountService.generateMissing(held.getId());
+            propertyMap.put(key, held);
+            heldPropertyIds.add(held.getId());
+        }
 
         // 2. Create Buildings (deduplicate by property + buildingName). An existing
         // property's own buildings are used by name (case ignored).
@@ -301,7 +314,7 @@ public class PortfolioImportPersistService {
                 u.setBuilding(buildingMap.get(propertyName.toLowerCase() + "|" + buildingName.toLowerCase()));
             }
             if (!unitType.isEmpty()) {
-                u.setType(UnitType.valueOf(unitType.toUpperCase()));
+                u.setType(UnitType.parseOrNull(unitType));
             }
             // Always square feet in size_sqft; the unit it was typed in kept for display.
             u.setSizeSqft(unitCols.sizeSqft(cells, "Units", i + 1, new ArrayList<>()));
@@ -1076,28 +1089,14 @@ public class PortfolioImportPersistService {
         return PortfolioImportService.parseDate(value);
     }
 
+    /**
+     * 15 Dec 2026: {@link SheetCells#getCellString}, not a copy of it. The copy's
+     * {@code FORMULA} branch threw on a formula whose result is an Excel error; the
+     * shared reader reads such a cell as blank, and the validator has already refused
+     * the workbook for it.
+     */
     private String getCellString(Row row, int col) {
-        Cell cell = row.getCell(col);
-        if (cell == null) return "";
-        return switch (cell.getCellType()) {
-            case STRING -> cell.getStringCellValue().trim();
-            case NUMERIC -> {
-                if (DateUtil.isCellDateFormatted(cell)) {
-                    yield cell.getLocalDateTimeCellValue().toLocalDate().toString();
-                }
-                double val = cell.getNumericCellValue();
-                if (val == Math.floor(val) && !Double.isInfinite(val)) {
-                    yield String.valueOf((long) val);
-                }
-                yield String.valueOf(val);
-            }
-            case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
-            case FORMULA -> {
-                try { yield cell.getStringCellValue().trim(); }
-                catch (Exception e) { yield String.valueOf(cell.getNumericCellValue()); }
-            }
-            default -> "";
-        };
+        return SheetCells.getCellString(row, col);
     }
 
     private boolean isRowEmpty(Row row) {

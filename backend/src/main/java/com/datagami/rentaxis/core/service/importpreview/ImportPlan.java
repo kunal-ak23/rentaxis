@@ -30,6 +30,34 @@ public final class ImportPlan {
 
     public enum Action { CREATE, REUSE, SKIP, ERROR }
 
+    // 15 Dec 2026: what a reused row says, as the v1 validator's warning and as the
+    // preview row's reason, word for word (so the row shows it once). A client read
+    // "'X' uses existing property 'X'" in red and took the building for a duplicate;
+    // this says plainly that nothing is duplicated and nothing is changed.
+
+    /** A property the organisation already has. */
+    public static String reusedProperty(String heldName) {
+        return "Property '" + heldName + "' already exists, so it is used, not created again."
+                + " Its details are not changed; the sheet's units are added to it.";
+    }
+
+    /** A building the property already has. */
+    public static String reusedBuilding(String heldName) {
+        return "Building '" + heldName + "' already exists, so it is used, not created again.";
+    }
+
+    /** A unit the property already has. */
+    public static String reusedUnit(String heldNumber) {
+        return "Unit " + heldNumber + " already exists, so it is used, not created again."
+                + " Its details (type, size, rent, DEWA number) are not changed.";
+    }
+
+    /** A tenant of the organisation with the row's email. */
+    public static String reusedTenant(String heldName) {
+        return "Tenant '" + heldName + "' already exists with this email, so they are used, not created again."
+                + " Their details are not changed.";
+    }
+
     /**
      * "sheet says X, unit has Y: not changed", or, with {@code changed}, a value the import
      * does write on an existing record ("phone filled in from the sheet", review of #528 M6).
@@ -102,6 +130,7 @@ public final class ImportPlan {
      * becomes a row of its own. Warnings land the same way and change no action.</p>
      */
     public Preview finish(List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
+        ImportErrorDTO.markWarnings(warnings);
         List<Row> out = new ArrayList<>();
         Map<String, List<Integer>> bySheetRow = new LinkedHashMap<>();
         for (Row r : rows) {

@@ -32,6 +32,23 @@ class ImportPreviewRolesTest {
         }
     }
 
+    /**
+     * 15 Dec 2026: an import resolves a property the sheet leaves out to the
+     * organisation's own (tenant-scoped). A property manager may only use the
+     * properties assigned to them, so no workbook import is open to one at all.
+     */
+    @Test
+    void noWorkbookImportIsOpenToAPropertyManager() {
+        for (String m : List.of("importPortfolio", "previewPortfolio", "approvePortfolioPreview",
+                "importCutOver", "previewCutOver", "approveCutOverPreview")) {
+            assertThat(roles(PortfolioImportController.class, m)).as(m).doesNotContain("PROPERTY_MANAGER");
+        }
+        for (Method m : AiImportFormatController.class.getDeclaredMethods()) {
+            PreAuthorize p = m.getAnnotation(PreAuthorize.class);
+            if (p != null) assertThat(p.value()).as(m.getName()).doesNotContain("PROPERTY_MANAGER");
+        }
+    }
+
     @Test
     void cutoverPreviewRoutesTakeTheCutoverUploadsRoles() {
         String upload = roles(PortfolioImportController.class, "importCutOver");

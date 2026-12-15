@@ -91,7 +91,7 @@ public class WorkbookPlanner {
         if (propertiesSheet == null || unitsSheet == null || tenantsSheet == null || contractsSheet == null) {
             return plan;
         }
-        PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units, propertyNames(wb))
+        PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units, PortfolioSheets.referencedPropertyNames(wb))
                 .withBuildings(buildings);
 
         Set<String> seenProperties = new HashSet<>();
@@ -103,11 +103,28 @@ public class WorkbookPlanner {
             Property held = existing.property(name);
             if (held != null) {
                 plan.add("Properties", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.REUSE,
-                        "Uses existing property '" + held.getNameEn() + "': its details are not changed", List.of(),
+                        ImportPlan.reusedProperty(held.getNameEn()), List.of(),
                         held.getId());
             } else {
                 plan.add("Properties", i + 1, ImportPlan.Kind.PROPERTY, name,
                         existing.propertiesNamed(name) > 1 ? ImportPlan.Action.ERROR : ImportPlan.Action.CREATE, null);
+            }
+        }
+
+        // 15 Dec 2026: an existing property only the Units sheet names (its Properties row
+        // was left out) is used too: one REUSE row, on the first Units row naming it.
+        Set<String> seenLower = new HashSet<>();
+        for (String n : seenProperties) seenLower.add(lower(n));
+        UnitsSheetColumns unitCols = UnitsSheetColumns.of(unitsSheet);
+        for (int i = 1; i <= unitsSheet.getLastRowNum(); i++) {
+            Row row = unitsSheet.getRow(i);
+            if (row == null || SheetCells.isRowEmpty(row)) continue;
+            String name = unitCols.read(row).property();
+            if (name.isEmpty() || !seenLower.add(lower(name))) continue;
+            Property held = existing.property(name);
+            if (held != null) {
+                plan.add("Units", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.REUSE,
+                        ImportPlan.reusedProperty(held.getNameEn()), List.of(), held.getId());
             }
         }
 
@@ -127,7 +144,7 @@ public class WorkbookPlanner {
             List<Renter> matches = held.getOrDefault(email, List.of());
             if (matches.size() == 1) {
                 plan.add(tenantsSheet.getSheetName(), rowNum, ImportPlan.Kind.RENTER, email, ImportPlan.Action.REUSE,
-                        "Uses existing tenant '" + matches.get(0).getNameEn() + "': their details are not changed",
+                        ImportPlan.reusedTenant(matches.get(0).getNameEn()),
                         List.of(), matches.get(0).getId());
             } else {
                 plan.add(tenantsSheet.getSheetName(), rowNum, ImportPlan.Kind.RENTER, email,
@@ -200,7 +217,7 @@ public class WorkbookPlanner {
     public void planParking(ImportPlan plan, Workbook wb, UUID tenantId, List<ImportErrorDTO> errors) {
         requireTenant(tenantId);
         if (PortfolioSheets.parking(wb) == null) return;
-        PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units, propertyNames(wb));
+        PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units, PortfolioSheets.referencedPropertyNames(wb));
         parkingRows(plan, wb, existing, tenantId, true, errors);
     }
 
@@ -219,7 +236,7 @@ public class WorkbookPlanner {
                 Building b = existing.building(c.property(), c.building());
                 plan.add("Units", rowNum, ImportPlan.Kind.BUILDING, c.property() + " / " + c.building(),
                         b == null ? ImportPlan.Action.CREATE : ImportPlan.Action.REUSE,
-                        b == null ? null : "Uses existing building '" + b.getNameEn() + "'", List.of(),
+                        b == null ? null : ImportPlan.reusedBuilding(b.getNameEn()), List.of(),
                         b == null ? null : b.getId());
             }
             if (c.unitNumber().isEmpty()) continue;
@@ -243,7 +260,7 @@ public class WorkbookPlanner {
                     c.areaUnit().isBlank() ? null : AreaUnit.parseOrNull(c.areaUnit()), c.size(), rent,
                     UnitRules.normaliseDewa(c.dewa()));
             plan.add("Units", rowNum, ImportPlan.Kind.UNIT, label, ImportPlan.Action.REUSE,
-                    "Uses existing unit " + held.getUnitNumber() + ": its details are not changed", diffs, held.getId());
+                    ImportPlan.reusedUnit(held.getUnitNumber()), diffs, held.getId());
         }
     }
 
@@ -342,19 +359,6 @@ public class WorkbookPlanner {
             }
         }
         return null;
-    }
-
-    private static Set<String> propertyNames(Workbook wb) {
-        Set<String> out = new LinkedHashSet<>();
-        Sheet sheet = wb.getSheet("Properties");
-        if (sheet == null) return out;
-        for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-            Row row = sheet.getRow(i);
-            if (row == null || SheetCells.isRowEmpty(row)) continue;
-            String name = SheetCells.getCellString(row, 0);
-            if (!name.isEmpty()) out.add(name);
-        }
-        return out;
     }
 
     /** The portfolio validator's key for a Leases row (property, unit, renter email). */

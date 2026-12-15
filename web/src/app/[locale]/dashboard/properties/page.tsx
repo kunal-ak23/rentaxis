@@ -13,7 +13,7 @@ import { hasPermission, type UserRole } from "@/lib/rbac";
 import { BulkExpectedRentDialog } from "@/components/units/BulkExpectedRentDialog";
 import { AiFormatPanel } from "@/components/import/AiFormatPanel";
 import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
-import { importPreviewApi, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
+import { importPreviewApi, previewFailure, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
 import { formatCurrency, formatCurrencyCompact } from "@/lib/format";
 import { Pagination } from "@/components/ui/Pagination";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
@@ -289,7 +289,11 @@ function PropertiesPageInner() {
                 setPortfolioStep("previewing");
                 const ready = await waitForPreview(importPreviewApi.portfolio.get, data.previewId);
                 if (ready.status !== "READY" || !ready.plan) {
-                    setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message: t("uploadFailed") }] });
+                    // 15 Dec 2026: a FAILED preview says why (with a reference), not just "Upload failed".
+                    const why = previewFailure(ready);
+                    const key = why?.code ? why.code.replace(/\./g, "_") : null;
+                    const message = key && tImportErr.has(key) ? tImportErr(key, why?.args ?? {}) : why?.message || t("uploadFailed");
+                    setPortfolioResult({ status: "FAILED", errors: [{ sheet: "General", row: 0, field: "", message }] });
                     setPortfolioStep("result");
                     return;
                 }

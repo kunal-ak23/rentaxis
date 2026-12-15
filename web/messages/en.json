@@ -6183,12 +6183,13 @@
   "ImportPreview": {
     "title": "Preview: what this import will do",
     "intro": "Nothing has been saved yet. Check what will be created, reused or skipped, then approve. Existing properties, units and tenants are reused as they are: where the file differs, the row says so and nothing is changed.",
+    "reuseHint": "\"Uses existing\" rows are already in Miftah: they are used, not created again, and their details are not changed. Warnings are for information and do not stop the import.",
     "warnings": "Warnings",
     "filterLabel": "Show rows",
     "all": "All ({count})",
     "action": {
       "CREATE": "Create",
-      "REUSE": "Reuse",
+      "REUSE": "Uses existing",
       "SKIP": "Skip",
       "ERROR": "Error"
     },
@@ -6229,6 +6230,8 @@
     "import_busy": "The importer is busy. Try again in a minute.",
     "import_alreadyRunning": "This file is already being imported — refresh to see the result",
     "import_failedRef": "Import failed — reference {reference}",
+    "preview_alreadyRunning": "This file is already being previewed — refresh to see the result",
+    "preview_failedRef": "The preview could not be completed. Upload the file again; if it fails again, send support the reference {reference}.",
     "post_alreadyRunning": "This is already being posted — refresh to see the result",
     "post_failedRef": "Posting failed — reference {reference}",
     "import_roleFromTemplate": "{role} is not named for ''{property}''; it will be taken from the account template if one covers it."

@@ -37,7 +37,10 @@ public final class ImportFailures {
     /** Which job failed; decides the wording. */
     public enum Kind {
         IMPORT("import", "This file is already being imported — refresh to see the result", "Import failed"),
-        POST("post", "This is already being posted — refresh to see the result", "Posting failed");
+        POST("post", "This is already being posted — refresh to see the result", "Posting failed"),
+        /** 15 Dec 2026: the dry run itself failed; the preview and its job carry this, never nothing. */
+        PREVIEW("preview", "This file is already being previewed — refresh to see the result",
+                "The preview could not be completed");
 
         final String prefix;
         final String conflict;

@@ -81,7 +81,10 @@ const READY_PREVIEW = {
     },
 };
 
+let previewBody: unknown = READY_PREVIEW;
+
 beforeEach(() => {
+    previewBody = READY_PREVIEW;
     postPropertiesResponse = jsonStub(true, {});
     portfolioUploadResponse = jsonStub(true, { previewId: "pv-1", jobId: "job-1" });
     portfolioStatusResponse = jsonStub(true, { status: "PROCESSING" });
@@ -100,7 +103,7 @@ beforeEach(() => {
             return jsonStub(true, { previewId: "pv-1", jobId: "job-1", started: true }) as unknown as Response;
         }
         if (url.includes("/v1/import/portfolio/preview/pv-1")) {
-            return jsonStub(true, READY_PREVIEW) as unknown as Response;
+            return jsonStub(true, previewBody) as unknown as Response;
         }
         if (url.includes("/v1/import/portfolio") && url.includes("/status")) {
             return portfolioStatusResponse as unknown as Response;
@@ -185,6 +188,25 @@ describe("PropertiesPage portfolio import", () => {
 
         expect(screen.getByText("Import failed — reference ABCD1234")).toBeTruthy();
         expect(screen.queryByText("stored text")).toBeNull();
+    });
+
+    it("shows why a preview FAILED, from the catalog with its reference, not a bare 'Upload failed' (15 Dec 2026)", async () => {
+        previewBody = {
+            ...READY_PREVIEW, status: "FAILED",
+            plan: { ...READY_PREVIEW.plan, canApprove: false, errorCount: 1,
+                errors: [{ sheet: "General", row: null, field: "File", message: "stored text",
+                    code: "preview.failedRef", args: { reference: "ABCD1234" } }] },
+        };
+        render(<PropertiesPage />);
+        fireEvent.click(await screen.findByTestId("properties-more"));
+        fireEvent.click(screen.getByRole("menuitem", { name: /Add to Portfolio/ }));
+        const fileInput = document.querySelector('input[type="file"][accept=".xlsx"]')!;
+        fireEvent.change(fileInput, { target: { files: [new File(["stub"], "portfolio.xlsx")] } });
+        fireEvent.click(screen.getByRole("button", { name: "Upload & Preview" }));
+
+        expect(await screen.findByText(en.ImportErrors.preview_failedRef.replace("{reference}", "ABCD1234"))).toBeTruthy();
+        expect(screen.queryByText("stored text")).toBeNull();
+        expect(screen.queryByTestId("import-preview-approve")).toBeNull();
     });
 
     it("stops polling and shows a failure when the status endpoint returns 404", async () => {

@@ -84,4 +84,22 @@ public class ImportErrorDTO {
     public static ImportErrorDTO file(String sheet, String field, String message) {
         return new ImportErrorDTO(sheet, null, field, message);
     }
+
+    /** A warning: reported, never blocking. */
+    public static ImportErrorDTO warning(String sheet, Integer row, String field, String message) {
+        return new ImportErrorDTO(sheet, row, field, message, Severity.WARNING);
+    }
+
+    /**
+     * Stamps every row of a warnings list WARNING (15 Dec 2026). A row built with the
+     * four-argument constructor is ERROR, and a warning stored that way read to the
+     * client as an error ("uses existing property" in a completed import's result).
+     * A list is a warning list by where it is put, so it is stamped where it is put.
+     */
+    public static void markWarnings(java.util.List<ImportErrorDTO> warnings) {
+        if (warnings == null) return;
+        for (ImportErrorDTO w : warnings) {
+            if (w != null) w.setSeverity(Severity.WARNING);
+        }
+    }
 }

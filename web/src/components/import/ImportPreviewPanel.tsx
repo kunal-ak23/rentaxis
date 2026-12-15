@@ -66,6 +66,10 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, o
                 {fileName && <span className="text-xs text-muted truncate max-w-[60%]">{fileName}</span>}
             </div>
             <p className="text-xs text-muted">{t("intro")}</p>
+            {(actionCount("REUSE") > 0 || plan.warningCount > 0) && (
+                // 15 Dec 2026: a reused row is not a duplicate and a warning is not an error.
+                <p className="text-xs text-sky-700 dark:text-sky-300" data-testid="import-preview-reuse-hint">{t("reuseHint")}</p>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2" data-testid="import-preview-summary">
                 {kinds.map(k => {

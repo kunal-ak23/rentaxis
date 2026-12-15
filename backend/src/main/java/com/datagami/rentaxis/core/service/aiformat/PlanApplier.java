@@ -290,6 +290,12 @@ public final class PlanApplier {
         if (problem == null && !v.isEmpty()) {
             if (!col.allowedValues().isEmpty()) {
                 var c = ValueTransforms.canonical(v, col.allowedValues());
+                // 15 Dec 2026: a unit type through the importers' one normaliser, so the
+                // formatter takes 1BHK, 1 Bedroom, PH or Shop exactly as the import does.
+                if (c.isEmpty() && "UnitType".equalsIgnoreCase(col.name())) {
+                    var t = com.datagami.rentaxis.domain.entity.enums.UnitType.parseOrNull(v);
+                    if (t != null && col.allowedValues().contains(t.name())) c = java.util.Optional.of(t.name());
+                }
                 if (c.isPresent()) v = c.get();
                 else problem = "\"" + v + "\" is not one of " + col.allowedValues();
             } else if (col.kind() == TemplateSchema.Kind.DATE && m.transform() != MappingPlan.Transform.DATE) {

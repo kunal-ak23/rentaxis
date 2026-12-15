@@ -25,7 +25,7 @@ import {
 } from "@/lib/cutoverRules";
 import { findResumableJob, useImportJobPolling } from "@/hooks/useImportJobPolling";
 import { ImportPreviewPanel } from "@/components/import/ImportPreviewPanel";
-import { importPreviewApi, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
+import { importPreviewApi, previewFailure, refusalCode, waitForPreview, type ImportPreview } from "@/lib/api/importPreview";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 /**
@@ -338,8 +338,13 @@ export default function ImportBatchesPage() {
             .start(file)
             .then(({ previewId }) => waitForPreview(importPreviewApi.cutover.get, previewId))
             .then(p => {
-                if (p.status !== "READY" || !p.plan) setUploadError(tCommon("loadFailed"));
-                else setCutoverPreview(p);
+                if (p.status !== "READY" || !p.plan) {
+                    // 15 Dec 2026: a FAILED preview says why (with a reference).
+                    const why = previewFailure(p);
+                    const key = why?.code ? why.code.replace(/\./g, "_") : null;
+                    setUploadError(key && tImportErr.has(key) ? tImportErr(key, why?.args ?? {})
+                        : why?.message || tCommon("loadFailed"));
+                } else setCutoverPreview(p);
             })
             .catch(e => setUploadError(e instanceof ApiError ? e.message : tCommon("loadFailed")))
             .finally(() => setPreviewing(false));

@@ -1,18 +1,25 @@
 package com.datagami.rentaxis.core.service;
 
+import com.datagami.rentaxis.api.dto.ImportErrorDTO;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FormulaError;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellReference;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reading a spreadsheet the way the importers read it.
@@ -28,9 +35,9 @@ import java.util.Map;
  * {@code FORMULA} branch and is never noticed.</p>
  *
  * <p>{@code PortfolioImportService} keeps its own one-line private wrappers so
- * none of its ~30 call sites changed; {@code PortfolioImportPersistService} keeps
- * its own copy, deliberately untouched — the v1 persist path is not this task's
- * to rewrite.</p>
+ * none of its ~30 call sites changed. {@code PortfolioImportPersistService} kept its
+ * own copy until 15 Dec 2026, when that copy's {@code FORMULA} branch threw on a
+ * {@code #REF!} cell; it now delegates here too.</p>
  */
 public final class SheetCells {
 
@@ -57,12 +64,158 @@ public final class SheetCells {
                 yield String.valueOf(val);
             }
             case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
-            case FORMULA -> {
-                try { yield cell.getStringCellValue().trim(); }
-                catch (Exception e) { yield String.valueOf(cell.getNumericCellValue()); }
+            case FORMULA -> formulaString(cell);
+            case ERROR -> {
+                recordErrorCell(cell);
+                yield "";
             }
             default -> "";
         };
+    }
+
+    /**
+     * A formula cell as text, by the type of its cached result. Never throws: a
+     * formula whose result is an Excel error ({@code #REF!}, {@code #VALUE!}, …) reads
+     * as blank and is recorded as an error cell (see {@link #recordErrorCells}).
+     *
+     * <p>Prod, 15 Dec 2026: the old branch tried the string value and fell back to the
+     * number, so a {@code #REF!} formula threw "Cannot get a NUMERIC value from a ERROR
+     * cell" out of the validator and the whole preview failed with no message. A
+     * numeric result still reads as {@code String.valueOf(double)}, exactly as before.</p>
+     */
+    private static String formulaString(Cell cell) {
+        CellType result;
+        try {
+            result = cell.getCachedFormulaResultType();
+        } catch (RuntimeException e) {
+            recordErrorCell(cell);
+            return "";
+        }
+        try {
+            return switch (result) {
+                case STRING -> cell.getStringCellValue().trim();
+                case NUMERIC -> String.valueOf(cell.getNumericCellValue());
+                case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
+                case ERROR -> {
+                    recordErrorCell(cell);
+                    yield "";
+                }
+                default -> "";
+            };
+        } catch (RuntimeException e) {
+            recordErrorCell(cell);
+            return "";
+        }
+    }
+
+    /**
+     * The Excel error a cell shows ({@code #REF!}, {@code #VALUE!}, {@code #N/A},
+     * {@code #DIV/0!}, …), for an ERROR cell and for a formula whose cached result is
+     * an error; null for any other cell.
+     */
+    public static String excelError(Cell cell) {
+        if (cell == null) return null;
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            try {
+                type = cell.getCachedFormulaResultType();
+            } catch (RuntimeException e) {
+                return "#ERROR";
+            }
+        }
+        if (type != CellType.ERROR) return null;
+        try {
+            return FormulaError.forInt(cell.getErrorCellValue()).getString();
+        } catch (RuntimeException e) {
+            return "#ERROR";
+        }
+    }
+
+    /**
+     * "Cheques row 12, Amount: the cell shows an Excel error (#REF!). Fix the formula
+     * or type the value." The column is named by its header, or by its letter when the
+     * header cell is not text.
+     */
+    public static ImportErrorDTO errorCellError(Cell cell) {
+        Sheet sheet = cell.getSheet();
+        String sheetName = sheet.getSheetName();
+        int rowNum = cell.getRowIndex() + 1;
+        String field = CellReference.convertNumToColString(cell.getColumnIndex());
+        Row header = sheet.getRow(sheet.getFirstRowNum());
+        if (header != null && header.getRowNum() != cell.getRowIndex()) {
+            Cell h = header.getCell(cell.getColumnIndex());
+            if (h != null && h.getCellType() == CellType.STRING && !h.getStringCellValue().isBlank()) {
+                field = h.getStringCellValue().trim();
+            }
+        }
+        String shown = excelError(cell);
+        return new ImportErrorDTO(sheetName, rowNum, field, sheetName + " row " + rowNum + ", " + field
+                + ": the cell shows an Excel error (" + (shown == null ? "#ERROR" : shown)
+                + "). Fix the formula or type the value.");
+    }
+
+    // ------------------------------------------------------------------
+    // Excel error cells: recorded where they are read
+    // ------------------------------------------------------------------
+
+    /** The error cells read on this thread while a recorder is open, keyed by sheet!row!column. */
+    private static final ThreadLocal<Map<String, ImportErrorDTO>> ERROR_CELLS = new ThreadLocal<>();
+
+    private static void recordErrorCell(Cell cell) {
+        Map<String, ImportErrorDTO> seen = ERROR_CELLS.get();
+        if (seen == null) return;
+        String key = cell.getSheet().getSheetName() + "!" + cell.getRowIndex() + "!" + cell.getColumnIndex();
+        seen.computeIfAbsent(key, k -> errorCellError(cell));
+    }
+
+    /**
+     * Start recording the Excel error cells this thread reads through
+     * {@link #getCellString} (and so {@link #cell}, {@link #isRowEmpty}). Every
+     * reader of every sheet goes through it, so a validator need not know about error
+     * cells: it sees a blank, and the recorder turns the cell into a row error naming
+     * the sheet, the row and the column. Re-entrant: an inner recorder shares the
+     * outer one's cells and leaves the clearing to it.
+     */
+    public static ErrorCellRecorder recordErrorCells() {
+        if (ERROR_CELLS.get() != null) return new ErrorCellRecorder(false);
+        ERROR_CELLS.set(new LinkedHashMap<>());
+        return new ErrorCellRecorder(true);
+    }
+
+    /** See {@link #recordErrorCells}. Close it (try-with-resources): the executor's threads are reused. */
+    public static final class ErrorCellRecorder implements AutoCloseable {
+        private final boolean owner;
+
+        private ErrorCellRecorder(boolean owner) {
+            this.owner = owner;
+        }
+
+        /**
+         * The error cells read so far, then {@code errors}. A complaint {@code errors}
+         * already makes about the same cell ("Amount is required": the validator saw a
+         * blank) is dropped, as is a repeat of an error cell already in the list.
+         */
+        public List<ImportErrorDTO> errorsWith(List<ImportErrorDTO> errors) {
+            Map<String, ImportErrorDTO> seen = ERROR_CELLS.get();
+            List<ImportErrorDTO> rest = errors == null ? List.of() : errors;
+            if (seen == null || seen.isEmpty()) return rest;
+            Set<String> cells = new HashSet<>();
+            for (ImportErrorDTO e : seen.values()) cells.add(cellKey(e));
+            List<ImportErrorDTO> out = new ArrayList<>(seen.values());
+            for (ImportErrorDTO e : rest) {
+                if (!cells.contains(cellKey(e))) out.add(e);
+            }
+            return out;
+        }
+
+        private static String cellKey(ImportErrorDTO e) {
+            return e.getSheet() + "!" + e.getRow() + "!" + (e.getField() == null ? "" : e.getField().toLowerCase(Locale.ROOT));
+        }
+
+        @Override
+        public void close() {
+            if (owner) ERROR_CELLS.remove();
+        }
     }
 
     /** True when every cell of the row reads as empty — the "blank line in the middle" case. */
