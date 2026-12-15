@@ -41,7 +41,8 @@ import java.util.stream.Collectors;
  * The Lease Dump (the client accountant's voice note of 9 Dec 2026): one row for every contract the organisation ever
  * created, whatever its status (drafts, pending signature, active, on notice, on hold, expired, terminated, renewed and
  * closed), with everything the contract and its lines, cheques and attached parking hold. The lease equivalent of the
- * General Ledger dump: no date range, "from the beginning". A renewal is a contract of its own, with its own row and a
+ * General Ledger dump: "from the beginning", optionally "till" a day and narrowed to where each contract stood on it
+ * ({@link State}, 14 Dec 2026). A renewal is a contract of its own, with its own row and a
  * "renewal of" column naming the contract it follows.
  *
  * <p>Money: {@code rent} is the gross of the RENT lines, {@code otherCharges} the gross of the fee lines,
@@ -78,12 +79,56 @@ public class LeaseDumpReportService {
         this.clock = clock;
     }
 
-    /** The optional building and status filters; no status named means every status. */
-    public record Filter(UUID propertyId, Set<LeaseStatus> statuses, String lang) {
+    /**
+     * The optional filters: the building; the contract statuses (today's, as stored; none named means every status);
+     * {@code asOf}, the day the report is "till" (only contracts made on or before it: their contract date, else
+     * agreement date, else start date); and {@code state}, where each contract stood on that day (today when no day is
+     * named). With none of them, every contract ever created, as before (14 Dec 2026).
+     */
+    public record Filter(UUID propertyId, Set<LeaseStatus> statuses, LocalDate asOf, State state, String lang) {
         public Filter {
             statuses = statuses == null || statuses.isEmpty() ? Set.of() : EnumSet.copyOf(statuses);
             lang = ReportLabels.lang(lang);
         }
+
+        public Filter(UUID propertyId, Set<LeaseStatus> statuses, String lang) {
+            this(propertyId, statuses, null, null, lang);
+        }
+    }
+
+    /**
+     * Where a contract stood on a day, from its dates, not its stored status (which is today's). Only contracts that
+     * went on the books (not a draft, not waiting for a signature) have one. "Ended" is the day after its last day:
+     * its end date, or its termination date when it was terminated.
+     * <ul>
+     *   <li>{@link #ACTIVE}: started on or before the day and not yet ended;</li>
+     *   <li>{@link #TERMINATED}: terminated, its termination date before the day;</li>
+     *   <li>{@link #RENEWED}: not terminated, its end date before the day, and a renewal of it on the books, made on
+     *       or before the day (expired and replaced by a renewal);</li>
+     *   <li>{@link #EXPIRED}: not terminated, its end date before the day, and no such renewal.</li>
+     * </ul>
+     * A contract that starts after the day has none of them.
+     */
+    public enum State {
+        ACTIVE, EXPIRED, RENEWED, TERMINATED;
+
+        /** The SQL condition on {@code l} (a constant per state; {@code :t} and {@code :day} bound). */
+        String sql() {
+            String renewal = """
+                    exists (select 1 from leases s
+                            where s.tenant_id = :t and s.renewed_from_lease_id = l.id
+                              and s.status not in ('DRAFT', 'PENDING_SIGNATURE')
+                              and coalesce(s.contract_date, s.agreement_date, s.start_date) <= :day)""";
+            String ended = "(l.terminated_on is null or l.terminated_on >= :day) and l.end_date < :day";
+            return POSTED + " and " + switch (this) {
+                case ACTIVE -> "l.start_date <= :day and least(l.end_date, coalesce(l.terminated_on, l.end_date)) >= :day";
+                case TERMINATED -> "l.terminated_on is not null and l.terminated_on < :day";
+                case RENEWED -> ended + " and " + renewal;
+                case EXPIRED -> ended + " and not " + renewal;
+            };
+        }
+
+        private static final String POSTED = "l.status not in ('DRAFT', 'PENDING_SIGNATURE')";
     }
 
     // ------------------------------------------------------------------ columns
@@ -148,12 +193,16 @@ public class LeaseDumpReportService {
             filters.add(new ReportFilter("filter.leaseStatus", f.statuses().stream()
                     .map(s -> l.get("leaseStatus." + s)).collect(Collectors.joining(", "))));
         }
+        LocalDate day = f.asOf() != null ? f.asOf() : LocalDate.now(clock.withZone(DUBAI));
+        if (f.state() != null) {
+            filters.add(new ReportFilter("filter.leaseState", l.get("leaseState." + f.state())));
+        }
         PropertyScope.Selection selection = propertyScope.requireSelection(
                 f.propertyId() == null ? null : List.of(f.propertyId()));
 
         List<ReportSheet.Row> rows = new ArrayList<>();
         if (!selection.empty()) {
-            List<Raw> raws = read(t, selection, f.statuses());
+            List<Raw> raws = read(t, selection, f.statuses(), f.asOf(), f.state(), day);
             Map<UUID, String> users = users(t, raws);
             Map<UUID, String> numbers = new HashMap<>();
             raws.forEach(r -> numbers.put(r.id(), r.contractNo() != null ? r.contractNo() : l.get("leaseDump.noNumber")));
@@ -169,8 +218,7 @@ public class LeaseDumpReportService {
             }
         }
         ReportMeta meta = new ReportMeta(KEY, "leaseDump.title", names.orgName(t).orElse(null), filters, null, null,
-                LocalDate.now(clock.withZone(DUBAI)), ZonedDateTime.now(clock).withZoneSameInstant(DUBAI), generatedBy,
-                f.lang());
+                day, ZonedDateTime.now(clock).withZoneSameInstant(DUBAI), generatedBy, f.lang());
         return ReportSheet.flat(KEY, meta, COLUMNS, HIDEABLE, rows);
     }
 
@@ -259,8 +307,11 @@ public class LeaseDumpReportService {
                        String ejari, String parking, UUID createdBy, Instant createdAt, UUID postedBy,
                        Instant postedAt) {}
 
-    private List<Raw> read(UUID t, PropertyScope.Selection selection, Set<LeaseStatus> statuses) {
+    private List<Raw> read(UUID t, PropertyScope.Selection selection, Set<LeaseStatus> statuses, LocalDate asOf,
+                           State state, LocalDate day) {
         MapSqlParameterSource p = new MapSqlParameterSource("t", t)
+                .addValue("asOf", asOf, java.sql.Types.DATE)
+                .addValue("day", day)
                 .addValue("unrestricted", selection.unrestricted())
                 .addValue("propertyIds", selection.sqlIds())
                 .addValue("allStatuses", statuses.isEmpty())
@@ -305,7 +356,7 @@ public class LeaseDumpReportService {
                            -- before changeset 108 a row has no kind: a deposit row says so in its narration
                            -- and carries the amount of a deposit line (the rule InstalmentVat applies)
                            or (c.row_kind is null and not (
-                               lower(coalesce(c.narration, '')) like '%deposit%'
+                               lower(coalesce(c.narration, '')) like '%%deposit%%'
                                and exists (select 1 from lease_lines d
                                            join charge_types dct on dct.id = d.charge_type_id and dct.tenant_id = :t
                                            where d.tenant_id = :t and d.lease_id = l.id
@@ -334,9 +385,12 @@ public class LeaseDumpReportService {
                 where l.tenant_id = :t
                   and (:unrestricted or u.property_id in (:propertyIds))
                   and (:allStatuses or l.status in (:statuses))
+                  and (cast(:asOf as date) is null
+                       or coalesce(l.contract_date, l.agreement_date, l.start_date) <= :asOf)
+                  and %s
                 order by coalesce(ev.created_at, cast(l.contract_date as timestamptz),
                                   cast(l.start_date as timestamptz)), l.contract_number, l.id
-                """, p, (rs, i) -> {
+                """.formatted(state == null ? "true" : "(" + state.sql() + ")"), p, (rs, i) -> {
             long n = rs.getLong("contract_number");
             String number = rs.wasNull() ? null : LeaseService.displayContractNumber(rs.getString("property_code"), n);
             if (number == null) {

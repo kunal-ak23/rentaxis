@@ -65,9 +65,11 @@ public class ReceivablesQueries {
      * {@code due} is that cheque date for such a mirror; for another line about a cheque the earlier of the cheque's
      * date and the entry's (a bounce puts the debt back as of the cheque's date, or the bounce day when the cheque
      * was banked early); else the entry date. {@code invoiced} is the invoice day the invoice-basis ageing reads: for a
-     * line about a cheque, the cheque's date (an instalment is invoiced on its date, so a bounce or a cancellation
-     * never makes the debt younger, and it ages as it did while it sat past due); else the entry date of the line's
-     * journal, the day the debt was raised (the TCO's contract day, a charge's or penalty's posting day).
+     * bounce (its {@code CBR}), the day the cheque came back: the client's rule (14 Dec 2026) is that a returned
+     * cheque re-opens the receivable on its bounce day, and a part payment against it leaves the rest aged from that
+     * day; for another line about a cheque, the cheque's date (an instalment is invoiced on its date, so a
+     * cancellation never makes the debt younger); else the entry date of the line's journal, the day the debt was
+     * raised (the TCO's contract day, a charge's or penalty's posting day).
      */
     public record Movement(UUID renterId, UUID leaseId, boolean pdc, LocalDate due, LocalDate invoiced, boolean item,
                            BigDecimal debit, BigDecimal credit, UUID unitId, UUID propertyId) {}
@@ -86,7 +88,10 @@ public class ReceivablesQueries {
                            case when e.reversal_of_id is not null and c.cheque_date is not null then c.cheque_date
                                 when c.cheque_date is not null then least(c.cheque_date, e.entry_date)
                                 else e.entry_date end as due,
-                           coalesce(c.cheque_date, e.entry_date) as invoiced,
+                           -- A bounce (CBR) re-opens the receivable on the day the cheque came back (client,
+                           -- 14 Dec 2026), so the invoice-basis ageing reads it from that day.
+                           case when e.doc_type = 'CBR' then e.entry_date
+                                else coalesce(c.cheque_date, e.entry_date) end as invoiced,
                            (not exists (select 1 from journal_entries m
                                         where m.tenant_id = :t
                                           and m.id = coalesce(e.reversed_by_id, e.reversal_of_id)

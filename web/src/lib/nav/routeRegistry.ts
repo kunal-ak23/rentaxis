@@ -70,6 +70,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/revenue-recognition`, "canAccessFinance"),
     // Lease Dump: LeaseDumpReportController admits the lease readers; a property manager is narrowed to their buildings.
     r(`${F}/reports/lease-dump`, "canViewLeases"),
+    // Rent Roll: RentRollReportController admits the same lease readers; a property manager is narrowed to their buildings.
+    r(`${F}/reports/rent-roll`, "canViewLeases"),
     // Tenant credit note: picks a contract and posts an SCN (TenantCreditNoteController: the voucher roles).
     r(`${F}/vouchers/tenant-credit-note`, "canManageVouchers"),
     r(`${F}/import-batches`, "canManageImportBatches"),

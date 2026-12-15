@@ -133,7 +133,7 @@ export const reportsApi = {
 
 /** The summary reports that run on the shared grid: `key` is the backend's `/finance/reports/<key>`. */
 export type SummaryReportKey = "tenant-outstanding" | "ar-ageing" | "unit-receivables" | "cheque-bounces" | "advances-paid"
-    | "revenue-recognition" | "lease-dump" | "supplier-ledger";
+    | "revenue-recognition" | "lease-dump" | "supplier-ledger" | "rent-roll";
 
 /**
  * A summary report's filter. `asOf` for the balance reports, `from`/`to` for the period reports (the
@@ -157,12 +157,20 @@ export interface SummaryQuery {
     groupBy?: "building";
     /** Lease Dump: one contract status (`LeaseStatus`); empty means every status. */
     status?: string;
+    /** Lease Dump: where each contract stood on `asOf` (today without one); empty means every contract. */
+    state?: LeaseState;
+    /** Rent Roll: one tower of the building (`buildings.id`). */
+    buildingId?: string;
+    /** Rent Roll: list the vacant units too, after the occupied ones. */
+    includeVacant?: boolean;
     /** Supplier Ledger: the supplier (required; nothing loads without one). */
     vendorId?: string;
 }
 
 export type AgeingBasis = "INVOICE" | "DUE";
-export type AgeingBuckets = "MONTHLY" | "STANDARD";
+export type AgeingBuckets = "MONTHLY" | "STANDARD" | "NINETY";
+/** Where a contract stood on a day (backend: LeaseDumpReportService.State). */
+export type LeaseState = "ACTIVE" | "EXPIRED" | "RENEWED" | "TERMINATED";
 export type AgeingView = "TENANT" | "CONTRACT";
 
 /** The filter as query parameters; an empty pick and an unticked switch stay out of the URL. */
@@ -180,6 +188,9 @@ export function summaryParams(q: SummaryQuery) {
         groupBy: q.groupBy || undefined,
         status: q.status || undefined,
         vendorId: q.vendorId || undefined,
+        state: q.state || undefined,
+        buildingId: q.buildingId || undefined,
+        includeVacant: q.includeVacant ? true : undefined,
     };
 }
 

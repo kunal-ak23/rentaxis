@@ -7,9 +7,11 @@ import com.datagami.rentaxis.core.service.report.grid.ReportFiles;
 import com.datagami.rentaxis.core.service.report.grid.ReportLabels;
 import com.datagami.rentaxis.core.service.report.receivables.LeaseDumpReportService;
 import com.datagami.rentaxis.core.service.report.receivables.LeaseDumpReportService.Filter;
+import com.datagami.rentaxis.core.service.report.receivables.LeaseDumpReportService.State;
 import com.datagami.rentaxis.core.service.report.receivables.ReportSheet;
 import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
 import com.datagami.rentaxis.domain.repository.UserRepository;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,13 +20,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * Reports › Lease Dump (the accountant's voice note of 9 Dec 2026): every contract ever created, one row each, with
- * everything the contract holds. A JSON endpoint for one screen page and {@code /lease-dump.{xlsx|csv}} for the whole
+ * everything the contract holds; {@code asOf} keeps the contracts made on or before a day and {@code state} narrows to
+ * where each stood on it (active, expired, renewed, terminated; 14 Dec 2026). A JSON endpoint for one screen page and {@code /lease-dump.{xlsx|csv}} for the whole
  * report ({@code hide} names the columns hidden on screen, left out of the file). Read-only.
  *
  * <p>Finance roles see every building; a PROPERTY_MANAGER, who already reads contracts, sees the report narrowed to
@@ -55,9 +59,11 @@ public class LeaseDumpReportController {
     public ReportGridDTO leaseDump(
             @RequestParam(required = false) UUID propertyId,
             @RequestParam(required = false) List<LeaseStatus> status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            @RequestParam(required = false) State state,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "en") String lang) {
-        ReportSheet sheet = service.leaseDump(filter(propertyId, status, lang), callerName());
+        ReportSheet sheet = service.leaseDump(filter(propertyId, status, asOf, state, lang), callerName());
         return sheet.json(labels, page, caps.screenPageRows());
     }
 
@@ -67,17 +73,19 @@ public class LeaseDumpReportController {
             @PathVariable String format,
             @RequestParam(required = false) UUID propertyId,
             @RequestParam(required = false) List<LeaseStatus> status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            @RequestParam(required = false) State state,
             @RequestParam(required = false) List<String> hide,
             @RequestParam(defaultValue = "en") String lang) {
-        ReportSheet sheet = service.leaseDump(filter(propertyId, status, lang), callerName());
+        ReportSheet sheet = service.leaseDump(filter(propertyId, status, asOf, state, lang), callerName());
         ExportFormat f = ExportFormat.of(format);
         caps.requireWithin(f, sheet.totalRows());
         return ReportFiles.response(sheet.file(f, labels, caps.maxRows(f), hide == null ? List.of() : hide), f,
                 sheet.filename(f));
     }
 
-    private static Filter filter(UUID propertyId, List<LeaseStatus> status, String lang) {
-        return new Filter(propertyId, status == null ? null : new HashSet<>(status), lang);
+    private static Filter filter(UUID propertyId, List<LeaseStatus> status, LocalDate asOf, State state, String lang) {
+        return new Filter(propertyId, status == null ? null : new HashSet<>(status), asOf, state, lang);
     }
 
     /** The name the title band's "Generated … by …" line prints; the report is still produced without one. */
