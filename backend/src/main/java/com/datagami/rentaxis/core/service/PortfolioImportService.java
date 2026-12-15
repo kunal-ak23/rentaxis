@@ -902,6 +902,9 @@ public class PortfolioImportService {
         // Per-lease state: installments seen (for dup detection) and running sum (for total check).
         Map<String, Map<Integer, Integer>> seenInstallments = new HashMap<>(); // lease -> InstallmentNo -> first row
         Map<String, BigDecimal> sumByLease = new HashMap<>();
+        // #556 review M2: the rows' own amounts, so an inexact sheet covers a deposit or
+        // fee only where some row is of exactly its amount (as the persist reads it).
+        Map<String, List<BigDecimal>> amountsByLease = new HashMap<>();
         Map<String, Integer> pastByLease = new HashMap<>();
         Set<String> chequedLeases = new LinkedHashSet<>();
 
@@ -1004,6 +1007,7 @@ public class PortfolioImportService {
             }
             if (amt != null) {
                 sumByLease.merge(key, amt, BigDecimal::add);
+                amountsByLease.computeIfAbsent(key, k -> new ArrayList<>()).add(amt);
             }
 
             // DueDate parse + outside-lease window warning.
@@ -1067,7 +1071,7 @@ public class PortfolioImportService {
         for (String key : chequedLeases) {
             BigDecimal sum = sumByLease.getOrDefault(key, BigDecimal.ZERO);
             LeaseRowSummary lease = leaseIndex.get(key);
-            SheetCheck check = checkSheetTotal(sum, lease);
+            SheetCheck check = checkSheetTotal(sum, lease, amountsByLease.get(key));
             // 15 Dec 2026 (partial import): on the contract's own row, which is what is
             // not imported (with all its cheques) until the rows add up.
             if (check.problem() != null) {
@@ -1131,8 +1135,13 @@ public class PortfolioImportService {
     }
 
     static SheetCheck checkSheetTotal(BigDecimal sum, LeaseRowSummary lease) {
+        return checkSheetTotal(sum, lease, null);
+    }
+
+    /** @param amounts the rows' amounts, or null to read the total alone */
+    static SheetCheck checkSheetTotal(BigDecimal sum, LeaseRowSummary lease, List<BigDecimal> amounts) {
         ChequeCover.Terms terms = lease.terms();
-        ChequeCover.Match match = ChequeCover.match(sum, terms);
+        ChequeCover.Match match = ChequeCover.match(sum, terms, amounts);
         List<String> notes = new ArrayList<>();
         if (!match.exact()) {
             // Kunal's ruling (15 Dec 2026, changeset 228): imported as given, at the typed

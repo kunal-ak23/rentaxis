@@ -1174,14 +1174,20 @@ public class LeasePostingService {
                     + money(gross) + " and the balance carried from the old lease is " + money(balanceCarried)
                     + ", so the rows must total " + money(expected) + " (" + money(gap.abs())
                     + (gap.signum() > 0 ? " still to collect)." : " too much)."));
-        } else if (!noRows && chequeTotal.compareTo(expected) != 0) {
+        } else if (!noRows && chequeTotal.compareTo(expected) != 0 && acceptedDifference.signum() == 0) {
             otherErrors.add("Cheque grid totals " + money(chequeTotal)
                     // QA-16: gross includes the refundable deposit, which the screens no
                     // longer call "contract value"; it is the amount the cheques collect.
                     + " but the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
-                    + money(gross)
-                    + (acceptedDifference.signum() == 0 ? "." : ", and the accepted cheque difference of "
-                            + money(acceptedDifference) + " makes the rows' total " + money(expected) + "."));
+                    + money(gross) + ".");
+        } else if (!noRows && chequeTotal.compareTo(expected) != 0) {
+            // #556 review I1: never "totals X but the amount is X" — the rows are measured
+            // against the amount plus the difference accepted with them.
+            otherErrors.add("Cheque grid totals " + money(chequeTotal) + " but must total " + money(expected)
+                    + ": the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
+                    + money(gross) + " and the accepted cheque difference is " + money(acceptedDifference)
+                    + (checks == Preconditions.FOR_AMEND ? "." : ". A grid saved again on the draft"
+                            + " drops the imported difference."));
         }
         otherErrors.addAll(instalmentVatErrors(lease, lines, cheques, checks.periodLockApplies()));
         // F14-19: the same paper (drawer bank, number, renter) registered on another

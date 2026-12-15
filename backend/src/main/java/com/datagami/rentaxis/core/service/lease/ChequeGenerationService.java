@@ -406,6 +406,9 @@ public class ChequeGenerationService {
         Lease lease = draftLease(leaseId);
         com.datagami.rentaxis.core.service.LeaseService.requireVersion(lease, expectedVersion);
         leaseService.bumpVersion(lease);
+        // #556 review I1: a grid cut from the lines by staff is the truth; the difference
+        // the import accepted between its cheques and the contract no longer applies.
+        lease.setAcceptedChequeDifference(null);
         List<ChequeDTO> rows = generateForSystemImport(lease, request);
         leaseRepository.flush();
         return new VersionedCheques(rows, lease.getVersion());
@@ -808,7 +811,18 @@ public class ChequeGenerationService {
         Lease lease = draftLease(leaseId);
         com.datagami.rentaxis.core.service.LeaseService.requireVersion(lease, expectedVersion);
         leaseService.bumpVersion(lease);
+        BigDecimal before = chequeRepository.findByLease_IdOrderBySeqNoAsc(leaseId).stream()
+                .map(c -> c.getAmount() == null ? BigDecimal.ZERO : c.getAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         List<ChequeDTO> saved = saveRowsForSystemImport(lease, rows);
+        // #556 review I1: staff who change what the grid collects have corrected it, so
+        // the difference the import accepted no longer applies. A save that leaves the
+        // total alone (typing numbers on the generated rows) keeps it.
+        BigDecimal after = saved.stream().map(c -> c.amount() == null ? BigDecimal.ZERO : c.amount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (lease.getAcceptedChequeDifference() != null && before.compareTo(after) != 0) {
+            lease.setAcceptedChequeDifference(null);
+        }
         leaseRepository.flush();
         return new VersionedCheques(saved, lease.getVersion());
     }

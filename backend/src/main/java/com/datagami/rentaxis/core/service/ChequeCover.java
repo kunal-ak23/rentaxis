@@ -127,6 +127,20 @@ final class ChequeCover {
 
     /** The combination the sheet's total is read as, or the closest one when none adds up. */
     static Match match(BigDecimal sheetTotal, Terms t) {
+        return match(sheetTotal, t, null);
+    }
+
+    /**
+     * As {@link #match(BigDecimal, Terms)}, knowing the rows' amounts (#556 review M2).
+     * When nothing adds up, a deposit or fee is read as paid by the sheet only when a
+     * row is of exactly its amount (admin + parking: a row of the two together counts
+     * for both); otherwise the closest such reading wins and the rest is the accepted
+     * difference. Rent 60,000 and a 5,000 deposit with rows of 62,600: rent, 2,600 over
+     * — not the deposit in the sheet and 2,400 short.
+     *
+     * @param amounts the rows' amounts, or null to read the total alone
+     */
+    static Match match(BigDecimal sheetTotal, Terms t, List<BigDecimal> amounts) {
         Match closest = null;
         for (Set<Part> parts : ORDER) {
             if (!possible(parts, t)) continue;
@@ -137,6 +151,7 @@ final class ChequeCover {
             if (rent != null) {
                 return new Match(rent, Set.copyOf(parts), sheetTotal, BigDecimal.ZERO);
             }
+            if (!rowBacked(parts, t, amounts)) continue;
             BigDecimal typed = t.typedRent();
             BigDecimal expected = t.rentGross(typed).add(others);
             Match m = new Match(typed, Set.copyOf(parts), expected, sheetTotal.subtract(expected));
@@ -156,6 +171,25 @@ final class ChequeCover {
             if (p == Part.DEPOSIT && !t.depositMayBeInSheet()) return false;
         }
         return true;
+    }
+
+    /** Whether every part has a row of exactly its amount (no amounts: not asked). */
+    private static boolean rowBacked(Set<Part> parts, Terms t, List<BigDecimal> amounts) {
+        if (amounts == null) return true;
+        boolean both = parts.contains(Part.ADMIN) && parts.contains(Part.PARKING)
+                && hasRow(amounts, t.gross(Part.ADMIN).add(t.gross(Part.PARKING)));
+        for (Part p : parts) {
+            if (both && p != Part.DEPOSIT) continue;
+            if (!hasRow(amounts, t.gross(p))) return false;
+        }
+        return true;
+    }
+
+    private static boolean hasRow(List<BigDecimal> amounts, BigDecimal amount) {
+        for (BigDecimal a : amounts) {
+            if (a != null && a.compareTo(amount) == 0) return true;
+        }
+        return false;
     }
 
     /** The rent {@code rentGross} pays for under the row's typed figure, or null when it is not that rent. */
@@ -198,7 +232,20 @@ final class ChequeCover {
      * @return one entry per row, in the same order
      */
     static List<RowCover> allocate(List<BigDecimal> amounts, Match match, Terms t) {
+        return allocate(amounts, null, null, match, t);
+    }
+
+    /**
+     * As {@link #allocate(List, Match, Terms)}, with each row's date and InstallmentNo
+     * (same order; either list may be null). #556 review M1: when rows of a charge's
+     * amount tie on the earliest such date — a 15,000 deposit beside the first 15,000
+     * rent cheque — the charge's row is the one numbered outside the rent run
+     * (InstallmentNo 1 to the number of rent rows), else the first, as before.
+     */
+    static List<RowCover> allocate(List<BigDecimal> amounts, List<java.time.LocalDate> dates,
+                                   List<Integer> installmentNos, Match match, Terms t) {
         int n = amounts.size();
+        int rentRun = Math.max(0, n - match.covered().size());
         Kind[] kinds = new Kind[n];
         List<List<Part>> parts = new ArrayList<>();
         for (int i = 0; i < n; i++) {
@@ -208,7 +255,7 @@ final class ChequeCover {
         BigDecimal folded = BigDecimal.ZERO;
         List<Part> foldedParts = new ArrayList<>();
         if (match.covered().contains(Part.DEPOSIT)) {
-            int i = firstOf(amounts, kinds, t.gross(Part.DEPOSIT));
+            int i = pick(amounts, dates, installmentNos, rentRun, kinds, t.gross(Part.DEPOSIT));
             if (i >= 0) {
                 kinds[i] = Kind.DEPOSIT;
                 parts.get(i).add(Part.DEPOSIT);
@@ -220,7 +267,7 @@ final class ChequeCover {
         boolean admin = match.covered().contains(Part.ADMIN);
         boolean parking = match.covered().contains(Part.PARKING);
         if (admin && parking) {
-            int i = firstOf(amounts, kinds, t.gross(Part.ADMIN).add(t.gross(Part.PARKING)));
+            int i = pick(amounts, dates, installmentNos, rentRun, kinds, t.gross(Part.ADMIN).add(t.gross(Part.PARKING)));
             if (i >= 0) {
                 kinds[i] = Kind.FEE;
                 parts.get(i).add(Part.ADMIN);
@@ -231,7 +278,7 @@ final class ChequeCover {
         }
         for (Part p : new Part[]{Part.ADMIN, Part.PARKING}) {
             if (!(p == Part.ADMIN ? admin : parking)) continue;
-            int i = firstOf(amounts, kinds, t.gross(p));
+            int i = pick(amounts, dates, installmentNos, rentRun, kinds, t.gross(p));
             if (i >= 0) {
                 kinds[i] = Kind.FEE;
                 parts.get(i).add(p);
@@ -251,11 +298,26 @@ final class ChequeCover {
         return out;
     }
 
-    private static int firstOf(List<BigDecimal> amounts, Kind[] kinds, BigDecimal amount) {
+    /**
+     * The row that pays a charge of {@code amount}: of the rows still RENT with exactly
+     * that amount, the earliest (rows are in date order) — unless others share its
+     * date, when one of those numbered outside the rent run wins. -1 when none.
+     */
+    private static int pick(List<BigDecimal> amounts, List<java.time.LocalDate> dates, List<Integer> installmentNos,
+                            int rentRun, Kind[] kinds, BigDecimal amount) {
+        int first = -1;
         for (int i = 0; i < amounts.size(); i++) {
-            if (kinds[i] == Kind.RENT && amounts.get(i) != null && amounts.get(i).compareTo(amount) == 0) return i;
+            if (!(kinds[i] == Kind.RENT && amounts.get(i) != null && amounts.get(i).compareTo(amount) == 0)) continue;
+            if (first < 0) {
+                first = i;
+                if (dates == null || installmentNos == null || dates.get(i) == null) return first;
+            } else if (!dates.get(first).equals(dates.get(i))) {
+                break;
+            }
+            Integer no = installmentNos.get(i);
+            if (no != null && (no < 1 || no > rentRun)) return i;
         }
-        return -1;
+        return first;
     }
 
     // ---- the VAT columns --------------------------------------------------------

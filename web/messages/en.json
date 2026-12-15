@@ -1474,7 +1474,8 @@
     "errors": {
       "summaryRequired": "Summary is required.",
       "saveFailed": "Failed to log interaction.",
-      "loadFailed": "Failed to load interactions."
+      "loadFailed": "Failed to load interactions.",
+      "clearFailed": "The note could not be cleared. Only a company admin can clear notes; try again."
     }
   },
   "followUpsWidget": {
@@ -3012,6 +3013,8 @@
     "cancel": "Cancel",
     "noPenalties": "No penalties raised against this contract.",
     "amendAcceptedDifference": "The cheques were imported with an accepted difference of {amount} from the contract, which they keep.",
+    "acceptedDifferenceDraft": "Imported with an accepted cheque difference of {amount}: the cheques total the contract plus this, and it stays on the tenant’s account. Saving a corrected grid with a different total, or regenerating it, drops the difference.",
+    "acceptedDifferencePosted": "Accepted cheque difference of {amount}, recorded at import: the cheques total the contract plus this, and it stays on the tenant’s account.",
     "amendCannotReprice": "An amendment redistributes the contract value between the lines; it cannot change the total. To charge more, use Add charge — it posts an addendum for the new charge alone.",
     "lineRecognition": {
       "RENT_LIKE": "Deferred — earned over the term",

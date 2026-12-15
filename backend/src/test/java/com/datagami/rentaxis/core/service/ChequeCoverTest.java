@@ -146,6 +146,68 @@ class ChequeCoverTest {
         assertThat(kinds(rows)).containsOnly(ChequeCover.Kind.RENT);
     }
 
+    // ---- #556 review M1/M2 ----
+
+    @Test
+    void aDepositOfTheRentInstalmentsAmountOnTheSameDayIsTheRowNumberedOutsideTheRentRun() {
+        // Rent 4 x 15,000; deposit 15,000 as "DEPOSIT-CHQ" InstallmentNo 5, dated the start date.
+        ChequeCover.Terms t = new ChequeCover.Terms(d("60000"), null, 12, false, d("15000"), true, null, false,
+                null, false);
+        java.time.LocalDate start = java.time.LocalDate.of(2026, 1, 1);
+        List<BigDecimal> amounts = List.of(d("15000"), d("15000"), d("15000"), d("15000"), d("15000"));
+        // Date order, ties by InstallmentNo: rent 1 and the deposit (5) share the start date.
+        List<java.time.LocalDate> dates = List.of(start, start, start.plusMonths(3), start.plusMonths(6),
+                start.plusMonths(9));
+        List<Integer> numbers = List.of(1, 5, 2, 3, 4);
+        ChequeCover.Match m = ChequeCover.match(d("75000"), t, amounts);
+        assertThat(m.covered()).containsExactly(ChequeCover.Part.DEPOSIT);
+        List<ChequeCover.RowCover> rows = ChequeCover.allocate(amounts, dates, numbers, m, t);
+        assertThat(kinds(rows)).containsExactly(ChequeCover.Kind.RENT, ChequeCover.Kind.DEPOSIT,
+                ChequeCover.Kind.RENT, ChequeCover.Kind.RENT, ChequeCover.Kind.RENT);
+    }
+
+    @Test
+    void aDepositNumberedFirstOnTheStartDateKeepsItsRow() {
+        // The client's own layout: the deposit is InstallmentNo 1, the rents 2-5.
+        ChequeCover.Terms t = new ChequeCover.Terms(d("60000"), null, 12, false, d("15000"), true, null, false,
+                null, false);
+        java.time.LocalDate start = java.time.LocalDate.of(2026, 1, 1);
+        List<BigDecimal> amounts = List.of(d("15000"), d("15000"), d("15000"), d("15000"), d("15000"));
+        List<java.time.LocalDate> dates = List.of(start, start, start.plusMonths(3), start.plusMonths(6),
+                start.plusMonths(9));
+        List<ChequeCover.RowCover> rows = ChequeCover.allocate(amounts, dates, List.of(1, 2, 3, 4, 5),
+                ChequeCover.match(d("75000"), t, amounts), t);
+        assertThat(kinds(rows)).containsExactly(ChequeCover.Kind.DEPOSIT, ChequeCover.Kind.RENT,
+                ChequeCover.Kind.RENT, ChequeCover.Kind.RENT, ChequeCover.Kind.RENT);
+    }
+
+    @Test
+    void anInexactSheetCoversTheDepositOnlyWhenARowIsOfItsAmount() {
+        // Rent 60,000, deposit 5,000 (blank method), rows of 62,600: no 5,000 row, so
+        // rent and 2,600 over — not the deposit in the sheet and 2,400 short.
+        ChequeCover.Terms t = new ChequeCover.Terms(d("60000"), null, 12, false, d("5000"), true, null, false,
+                null, false);
+        List<BigDecimal> rows = List.of(d("15650"), d("15650"), d("15650"), d("15650"));
+        ChequeCover.Match m = ChequeCover.match(d("62600"), t, rows);
+        assertThat(m.covered()).isEmpty();
+        assertThat(m.difference()).isEqualByComparingTo("2600");
+        // Read from the total alone it would be the other way round.
+        assertThat(ChequeCover.match(d("62600"), t).covered()).containsExactly(ChequeCover.Part.DEPOSIT);
+    }
+
+    @Test
+    void anInexactSheetWithAnExactFeeRowStillCoversTheFee() {
+        // Rent + admin, 300 over, with a row of exactly the admin fee.
+        ChequeCover.Terms t = residential();
+        List<BigDecimal> rows = List.of(d("1000"), d("30150"), d("30150"));
+        ChequeCover.Match m = ChequeCover.match(d("61300"), t, rows);
+        assertThat(m.covered()).containsExactly(ChequeCover.Part.ADMIN);
+        assertThat(m.difference()).isEqualByComparingTo("300");
+        // An exact sheet needs no row of its own: the fee folded into an instalment.
+        assertThat(ChequeCover.match(d("61000"), t, List.of(d("31000"), d("30000"))).covered())
+                .containsExactly(ChequeCover.Part.ADMIN);
+    }
+
     // ---- the VAT columns ----
 
     @Test

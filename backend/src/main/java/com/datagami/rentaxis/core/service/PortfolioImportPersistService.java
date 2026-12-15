@@ -481,8 +481,11 @@ public class PortfolioImportPersistService {
                     monthlyRentStr.isEmpty() ? null : new BigDecimal(monthlyRentStr), monthsBetween, rentVat,
                     deposit, depMethod.isEmpty() || "CHEQUE".equals(depMethod),
                     adminFee, adminFeeVat, parkingRemoteFee, parkingRemoteVat);
+            // #556 review M2: with the rows' amounts, so a sheet that does not add up covers
+            // a deposit or fee only where a row is of exactly its amount.
             ChequeCover.Match cover = chequeRows.isEmpty() ? null : ChequeCover.match(
-                    chequeRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), terms);
+                    chequeRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), terms,
+                    chequeRows.stream().map(ChequeRow::amount).toList());
             BigDecimal totalRent = cover != null ? cover.rent() : terms.typedRent();
             // Changeset 228: Cheques rows that do not add up are imported as given; the
             // difference (cheques minus what the contract collects) is kept on the lease,
@@ -1201,7 +1204,9 @@ public class PortfolioImportPersistService {
     static List<ChequeCover.RowCover> coverByRow(List<ChequeRow> rows, ChequeCover.Match cover, ChequeCover.Terms terms) {
         List<Integer> order = byDate(rows);
         List<BigDecimal> amounts = order.stream().map(i -> rows.get(i).amount()).toList();
-        List<ChequeCover.RowCover> sorted = ChequeCover.allocate(amounts, cover, terms);
+        List<LocalDate> dates = order.stream().map(i -> dateOf(rows.get(i))).toList();
+        List<Integer> numbers = order.stream().map(i -> rows.get(i).installmentNo()).toList();
+        List<ChequeCover.RowCover> sorted = ChequeCover.allocate(amounts, dates, numbers, cover, terms);
         ChequeCover.RowCover[] out = new ChequeCover.RowCover[rows.size()];
         for (int k = 0; k < order.size(); k++) out[order.get(k)] = sorted.get(k);
         return List.of(out);

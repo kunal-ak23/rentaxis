@@ -488,6 +488,104 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         assertAcceptedDifference("201", "72000", "500");
     }
 
+    @Autowired com.datagami.rentaxis.core.service.lease.ChequeGenerationService chequeGeneration;
+    @Autowired LeaseService leaseService;
+
+    /**
+     * #556 review I1: lease 101 lands DRAFT (its generated deposit and fee cheques have
+     * no numbers) with its first cheque 100 short, so it keeps an accepted difference of
+     * -100. Staff number the generated rows and leave the amounts alone: it posts, the
+     * difference stays, and it survives an amendment and into the settlement.
+     */
+    @Test
+    void anImportedDraftWithADifference_postsOnceItsGeneratedRowsAreNumbered_andKeepsIt() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.saveRows(id, staffGrid(id, null, null)));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .as("a save that leaves the total alone keeps the difference").isEqualByComparingTo("-100"));
+        tx.executeWithoutResult(s -> leasePosting.post(id));
+        assertAcceptedDifference("101", "38000", "-100");
+
+        // An amendment's grid check still expects the lines plus the difference.
+        List<com.datagami.rentaxis.api.dto.lease.LeaseLineInput> same = tx.execute(s -> leaseService.getLines(id))
+                .stream().map(l -> new com.datagami.rentaxis.api.dto.lease.LeaseLineInput(l.chargeTypeId(), null,
+                        l.grossAmount(), l.discountAmount(),
+                        (l.narration() == null ? "" : l.narration() + " ") + "(corrected)", l.vatApplicable(),
+                        l.creditAccountId(), l.periodStart(), l.periodEnd(), l.addendumId()))
+                .toList();
+        tx.executeWithoutResult(s -> leasePosting.amendLines(id, same, "Narration correction"));
+        assertAcceptedDifference("101", "38000", "-100");
+    }
+
+    /**
+     * #556 review I1: the same draft, but staff correct the short cheque (9,400 back to
+     * 9,500) as they number the generated rows. The grid now collects the contract, so
+     * the imported difference is dropped and the post neither refuses nor keeps it.
+     */
+    @Test
+    void anImportedDraftWhoseChequeStaffCorrect_dropsTheDifferenceAndPosts() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.saveRows(id, staffGrid(id, "9400", "9500")));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .isNull());
+        tx.executeWithoutResult(s -> leasePosting.post(id));
+        tx.executeWithoutResult(s -> {
+            Lease lease = leases.findById(id).orElseThrow();
+            assertThat(lease.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(cheques.findByLease_IdOrderBySeqNoAsc(id).stream().map(Cheque::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("42800");
+            assertTrialBalanceBalances();
+        });
+        assertThat(settlements.statement(id).receivableBalance()).isEqualByComparingTo("0");
+    }
+
+    /** #556 review I1: regenerating the grid from the lines drops the imported difference too. */
+    @Test
+    void regeneratingAnImportedDraftsGrid_dropsTheDifference() throws Exception {
+        UUID id = draft101WithDifference();
+        tx.executeWithoutResult(s -> chequeGeneration.generate(id,
+                new com.datagami.rentaxis.api.dto.lease.GenerateChequesRequest(4, nextMonth(),
+                        com.datagami.rentaxis.domain.entity.enums.InstallmentDistribution.LAST_LARGER, null, null,
+                        false, null)));
+        tx.executeWithoutResult(s -> assertThat(leases.findById(id).orElseThrow().getAcceptedChequeDifference())
+                .isNull());
+    }
+
+    private UUID draft101WithDifference() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        // 101's first cheque 9,500 → 9,400.
+        wb.getSheet("Cheques").getRow(1).getCell(8).setCellValue("9400");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        return tx.execute(s -> {
+            Lease l101 = leasesByUnit().get("101");
+            assertThat(l101.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+            assertThat(l101.getAcceptedChequeDifference()).isEqualByComparingTo("-100");
+            return l101.getId();
+        });
+    }
+
+    /**
+     * The grid as the cheque screen sends it back: each row as listed, the generated
+     * (unnumbered) ones given a number and MICR pair, and a row of {@code from} changed
+     * to {@code to} when given.
+     */
+    private List<com.datagami.rentaxis.api.dto.lease.ChequeRowInput> staffGrid(UUID leaseId, String from, String to) {
+        boolean[] changed = {false};
+        return chequeGeneration.list(leaseId).stream().map(c -> {
+            boolean generated = c.chequeNumber() == null;
+            BigDecimal amount = c.amount();
+            if (from != null && !changed[0] && amount.compareTo(new BigDecimal(from)) == 0) {
+                amount = new BigDecimal(to);
+                changed[0] = true;
+            }
+            return new com.datagami.rentaxis.api.dto.lease.ChequeRowInput(c.id(), c.seqNo(), c.postingDate(),
+                    generated ? "TA-GEN-" + c.seqNo() : c.chequeNumber(), c.chequeDate(), c.payeeBank(),
+                    c.payerName(), c.debitAccountId(), amount, c.narration(), c.mode(), c.vatAmount(), c.rowKind(),
+                    generated ? "0101234567001" : c.draweeAccountNo(), generated ? "302620122" : c.routingNumber());
+        }).toList();
+    }
+
     /** The lease posted at its typed rent, kept {@code difference}, and its receivable is minus it. */
     private void assertAcceptedDifference(String unit, String rent, String difference) {
         UUID leaseId = tx.execute(s -> {
@@ -784,6 +882,81 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             assertThat(byUnit.get("A3").getPaymentTerms()).as("two rent instalments").isEqualTo(2);
             assertTrialBalanceBalances();
         });
+    }
+
+    /**
+     * #556 review M1/M2, on one workbook:
+     * <ul>
+     *   <li>D1: rent 4 x 15,000 and a 15,000 deposit cheque "DEPOSIT-CHQ", InstallmentNo 5,
+     *       dated the start date like rent cheque 1. The deposit is that cheque, not rent 1.</li>
+     *   <li>D2: rent 60,000, deposit 5,000 (blank method), rows of 62,600 with none of
+     *       5,000. Rent and a credit of 2,600 — the deposit is the generated row, not
+     *       "in the sheet and 2,400 short".</li>
+     * </ul>
+     */
+    @Test
+    void aDepositChequeLikeARentCheque_andAnInexactSheetWithNoDepositRow() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate start = nextMonth();
+        addRow(wb.getSheet("Properties"), "Tower A", "", "DUBAI", "Test Street", "RESIDENTIAL", "");
+        for (String u : List.of("D1", "D2")) {
+            addRow(wb.getSheet("Units"), "Tower A", "", u, "BHK1", "760", "60000");
+            addRow(wb.getSheet("Renters"), "Test Tenant " + u, "", "test-" + u.toLowerCase() + "@example.com",
+                    "+97150123" + (4200 + u.charAt(1)));
+        }
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D1", "test-d1@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "15000", "4", "CHEQUE", "", "", "", "",
+                "", "", "", "", "CHEQUE", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 4; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 3L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D1", "test-d1@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D1-" + n, "FAB", "15000", "CHEQUE", "302620122", "0101234567001");
+        }
+        addRow(wb.getSheet("Cheques"), "Tower A", "D1", "test-d1@example.com", "5", start.toString(),
+                start.toString(), "DEPOSIT-CHQ", "FAB", "15000", "CHEQUE", "302620122", "0101234567001");
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D2", "test-d2@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "5000", "2", "CHEQUE", "", "", "", "",
+                "", "", "", "", "", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 2; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 6L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D2", "test-d2@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D2-" + n, "FAB", "31300", "CHEQUE", "302620122", "0101234567001");
+        }
+
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains("difference 2,600.00 over");
+        UUID d2 = tx.execute(s -> {
+            Map<String, Lease> byUnit = leasesByUnit();
+            Lease d1 = byUnit.get("D1");
+            assertThat(d1.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(d1.getAcceptedChequeDifference()).isNull();
+            List<Cheque> grid1 = cheques.findByLease_IdOrderBySeqNoAsc(d1.getId());
+            assertThat(grid1).hasSize(5);
+            assertThat(grid1).filteredOn(c -> "DEPOSIT-CHQ".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> assertThat(c.getRowKind())
+                            .isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT));
+            assertThat(grid1).filteredOn(c -> "TA-D1-1".equals(c.getChequeNumber())).singleElement()
+                    .satisfies(c -> {
+                        assertThat(c.getRowKind()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT);
+                        assertThat(c.getNarration()).isEqualTo("Rent - 1st Installment");
+                    });
+
+            Lease lease2 = byUnit.get("D2");
+            assertThat(lease2.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(lease2.getAcceptedChequeDifference()).isEqualByComparingTo("2600");
+            List<Cheque> grid2 = cheques.findByLease_IdOrderBySeqNoAsc(lease2.getId());
+            assertThat(kindTotal(grid2, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT))
+                    .isEqualByComparingTo("62600");
+            assertThat(grid2).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("5000");
+                        assertThat(c.getChequeNumber()).as("generated, not a sheet row").isNull();
+                    });
+            assertTrialBalanceBalances();
+            return lease2.getId();
+        });
+        assertThat(settlements.statement(d2).receivableBalance()).isEqualByComparingTo("-2600");
     }
 
     /**
