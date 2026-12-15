@@ -50,6 +50,7 @@ const NEW_DESTINATIONS: Record<string, string> = {
     "/dashboard/finance/reports/lease-dump": "/dashboard/leases",
     // Rent Roll lists the occupied units and their contracts, under the same gate (canViewLeases).
     "/dashboard/finance/reports/rent-roll": "/dashboard/leases",
+    "/dashboard/finance/reports/non-renewal": "/dashboard/leases",
     // Advance Paid lists the advances the payables aging and the vendor pages already show (canManagePayables).
     "/dashboard/finance/payables/advances": "/dashboard/finance/payables/payment-runs",
     // Supplier Ledger reads one vendor's payable leaf, which the vendor page's statement already prints (canManagePayables).

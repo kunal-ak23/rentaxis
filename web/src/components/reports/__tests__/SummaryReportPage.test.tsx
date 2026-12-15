@@ -39,6 +39,7 @@ describe("summary reports", () => {
             "tenant-outstanding": "tenant-outstanding", "ar-ageing": "ar-ageing", "unit-receivables": "unit-receivables",
             "cheque-bounces": "cheque-bounces", "advances-paid": "advances-paid", "revenue-recognition": "revenue-recognition",
             "lease-dump": "lease-dump", "supplier-ledger": "supplier-ledger", "rent-roll": "rent-roll",
+            "non-renewal": "non-renewal",
         };
         for (const key of Object.keys(SUMMARY_REPORTS)) {
             const entry = REPORT_CATALOG.find(r => r.key === backendKey[key]);
@@ -280,6 +281,51 @@ describe("summary reports", () => {
             role.current = "TENANT_USER";
             global.fetch = vi.fn() as typeof fetch;
             render(<SummaryReportPage report="rent-roll" />);
+            expect(global.fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("Non-renewal", () => {
+        it("is open to the lease readers, a property manager included, in every format", () => {
+            const entry = REPORT_CATALOG.find(r => r.key === "non-renewal")!;
+            expect(entry.permission).toBe("canViewLeases");
+            expect(entry.pmScoped).toBe(true);
+            expect(entry.formats).toEqual(["xlsx", "pdf", "csv"]);
+            expect(entry.href).toBe("/dashboard/finance/reports/non-renewal");
+        });
+
+        it("runs this month and the five after it by default, and reads months, building and tower from the address", () => {
+            const cfg = SUMMARY_REPORTS["non-renewal"];
+            expect(readSummaryQuery(new URLSearchParams(""), cfg, "2026-12-15")).toEqual({ from: "2026-12", to: "2027-05" });
+            expect(readSummaryQuery(new URLSearchParams("from=2027-02&propertyId=p1&buildingId=t1"), cfg, "2026-12-15"))
+                .toEqual({ from: "2027-02", to: "2027-07", propertyId: "p1", buildingId: "t1" });
+            expect(readSummaryQuery(new URLSearchParams("from=junk&to=2027-03"), cfg, "2026-12-15"))
+                .toEqual({ from: "2026-12", to: "2027-03" });
+            expect(summaryReportsApi.fileUrl("non-renewal", "xlsx", { from: "2027-02", to: "2027-03", propertyId: "p1" }, "ar", ["reason"]))
+                .toBe("/api/proxy/v1/finance/reports/non-renewal.xlsx?from=2027-02&to=2027-03&propertyId=p1&hide=reason&lang=ar");
+        });
+
+        it("loads at once on the default months and asks again with the months picked", async () => {
+            const calls: string[] = [];
+            global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+                calls.push(String(url));
+                const body = String(url).includes("/v1/buildings/property/") ? [] : grid;
+                return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+            }) as typeof fetch;
+            render(<SummaryReportPage report="non-renewal" />);
+            await waitFor(() => expect(screen.getAllByTestId("grid-row").length).toBeGreaterThan(0));
+            expect(calls[0]).toMatch(/^\/api\/proxy\/v1\/finance\/reports\/non-renewal\?from=\d{4}-\d{2}&to=\d{4}-\d{2}&page=0&lang=en$/);
+            fireEvent.change(screen.getByTestId("summary-from-month"), { target: { value: "2027-02" } });
+            fireEvent.change(screen.getByTestId("summary-to-month"), { target: { value: "2027-04" } });
+            fireEvent.click(screen.getByTestId("summary-apply"));
+            await waitFor(() => expect(calls.filter(c => c.includes("/finance/reports/non-renewal"))).toHaveLength(2));
+            expect(calls.filter(c => c.includes("/finance/reports/non-renewal"))[1]).toContain("from=2027-02&to=2027-04");
+        });
+
+        it("refuses a role that cannot read contracts, and asks the server nothing", () => {
+            role.current = "TENANT_USER";
+            global.fetch = vi.fn() as typeof fetch;
+            render(<SummaryReportPage report="non-renewal" />);
             expect(global.fetch).not.toHaveBeenCalled();
         });
     });

@@ -68,6 +68,9 @@ export const REPORT_CATALOG: ReportEntry[] = [
     // One row per occupied unit on a day (client accountant, 14 Dec 2026). A property manager sees their own buildings.
     entry("rent-roll", "registers", { ns: "Reports", key: "rentRoll" }, "descRentRoll", `${F}/reports/rent-roll`,
         "canViewLeases", ["xlsx", "pdf", "csv"], true, { group: "reports", testId: "sidebar-rent-roll" }),
+    // Contracts not being renewed, building-wise and month-wise (the client, 15 Dec 2026). A property manager sees their own buildings.
+    entry("non-renewal", "registers", { ns: "Reports", key: "nonRenewal" }, "descNonRenewal", `${F}/reports/non-renewal`,
+        "canViewLeases", ["xlsx", "pdf", "csv"], true, { group: "reports", testId: "sidebar-non-renewal" }),
     entry("trial-balance", "registers", { ns: "Ledger", key: "trialBalance" }, "descTrialBalance", `${F}/trial-balance`,
         "canAccessFinance", ["csv"], false, { group: "reports", testId: "sidebar-trial-balance" }),
     entry("company-pl", "final", { ns: "PropertyReports", key: "companyPl" }, "descCompanyPl", `${F}/reports/company-pl`,
