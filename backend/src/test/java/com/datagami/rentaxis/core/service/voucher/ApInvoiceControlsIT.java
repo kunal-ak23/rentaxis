@@ -282,6 +282,51 @@ class ApInvoiceControlsIT extends AbstractPostgresIT {
                 .isEqualTo("voucher.duplicateInvoice");
     }
 
+    /** A posted pest invoice grandfathered into PC-7001, whose protected original is voided: it alone holds the number. */
+    private Voucher loneGrandfatheredHolder() {
+        Voucher original = pisr(pest, "PC-7001", AUG_1, line(pestP1, "100.00", "0", p1));
+        Voucher holder = pisr(pest, "PC-7001-X", AUG_1, line(pestP1, "300.00", "0", p1));
+        jdbc.update("update vouchers set invoice_number = 'PC-7001', invoice_no_norm = 'PC7001',"
+                + " duplicate_grandfathered = true where id = ?", holder.getId());
+        vouchers.voidVoucher(original.getId(), AUG_15, "entered twice");
+        return holder;
+    }
+
+    /**
+     * PR #547 round 2: the in-place exemption is for an amendment of a holder of
+     * the number. Another vendor's invoice amended into this vendor's number is a
+     * new holder, refused against the grandfathered one.
+     */
+    @Test
+    void anotherVendorsInvoiceAmendedIntoTheNumberIsRefusedAgainstTheGrandfatheredHolder() {
+        Voucher holder = loneGrandfatheredHolder();
+        Voucher other = pisr(lifts, "LM-7001", AUG_1, line(pestP1, "50.00", "0", p1));
+
+        assertThatThrownBy(() -> vouchers.amend(other.getId(), AUG_15, "wrong supplier",
+                pisrInput(pest, "PC-7001", AUG_1, line(pestP1, "50.00", "0", p1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("is already posted as " + holder.getVoucherNumber())
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("voucher.duplicateInvoice");
+    }
+
+    /**
+     * PR #547 round 2: one of this vendor's invoices under another number,
+     * renumbered into the grandfathered holder's number, is refused too.
+     */
+    @Test
+    void anotherInvoiceOfTheVendorRenumberedIntoTheNumberIsRefusedAgainstTheGrandfatheredHolder() {
+        Voucher holder = loneGrandfatheredHolder();
+        Voucher other = pisr(pest, "PC-7002", AUG_1, line(pestP1, "60.00", "0", p1));
+
+        assertThatThrownBy(() -> vouchers.amend(other.getId(), AUG_15, "renumber",
+                pisrInput(pest, "PC-7001", AUG_1, line(pestP1, "60.00", "0", p1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("is already posted as " + holder.getVoucherNumber())
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("voucher.duplicateInvoice");
+    }
+
     // ------------------------------------------------------------------ 2. building / Common coding
 
     @Test
