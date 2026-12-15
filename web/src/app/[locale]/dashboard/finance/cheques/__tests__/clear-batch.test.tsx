@@ -100,11 +100,37 @@ async function filterToDeposited() {
 }
 
 describe("Cheque register batch clear (#57)", () => {
-    it("offers no row checkboxes unless the register is filtered to Deposited", async () => {
+    it("offers no row checkboxes under another status filter", async () => {
         render(withIntl(<ChequeRegisterPage />));
         await screen.findByTestId("cheque-row-c1");
-        expect(screen.queryByTestId("clear-batch-select-c1")).toBeNull();
+        list.mockResolvedValue(page(ROWS.map(c => ({ ...c, status: "CLEARED" as const }))));
+        fireEvent.change(screen.getByTestId("cheque-status-filter"), { target: { value: "CLEARED" } });
+        fireEvent.click(screen.getByTestId("cheque-filter-apply"));
+        await waitFor(() => expect(screen.queryByTestId("clear-batch-select-c1")).toBeNull());
         expect(screen.queryByTestId("clear-batch-open")).toBeNull();
+    });
+
+    it("clears the ticked deposited rows of the unfiltered register; other rows cannot be ticked (14 Dec 2026)", async () => {
+        list.mockResolvedValue(page([
+            ROWS[0],
+            cheque({ id: "c4", seqNo: 4, chequeNumber: "700104", status: "CLEARED", clearedAt: "2026-06-05" }),
+            cheque({ id: "c5", seqNo: 5, chequeNumber: "700105", status: "REGISTERED", depositedAt: null }),
+            ROWS[2],
+        ]));
+        clearBatch.mockResolvedValue([]);
+        render(withIntl(<ChequeRegisterPage />));
+        await screen.findByTestId("clear-batch-open");
+        expect(screen.getByTestId("clear-batch-select-c4")).toBeDisabled();
+        expect(screen.getByTestId("clear-batch-select-c5")).toBeDisabled();
+        // Select-all takes the deposited rows only.
+        fireEvent.click(screen.getByTestId("clear-batch-select-all"));
+        expect(screen.getByTestId("clear-batch-open")).toHaveTextContent(`${en.Cheques.clearBatch} (2)`);
+        expect(screen.getByTestId("clear-batch-selected-total")).toHaveTextContent("33,500.00");
+        fireEvent.click(screen.getByTestId("clear-batch-open"));
+        fireEvent.change(await screen.findByTestId("clear-batch-date"), { target: { value: "2026-07-08" } });
+        fireEvent.click(screen.getByTestId("clear-batch-confirm"));
+        await waitFor(() => expect(clearBatch).toHaveBeenCalledTimes(1));
+        expect(clearBatch.mock.calls[0][0]).toMatchObject({ chequeIds: ["c1", "c3"], clearingDate: "2026-07-08" });
     });
 
     it("clears exactly the ticked ids with the chosen date and narration", async () => {

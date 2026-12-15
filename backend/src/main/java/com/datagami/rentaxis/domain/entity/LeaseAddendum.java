@@ -71,6 +71,15 @@ public class LeaseAddendum extends BaseTenantEntity {
     @Column(name = "excess", length = 12)
     private String excess;
 
+    /**
+     * Client ask 14 Dec 2026 (changeset 225): the difference between the addendum's
+     * cheques and its charge (cheques minus charge, signed) that the user confirmed.
+     * Null when they matched. A later amendment of the lease's lines adds it to the
+     * amount its grid must total.
+     */
+    @Column(name = "accepted_cheque_difference", precision = 14, scale = 2)
+    private BigDecimal acceptedChequeDifference;
+
     public static final String KIND_CHARGE = "CHARGE";
     public static final String KIND_CREDIT = "CREDIT";
 }

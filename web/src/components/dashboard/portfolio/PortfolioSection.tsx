@@ -98,18 +98,18 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
         );
     }
 
-    const selectCls = "w-full bg-surface border border-border rounded-[var(--radius)] px-3 py-2 text-[13px] text-foreground focus:ring-2 focus:ring-[var(--gold-500)]/30 focus:outline-none";
-    const labelCls = "block text-[11.5px] font-medium text-[var(--ink-500)] mb-1.5";
+    const selectCls = "w-full bg-surface border border-border rounded-[var(--radius)] px-2.5 py-1.5 text-[12.5px] text-foreground focus:ring-2 focus:ring-[var(--gold-500)]/30 focus:outline-none";
+    const labelCls = "block text-[11px] font-medium text-[var(--ink-500)] mb-1";
 
     return (
         <>
             <section id="unit-status" data-testid="portfolio-buildings" aria-labelledby="portfolio-buildings-title"
-                className="scroll-mt-6 grid gap-4 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
-                <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-4 shadow-[var(--shadow-sm)]" data-testid="portfolio-filters">
-                    <h3 className="flex items-center gap-2 text-[13px] font-semibold text-foreground mb-3">
+                className="scroll-mt-6 grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)] items-start">
+                <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-3.5 shadow-[var(--shadow-sm)]" data-testid="portfolio-filters">
+                    <h3 className="flex items-center gap-2 text-[13px] font-semibold text-foreground mb-2">
                         <Filter size={14} className="text-[var(--gold-600)]" aria-hidden /> {t("filters")}
                     </h3>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
                         <label className="block min-w-0">
                             <span className={labelCls}>{t("building")}</span>
                             <select data-testid="portfolio-filter-building" className={selectCls} value={selectedId} onChange={e => pick(e.target.value)}>
@@ -145,15 +145,15 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
                     </div>
                     <button type="button" data-testid="portfolio-refresh"
                         onClick={() => { setPage(0); setReload(r => r + 1); onRefresh(); }}
-                        className="mt-4 w-full inline-flex items-center justify-center gap-2 h-9 rounded-[var(--radius)] bg-[var(--ink-900)] text-white text-[12.5px] font-semibold hover:opacity-90 cursor-pointer">
+                        className="mt-3 w-full inline-flex items-center justify-center gap-2 h-8 rounded-[var(--radius)] bg-[var(--ink-900)] text-white text-[12.5px] font-semibold hover:opacity-90 cursor-pointer">
                         <RefreshCw size={13} aria-hidden /> {t("refresh")}
                     </button>
                 </div>
 
-                <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-4 sm:p-5 shadow-[var(--shadow-sm)] min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-3.5 shadow-[var(--shadow-sm)] min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                         <div className="min-w-0">
-                            <h2 id="portfolio-buildings-title" className="font-serif text-[20px] font-semibold text-foreground">
+                            <h2 id="portfolio-buildings-title" className="font-serif text-[18px] font-semibold text-foreground">
                                 {t("ourBuildings")} <span className="text-[var(--ink-400)] font-sans text-[14px] font-medium"><bdi dir="ltr">({properties.length})</bdi></span>
                             </h2>
                             <p className="text-[12px] text-[var(--ink-500)]">{t("buildingsSubtitle")}</p>
@@ -182,14 +182,14 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
                                             onClick={() => pick(p.id)}
                                             aria-label={t("tileLabel", { name: propertyName(p, locale), percent: pct, units: p.totalUnits })}
                                             className={cn(
-                                                "group w-full h-full text-start rounded-[var(--radius)] border p-3 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold-500)]",
+                                                "group w-full h-full text-start rounded-[var(--radius)] border p-2.5 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold-500)]",
                                                 on ? "bg-[var(--ink-900)] border-[var(--ink-900)] text-white shadow-[var(--shadow)]"
                                                     : "bg-surface border-border hover:border-[var(--gold-500)] hover:shadow-[var(--shadow-sm)]",
                                             )}>
                                             <span className="flex items-start gap-2">
-                                                <span className={cn("shrink-0 grid place-items-center w-7 h-7 rounded-full",
+                                                <span className={cn("shrink-0 grid place-items-center w-6 h-6 rounded-full",
                                                     on ? "bg-[var(--gold-500)] text-[var(--ink-900)]" : "bg-[var(--sand-100)] text-[var(--ink-700)]")}>
-                                                    <Building2 size={14} aria-hidden />
+                                                    <Building2 size={12} aria-hidden />
                                                 </span>
                                                 <span className="min-w-0">
                                                     <span className="block text-[12.5px] font-semibold leading-tight line-clamp-2 break-words" title={propertyName(p, locale)}>{propertyName(p, locale)}</span>
@@ -198,7 +198,7 @@ export default function PortfolioSection({ properties, canOpenProperty, onRefres
                                                     </span>
                                                 </span>
                                             </span>
-                                            <span className="block mt-2.5">
+                                            <span className="block mt-2">
                                                 <span className={cn("block text-[11.5px] font-semibold", on ? "text-[var(--gold-400)]" : "text-[var(--green-600)]")}>
                                                     {t("occupiedPct", { percent: pct })}
                                                 </span>

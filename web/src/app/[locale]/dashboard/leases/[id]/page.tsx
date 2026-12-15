@@ -696,6 +696,13 @@ export default function LeaseDetailPage() {
                             >
                                 {t(`leaseStatus.${lease.status}`)}
                             </span>
+                            {/* Client ask 14 Dec 2026: a terminated contract says when, whether or not notice was given. */}
+                            {lease.terminatedOn && (
+                                <span data-testid="lease-terminated-on" className="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-error/10 text-error border border-error/20">
+                                    {t(lease.terminatedOn > businessTodayIso() ? "terminatesOnChip" : "terminatedOnChip",
+                                        { date: fmtIsoDate(lease.terminatedOn, locale) })}
+                                </span>
+                            )}
                             {lease.status === "PENDING_SIGNATURE" && lease.renterAcceptedAt && (
                                 // #79: an accountant has to see the renter has signed
                                 // before posting; the status alone does not say so.
@@ -866,6 +873,9 @@ export default function LeaseDetailPage() {
                 <div className="bg-surface border border-border rounded-[var(--radius-lg)] p-5 grid grid-cols-2 md:grid-cols-5 gap-4">
                     <Ribbon label={t("startDate")} value={fmtIsoDate(lease.startDate, locale)} />
                     <Ribbon label={t("endDate")} value={fmtIsoDate(lease.endDate, locale)} />
+                    {lease.terminatedOn && (
+                        <Ribbon label={t("terminationDate")} testId="lease-ribbon-terminated-on" value={fmtIsoDate(lease.terminatedOn, locale)} />
+                    )}
                     {/* QA-16: the contract value leaves the refundable deposit out (it is held, not earned). */}
                     <Ribbon label={t("contractValue")} value={fmtAmount(lease.contractValue ?? round2(totals.net - totals.deposit))} />
                     <Ribbon label={t("contractValueInclVat")} value={fmtAmount(totals.contractInclVat)} />
@@ -1041,6 +1051,7 @@ export default function LeaseDetailPage() {
                                 {posted && canCheques && <ContractReceiptButton leaseId={leaseId} />}
                                 <ChequeGrid
                                     cheques={cheques}
+                                    leaseId={leaseId}
                                     editable={drafting && canCheques && !readOnly}
                                     onChange={setCheques}
                                     onGenerate={req => runCheques(() => leaseApi.generateCheques(leaseId, req, lease.version))}

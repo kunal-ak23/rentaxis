@@ -187,6 +187,7 @@ export default function ExtendLeaseDialog({ open, lease, chargeTypes, onClose, o
                         propertyId={lease.propertyId}
                         expectedTotal={totals.inclVat}
                         testIdPrefix="extend"
+                        leaseId={lease.id}
                     />
                 </section>
 

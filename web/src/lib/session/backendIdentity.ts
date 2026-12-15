@@ -1,5 +1,6 @@
 import type { JWT } from "next-auth/jwt";
 import { NextResponse } from "next/server";
+import { isIdleExpired, serverIdleMs } from "./idle";
 import {
     MUTATING_METHODS,
     NO_ORG,
@@ -38,6 +39,10 @@ export function resolveBackendIdentity(args: {
     // account gone (or deactivated). Refuse it rather than forwarding the stale
     // identity.
     if (token.revoked === true) return { kind: "session-ended", body: "Session revoked" };
+
+    // Idle timeout (PR F): the cookie is only re-issued when the jwt callback
+    // runs, so a token that went quiet is judged here by its own stamp.
+    if (isIdleExpired(token, serverIdleMs())) return { kind: "session-ended", body: "Session idle" };
 
     const headers: Record<string, string> = {};
     if (args.internalProxySecret) {

@@ -226,6 +226,46 @@ class BankRecDraweeIT extends AbstractPostgresIT {
                 .singleElement().extracting(BankRecDTOs.BookItem::draweeAccountNo).isEqualTo(PAYER_B);
     }
 
+    /**
+     * PR #548 review r1 I2 (the reviewer's probe): a deposit may now predate the row's
+     * PDR, so a statement line dated between the deposit and the PDR must not be
+     * proposed as the row's clearing (the CRT may not predate the PDR, F14-02). Cheque D
+     * was put on the books on 5 Sep by an added row, deposited on 1 Sep, and a credit for
+     * it appears on 2 Sep: it is not suggested. Cheque A in the same run is suggested and
+     * cleared by clearSuggested, which used to roll back the whole run on D.
+     */
+    @Test
+    void aLineDatedBeforeTheRowWasBookedIsNotSuggestedAndTheRunStillClearsTheOthers() {
+        imports.saveProfile(ei.getId(), draweeProfile());
+        ChequeDTO a = cheque("20000", "100200", "A", PAYER_A);
+        ChequeDTO d = chequeService.addRowToPostedLease(a.leaseId(), new ChequeRowInput(null, null,
+                LocalDate.of(2026, 9, 5), "500600", SEP_1, "Mashreq", null, null, new BigDecimal("7500"),
+                "Added on 5 Sep", com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC)
+                .withMicr(LeaseTestFixtures.ROUTING, "0777888999"));
+        assertThat(jdbc.queryForObject("""
+                select je.entry_date from cheques c join journal_entries je on je.id = c.pdr_journal_id
+                where c.id = ?""", LocalDate.class, d.id())).isEqualTo(LocalDate.of(2026, 9, 5));
+        deposit(SEP_1, a, d);
+        importText("""
+                Date,Narration,Cheque No,Drawee Account,Debit,Credit,Balance
+                02/09/2026,CLG CHQ 100200 RENTER A,100200,0111222333,,"20,000.00","20,000.00"
+                02/09/2026,CLG CHQ 500600 RENTER D,500600,0777888999,,"7,500.00","27,500.00"
+                """);
+
+        matches.autoMatch(ei.getId(), SEP_1, SEP_30);
+        List<BankRecDTOs.ClearSuggestion> suggestions = ws().clearSuggestions();
+        assertThat(suggestions).flatExtracting(BankRecDTOs.ClearSuggestion::chequeIds).doesNotContain(d.id());
+        assertThat(suggestions).filteredOn(x -> x.statementLineId().equals(stmt("CLG CHQ 100200 RENTER A").id()))
+                .singleElement().satisfies(x -> {
+                    assertThat(x.chequeIds()).containsExactly(a.id());
+                    assertThat(x.confidence()).isEqualTo("HIGH");
+                });
+
+        assertThat(actions.clearSuggested(ei.getId(), "HIGH", SEP_1, SEP_30).posted()).isEqualTo(1);
+        assertThat(status(a)).isEqualTo("CLEARED");
+        assertThat(status(d)).isEqualTo("DEPOSITED");
+    }
+
     @Test
     void theClientsFlowDepositStatementMatchPostTheClearingAndGlAgreesWithTheStatement() {
         imports.saveProfile(ei.getId(), draweeProfile());

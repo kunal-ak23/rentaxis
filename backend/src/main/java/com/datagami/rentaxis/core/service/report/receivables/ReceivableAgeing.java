@@ -19,8 +19,9 @@ import java.util.Objects;
  * piece is aged from one of its debit's two days, the {@link Basis}:</p>
  * <ul>
  *   <li>{@link Basis#DUE}: the day it fell due (#508's report): the cheque's date for a line about a cheque;</li>
- *   <li>{@link Basis#INVOICE}: the invoice day: the cheque's date for a line about a cheque (an instalment is
- *       invoiced on its date, so a bounce or a cancellation never makes the debt younger), else the day the debit
+ *   <li>{@link Basis#INVOICE}: the invoice day: the bounce day for a returned cheque (the client, 14 Dec 2026: a
+ *       bounce re-opens the receivable on the day it bounced), the cheque's date for another line about a cheque (an
+ *       instalment is invoiced on its date, so a cancellation never makes the debt younger), else the day the debit
  *       was raised, its journal's entry (document) date.</li>
  * </ul>
  * <p>"Oldest" and "newest" follow the same day, and the age in days (as-of day − that day) falls in one of the
@@ -29,6 +30,7 @@ import java.util.Objects;
  *   <li>{@link Buckets#STANDARD}: Current (0 days or fewer: not late yet), then 1-30, 31-60, 61-90 and 90+;</li>
  *   <li>{@link Buckets#MONTHLY}: 0-30 (a debit not yet due included), 31-60, … 331-360, then over 360 days: the
  *       client's year-end ageing (one column per month back, then "1 year").</li>
+ *   <li>{@link Buckets#NINETY}: 0-30 (a debit not yet due included), 31-60, 61-90, then over 90 days.</li>
  * </ul>
  * <p>A credit balance (the tenant paid ahead) is not late: it sits in the first bucket, negative, so the buckets still
  * add up to the balance. The oldest overdue day is the day of the oldest open piece older than 0 days, or
@@ -39,8 +41,8 @@ public final class ReceivableAgeing {
     /** Which of a debit's two days ages it. */
     public enum Basis {
         /**
-         * The invoice day, the client's "ageing by invoice open": the cheque's date for a line about a cheque, else the
-         * day the debit was raised (its journal's entry date).
+         * The invoice day, the client's "ageing by invoice open": the bounce day for a returned cheque, the cheque's
+         * date for another line about a cheque, else the day the debit was raised (its journal's entry date).
          */
         INVOICE,
         /** The day it fell due (#508's report). */
@@ -54,7 +56,9 @@ public final class ReceivableAgeing {
         /** 0-30 / 31-60 / … / 331-360 / over 360 days. */
         MONTHLY(List.of("m0to30", "m31to60", "m61to90", "m91to120", "m121to150", "m151to180", "m181to210",
                 "m211to240", "m241to270", "m271to300", "m301to330", "m331to360", "m360plus"),
-                30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360);
+                30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360),
+        /** 0-30 / 31-60 / 61-90 / over 90 days: the client's outstanding ageing (14 Dec 2026). */
+        NINETY(List.of("m0to30", "m31to60", "m61to90", "d90plus"), 30, 60, 90);
 
         private final List<String> keys;
         private final int[] upTo;

@@ -11,6 +11,7 @@ import TourProvider from "@/components/tour/TourProvider";
 import HelpFAB from "@/components/help/HelpFAB";
 import { NavShellProvider } from "@/components/nav/NavShellContext";
 import type { UserRole } from "@/lib/rbac";
+import IdleTimeout from "@/components/layout/IdleTimeout";
 import { SessionGuards } from "@/components/layout/SessionGuards";
 import { AccessDeniedState, SelectOrgState } from "@/components/ui/PageStates";
 import { homeRedirect, isDashboardHome, routeDecision } from "@/lib/nav/routeGuard";
@@ -63,8 +64,11 @@ const WORKSPACE_ROLES: ReadonlySet<UserRole> = new Set<UserRole>(["SUPER_ADMIN",
 
 export default function AuthenticatedLayout({
     children,
+    idleMs = 0,
 }: {
     children: React.ReactNode;
+    /** Idle window for staff sessions in ms; 0 (the default) mounts no idle timeout. */
+    idleMs?: number;
 }) {
     const pathname = usePathname();
     const { data: liveSession, status } = useSession();
@@ -140,7 +144,8 @@ export default function AuthenticatedLayout({
 
     // A session being checked (QA-38) with no earlier one to show waits like a
     // first load does, rather than leaving the page blank.
-    if (status === "loading" || (status === "unauthenticated" && !session)) {
+    // Only with no session to show: next-auth also reports "loading" during an update().
+    if ((status === "loading" && !session) || (status === "unauthenticated" && !session)) {
         return (
             <div className="min-h-screen bg-background flex items-center justify-center">
                 <div className="flex flex-col items-center gap-3">
@@ -163,6 +168,10 @@ export default function AuthenticatedLayout({
         : children;
 
     return (
+        <>
+        {/* Shell level, outside SessionGuards' inert wrapper: survives denied/select-org/redirect
+            states and workspace tab remounts, and "Stay signed in" stays clickable under an org notice. */}
+        <IdleTimeout idleMs={idleMs} role={role} />
         <SessionGuards role={session.user?.role} homeTenantId={session.user?.tenantId}>
         <TourProvider role={role} autoStart={decision === "allow"}>
             <NavShellProvider>
@@ -198,5 +207,6 @@ export default function AuthenticatedLayout({
             <HelpFAB />
         </TourProvider>
         </SessionGuards>
+        </>
     );
 }
