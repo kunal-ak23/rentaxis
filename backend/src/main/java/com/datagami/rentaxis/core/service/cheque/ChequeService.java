@@ -2024,25 +2024,39 @@ public class ChequeService {
 
     /**
      * Review r1 (14 Dec PR): a deposit slip may predate the PDR, but not the contract.
-     * The floor is the lease's earliest event date: its contract date, or the tenancy
-     * start if that is earlier.
+     * Hotfix (15 Dec 2026): nor need it wait for the contract when the cheque itself is
+     * dated earlier. A first rent cheque handed over at signing and dated before move-in
+     * is banked on its own date, and a cut-over lease with no contract date has only its
+     * tenancy start to go on. The floor is therefore the earlier of the lease's earliest
+     * event date (contract date, or tenancy start if earlier) and the cheque's own date.
+     * What it still catches is a typo'd year, which falls before both.
      */
     static void requireDepositNotBeforeContract(Cheque cheque, Lease lease, LocalDate date) {
         String problem = depositBeforeContractProblem(cheque, lease, date);
         if (problem != null) {
-            LocalDate floor = lease.earliestEventDate();
+            LocalDate floor = depositFloor(cheque, lease);
             throw new BusinessRuleViolationException(problem + ". Deposit it on or after " + floor.format(DMY) + ".",
                     "cheque.depositBeforeContract",
                     Map.of("row", label(cheque), "date", date.format(DMY), "floor", floor.format(DMY)));
         }
     }
 
-    /** Why this deposit date predates the contract, or null when it does not. */
+    /** The earliest day the cheque can be banked: its contract or its own date, whichever is earlier; null if neither. */
+    static LocalDate depositFloor(Cheque cheque, Lease lease) {
+        LocalDate contract = lease == null ? null : lease.earliestEventDate();
+        LocalDate own = cheque == null ? null : cheque.getChequeDate();
+        if (contract == null) return own;
+        if (own == null) return contract;
+        return own.isBefore(contract) ? own : contract;
+    }
+
+    /** Why this deposit date predates both the contract and the cheque's own date, or null when it does not. */
     static String depositBeforeContractProblem(Cheque cheque, Lease lease, LocalDate date) {
-        LocalDate floor = lease == null ? null : lease.earliestEventDate();
+        LocalDate floor = depositFloor(cheque, lease);
         if (floor == null || date == null || !date.isBefore(floor)) return null;
         return label(cheque) + " cannot be deposited on " + date.format(DMY)
-                + ": its contract starts on " + floor.format(DMY);
+                + ": that is before both its contract and the date on the cheque (the earliest is "
+                + floor.format(DMY) + ")";
     }
 
     /** Why this deposit date is refused by the period lock, or null when it is not. */

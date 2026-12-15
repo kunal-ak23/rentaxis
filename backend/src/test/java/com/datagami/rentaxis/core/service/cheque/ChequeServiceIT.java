@@ -529,8 +529,9 @@ class ChequeServiceIT extends AbstractPostgresIT {
     }
 
     /**
-     * Review r1 M3: a slip may predate the PDR, but not the contract. posted()'s contract
-     * is dated 16/09/2026 and its tenancy starts 02/10/2026; the floor is the earlier.
+     * Review r1 M3: a slip may predate the PDR, but not both the contract and the cheque's
+     * own date (a typo'd year). posted()'s contract is dated 16/09/2026 and its tenancy
+     * starts 02/10/2026; this cheque is dated 16/09/2026 too, so the floor is 16/09/2026.
      */
     @Test
     void depositingBeforeTheContractIsRefused() {
@@ -541,17 +542,41 @@ class ChequeServiceIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE.minusDays(1))))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("its contract starts on 16/09/2026")
+                .hasMessageContaining("before both its contract and the date on the cheque (the earliest is 16/09/2026)")
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode())
                 .isEqualTo("cheque.depositBeforeContract");
         assertThatThrownBy(() -> service.depositBatch(new DepositBatchRequest(
                 List.of(pdc.id()), CONTRACT_DATE.minusDays(1), null)))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("its contract starts on 16/09/2026");
+                .hasMessageContaining("the earliest is 16/09/2026");
         assertThat(reread(pdc.id()).getStatus()).isEqualTo(ChequeStatus.REGISTERED);
 
         assertThat(service.deposit(pdc.id(), ChequeActionRequest.on(CONTRACT_DATE)).status())
                 .isEqualTo(ChequeStatus.DEPOSITED);
+    }
+
+    /**
+     * Hotfix 15 Dec 2026: a cheque dated before the contract and the move-in (a first rent
+     * cheque handed over at signing) is banked on its own date. The floor is the earlier
+     * of the contract and the cheque's date, so only a date before both is refused.
+     */
+    @Test
+    void aChequeDatedBeforeTheContractIsDepositedOnItsOwnDate() {
+        PostLeaseResponse r = posted();
+        UUID leaseId = r.lease().getId();
+        LocalDate ownDate = LocalDate.of(2026, 9, 11);
+        ChequeDTO early = service.addRowToPostedLease(leaseId,
+                row("646407", REPLACE_DATE, ownDate, "1500", ChequeMode.PDC));
+        ChequeDTO inRun = service.addRowToPostedLease(leaseId,
+                row("646408", REPLACE_DATE, ownDate, "1500", ChequeMode.PDC));
+
+        assertThatThrownBy(() -> service.deposit(early.id(), ChequeActionRequest.on(ownDate.minusDays(1))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("the earliest is 11/09/2026");
+        assertThat(service.deposit(early.id(), ChequeActionRequest.on(ownDate)).status())
+                .isEqualTo(ChequeStatus.DEPOSITED);
+        assertThat(service.depositBatch(new DepositBatchRequest(List.of(inRun.id()), ownDate, null)))
+                .extracting(ChequeDTO::status).containsExactly(ChequeStatus.DEPOSITED);
     }
 
     /**
