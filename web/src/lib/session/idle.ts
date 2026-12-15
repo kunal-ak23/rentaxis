@@ -1,0 +1,54 @@
+/**
+ * Idle timeout for the staff web session (PR F, client feedback 14 Dec 2026).
+ *
+ * Browser and server share this file. The browser warns and signs out after
+ * `idleMs` without activity; the server (jwt callback, proxy) refuses a token
+ * whose last reported activity is older than `idleMs` plus a grace period, so
+ * a closed or frozen tab cannot keep the session alive.
+ *
+ * Only staff roles are subject to it. Renters, guards and promoters share the
+ * NextAuth cookie but keep the long session (mobile apps never use it).
+ */
+
+export const DEFAULT_IDLE_MINUTES = 15;
+/** How long before the sign-out the warning appears. */
+export const IDLE_WARNING_MS = 60_000;
+/** Slack the server adds for the client's throttled activity reports. */
+export const IDLE_SERVER_GRACE_MS = 90_000;
+/** The client tells the server about activity at most this often. */
+export const ACTIVITY_REPORT_INTERVAL_MS = 30_000;
+/** localStorage key holding the last activity time (ms since epoch), shared by every tab. */
+export const LAST_ACTIVITY_KEY = "miftah.lastActivityAt";
+
+export const IDLE_ROLES: ReadonlySet<string> = new Set([
+    "SUPER_ADMIN",
+    "TENANT_ADMIN",
+    "PROPERTY_MANAGER",
+    "ACCOUNTANT",
+    "TENANT_USER",
+]);
+
+/** Minutes from SESSION_IDLE_TIMEOUT_MINUTES; blank or invalid is the default, 0 turns it off. */
+export function parseIdleMinutes(raw: string | undefined | null): number {
+    if (raw === undefined || raw === null || raw.trim() === "") return DEFAULT_IDLE_MINUTES;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : DEFAULT_IDLE_MINUTES;
+}
+
+/** Idle window in ms (0 = disabled), read from the server environment at run time. */
+export function serverIdleMs(): number {
+    return parseIdleMinutes(process.env.SESSION_IDLE_TIMEOUT_MINUTES) * 60_000;
+}
+
+/** True when a staff token's last reported activity is older than the idle window plus grace. */
+export function isIdleExpired(
+    token: { role?: unknown; activeAt?: unknown },
+    idleMs: number,
+    now = Date.now(),
+): boolean {
+    if (idleMs <= 0) return false;
+    if (typeof token.role !== "string" || !IDLE_ROLES.has(token.role)) return false;
+    // A token issued before this shipped has no stamp; the jwt callback gives it one.
+    if (typeof token.activeAt !== "number") return false;
+    return now - token.activeAt > idleMs + IDLE_SERVER_GRACE_MS;
+}

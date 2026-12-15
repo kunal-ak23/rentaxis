@@ -5990,6 +5990,11 @@
     "selectContract": "Select a contract",
     "searchContracts": "Unit, tenant, property or Ejari"
   },
+  "IdleTimeout": {
+    "title": "Still there?",
+    "body": "You have been inactive for a while. For your security you will be signed out in {seconds} seconds.",
+    "stay": "Stay signed in"
+  },
   "PageState": {
     "accessDeniedTitle": "Access denied",
     "accessDeniedBody": "You do not have permission to view this page. Ask your organisation admin if you need access.",
