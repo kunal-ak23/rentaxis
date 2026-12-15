@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import {
     periodRange,
     type AllocateBasis,
@@ -49,7 +50,10 @@ export default function PnlControls({
     singleProperty?: boolean;
 }) {
     const t = useTranslations("PropertyReports");
+    const tSafe = useTranslations("SafeDelete");
     const properties = useNameLookup("properties");
+    // A report: archived properties too, marked (changeset 227).
+    const propertyOptions = reportOptionsOf(properties);
     const [draft, setDraft] = useState<PnlControlsValue>(initial);
 
     const setKind = (kind: PeriodKind) => {
@@ -106,7 +110,7 @@ export default function PnlControls({
                         <select id="pnl-property" className={`${field} min-w-[12rem]`} value={draft.propertyIds[0] ?? ""}
                             onChange={e => setDraft({ ...draft, propertyIds: e.target.value ? [e.target.value] : [] })}>
                             <option value="">{t("selectProperty")}</option>
-                            {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                            {propertyOptions.map(p => <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>)}
                         </select>
                     </div>
                 ) : (
@@ -115,13 +119,18 @@ export default function PnlControls({
                             <span className={label + " inline"}>{t("properties")}: </span>
                             {draft.propertyIds.length === 0
                                 ? t("allProperties")
-                                : properties.options.filter(p => draft.propertyIds.includes(p.id)).map(p => p.label).join(", ")}
+                                : propertyOptions.filter(p => draft.propertyIds.includes(p.id)).map(p => optionText(p, tSafe("archived"))).join(", ")}
                         </summary>
                         <div className="absolute z-20 mt-1 max-h-64 overflow-auto bg-surface border border-border rounded-lg shadow-lg p-2 min-w-[14rem]">
-                            {properties.options.map(p => (
+                            {propertyOptions.map(p => (
                                 <label key={p.id} className="flex items-center gap-2 px-2 py-1 text-xs cursor-pointer hover:bg-input rounded">
                                     <input type="checkbox" checked={draft.propertyIds.includes(p.id)} onChange={() => toggleProperty(p.id)} />
-                                    {p.label}
+                                    <bdi>{p.label}</bdi>
+                                    {p.archived && (
+                                        <span data-testid="archived-badge" className="rounded bg-muted/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                                            {tSafe("archived")}
+                                        </span>
+                                    )}
                                 </label>
                             ))}
                         </div>

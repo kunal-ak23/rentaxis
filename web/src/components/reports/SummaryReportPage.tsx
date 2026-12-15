@@ -11,6 +11,7 @@ import { GroupedReportTable } from "@/components/reports/GroupedReportTable";
 import { ReportShell, type ReportState } from "@/components/reports/ReportShell";
 import { useReportQuery } from "@/components/reports/useReportQuery";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import { ApiError } from "@/lib/api/facilities";
 import {
     summaryReportsApi, type AgeingBasis, type AgeingBuckets, type AgeingView, type LeaseState, type ReportGrid,
@@ -242,6 +243,7 @@ function SummaryReport({ report, summary }: {
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
     const allowed = hasPermission(userRole, cfg.permission);
+    const tSafe = useTranslations("SafeDelete");
     const properties = useNameLookup("properties");
     const suppliers = useSuppliers(!!cfg.vendor && allowed);
 
@@ -392,7 +394,7 @@ function SummaryReport({ report, summary }: {
                                     // A tower belongs to one building: a new building drops the tower picked under the last.
                                     onChange={ev => setDraft({ ...draft, propertyId: ev.target.value || undefined, buildingId: undefined })}>
                                     <option value="">{tLedger("selectProperty")}</option>
-                                    {properties.options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                    {reportOptionsOf(properties).map(p => <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>)}
                                 </select>
                             </div>
                         )}
@@ -405,7 +407,7 @@ function SummaryReport({ report, summary }: {
                                     onChange={ev => setDraft({ ...draft, buildingId: ev.target.value || undefined })}>
                                     <option value="">{t("allTowers")}</option>
                                     {towers.map(b => (
-                                        <option key={b.id} value={b.id}>{locale === "ar" && b.nameAr ? b.nameAr : b.nameEn}</option>
+                                        <option key={b.id} value={b.id}>{optionText({ id: b.id, label: (locale === "ar" && b.nameAr ? b.nameAr : b.nameEn) ?? "", archived: !!b.archivedAt }, tSafe("archived"))}</option>
                                     ))}
                                 </select>
                             </div>
@@ -548,19 +550,23 @@ function useSuppliers(enabled: boolean): Supplier[] {
     return rows;
 }
 
-type Tower = { id: string; nameEn: string; nameAr: string | null };
+type Tower = { id: string; nameEn: string; nameAr: string | null; archivedAt?: string | null };
 
-/** The towers of one building for the tower pick (`GET /v1/buildings/property/{id}`), by name; none without a building. */
+/**
+ * The towers of one building for the tower pick (`GET /v1/buildings/property/{id}`), by name; none without a building.
+ * Archived towers too, last (changeset 227): a report on their history must still be runnable.
+ */
 function useTowers(propertyId: string | undefined): Tower[] {
     const [state, setState] = useState<{ propertyId: string; rows: Tower[] } | null>(null);
     useEffect(() => {
         if (!propertyId) return;
         let alive = true;
-        fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}`)
+        fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}?includeArchived=true`)
             .then(r => (r.ok ? r.json() : []))
             .then((data: unknown) => {
                 if (!alive || !Array.isArray(data)) return;
-                const rows = [...(data as Tower[])].sort((a, b) => (a.nameEn ?? "").localeCompare(b.nameEn ?? ""));
+                const rows = [...(data as Tower[])].sort((a, b) =>
+                    Number(!!a.archivedAt) - Number(!!b.archivedAt) || (a.nameEn ?? "").localeCompare(b.nameEn ?? ""));
                 setState({ propertyId, rows });
             })
             .catch(() => {});

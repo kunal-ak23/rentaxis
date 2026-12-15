@@ -127,7 +127,10 @@ function PropertiesPageInner() {
     // built on it) unless asked for. Read through a ref so the tab-visible refresh
     // fetches the list the user is looking at.
     const [archivedParam, setArchivedParam] = useUrlState("archived", "0");
-    const showArchived = archivedParam === "1";
+    // The "Show archived" toggle is the admins' (they archive and unarchive); for anyone
+    // else ?archived=1 is ignored and the list stays live-only.
+    const canSeeArchived = hasPermission(userRole, 'canDeleteProperties');
+    const showArchived = canSeeArchived && archivedParam === "1";
     const showArchivedRef = useRef(showArchived);
     showArchivedRef.current = showArchived;
     const tSafe = useTranslations("SafeDelete");
@@ -570,12 +573,14 @@ function PropertiesPageInner() {
                         />
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
+                    {canSeeArchived && (
                     <label className="flex items-center gap-2 text-xs font-medium text-muted cursor-pointer">
                         <input type="checkbox" data-testid="properties-show-archived" checked={showArchived}
                             onChange={ev => { setArchivedParam(ev.target.checked ? "1" : "0"); setPageParam("1"); }}
                             className="accent-primary" />
                         {tSafe("showArchived")}
                     </label>
+                    )}
                     <div className="flex items-center bg-input rounded-lg p-0.5 border border-border">
                         <button
                             onClick={() => setViewMode("table")}

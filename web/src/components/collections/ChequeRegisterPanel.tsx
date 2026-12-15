@@ -9,6 +9,7 @@ import { Link } from "@/i18n/routing";
 import { Pagination } from "@/components/ui/Pagination";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { useNameLookup } from "@/components/finance/useNameLookup";
+import { optionText, reportOptionsOf } from "@/components/finance/reportOptions";
 import ChequeStatusBadge from "@/components/cheques/ChequeStatusBadge";
 import { daysSince, isAwaitingClearing, isStaleDeposit } from "@/components/cheques/depositedAge";
 import ChequeActionDialog from "@/components/cheques/ChequeActionDialog";
@@ -80,6 +81,7 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
     const allowed = hasPermission(userRole, "canManageCheques");
     const canCancel = hasPermission(userRole, "canCancelCheques");
 
+    const tSafe = useTranslations("SafeDelete");
     const properties = useNameLookup("properties", allowed);
     const searchParams = useSearchParams();
 
@@ -433,8 +435,8 @@ export default function ChequeRegisterPanel({ embedded = false }: { embedded?: b
                             onChange={ev => setDraft({ ...draft, propertyId: ev.target.value })}
                         >
                             <option value="">{tLedger("selectProperty")}</option>
-                            {properties.options.map(p => (
-                                <option key={p.id} value={p.id}>{p.label}</option>
+                            {reportOptionsOf(properties).map(p => (
+                                <option key={p.id} value={p.id}>{optionText(p, tSafe("archived"))}</option>
                             ))}
                         </select>
                     </div>

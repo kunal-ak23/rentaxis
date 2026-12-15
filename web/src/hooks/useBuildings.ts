@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 
-export type Building = { id: string; nameEn?: string | null; nameAr?: string | null };
+export type Building = { id: string; nameEn?: string | null; nameAr?: string | null; archivedAt?: string | null };
 
 /**
  * S16-02: the towers (Buildings) of one property, for the Tower/Building
@@ -9,7 +9,10 @@ export type Building = { id: string; nameEn?: string | null; nameAr?: string | n
  * /buildings/property/{propertyId}`. Empty for a property with no towers, so callers hide the
  * select rather than show a filter with nothing to pick.
  */
-export function useBuildings(propertyId: string | null | undefined) {
+export function useBuildings(propertyId: string | null | undefined, opts: { includeArchived?: boolean } = {}) {
+    // Changeset 227: list filters and edit pickers show live towers only; a report
+    // (e.g. Property P&L "By tower") asks for the archived ones too.
+    const includeArchived = !!opts.includeArchived;
     const locale = useLocale();
     // Tagged by the property it was fetched for:
     // reading it back only when the tag still matches `propertyId` means no
@@ -29,7 +32,7 @@ export function useBuildings(propertyId: string | null | undefined) {
         let alive = true;
         let attempt = 0;
         const load = () => {
-            fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}`)
+            fetch(`/api/proxy/v1/buildings/property/${encodeURIComponent(propertyId)}${includeArchived ? "?includeArchived=true" : ""}`)
                 .then(r => {
                     // A resolved refusal (403 — this role, e.g. ACCOUNTANT, is
                     // not admitted to the endpoint at all — or a 404) is a
@@ -59,7 +62,7 @@ export function useBuildings(propertyId: string | null | undefined) {
         };
         load();
         return () => { alive = false; };
-    }, [propertyId]);
+    }, [propertyId, includeArchived]);
 
     const buildings = loaded !== null && loaded.key === propertyId ? loaded.buildings : [];
     const hasFailed = failed === propertyId;

@@ -76,13 +76,26 @@ export function invalidateNames(kind?: LookupKind) {
     else (Object.keys(cache) as LookupKind[]).forEach(k => (cache[k] = undefined));
 }
 
+export type NameOption = { id: string; label: string; archived?: boolean };
+
 export type NameLookup = {
     /** The display name for an id, or "" when the id is null or not (yet) known. */
     name: (id: string | null | undefined) => string;
-    /** The same rows, locale-resolved and name-sorted, for `<select>` options; archived properties are not offered. */
-    options: { id: string; label: string }[];
+    /**
+     * The same rows, locale-resolved and name-sorted, for the pickers that create or
+     * edit something: archived properties are not offered (changeset 227).
+     */
+    options: NameOption[];
+    /**
+     * For report and ledger filters: every property, archived ones last and flagged
+     * `archived` so the filter can mark them. A report on an archived property's
+     * history must still be runnable.
+     */
+    reportOptions: NameOption[];
     loading: boolean;
 };
+
+
 
 /**
  * `enabled` exists so a page that hides a filter does not pay for its list: the
@@ -116,13 +129,15 @@ export function useNameLookup(kind: LookupKind, enabled = true): NameLookup {
     return useMemo(() => {
         const isAr = locale === "ar";
         const byId = new Map(entries.map(e => [e.id, isAr ? e.ar : e.en]));
-        const options = entries
-            .filter(e => !e.archived)
-            .map(e => ({ id: e.id, label: isAr ? e.ar : e.en }))
+        const sorted = entries
+            .map(e => ({ id: e.id, label: isAr ? e.ar : e.en, archived: !!e.archived }))
             .sort((a, b) => a.label.localeCompare(b.label, locale));
+        const options = sorted.filter(e => !e.archived).map(({ id, label }) => ({ id, label }));
+        const reportOptions = [...options, ...sorted.filter(e => e.archived)];
         return {
             name: (id: string | null | undefined) => (id ? byId.get(id) ?? "" : ""),
             options,
+            reportOptions,
             loading,
         };
     }, [entries, locale, loading]);

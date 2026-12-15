@@ -22,6 +22,8 @@ export interface PortfolioDeleteCheck {
     canDelete: boolean;
     removes: PortfolioCount[];
     blockers: PortfolioBlocker[];
+    /** What stops an archive: `liveContracts`, `draftContracts`. Empty: archive is allowed. */
+    archiveBlockers?: PortfolioCount[];
 }
 
 export interface PortfolioDeleteResult {

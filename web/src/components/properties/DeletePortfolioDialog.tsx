@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -17,7 +17,9 @@ import {
 } from "@/lib/api/portfolioDelete";
 
 const REMOVE_KEYS = new Set(["buildings", "units", "parkingBays", "amenities", "listings", "draftContracts",
-    "draftCheques", "documents", "contacts", "accounts", "assignments", "settings"]);
+    "draftCheques", "documents", "contacts", "accounts", "assignments", "settings",
+    "amenitiesDeactivated", "parkingBaysDeactivated"]);
+const ARCHIVE_BLOCKER_KEYS = new Set(["liveContracts", "draftContracts"]);
 const BLOCKER_KEYS = new Set(["contracts", "journalEntries", "journalLines", "postedAccounts", "accountsInUse",
     "cheques", "invoices", "vatTaxPoints", "vouchers", "settlements", "nocRequests", "contractHistory", "penalties",
     "badDebts", "apOpeningItems", "maintenanceTickets", "meetings", "bookings", "gatePasses", "gateVisitors"]);
@@ -41,13 +43,17 @@ type Busy = "delete" | "archive" | "unarchive" | null;
 /**
  * Safe delete of a property or a building. On open it asks the server what a delete
  * would remove and what blocks it. With nothing blocking, the user types the name to
- * enable "Delete permanently". With blockers, it lists them and offers Archive (a
- * simple confirm: this dialog is the confirmation). An archived row offers Unarchive.
+ * enable "Delete permanently", and Archive is offered beside it. With blockers, it
+ * lists them and offers Archive (a simple confirm: this dialog is the confirmation).
+ * Archive is refused while live or draft contracts use the row, and the dialog says
+ * which. An archived row offers Unarchive. In Arabic the name to type is the Arabic
+ * name when the row has one.
  */
 export function DeletePortfolioDialog({
     kind, id, displayName, open, onClose, onDeleted, onArchivedChange, onToast,
 }: DeletePortfolioDialogProps) {
     const t = useTranslations("SafeDelete");
+    const locale = useLocale();
     const [check, setCheck] = useState<PortfolioDeleteCheck | null>(null);
     const [loadFailed, setLoadFailed] = useState(false);
     const [typed, setTyped] = useState("");
@@ -78,6 +84,21 @@ export function DeletePortfolioDialog({
     const name = displayName || check?.nameEn || "";
     const archived = !!check?.archivedAt;
     const canDelete = !!check?.canDelete;
+    // The name the user types: the one they read in their locale.
+    const confirmName = check ? (locale === "ar" && check.nameAr?.trim() ? check.nameAr : check.nameEn) : "";
+    const archiveBlockers = check?.archiveBlockers ?? [];
+    const archiveBlocked = archiveBlockers.length > 0;
+    const archiveBlockerLabel = (c: PortfolioCount) =>
+        ARCHIVE_BLOCKER_KEYS.has(c.key) ? t(`archiveBlockers.${c.key}` as never, { count: c.count } as never)
+            : `${c.count} ${c.key}`;
+    const archiveBlockedNote = archiveBlocked && !archived && (
+        <div data-testid="portfolio-archive-blocked" className="text-xs text-muted space-y-1">
+            <p>{t("archiveNeedsNoContracts")}</p>
+            <ul className="list-disc ps-5 space-y-0.5">
+                {archiveBlockers.map(c => <li key={c.key}>{archiveBlockerLabel(c)}</li>)}
+            </ul>
+        </div>
+    );
 
     const doDelete = async () => {
         if (!check) return;
@@ -130,12 +151,12 @@ export function DeletePortfolioDialog({
     let onConfirm: () => void = () => {};
     if (check) {
         if (canDelete) {
-            confirmDisabled = !nameMatches(typed, check.nameEn);
+            confirmDisabled = !nameMatches(typed, confirmName);
             onConfirm = doDelete;
         } else {
             confirmText = archived ? t("unarchive") : t("archive");
             destructive = false;
-            confirmDisabled = false;
+            confirmDisabled = !archived && archiveBlocked;
             onConfirm = () => doArchive(archived);
         }
     }
@@ -172,7 +193,7 @@ export function DeletePortfolioDialog({
                             <p className="text-muted">{t("nothingElse")}</p>
                         )}
                         <label className="block text-xs font-semibold text-muted">
-                            {t("typeToConfirm", { name: check.nameEn })}
+                            {t("typeToConfirm", { name: confirmName })}
                             <input
                                 data-testid="portfolio-delete-name"
                                 aria-label={t("typeLabel")}
@@ -183,12 +204,23 @@ export function DeletePortfolioDialog({
                                 className="mt-1.5 w-full bg-input border border-border rounded-lg p-2 text-xs text-foreground focus:ring-2 focus:ring-error/30 focus:outline-none"
                             />
                         </label>
-                        {archived && (
+                        {archived ? (
                             <button type="button" data-testid="portfolio-unarchive-instead" disabled={busy !== null}
                                 onClick={() => doArchive(true)}
                                 className="text-xs font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50">
                                 {t("orUnarchive")}
                             </button>
+                        ) : (
+                            <div className="border-t border-border pt-3 space-y-1.5">
+                                <p className="text-xs text-muted">{t("orArchive")}</p>
+                                {archiveBlocked ? archiveBlockedNote : (
+                                    <button type="button" data-testid="portfolio-archive-instead" disabled={busy !== null}
+                                        onClick={() => doArchive(false)}
+                                        className="text-xs font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50">
+                                        {t("archiveInstead")}
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </div>
                 )}
@@ -204,6 +236,7 @@ export function DeletePortfolioDialog({
                             {archived ? t("alreadyArchived")
                                 : kind === "property" ? t("archiveInsteadProperty") : t("archiveInsteadBuilding")}
                         </p>
+                        {archiveBlockedNote}
                     </div>
                 )}
 

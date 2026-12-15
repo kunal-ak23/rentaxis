@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ChevronDown } from "lucide-react";
 
-type Option = { id: string; label: string };
+/** `archived` (changeset 227): a report filter offers archived properties too, badged. */
+type Option = { id: string; label: string; archived?: boolean };
 
 type Props = {
     id?: string;
@@ -23,6 +24,7 @@ type Props = {
  */
 export default function PropertyMultiSelect({ id, options, value, onChange, className }: Props) {
     const t = useTranslations("Ledger");
+    const tSafe = useTranslations("SafeDelete");
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState("");
     const box = useRef<HTMLDivElement>(null);
@@ -113,6 +115,11 @@ export default function PropertyMultiSelect({ id, options, value, onChange, clas
                                     data-testid={`ledger-property-option-${o.id}`}
                                 />
                                 <bdi>{o.label}</bdi>
+                                {o.archived && (
+                                    <span data-testid="archived-badge" className="ms-auto rounded bg-muted/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                                        {tSafe("archived")}
+                                    </span>
+                                )}
                             </label>
                         ))}
                         {shown.length === 0 && <p className="px-2 py-1 text-xs text-muted">—</p>}

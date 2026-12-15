@@ -13,7 +13,8 @@ vi.mock("@/i18n/routing", () => ({
         <a href={href} {...rest}>{children}</a>
     ),
 }));
-vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: "TENANT_ADMIN" } } }) }));
+const role = { current: "TENANT_ADMIN" };
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { role: role.current } } }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 
 import PropertiesPage from "../page";
@@ -28,6 +29,7 @@ function row(id: string, nameEn: string, archivedAt: string | null = null) {
 const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
 
 afterEach(() => {
+    role.current = "TENANT_ADMIN";
     cleanup();
     vi.restoreAllMocks();
     window.history.replaceState(null, "", "/");
@@ -57,5 +59,20 @@ describe("Properties list — Show archived", () => {
         expect(screen.getAllByTestId("property-archived-badge")).toHaveLength(1);
         expect(screen.getByTestId("property-archived-badge")).toHaveTextContent(en.SafeDelete.archived);
         await waitFor(() => expect(window.location.search).toContain("archived=1"));
+    });
+
+    it("is the admins' toggle: a property manager has none, and ?archived=1 asks for nothing archived", async () => {
+        role.current = "PROPERTY_MANAGER";
+        window.history.replaceState(null, "", "/en/dashboard/properties?archived=1");
+        const urls: string[] = [];
+        global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+            urls.push(String(input));
+            return json([row("p1", "Test Property")]);
+        }) as unknown as typeof fetch;
+
+        render(<NextIntlClientProvider locale="en" messages={en}><PropertiesPage /></NextIntlClientProvider>);
+        await screen.findByText("Test Property");
+        expect(screen.queryByTestId("properties-show-archived")).toBeNull();
+        expect(urls.filter(u => u.startsWith("/api/proxy/v1/properties"))).not.toContain("/api/proxy/v1/properties?includeArchived=true");
     });
 });

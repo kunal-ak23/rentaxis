@@ -136,7 +136,52 @@ describe("DeletePortfolioDialog", () => {
         });
         renderDialog();
         fireEvent.click(await screen.findByText("Archive"));
-        expect(await screen.findByTestId("portfolio-delete-error")).toHaveTextContent("3 live contracts still use it");
+        expect(await screen.findByTestId("portfolio-delete-error")).toHaveTextContent("3 live or draft contracts still use it");
+    });
+
+    it("a deletable row offers Archive too", async () => {
+        const calls = mockApi({
+            "/v1/properties/p1/delete-check": () => ({ status: 200, body: deletable }),
+            "/v1/properties/p1/archive": () => ({ status: 200, body: { ...deletable, archivedAt: "2026-12-15T10:00:00Z" } }),
+        });
+        const { onArchivedChange } = renderDialog();
+        fireEvent.click(await screen.findByTestId("portfolio-archive-instead"));
+        await waitFor(() => expect(onArchivedChange).toHaveBeenCalledWith("2026-12-15T10:00:00Z"));
+        expect(calls.some(c => c.method === "POST" && c.url.endsWith("/v1/properties/p1/archive"))).toBe(true);
+        expect(calls.some(c => c.method === "DELETE")).toBe(false);
+    });
+
+    it("draft or live contracts: Archive is not offered, and the dialog says why", async () => {
+        const archiveBlockers = [{ key: "draftContracts", count: 2 }];
+        mockApi({ "/v1/properties/p1/delete-check": () => ({ status: 200, body: { ...deletable, archiveBlockers } }) });
+        renderDialog();
+        expect(await screen.findByText("2 draft contracts: delete them first")).toBeInTheDocument();
+        expect(screen.queryByTestId("portfolio-archive-instead")).not.toBeInTheDocument();
+        cleanup();
+
+        mockApi({ "/v1/properties/p1/delete-check": () => ({ status: 200, body: { ...blocked,
+            archiveBlockers: [{ key: "liveContracts", count: 1 }] } }) });
+        renderDialog();
+        expect(await screen.findByText("1 live contract: terminate or close it")).toBeInTheDocument();
+        expect(screen.getByTestId("portfolio-delete-confirm")).toBeDisabled();
+    });
+
+    it("says which amenities and bays a tower delete deactivates", async () => {
+        mockApi({ "/v1/buildings/b1/delete-check": () => ({ status: 200, body: { ...deletable, entityType: "BUILDING", id: "b1",
+            nameEn: "Tower A", removes: [{ key: "amenitiesDeactivated", count: 2 }, { key: "parkingBaysDeactivated", count: 1 }] } }) });
+        renderDialog({ kind: "building", id: "b1", displayName: "Tower A" });
+        expect(await screen.findByText("2 amenities scoped only to this tower will be deactivated")).toBeInTheDocument();
+        expect(screen.getByText("1 parking bay scoped only to this tower will be deactivated")).toBeInTheDocument();
+    });
+
+    it("in Arabic the name to type is the Arabic name", async () => {
+        mockApi({ "/v1/properties/p1/delete-check": () => ({ status: 200, body: deletable }) });
+        renderDialog({ displayName: "عقار تجريبي" }, "ar");
+        const confirm = await screen.findByTestId("portfolio-delete-confirm");
+        fireEvent.change(await screen.findByTestId("portfolio-delete-name"), { target: { value: "Test Property" } });
+        expect(confirm).toBeDisabled();
+        fireEvent.change(screen.getByTestId("portfolio-delete-name"), { target: { value: "عقار تجريبي" } });
+        expect(confirm).toBeEnabled();
     });
 
     it("reads in Arabic", async () => {

@@ -7351,7 +7351,14 @@
     "deleteFailed": "Couldn't delete {name}.",
     "archiveFailed": "Couldn't archive {name}.",
     "unarchiveFailed": "Couldn't unarchive {name}.",
-    "archiveBlocked": "{count, plural, one {# live contract still uses it} other {# live contracts still use it}}. Terminate or close them before archiving.",
+    "archiveBlocked": "{count, plural, one {# live or draft contract still uses it} other {# live or draft contracts still use it}}. Terminate or close the live ones and delete the drafts before archiving.",
+    "archiveInstead": "Archive instead",
+    "orArchive": "Or archive it: an archived row is hidden from lists and pickers, and stays in reports and ledgers.",
+    "archiveNeedsNoContracts": "It can't be archived while contracts use it:",
+    "archiveBlockers": {
+      "liveContracts": "{count, plural, one {# live contract: terminate or close it} other {# live contracts: terminate or close them}}",
+      "draftContracts": "{count, plural, one {# draft contract: delete it first} other {# draft contracts: delete them first}}"
+    },
     "raced": "Something was added since this opened, so it can't be deleted now.",
     "removes": {
       "buildings": "{count, plural, one {# building} other {# buildings}}",
@@ -7365,7 +7372,9 @@
       "contacts": "{count, plural, one {# contact} other {# contacts}}",
       "accounts": "{count, plural, one {# unused ledger account} other {# unused ledger accounts}}",
       "assignments": "{count, plural, one {# staff or promoter assignment} other {# staff and promoter assignments}}",
-      "settings": "{count, plural, one {# setting} other {# settings}}"
+      "settings": "{count, plural, one {# setting} other {# settings}}",
+      "amenitiesDeactivated": "{count, plural, one {# amenity scoped only to this tower will be deactivated} other {# amenities scoped only to this tower will be deactivated}}",
+      "parkingBaysDeactivated": "{count, plural, one {# parking bay scoped only to this tower will be deactivated} other {# parking bays scoped only to this tower will be deactivated}}"
     },
     "blockers": {
       "contracts": "{count, plural, one {# contract that was sent or posted} other {# contracts that were sent or posted}}",
