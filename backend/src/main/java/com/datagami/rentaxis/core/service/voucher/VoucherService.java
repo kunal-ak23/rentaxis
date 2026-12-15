@@ -19,6 +19,7 @@ import com.datagami.rentaxis.domain.entity.enums.AccountRole;
 import com.datagami.rentaxis.domain.entity.enums.AccountType;
 import com.datagami.rentaxis.domain.entity.enums.AccountSubType;
 import com.datagami.rentaxis.domain.entity.enums.JournalSourceType;
+import com.datagami.rentaxis.domain.entity.enums.VoucherLineSplitMode;
 import com.datagami.rentaxis.domain.entity.enums.VoucherPaymentMethod;
 import com.datagami.rentaxis.domain.entity.enums.VoucherStatus;
 import com.datagami.rentaxis.domain.entity.enums.VoucherType;
@@ -92,11 +93,102 @@ public class VoucherService {
      * {@link #validate} tell a deliberate head-office cost from a forgotten property.
      */
     public record VoucherLineInput(UUID accountId, String description, BigDecimal amount,
-                                   BigDecimal vatRate, UUID propertyId, UUID unitId, boolean shared) {
+                                   BigDecimal vatRate, UUID propertyId, UUID unitId, boolean shared,
+                                   VoucherLineSplitMode splitMode, List<SplitInput> splits) {
         public VoucherLineInput(UUID accountId, String description, BigDecimal amount,
                                 BigDecimal vatRate, UUID propertyId, UUID unitId) {
             this(accountId, description, amount, vatRate, propertyId, unitId, false);
         }
+
+        public VoucherLineInput(UUID accountId, String description, BigDecimal amount,
+                                BigDecimal vatRate, UUID propertyId, UUID unitId, boolean shared) {
+            this(accountId, description, amount, vatRate, propertyId, unitId, shared, null, null);
+        }
+
+        /** A "Common" line: the net amount spread across {@code splits}' properties (changeset 222). */
+        public boolean isCommon() {
+            return splitMode != null || (splits != null && !splits.isEmpty());
+        }
+    }
+
+    /**
+     * One property of a "Common" line. {@code amount} is read in AMOUNT mode only;
+     * there the last property's may be null, and it takes what the others leave.
+     */
+    public record SplitInput(UUID propertyId, BigDecimal amount) { }
+
+    /** A property's share of a Common line, as {@link #commonShares} works it out. */
+    public record Share(UUID propertyId, BigDecimal amount) { }
+
+    /**
+     * 14 Dec 2026 meeting (AP item 2): the shares of a "Common" line's net amount.
+     * EQUAL: the amount over the properties, rounded down to the fil, the last
+     * property taking the remainder. AMOUNT: as typed; the last property's amount
+     * may be left out and is then the remainder, and when it is given the shares
+     * must add up to the line. Every share is positive; at least two properties,
+     * none twice.
+     */
+    public static List<Share> commonShares(BigDecimal lineAmount, VoucherLineSplitMode mode, List<SplitInput> splits) {
+        if (mode == null) {
+            throw new BusinessRuleViolationException("A Common line needs a split: equal shares or amounts");
+        }
+        if (splits == null || splits.size() < 2) {
+            throw new BusinessRuleViolationException("A Common line is spread across at least two properties",
+                    "voucher.commonNeedsTwoProperties", Map.of());
+        }
+        Set<UUID> seen = new java.util.HashSet<>();
+        for (SplitInput sp : splits) {
+            if (sp == null || sp.propertyId() == null) {
+                throw new BusinessRuleViolationException("Every property of a Common line must be chosen");
+            }
+            if (!seen.add(sp.propertyId())) {
+                throw new BusinessRuleViolationException("A Common line names each property once",
+                        "voucher.commonPropertyTwice", Map.of());
+            }
+        }
+        BigDecimal total = lineAmount.setScale(2, RoundingMode.HALF_UP);
+        int n = splits.size();
+        List<Share> out = new ArrayList<>(n);
+        BigDecimal given = BigDecimal.ZERO;
+        if (mode == VoucherLineSplitMode.EQUAL) {
+            BigDecimal each = total.divide(BigDecimal.valueOf(n), 2, RoundingMode.DOWN);
+            if (each.signum() <= 0) {
+                throw new BusinessRuleViolationException("The line's " + total.toPlainString()
+                        + " is too small to split equally across " + n + " properties", "voucher.commonSharesSum",
+                        Map.of("shares", "0.00", "amount", total.toPlainString()));
+            }
+            for (int i = 0; i < n - 1; i++) {
+                out.add(new Share(splits.get(i).propertyId(), each));
+                given = given.add(each);
+            }
+        } else {
+            for (int i = 0; i < n - 1; i++) {
+                BigDecimal a = splits.get(i).amount();
+                if (a == null || a.signum() <= 0) {
+                    throw new BusinessRuleViolationException("Every share of a Common line needs an amount greater"
+                            + " than zero", "voucher.commonShareAmount", Map.of());
+                }
+                a = a.setScale(2, RoundingMode.HALF_UP);
+                out.add(new Share(splits.get(i).propertyId(), a));
+                given = given.add(a);
+            }
+        }
+        BigDecimal last = total.subtract(given);
+        BigDecimal typedLast = mode == VoucherLineSplitMode.AMOUNT ? splits.get(n - 1).amount() : null;
+        if (typedLast != null && typedLast.setScale(2, RoundingMode.HALF_UP).compareTo(last) != 0) {
+            throw new BusinessRuleViolationException("The shares of a Common line add up to "
+                    + given.add(typedLast.setScale(2, RoundingMode.HALF_UP)).toPlainString()
+                    + ", not the line's " + total.toPlainString(), "voucher.commonSharesSum",
+                    Map.of("shares", given.add(typedLast.setScale(2, RoundingMode.HALF_UP)).toPlainString(),
+                            "amount", total.toPlainString()));
+        }
+        if (last.signum() <= 0) {
+            throw new BusinessRuleViolationException("The shares of a Common line leave nothing for the last"
+                    + " property; they add up to " + given.toPlainString() + " of " + total.toPlainString(),
+                    "voucher.commonSharesSum", Map.of("shares", given.toPlainString(), "amount", total.toPlainString()));
+        }
+        out.add(new Share(splits.get(n - 1).propertyId(), last));
+        return out;
     }
 
     /**
@@ -406,6 +498,24 @@ public class VoucherService {
         // lines are credits (the expense and, below, the input VAT) and the vendor is debited.
         boolean creditNote = v.getDocType() == VoucherType.PCN;
         for (VoucherLine l : v.getLines()) {
+            if (!l.getSplits().isEmpty()) {
+                // AP item 2: a Common line posts one debit per property share, so each
+                // property's GL and P&L carry its part. Re-summed here against the line
+                // for a row reached some other way than apply().
+                BigDecimal shares = l.getSplits().stream().map(VoucherLineSplit::getAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                if (creditNote || shares.compareTo(l.getAmount()) != 0) {
+                    throw new BusinessRuleViolationException("Line " + l.getLineNo() + "'s property shares add up to "
+                            + shares.toPlainString() + ", not its " + l.getAmount().toPlainString() + "; re-save the draft");
+                }
+                for (VoucherLineSplit sp : l.getSplits()) {
+                    journalLines.add(PostingRequest.dr(l.getAccount().getId(), sp.getAmount())
+                            .withDims(new PostingRequest.Dimensions(sp.getPropertyId(), null, null, null, null))
+                            .withNarration(l.getDescription())
+                            .withOwnProperty());
+                }
+                continue;
+            }
             PostingRequest.Line jl = (creditNote ? PostingRequest.cr(l.getAccount().getId(), l.getAmount())
                     : PostingRequest.dr(l.getAccount().getId(), l.getAmount()))
                     .withDims(new PostingRequest.Dimensions(l.getPropertyId(), l.getUnitId(), null, null, null))
@@ -1226,9 +1336,10 @@ public class VoucherService {
                         + lineAccount.getName() + " is " + lineAccount.getAccountType()
                         + "; a purchase invoice line must be an expense or asset account");
             }
+            if (l.isCommon()) requireCommonLine(in.docType(), l, lineAccount);
             if ((lineAccount.getAccountType() == AccountType.INCOME || lineAccount.getAccountType() == AccountType.EXPENSE)
                     && l.propertyId() == null && in.propertyId() == null && lineAccount.getPropertyId() == null
-                    && !l.shared()) {
+                    && !l.shared() && !l.isCommon()) {
                 throw new BusinessRuleViolationException("Line account " + lineAccount.getCode() + " "
                         + lineAccount.getName() + " " + LINE_PROPERTY_REFUSAL);
             }
@@ -1249,6 +1360,39 @@ public class VoucherService {
         if (in.docType() == VoucherType.PISR) requireSupplierInvoiceRules(in, selfId);
         if (in.settlementId() != null) requireRefundPayment(in);
         requireRefundPayableNamesASettlement(in);
+    }
+
+    /**
+     * 14 Dec 2026 meeting (AP item 2): a "Common" line spreads a purchase invoice
+     * line over several of this tenant's properties. The line itself names no
+     * property or unit (its shares do), and its account is not one bound to a
+     * single property, which would put another building's share on that one's leaf.
+     */
+    private void requireCommonLine(VoucherType docType, VoucherLineInput l, Account lineAccount) {
+        if (docType != VoucherType.PISR) {
+            throw new BusinessRuleViolationException("Only a purchase invoice line can be spread across properties",
+                    "voucher.commonPisrOnly", Map.of());
+        }
+        if (l.propertyId() != null || l.unitId() != null) {
+            throw new BusinessRuleViolationException("A Common line names its properties in the split, not a"
+                    + " property or unit of its own");
+        }
+        if (lineAccount.getPropertyId() != null) {
+            throw new BusinessRuleViolationException("Line account " + lineAccount.getCode() + " "
+                    + lineAccount.getName() + " belongs to one property; a Common line needs an account that is"
+                    + " not tied to a single property", "voucher.commonAccountPropertyBound",
+                    Map.of("account", lineAccount.getCode() + " " + lineAccount.getName()));
+        }
+        commonShares(l.amount(), l.splitMode(), l.splits());
+        List<UUID> ids = l.splits().stream().map(SplitInput::propertyId).toList();
+        Long found = entityManager.createQuery(
+                        "select count(p) from Property p where p.id in :ids and p.tenantId = :t", Long.class)
+                .setParameter("ids", ids)
+                .setParameter("t", TenantContextHolder.getTenantId())
+                .getSingleResult();
+        if (found == null || found.intValue() != ids.size()) {
+            throw new NotFoundException("Property not found");
+        }
     }
 
     /**
@@ -1489,26 +1633,47 @@ public class VoucherService {
      * Spec §2 duplicate guard: one POSTED PISR per vendor and normalised invoice
      * number ({@code ux_vouchers_pisr_invoice} enforces it; this names the
      * existing voucher). The same number from another vendor is a different invoice.
+     *
+     * <p>14 Dec 2026 meeting (AP item 1): the refusal names the invoice already
+     * booked, its document number, date and gross, so the clerk can find it. And a
+     * grandfathered duplicate (changeset 110) holds its number too: once the invoice
+     * the index protects is reversed, the grandfathered one is still a posted
+     * invoice under that number, and a third may not join it.</p>
      */
     private void requireNoPostedDuplicate(Vendor vendor, String invoiceNumber, String norm, UUID selfId) {
         if (norm == null) return;
-        vouchers.findPostedDuplicate(vendor.getId(), norm).stream()
-                .filter(d -> selfId == null || !selfId.equals(d.getId()))
-                .findFirst()
-                .ifPresent(d -> {
-                    throw new BusinessRuleViolationException(invoiceNumber.trim() + " from " + vendor.getNameEn()
-                            + " is already posted as " + d.getVoucherNumber());
-                });
+        PostedDuplicate d = postedDuplicate(vendor.getId(), norm, selfId);
+        if (d == null) return;
+        String date = d.docDate() == null ? "" : d.docDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        String gross = String.format(java.util.Locale.ROOT, "%,.2f", d.gross());
+        throw new BusinessRuleViolationException(invoiceNumber.trim() + " from " + vendor.getNameEn()
+                + " is already posted as " + d.voucherNumber() + " dated " + date + " for " + gross,
+                "voucher.duplicateInvoice", Map.of("invoice", invoiceNumber.trim(), "vendor", vendor.getNameEn(),
+                        "number", String.valueOf(d.voucherNumber()), "date", date, "amount", gross));
     }
 
-    /** Draft-time duplicate check for the form (spec §2 Web UI): the voucher number it would clash with, or null. */
+    /**
+     * The posted invoice already holding a vendor's invoice number: its document
+     * number, the supplier's date on it (else its posting date) and its gross.
+     */
+    public record PostedDuplicate(UUID id, String voucherNumber, LocalDate docDate, BigDecimal gross) { }
+
+    private PostedDuplicate postedDuplicate(UUID vendorId, String norm, UUID excludeId) {
+        return vouchers.findPostedHolders(vendorId, norm).stream()
+                .filter(d -> excludeId == null || !excludeId.equals(d.getId()))
+                .findFirst()
+                .map(d -> new PostedDuplicate(d.getId(), d.getVoucherNumber(),
+                        d.getSupplierInvoiceDate() != null ? d.getSupplierInvoiceDate() : d.getDocDate(),
+                        VoucherMath.grossTotal(d.getLines())))
+                .orElse(null);
+    }
+
+    /** Draft-time duplicate check for the form (spec §2 Web UI): the posted invoice it would clash with, or null. */
     @Transactional(readOnly = true)
-    public String postedDuplicateOf(UUID vendorId, String invoiceNumber, UUID excludeId) {
+    public PostedDuplicate postedDuplicateOf(UUID vendorId, String invoiceNumber, UUID excludeId) {
         String norm = normaliseInvoiceNumber(invoiceNumber);
         if (vendorId == null || norm == null) return null;
-        return vouchers.findPostedDuplicate(vendorId, norm).stream()
-                .filter(d -> excludeId == null || !excludeId.equals(d.getId()))
-                .map(Voucher::getVoucherNumber).findFirst().orElse(null);
+        return postedDuplicate(vendorId, norm, excludeId);
     }
 
     private Account requireLeaf(UUID accountId, String label) {
@@ -1590,6 +1755,20 @@ public class VoucherService {
                     : li.propertyId() == null ? in.propertyId() : li.propertyId());
             l.setUnitId(li.shared() && li.propertyId() == null ? null
                     : li.unitId() == null ? in.unitId() : li.unitId());
+            if (li.isCommon()) {
+                // A Common line's properties are its shares; it never takes the header's.
+                l.setPropertyId(null);
+                l.setUnitId(null);
+                l.setSplitMode(li.splitMode());
+                List<VoucherLineSplit> splits = new ArrayList<>();
+                for (Share sh : commonShares(l.getAmount(), li.splitMode(), li.splits())) {
+                    VoucherLineSplit sp = new VoucherLineSplit();
+                    sp.setPropertyId(sh.propertyId());
+                    sp.setAmount(sh.amount());
+                    splits.add(sp);
+                }
+                l.replaceSplits(splits);
+            }
             newLines.add(l);
         }
         v.replaceLines(newLines);

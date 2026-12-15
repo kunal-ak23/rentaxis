@@ -1,5 +1,5 @@
 import type { Account, AccountType } from "@/lib/api/ledger";
-import type { EditableVoucherType, VoucherStatus } from "@/lib/api/vouchers";
+import type { EditableVoucherType, SplitMode, VoucherStatus } from "@/lib/api/vouchers";
 
 /**
  * Every server rule the voucher screens have to obey, in one place.
@@ -97,7 +97,59 @@ export type DraftLine = {
     propertyId?: string | null;
     /** "Shared / head office" was chosen for this line (finance-ops spec §1, S12). */
     shared?: boolean;
+    /** AP item 2: a "Common" line, spread over `splits` (`VoucherService.requireCommonLine`). */
+    splitMode?: SplitMode | null;
+    /** The chosen properties ("" while unpicked) and, in AMOUNT mode, the typed amounts (null: the remainder). */
+    splits?: { propertyId: string; amount: number | null }[];
 };
+
+// ---- Common lines (AP item 2) ----
+
+/** Why a Common line's split cannot be worked out, as an i18n key under `Vouchers`. */
+export type CommonShareRefusal =
+    | "commonNeedsTwoProperties"
+    | "commonPropertyRequired"
+    | "commonPropertyTwice"
+    | "commonShareAmount"
+    | "commonSharesSum";
+
+/**
+ * `VoucherService.commonShares`, in fils: each property's share of a Common
+ * line's net amount. EQUAL: the amount over the properties rounded down to the
+ * fil, the last taking the remainder. AMOUNT: as typed, the last property's
+ * amount left null takes the remainder; given, the shares must add up. Every
+ * share is positive; at least two properties, none twice.
+ */
+export function commonShares(
+    amount: number,
+    mode: SplitMode,
+    splits: { propertyId: string; amount: number | null }[],
+): { ok: true; shares: number[] } | { ok: false; key: CommonShareRefusal } {
+    if (splits.length < 2) return { ok: false, key: "commonNeedsTwoProperties" };
+    if (splits.some(s => !s.propertyId)) return { ok: false, key: "commonPropertyRequired" };
+    if (new Set(splits.map(s => s.propertyId)).size !== splits.length) return { ok: false, key: "commonPropertyTwice" };
+    const total = Math.round(amount * 100);
+    const n = splits.length;
+    const shares: number[] = [];
+    if (mode === "EQUAL") {
+        const each = Math.floor(total / n);
+        if (each <= 0) return { ok: false, key: "commonSharesSum" };
+        for (let i = 0; i < n - 1; i++) shares.push(each);
+    } else {
+        for (let i = 0; i < n - 1; i++) {
+            const a = splits[i].amount;
+            if (a === null || !(a > 0)) return { ok: false, key: "commonShareAmount" };
+            shares.push(Math.round(a * 100));
+        }
+    }
+    const given = shares.reduce((a, b) => a + b, 0);
+    const last = total - given;
+    const typedLast = mode === "AMOUNT" ? splits[n - 1].amount : null;
+    if (typedLast !== null && Math.round(typedLast * 100) !== last) return { ok: false, key: "commonSharesSum" };
+    if (last <= 0) return { ok: false, key: "commonSharesSum" };
+    shares.push(last);
+    return { ok: true, shares: shares.map(f => f / 100) };
+}
 
 export type DraftShape = {
     type: EditableVoucherType;
@@ -172,7 +224,9 @@ export type DraftRefusal =
     | "cashNeedsCashAccount"
     | "methodNeedsBankAccount"
     | "chequeNumberRequired"
-    | "allocationsExceedPayment";
+    | "allocationsExceedPayment"
+    | "commonAccountPropertyBound"
+    | CommonShareRefusal;
 
 /**
  * A refusal, plus the 1-based line it is about where the rule is per-line. An
@@ -214,8 +268,15 @@ export function draftRefusal(d: DraftShape): DraftRefusalResult | null {
         // report, so it names one — on the line, on the header, or through a
         // property-bound leaf — or says it is shared. Needs the chart, like the
         // account checks above.
+        // AP item 2, VoucherService.requireCommonLine: a Common line's shares must
+        // work out, and its account is not one bound to a single property.
+        if (l.splitMode) {
+            if (account?.propertyId) return { key: "commonAccountPropertyBound", line };
+            const r = commonShares(l.amount, l.splitMode, l.splits ?? []);
+            if (!r.ok) return { key: r.key, line };
+        }
         if (account && (account.accountType === "INCOME" || account.accountType === "EXPENSE")
-            && !l.propertyId && !d.headerPropertyId && !account.propertyId && !l.shared) {
+            && !l.propertyId && !d.headerPropertyId && !account.propertyId && !l.shared && !l.splitMode) {
             return { key: "linePropertyRequired", line };
         }
 
