@@ -196,6 +196,36 @@ class ChequeCoverTest {
     }
 
     @Test
+    void anInexactSheetCoversAFeeThatFitsInOneRowsExcessOverTheTypicalInstalment() {
+        // Rent 60,000, admin 1,500, no deposit; rows 10,000 x 5 + 13,300 (63,300): the
+        // 13,300 row is an instalment, the fee and 1,800 more.
+        ChequeCover.Terms t = new ChequeCover.Terms(d("60000"), null, 12, false, null, true, d("1500"), false,
+                null, false);
+        List<BigDecimal> rows = List.of(d("13300"), d("10000"), d("10000"), d("10000"), d("10000"), d("10000"));
+        ChequeCover.Match m = ChequeCover.match(d("63300"), t, rows);
+        assertThat(m.covered()).containsExactly(ChequeCover.Part.ADMIN);
+        assertThat(m.difference()).isEqualByComparingTo("1800");
+        // The fee rides on the row that holds it, wherever that row falls in date order.
+        List<BigDecimal> later = List.of(d("10000"), d("10000"), d("13300"), d("10000"), d("10000"), d("10000"));
+        List<ChequeCover.RowCover> covers = ChequeCover.allocate(later, ChequeCover.match(d("63300"), t, later), t);
+        assertThat(kinds(covers)).containsExactly(ChequeCover.Kind.RENT, ChequeCover.Kind.RENT,
+                ChequeCover.Kind.MIXED, ChequeCover.Kind.RENT, ChequeCover.Kind.RENT, ChequeCover.Kind.RENT);
+        assertThat(covers.get(2).parts()).containsExactly(ChequeCover.Part.ADMIN);
+    }
+
+    @Test
+    void anExcessSmallerThanTheDepositDoesNotHoldIt() {
+        // Rent 60,000, deposit 5,000 (blank method); rows 15,000 x 3 + 17,600: an excess
+        // of 2,600, too small for the deposit, so rent and 2,600 over.
+        ChequeCover.Terms t = new ChequeCover.Terms(d("60000"), null, 12, false, d("5000"), true, null, false,
+                null, false);
+        List<BigDecimal> rows = List.of(d("15000"), d("15000"), d("15000"), d("17600"));
+        ChequeCover.Match m = ChequeCover.match(d("62600"), t, rows);
+        assertThat(m.covered()).isEmpty();
+        assertThat(m.difference()).isEqualByComparingTo("2600");
+    }
+
+    @Test
     void anInexactSheetWithAnExactFeeRowStillCoversTheFee() {
         // Rent + admin, 300 over, with a row of exactly the admin fee.
         ChequeCover.Terms t = residential();

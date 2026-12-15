@@ -173,23 +173,90 @@ final class ChequeCover {
         return true;
     }
 
-    /** Whether every part has a row of exactly its amount (no amounts: not asked). */
+    /**
+     * Whether the rows can hold every part (no amounts: not asked). A part is held by
+     * a row of exactly its amount (admin + parking: one row of the two together holds
+     * both), or by one row's excess over the typical rent instalment — what is left of
+     * it after the parts already put there (#556 review M2 and the client probe: a
+     * 13,300 cheque beside 10,000 instalments holds a 1,500 admin fee; four cheques of
+     * 15,650 hold no 5,000 deposit).
+     */
     private static boolean rowBacked(Set<Part> parts, Terms t, List<BigDecimal> amounts) {
         if (amounts == null) return true;
-        boolean both = parts.contains(Part.ADMIN) && parts.contains(Part.PARKING)
-                && hasRow(amounts, t.gross(Part.ADMIN).add(t.gross(Part.PARKING)));
-        for (Part p : parts) {
-            if (both && p != Part.DEPOSIT) continue;
-            if (!hasRow(amounts, t.gross(p))) return false;
+        boolean[] own = new boolean[amounts.size()];
+        List<BigDecimal> needs = new ArrayList<>();
+        if (parts.contains(Part.DEPOSIT)) needs.add(t.gross(Part.DEPOSIT));
+        if (parts.contains(Part.ADMIN) && parts.contains(Part.PARKING)
+                && takeExact(amounts, own, t.gross(Part.ADMIN).add(t.gross(Part.PARKING)))) {
+            // both on one row of their own
+        } else {
+            if (parts.contains(Part.ADMIN)) needs.add(t.gross(Part.ADMIN));
+            if (parts.contains(Part.PARKING)) needs.add(t.gross(Part.PARKING));
+        }
+        List<BigDecimal> inExcess = new ArrayList<>();
+        for (BigDecimal need : needs) {
+            if (!takeExact(amounts, own, need)) inExcess.add(need);
+        }
+        if (inExcess.isEmpty()) return true;
+        BigDecimal[] excess = excess(amounts, own);
+        for (BigDecimal need : inExcess) {
+            if (takeExcess(excess, need) < 0) return false;
         }
         return true;
     }
 
-    private static boolean hasRow(List<BigDecimal> amounts, BigDecimal amount) {
-        for (BigDecimal a : amounts) {
-            if (a != null && a.compareTo(amount) == 0) return true;
+    /** Marks the first row not yet taken of exactly {@code amount} as taken; false when none. */
+    private static boolean takeExact(List<BigDecimal> amounts, boolean[] taken, BigDecimal amount) {
+        for (int i = 0; i < amounts.size(); i++) {
+            if (!taken[i] && amounts.get(i) != null && amounts.get(i).compareTo(amount) == 0) {
+                taken[i] = true;
+                return true;
+            }
         }
         return false;
+    }
+
+    /**
+     * The typical rent instalment: the amount most of the rows not excluded carry (on a
+     * tie, the smallest). Null when there are none.
+     */
+    static BigDecimal typicalInstalment(List<BigDecimal> amounts, boolean[] excluded) {
+        java.util.Map<BigDecimal, Integer> counts = new java.util.TreeMap<>();
+        for (int i = 0; i < amounts.size(); i++) {
+            if (excluded[i] || amounts.get(i) == null) continue;
+            counts.merge(amounts.get(i).stripTrailingZeros(), 1, Integer::sum);
+        }
+        BigDecimal best = null;
+        int most = 0;
+        for (var e : counts.entrySet()) {
+            if (e.getValue() > most) {
+                best = e.getKey();
+                most = e.getValue();
+            }
+        }
+        return best;
+    }
+
+    /** Each row's amount over the typical instalment (zero for an excluded row or none over). */
+    private static BigDecimal[] excess(List<BigDecimal> amounts, boolean[] excluded) {
+        BigDecimal typical = typicalInstalment(amounts, excluded);
+        BigDecimal[] out = new BigDecimal[amounts.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = excluded[i] || typical == null || amounts.get(i) == null
+                    ? BigDecimal.ZERO : amounts.get(i).subtract(typical).max(BigDecimal.ZERO);
+        }
+        return out;
+    }
+
+    /** The first row whose remaining excess holds {@code need}, which it then holds; -1 when none. */
+    private static int takeExcess(BigDecimal[] excess, BigDecimal need) {
+        for (int i = 0; i < excess.length; i++) {
+            if (excess[i].compareTo(need) >= 0) {
+                excess[i] = excess[i].subtract(need);
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** The rent {@code rentGross} pays for under the row's typed figure, or null when it is not that rent. */
@@ -285,6 +352,22 @@ final class ChequeCover {
             } else {
                 folded = folded.add(t.gross(p));
                 foldedParts.add(p);
+            }
+        }
+        // An inexact sheet holds a folded part in a row's excess over the typical
+        // instalment, as match read it: that row is the MIXED one (client probe: the
+        // admin fee rides on the 13,300 cheque, not on the first 10,000).
+        if (!match.exact() && !foldedParts.isEmpty()) {
+            boolean[] taken = new boolean[n];
+            for (int i = 0; i < n; i++) taken[i] = kinds[i] != Kind.RENT;
+            BigDecimal[] excess = excess(amounts, taken);
+            for (Part p : List.copyOf(foldedParts)) {
+                int i = takeExcess(excess, t.gross(p));
+                if (i < 0) continue;
+                kinds[i] = Kind.MIXED;
+                parts.get(i).add(p);
+                foldedParts.remove(p);
+                folded = folded.subtract(t.gross(p));
             }
         }
         for (int i = 0; i < n && folded.signum() > 0; i++) {

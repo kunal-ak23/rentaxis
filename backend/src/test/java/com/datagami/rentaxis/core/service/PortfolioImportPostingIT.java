@@ -892,6 +892,9 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
      *   <li>D2: rent 60,000, deposit 5,000 (blank method), rows of 62,600 with none of
      *       5,000. Rent and a credit of 2,600 — the deposit is the generated row, not
      *       "in the sheet and 2,400 short".</li>
+     *   <li>D3 (the client probe's shape): rent 60,000, admin 1,500, no deposit; rows of
+     *       13,300 and 5 x 10,000. The fee rides on the 13,300 cheque (MIXED) and the
+     *       rest is a 1,800 credit; nothing is generated, so it posts.</li>
      * </ul>
      */
     @Test
@@ -899,7 +902,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         Workbook wb = alWahaWorkbook(nextMonth());
         LocalDate start = nextMonth();
         addRow(wb.getSheet("Properties"), "Tower A", "", "DUBAI", "Test Street", "RESIDENTIAL", "");
-        for (String u : List.of("D1", "D2")) {
+        for (String u : List.of("D1", "D2", "D3")) {
             addRow(wb.getSheet("Units"), "Tower A", "", u, "BHK1", "760", "60000");
             addRow(wb.getSheet("Renters"), "Test Tenant " + u, "", "test-" + u.toLowerCase() + "@example.com",
                     "+97150123" + (4200 + u.charAt(1)));
@@ -923,9 +926,31 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                     due.toString(), "TA-D2-" + n, "FAB", "31300", "CHEQUE", "302620122", "0101234567001");
         }
 
+        addRow(wb.getSheet("Leases"), "Tower A", "", "D3", "test-d3@example.com", start.toString(),
+                start.plusYears(1).minusDays(1).toString(), "60000", "0", "6", "CHEQUE", "", "", "1500", "",
+                "", "", "", "", "", today().toString(), "ACTIVE", "", "", "", "");
+        for (int n = 1; n <= 6; n++) {
+            LocalDate due = start.plusMonths((n - 1) * 2L);
+            addRow(wb.getSheet("Cheques"), "Tower A", "D3", "test-d3@example.com", String.valueOf(n), due.toString(),
+                    due.toString(), "TA-D3-" + n, "FAB", n == 1 ? "13300" : "10000", "CHEQUE", "302620122",
+                    "0101234567001");
+        }
+
         ImportJob job = runImport(wb);
         assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
-        assertThat(job.getErrors()).contains("difference 2,600.00 over");
+        assertThat(job.getErrors()).contains("difference 2,600.00 over").contains("difference 1,800.00 over");
+        tx.executeWithoutResult(s -> {
+            Lease d3 = leasesByUnit().get("D3");
+            assertThat(d3.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            assertThat(d3.getAcceptedChequeDifference()).isEqualByComparingTo("1800");
+            List<Cheque> grid3 = cheques.findByLease_IdOrderBySeqNoAsc(d3.getId());
+            assertThat(grid3).hasSize(6).allSatisfy(c -> assertThat(c.getChequeNumber()).startsWith("TA-D3-"));
+            assertThat(grid3).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED)
+                    .singleElement().satisfies(c -> {
+                        assertThat(c.getAmount()).isEqualByComparingTo("13300");
+                        assertThat(c.getNarration()).isEqualTo("Rent - 1st Installment | Admin");
+                    });
+        });
         UUID d2 = tx.execute(s -> {
             Map<String, Lease> byUnit = leasesByUnit();
             Lease d1 = byUnit.get("D1");
