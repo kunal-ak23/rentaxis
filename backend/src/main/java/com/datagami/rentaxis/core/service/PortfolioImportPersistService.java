@@ -452,7 +452,22 @@ public class PortfolioImportPersistService {
             boolean rentVat = parseBoolOrDefault(cell(row, leaseHi, "RentVatApplicable"), commercialDefault);
             List<ChequeRow> chequeRows = chequesByLeaseKey.getOrDefault(
                     leaseKey(propertyName, unitNumber, renterEmail), List.of());
-            BigDecimal totalRent = contractRent(rentAmountStr, monthlyRentStr, monthsBetween, chequeRows, rentVat);
+            // Client report, 15 Dec 2026: the Cheques rows may pay the fees and the deposit
+            // as well as the rent. Read here exactly as the validator read them (ChequeCover).
+            String depMethod = cell(row, leaseHi, "DepositPaymentMethod").toUpperCase();
+            BigDecimal adminFee = parseDecimalOrZero(cell(row, leaseHi, "AdminFee"));
+            BigDecimal parkingRemoteFee = parseDecimalOrZero(cell(row, leaseHi, "ParkingRemoteFee"));
+            boolean adminFeeVat = parseBoolOrDefault(cell(row, leaseHi, "AdminFeeVatApplicable"), commercialDefault);
+            boolean parkingRemoteVat = parseBoolOrDefault(cell(row, leaseHi, "ParkingRemoteVatApplicable"), commercialDefault);
+            BigDecimal deposit = depositStr.isEmpty() ? BigDecimal.ZERO : new BigDecimal(depositStr);
+            ChequeCover.Terms terms = new ChequeCover.Terms(
+                    monthlyRentStr.isEmpty() ? new BigDecimal(rentAmountStr) : null,
+                    monthlyRentStr.isEmpty() ? null : new BigDecimal(monthlyRentStr), monthsBetween, rentVat,
+                    deposit, depMethod.isEmpty() || "CHEQUE".equals(depMethod),
+                    adminFee, adminFeeVat, parkingRemoteFee, parkingRemoteVat);
+            ChequeCover.Match cover = chequeRows.isEmpty() ? null : ChequeCover.match(
+                    chequeRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), terms);
+            BigDecimal totalRent = cover != null ? cover.rent() : terms.typedRent();
 
             Lease lease = new Lease();
             lease.setUnit(unit);
@@ -464,7 +479,6 @@ public class PortfolioImportPersistService {
             // insert. syncDerivedTotals overwrites both.
             lease.setRentAmount(totalRent);
 
-            BigDecimal deposit = depositStr.isEmpty() ? BigDecimal.ZERO : new BigDecimal(depositStr);
             lease.setDepositAmount(deposit);
             if (!paymentTermsStr.isEmpty()) {
                 lease.setPaymentTerms(Integer.parseInt(paymentTermsStr));
@@ -481,14 +495,7 @@ public class PortfolioImportPersistService {
             // ONE_TIME rows (created after the lease is saved). Their VAT intent
             // comes from the matching VAT columns if present, else the
             // commercial default.
-            BigDecimal adminFee = parseDecimalOrZero(cell(row, leaseHi, "AdminFee"));
-            BigDecimal parkingRemoteFee = parseDecimalOrZero(cell(row, leaseHi, "ParkingRemoteFee"));
-
             lease.setRentVatApplicable(rentVat);
-            boolean adminFeeVat = parseBoolOrDefault(cell(row, leaseHi, "AdminFeeVatApplicable"), commercialDefault);
-            boolean parkingRemoteVat = parseBoolOrDefault(cell(row, leaseHi, "ParkingRemoteVatApplicable"), commercialDefault);
-
-            String depMethod = cell(row, leaseHi, "DepositPaymentMethod").toUpperCase();
             if (!depMethod.isEmpty()) {
                 lease.setDepositPaymentMethod(PaymentMethod.valueOf(depMethod));
             }
@@ -588,12 +595,20 @@ public class PortfolioImportPersistService {
             // never post: 101 held 38,000 of cheques on a 42,800 contract.
             ChequeMode leaseMode = chequeMode(paymentMethodStr);
             ChequeMode signingMode = depMethod.isEmpty() ? leaseMode : chequeMode(depMethod);
+            // Which sheet rows pay the deposit and fees the sheet covers (ChequeCover.allocate):
+            // a row of exactly the charge is that charge's own row; the rest is folded into
+            // the instalments, first first — as the generator writes a contract made on screen.
+            List<ChequeCover.RowCover> rowCovers = cover == null ? List.of() : coverByRow(chequeRows, cover, terms);
+            int[] rentNo = cover == null ? new int[0] : rentOrdinals(chequeRows, rowCovers, cover);
             List<ChequeRowInput> sheetRows = new ArrayList<>();
-            for (ChequeRow ch : chequeRows) {
-                sheetRows.add(chequeInput(ch, savedLease, paymentMethodStr));
+            int instalments = 0;
+            for (int k = 0; k < chequeRows.size(); k++) {
+                ChequeCover.RowCover rc = rowCovers.get(k);
+                sheetRows.add(chequeInput(chequeRows.get(k), savedLease, paymentMethodStr, rc, rentNo[k]));
+                if (rc.kind() == ChequeCover.Kind.RENT || rc.kind() == ChequeCover.Kind.MIXED) instalments++;
             }
             if (!chequeRows.isEmpty()) {
-                savedLease.setPaymentTerms(chequeRows.size());
+                savedLease.setPaymentTerms(Math.max(1, instalments));
             }
 
             String gridProblem = null;
@@ -615,7 +630,9 @@ public class PortfolioImportPersistService {
                 } else {
                     // Rent instalments take the lease's method; the rows due at
                     // signing (deposit, fees) take DepositPaymentMethod when given.
-                    for (ChequeGenerationService.Row r : proposal.rows()) {
+                    // A charge the sheet's own rows pay gets no generated row.
+                    for (ChequeGenerationService.Row r : notCovered(proposal.rows(), chequeRows.isEmpty() ? null : cover,
+                            terms)) {
                         boolean atSigning = !chequeRows.isEmpty()
                                 || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT
                                 || r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE;
@@ -841,32 +858,25 @@ public class PortfolioImportPersistService {
     /**
      * The contract's rent (net of VAT) for one Leases row.
      *
-     * <p><b>The rule (PR #344 review I2).</b> When the Cheques sheet states this
-     * lease's rent instalments, the rent is <em>what those cheques add up to</em>:
-     * the renter has written them, posting requires Σ cheques = contract value to
-     * the fils, and a rent computed any other way would leave a lease that can
-     * never post (12 × 8,166.67 = 98,000.04 of cheques against 98,000.00 of rent).
-     * The sheet states what the renter pays, VAT included, so with VAT on rent the
-     * net is the one whose rent + 5% comes to exactly that sum
-     * ({@link LeaseVat#netOfGross}, the posting's own rule — review I1). The
-     * validator has already checked that sum against RentAmount exactly, or
-     * against MonthlyRent × months to the fils per month.</p>
+     * <p><b>The rule.</b> RentAmount as typed (client report, 15 Dec 2026: a typed
+     * rent wins, and the Cheques rows are matched against everything the contract
+     * collects — {@link ChequeCover}). MonthlyRent keeps PR #344 review I2: with a
+     * Cheques sheet the rent is what the cheques pay for it, net of VAT, when its
+     * monthly share rounds to the typed figure (12 × 8,166.67 = 98,000.04 of cheques
+     * is a rent of 98,000.04, because those are the cheques the renter wrote); else,
+     * and without a sheet, {@link #rentFromMonthly}'s whole-dirham rounding.</p>
      *
-     * <p>Without a sheet, RentAmount as typed, or MonthlyRent through
-     * {@link #rentFromMonthly}'s whole-dirham rounding.</p>
+     * <p>The import itself reads the row through {@link ChequeCover#match}, with the
+     * fees and deposit; this is that rule for a row that charges rent alone.</p>
      */
     static BigDecimal contractRent(String rentAmount, String monthlyRent, long months,
                                    List<ChequeRow> sheetRows, boolean rentVat) {
-        if (!sheetRows.isEmpty()) {
-            BigDecimal net = rentFromSheet(
-                    sheetRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), rentVat);
-            if (net != null) return net;
-            // No net posts to exactly this sum (the validator refuses it). Fall back to
-            // the typed figure; the post then refuses the grid and says so.
-        }
-        return monthlyRent.isEmpty()
-                ? new BigDecimal(rentAmount)
-                : rentFromMonthly(new BigDecimal(monthlyRent), months);
+        ChequeCover.Terms terms = ChequeCover.Terms.rentOnly(
+                monthlyRent.isEmpty() ? new BigDecimal(rentAmount) : null,
+                monthlyRent.isEmpty() ? null : new BigDecimal(monthlyRent), months, rentVat);
+        if (sheetRows.isEmpty()) return terms.typedRent();
+        return ChequeCover.match(
+                sheetRows.stream().map(ChequeRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add), terms).rent();
     }
 
     /** The rent a Cheques-sheet total pays for: itself, or its net of 5% VAT on rent; null when none fits. */
@@ -992,9 +1002,31 @@ public class PortfolioImportPersistService {
      * reference, not a cheque number — so a sheet that put a reference in the
      * UniqueID column of a CASH row has it dropped rather than the lease refused.</p>
      */
-    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease, String leasePaymentMethod) {
+    private ChequeRowInput chequeInput(ChequeRow ch, Lease lease, String leasePaymentMethod,
+                                       ChequeCover.RowCover cover, int rentNo) {
         ChequeMode mode = chequeMode(resolvedMethod(ch.method(), leasePaymentMethod));
         LocalDate chequeDate = ch.chequeOrPaymentDate() != null ? ch.chequeOrPaymentDate() : ch.dueDate();
+        String rent = "Rent - " + ChequeGenerationService.ordinal(rentNo) + " Installment";
+        String narration;
+        com.datagami.rentaxis.domain.entity.enums.ChequeRowKind kind;
+        switch (cover.kind()) {
+            case DEPOSIT -> {
+                narration = coverLabels(cover.parts());
+                kind = com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT;
+            }
+            case FEE -> {
+                narration = coverLabels(cover.parts());
+                kind = com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.FEE;
+            }
+            case MIXED -> {
+                narration = rent + " | " + coverLabels(cover.parts());
+                kind = com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.MIXED;
+            }
+            default -> {
+                narration = rent;
+                kind = com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT;
+            }
+        }
         return new ChequeRowInput(
                 null, null,
                 lease.getContractDate(),
@@ -1003,10 +1035,98 @@ public class PortfolioImportPersistService {
                 ch.bank(),
                 null, null,
                 ch.amount(),
-                "Rent - " + ChequeGenerationService.ordinal(ch.installmentNo()) + " Installment",
-                mode, null, com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.RENT)
+                narration,
+                mode, null, kind)
                 .withMicr(mode == ChequeMode.PDC ? blankOrNull(ch.routingNo()) : null,
                         mode == ChequeMode.PDC ? blankOrNull(ch.accountNo()) : null);
+    }
+
+    /** The generator's labels for the charges a row pays (SD, Admin as it folds them into row 1). */
+    private static String coverLabels(List<ChequeCover.Part> parts) {
+        List<String> labels = new ArrayList<>();
+        for (ChequeCover.Part p : parts) {
+            labels.add(switch (p) {
+                case DEPOSIT -> "SD";
+                case ADMIN -> "Admin";
+                case PARKING -> "Parking";
+            });
+        }
+        return String.join(" | ", labels);
+    }
+
+    /**
+     * {@link ChequeCover#allocate} for the sheet's rows, which are in sheet order: the
+     * allocation reads them in date order (the deposit and a folded fee go on the
+     * earliest), and the answer comes back in sheet order.
+     */
+    static List<ChequeCover.RowCover> coverByRow(List<ChequeRow> rows, ChequeCover.Match cover, ChequeCover.Terms terms) {
+        List<Integer> order = byDate(rows);
+        List<BigDecimal> amounts = order.stream().map(i -> rows.get(i).amount()).toList();
+        List<ChequeCover.RowCover> sorted = ChequeCover.allocate(amounts, cover, terms);
+        ChequeCover.RowCover[] out = new ChequeCover.RowCover[rows.size()];
+        for (int k = 0; k < order.size(); k++) out[order.get(k)] = sorted.get(k);
+        return List.of(out);
+    }
+
+    /**
+     * The instalment number each row's narration says. The sheet's InstallmentNo, as
+     * always, when the rows pay rent alone; when some pay the deposit or a fee, the
+     * rent cheques are counted among themselves in date order, so the first rent
+     * cheque is the "1st Installment" even when the deposit cheque is InstallmentNo 1.
+     * Zero for a deposit or fee row (its narration names the charge).
+     */
+    static int[] rentOrdinals(List<ChequeRow> rows, List<ChequeCover.RowCover> covers, ChequeCover.Match cover) {
+        int[] out = new int[rows.size()];
+        if (cover.covered().isEmpty()) {
+            for (int i = 0; i < rows.size(); i++) out[i] = rows.get(i).installmentNo();
+            return out;
+        }
+        List<Integer> order = byDate(rows);
+        int n = 0;
+        for (int i : order) {
+            ChequeCover.Kind k = covers.get(i).kind();
+            if (k == ChequeCover.Kind.RENT || k == ChequeCover.Kind.MIXED) out[i] = ++n;
+        }
+        return out;
+    }
+
+    /** The rows' indexes in date order (DueDate, then InstallmentNo). */
+    private static List<Integer> byDate(List<ChequeRow> rows) {
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) order.add(i);
+        order.sort(java.util.Comparator.comparing((Integer i) -> dateOf(rows.get(i)),
+                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparingInt(i -> rows.get(i).installmentNo()));
+        return order;
+    }
+
+    private static LocalDate dateOf(ChequeRow r) {
+        return r.dueDate() != null ? r.dueDate() : r.chequeOrPaymentDate();
+    }
+
+    /**
+     * The generated rows less the ones for charges the sheet's own rows pay. With
+     * {@code includeRent = false} the generator writes one row per charged non-rent line,
+     * in line order — deposit, admin fee, parking fee, as {@code lines} is built above —
+     * so the rows map to the charges in that order.
+     */
+    static List<ChequeGenerationService.Row> notCovered(List<ChequeGenerationService.Row> generated,
+                                                        ChequeCover.Match cover, ChequeCover.Terms terms) {
+        if (cover == null || cover.covered().isEmpty()) return generated;
+        List<ChequeCover.Part> charged = new ArrayList<>();
+        for (ChequeCover.Part p : new ChequeCover.Part[]{ChequeCover.Part.DEPOSIT, ChequeCover.Part.ADMIN,
+                ChequeCover.Part.PARKING}) {
+            if (terms.gross(p).signum() > 0) charged.add(p);
+        }
+        if (charged.size() != generated.size()) {
+            throw new IllegalStateException("Expected one generated row per charge " + charged + " but got "
+                    + generated.size() + " — this indicates an import bug, please report it");
+        }
+        List<ChequeGenerationService.Row> out = new ArrayList<>();
+        for (int i = 0; i < generated.size(); i++) {
+            if (!cover.covered().contains(charged.get(i))) out.add(generated.get(i));
+        }
+        return out;
     }
 
     private static String blankOrNull(String s) {

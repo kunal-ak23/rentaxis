@@ -184,14 +184,17 @@ public class PortfolioImportService {
     record LeaseRowSummary(String paymentMethod, BigDecimal totalRent,
                            LocalDate startDate, LocalDate endDate,
                            BigDecimal monthlyRent, long months, boolean rentVat,
-                           BigDecimal deposit, String label, int leaseRow) {
+                           BigDecimal deposit, String label, int leaseRow,
+                           ChequeCover.Terms terms, boolean depositMethodBlank) {
         LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate) {
             this(paymentMethod, totalRent, startDate, endDate, null, 0, false);
         }
 
         LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate,
                         BigDecimal monthlyRent, long months, boolean rentVat) {
-            this(paymentMethod, totalRent, startDate, endDate, monthlyRent, months, rentVat, null, null, 0);
+            this(paymentMethod, totalRent, startDate, endDate, monthlyRent, months, rentVat, null, null, 0,
+                    ChequeCover.Terms.rentOnly(monthlyRent == null ? totalRent : null, monthlyRent, months, rentVat),
+                    true);
         }
 
         /** "unit 101 / ahmed@email.com (Leases row 2)", or "this lease" for a summary built without one. */
@@ -636,11 +639,17 @@ public class PortfolioImportService {
                 errors.add(new ImportErrorDTO("Leases", rowNum, "Status", "Status must be ACTIVE or DRAFT"));
             }
 
-            // VAT toggles
+            // VAT toggles. Client report, 15 Dec 2026: a figure typed in one (the contract
+            // total landed in RentVatApplicable) refused the whole contract. The persist
+            // has always read such a value as blank — the property type's default — so the
+            // row now says so, as a warning, and goes through (coordinator ruling: never
+            // an error, RentVatApplicable included).
+            boolean commercialRow = commercialProperties.contains(propertyName.toLowerCase());
             for (String h : VAT_TOGGLE_HEADERS) {
-                String v = cell(row, hi, h).toLowerCase();
-                if (!v.isEmpty() && !VALID_BOOLS.contains(v)) {
-                    errors.add(new ImportErrorDTO("Leases", rowNum, h, "Must be true/false/yes/no/1/0 or blank"));
+                String v = cell(row, hi, h);
+                if (ChequeCover.notABoolean(v)) {
+                    warnings.add(ImportErrorDTO.warning("Leases", rowNum, h,
+                            ChequeCover.ignoredSentence(h, v, commercialRow)));
                 }
             }
 
@@ -716,10 +725,8 @@ public class PortfolioImportService {
                     String method = paymentMethod.isEmpty() ? "CHEQUE" : paymentMethod.toUpperCase();
                     // The persist phase's reading of RentVatApplicable: blank takes the
                     // property's default (COMMERCIAL = VAT on rent).
-                    String vatCell = cell(row, hi, "RentVatApplicable").trim().toLowerCase(Locale.ROOT);
-                    boolean rentVat = vatCell.isEmpty()
-                            ? commercialProperties.contains(propertyName.toLowerCase())
-                            : Set.of("true", "yes", "1").contains(vatCell);
+                    String vatCell = cell(row, hi, "RentVatApplicable");
+                    boolean rentVat = ChequeCover.boolOr(vatCell, commercialRow);
                     BigDecimal monthly = null;
                     if (!monthlyRentStr.isEmpty()) {
                         try { monthly = new BigDecimal(monthlyRentStr); } catch (NumberFormatException ignored) { }
@@ -728,9 +735,19 @@ public class PortfolioImportService {
                     if (!depositStr.isEmpty()) {
                         try { deposit = new BigDecimal(depositStr); } catch (NumberFormatException ignored) { }
                     }
+                    long months = PortfolioImportPersistService.monthsInclusive(startDate, endDate);
+                    // The persist's own reading of the row's money (PortfolioImportPersistService),
+                    // so the sheet is checked against the lines the contract will carry.
+                    ChequeCover.Terms terms = new ChequeCover.Terms(
+                            monthly == null ? totalRent : null, monthly, months, rentVat,
+                            deposit, depositPaymentMethod.isEmpty() || "CHEQUE".equalsIgnoreCase(depositPaymentMethod),
+                            decimalOrNull(cell(row, hi, "AdminFee")),
+                            ChequeCover.boolOr(cell(row, hi, "AdminFeeVatApplicable"), commercialRow),
+                            decimalOrNull(cell(row, hi, "ParkingRemoteFee")),
+                            ChequeCover.boolOr(cell(row, hi, "ParkingRemoteVatApplicable"), commercialRow));
                     leaseIndex.put(key, new LeaseRowSummary(method, totalRent, startDate, endDate, monthly,
-                            PortfolioImportPersistService.monthsInclusive(startDate, endDate), rentVat,
-                            deposit, "unit " + unitNumber + " / " + renterEmail, rowNum));
+                            months, rentVat, deposit, "unit " + unitNumber + " / " + renterEmail, rowNum,
+                            terms, depositPaymentMethod.isEmpty()));
                 }
             }
         }
@@ -981,63 +998,114 @@ public class PortfolioImportService {
         for (String key : chequedLeases) {
             BigDecimal sum = sumByLease.getOrDefault(key, BigDecimal.ZERO);
             LeaseRowSummary lease = leaseIndex.get(key);
-            String problem = sheetTotalProblem(sum, lease);
-            if (problem != null) {
-                // 15 Dec 2026 (partial import): on the contract's own row, which is what
-                // is not imported (with all its cheques) until the rows add up.
+            SheetCheck check = checkSheetTotal(sum, lease);
+            // 15 Dec 2026 (partial import): on the contract's own row, which is what is
+            // not imported (with all its cheques) until the rows add up.
+            if (check.problem() != null) {
                 errors.add(lease.leaseRow() > 0
-                        ? new ImportErrorDTO("Leases", lease.leaseRow(), "Cheques", problem)
-                        : ImportErrorDTO.file("Cheques", "Amount", problem));
+                        ? new ImportErrorDTO("Leases", lease.leaseRow(), "Cheques", check.problem())
+                        : ImportErrorDTO.file("Cheques", "Amount", check.problem()));
+            }
+            for (String note : check.notes()) {
+                warnings.add(lease.leaseRow() > 0
+                        ? ImportErrorDTO.warning("Leases", lease.leaseRow(), "Cheques", note)
+                        : ImportErrorDTO.warning("Cheques", null, "Amount", note));
             }
         }
     }
 
+    /** What the Cheques check says of one contract: a refusal (or null) and the notes beside it. */
+    record SheetCheck(String problem, List<String> notes) {
+    }
+
     /**
-     * Whether a lease's Cheques-sheet rows add up to its rent, and if not, why.
+     * Whether a lease's Cheques-sheet rows add up to what the contract collects, and if
+     * not, why (client report, 15 Dec 2026 — see {@link ChequeCover}).
      *
      * <ul>
-     *   <li>RentAmount: Σ sheet = RentAmount, plus 5% VAT when the rent carries it —
-     *       exactly.</li>
-     *   <li>MonthlyRent: the rent is Σ sheet (net of VAT), so Σ sheet has to be a
-     *       rent whose monthly share rounds to the typed figure — 12 × 8,166.67 =
-     *       98,000.04 is, and so is 98,000.00. The same test as
-     *       {@link PortfolioImportPersistService#rentFromMonthly}.</li>
+     *   <li>The rows pay the rent (with 5% VAT when the rent carries it) and may pay
+     *       the admin fee, the parking/remote fee and the security deposit besides,
+     *       each at its gross — exactly, because the post is exact.</li>
+     *   <li>RentAmount is the rent as typed. MonthlyRent: the rent is what the rows
+     *       pay for it, net of VAT, so it has to be a rent whose monthly share rounds
+     *       to the typed figure — 12 × 8,166.67 = 98,000.04 is, and so is 98,000.00
+     *       (the test {@link PortfolioImportPersistService#rentFromMonthly} applies).</li>
+     *   <li>A RentVatApplicable that is not a yes/no is read as the property type's
+     *       default (the Leases check has warned of it).</li>
      * </ul>
      *
      * @return the refusal, or null when the sheet matches.
      */
     static String sheetTotalProblem(BigDecimal sum, LeaseRowSummary lease) {
-        String incl = lease.rentVat() ? " incl. 5% VAT on rent" : "";
-        BigDecimal net = PortfolioImportPersistService.rentFromSheet(sum, lease.rentVat());
-        BigDecimal expected = gross(lease.totalRent(), lease.rentVat());
-        if (lease.monthlyRent() != null && lease.months() > 0) {
-            if (net == null || net.divide(BigDecimal.valueOf(lease.months()), 2, RoundingMode.HALF_UP)
-                    .compareTo(lease.monthlyRent()) != 0) {
-                return totalMismatch(sum, expected, incl + ": MonthlyRent " + lease.monthlyRent() + " × "
-                        + lease.months() + " months", lease);
+        return checkSheetTotal(sum, lease).problem();
+    }
+
+    static SheetCheck checkSheetTotal(BigDecimal sum, LeaseRowSummary lease) {
+        ChequeCover.Terms terms = lease.terms();
+        ChequeCover.Match match = ChequeCover.match(sum, terms);
+        List<String> notes = new ArrayList<>();
+        if (!match.exact()) {
+            return new SheetCheck(totalMismatch(sum, match, lease), List.of());
+        }
+        if (!match.covered().isEmpty()) {
+            String note = "The Cheques rows for " + lease.describe() + " add up to " + money(sum) + ", which is "
+                    + match.basis(terms.rentVat()) + ": they are taken to pay those charges too, so no separate"
+                    + " row is added for them.";
+            if (match.covered().contains(ChequeCover.Part.DEPOSIT) && lease.depositMethodBlank()) {
+                note += " DepositPaymentMethod was blank, so the security deposit is taken as paid by cheque.";
             }
-            return null;
+            notes.add(note);
         }
-        if (sum.compareTo(expected) != 0) {
-            return totalMismatch(sum, expected, incl, lease);
-        }
-        return null;
+        String unnumbered = unnumberedChequesNote(match, lease);
+        if (unnumbered != null) notes.add(unnumbered);
+        return new SheetCheck(null, notes);
     }
 
     /**
-     * 7 Dec 2026 meeting: the refusal states the rent the Cheques rows must add up to,
-     * what they do add up to and the difference — and, when the difference is the
-     * deposit, where the deposit goes instead (the client added it as a Cheques row).
-     * The match stays exact: it is the posting's own control.
+     * The charges the Cheques rows do not pay get a row the import generates, in
+     * DepositPaymentMethod's mode (the lease's PaymentMethod when blank). As a
+     * post-dated cheque that row has no number, routing or account number, so the
+     * contract cannot post (changeset 210) and lands as a draft. Said in the dry run,
+     * before Approve, with the way out.
      */
-    private static String totalMismatch(BigDecimal sum, BigDecimal expected, String basis, LeaseRowSummary lease) {
-        BigDecimal diff = sum.subtract(expected);
-        String msg = "The Cheques rows for " + lease.describe() + " do not match its rent: rent total "
-                + money(expected) + basis + ", Cheques rows add up to " + money(sum) + ", difference "
+    private static String unnumberedChequesNote(ChequeCover.Match match, LeaseRowSummary lease) {
+        boolean signingByCheque = lease.depositMethodBlank()
+                ? PortfolioImportPersistService.isPdcMethod(lease.paymentMethod())
+                : lease.terms().depositMayBeInSheet();
+        if (!signingByCheque) return null;
+        List<String> missing = new ArrayList<>();
+        for (ChequeCover.Part p : ChequeCover.Part.values()) {
+            BigDecimal g = lease.terms().gross(p);
+            if (g.signum() > 0 && !match.covered().contains(p)) missing.add("the " + p.label + " (" + money(g) + ")");
+        }
+        if (missing.isEmpty()) return null;
+        return "The Cheques rows for " + lease.describe() + " do not include " + String.join(" or ", missing)
+                + ", so a cheque row is added for " + (missing.size() == 1 ? "it" : "each")
+                + " without a cheque number, routing or account number, and the contract is imported as a draft"
+                + " until they are entered on it. If it was paid in cash or by transfer, set DepositPaymentMethod.";
+    }
+
+    /**
+     * 7 Dec 2026 meeting: the refusal states what the Cheques rows must add up to, what
+     * they do add up to and the difference — read against the closest of the charges
+     * the rows may pay ({@link ChequeCover#match}). The match stays exact: it is the
+     * posting's own control.
+     */
+    private static String totalMismatch(BigDecimal sum, ChequeCover.Match match, LeaseRowSummary lease) {
+        ChequeCover.Terms t = lease.terms();
+        BigDecimal diff = match.difference();
+        String basis = t.rentVat() ? " incl. 5% VAT on rent" : "";
+        if (t.monthlyRent() != null) {
+            basis += ": MonthlyRent " + t.monthlyRent() + " × " + t.months() + " months";
+        }
+        String what = match.covered().isEmpty() ? "rent" : match.basis(false);
+        String msg = "The Cheques rows for " + lease.describe() + " do not match its rent: " + what + " total "
+                + money(match.expected()) + basis + ", Cheques rows add up to " + money(sum) + ", difference "
                 + money(diff.abs()) + (diff.signum() > 0 ? " over" : " short") + ".";
-        if (diff.signum() > 0 && lease.deposit() != null && lease.deposit().signum() > 0
+        if (diff.signum() > 0 && !t.depositMayBeInSheet() && lease.deposit() != null && lease.deposit().signum() > 0
                 && diff.compareTo(lease.deposit()) == 0) {
-            msg += " The security deposit goes in Leases › DepositAmount / DepositPaymentMethod, not in Cheques.";
+            msg += " The difference is the security deposit, and DepositPaymentMethod says it is paid another way:"
+                    + " set DepositPaymentMethod to CHEQUE (or leave it blank), or take the deposit out of Cheques.";
         }
         return msg;
     }
@@ -1046,8 +1114,14 @@ public class PortfolioImportService {
         return String.format(Locale.ROOT, "%,.2f", v);
     }
 
-    private static BigDecimal gross(BigDecimal rent, boolean vat) {
-        return rent.add(LeaseVat.vatOfNet(rent, vat, ChargeBehaviour.RENT));
+    /** A money cell as a number; null when blank or not a number (the row's own check reports that). */
+    private static BigDecimal decimalOrNull(String v) {
+        if (v == null || v.isBlank()) return null;
+        try {
+            return new BigDecimal(v.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

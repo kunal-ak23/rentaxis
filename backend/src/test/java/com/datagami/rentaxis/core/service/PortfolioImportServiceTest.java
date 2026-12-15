@@ -270,13 +270,15 @@ class PortfolioImportServiceTest {
     }
 
     @Test
-    void vatToggle_invalidBool_isError() {
+    void vatToggle_invalidBool_isAWarning_notAnError() {
+        // Client report, 15 Dec 2026 (coordinator ruling): ignored, the property type decides.
         Workbook wb = buildLegacyWorkbook();
         setCell(wb, "Leases", 1, "RentVatApplicable", "maybe");
 
-        List<ImportErrorDTO> errors = service.validateAll(wb).errors();
+        var result = service.validateAll(wb);
 
-        assertThat(errors).anySatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
+        assertThat(result.errors()).noneSatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
+        assertThat(result.warnings()).anySatisfy(e -> assertThat(e.getField()).isEqualTo("RentVatApplicable"));
     }
 
     @Test
@@ -871,6 +873,56 @@ class PortfolioImportServiceTest {
                 propertyName, unitNumber, renterEmail,
                 installmentNo, dueDate, chequeOrPaymentDate,
                 uniqueId, bank, amount, method, ROUTING, ACCOUNT);
+    }
+
+    /**
+     * Client report, 15 Dec 2026: Cheques rows that pay the admin fee as well as the
+     * rent were refused ("do not match its rent"). They are the rent and the fee now.
+     */
+    @Test
+    void chequesThatPayRentAndTheAdminFee_areAccepted_andSaySo() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "AdminFee", "1000");
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "31000", "CHEQUE");
+        addChequeRow(wb, 2, "Marina Heights", "101", "ahmed@email.com",
+                "2", "2026-07-01", "2026-07-01", "C-2", "Emirates NBD", "30000", "CHEQUE");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(w -> {
+            assertThat(w.getField()).isEqualTo("Cheques");
+            assertThat(w.getMessage()).contains("add up to 61,000.00, which is rent + admin fee");
+        });
+    }
+
+    /**
+     * Client report, 15 Dec 2026 (coordinator ruling): a figure typed in a
+     * *VatApplicable column is a warning, never an error; the property type decides.
+     */
+    @Test
+    void aFigureInRentVatApplicable_isAWarningAndThePropertyTypeDecides() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Leases", 1, "RentVatApplicable", "56800");
+        setCell(wb, "Leases", 1, "AdminFeeVatApplicable", "abc");
+        addChequesSheet(wb);
+        addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getField()).isEqualTo("RentVatApplicable");
+            assertThat(w.getSeverity()).isEqualTo(ImportErrorDTO.Severity.WARNING);
+            assertThat(w.getMessage()).isEqualTo("RentVatApplicable should be Yes/No; '56800' was ignored, so VAT on"
+                    + " rent follows the property type (residential: no VAT)");
+        });
+        assertThat(result.warnings()).anySatisfy(w -> assertThat(w.getField()).isEqualTo("AdminFeeVatApplicable"));
     }
 
     /**
