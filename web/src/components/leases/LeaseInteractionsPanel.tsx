@@ -43,6 +43,15 @@ export default function LeaseInteractionsPanel({ leaseId }: { leaseId: string })
 
   useEffect(() => { void load(); }, [leaseId]);
 
+  // A note (the import's "assumed cash" / "taken as cleared" flags among them) is
+  // cleared once staff have checked it.
+  const clearNote = async (id: string) => {
+    if (!window.confirm(t("confirmDelete"))) return;
+    // Tenant admins may clear one; for anyone else the server refuses and the list stays as it is.
+    await fetch(`/api/proxy/v1/leases/${leaseId}/interactions/${id}`, { method: "DELETE" });
+    void load();
+  };
+
   return (
     <section className="bg-surface rounded-[var(--radius-lg)] border border-border overflow-hidden">
       <div className="px-5 py-3.5 border-b border-border bg-[var(--sand-50)] flex items-center justify-between">
@@ -70,6 +79,12 @@ export default function LeaseInteractionsPanel({ leaseId }: { leaseId: string })
                   {new Date(i.occurredAt).toLocaleString(locale === "ar" ? "ar-AE" : "en-GB")} · {t(`type.${i.type}` as any)} · {t(`direction.${i.direction}` as any)} · {i.createdByName ?? ""}
                 </p>
                 <p className="text-sm whitespace-pre-wrap">{i.summary}</p>
+                {i.type === "NOTE" && (
+                  <button type="button" onClick={() => void clearNote(i.id)}
+                          className="mt-1 rounded border border-border px-2 py-0.5 text-[11px] hover:bg-input/40">
+                    {t("clearNote")}
+                  </button>
+                )}
                 {(i.outcome || i.followUpDate) && (
                   <p className="text-[11px] text-muted mt-1">
                     {i.outcome ? `${t(`outcome.${i.outcome}` as any)}` : ""}

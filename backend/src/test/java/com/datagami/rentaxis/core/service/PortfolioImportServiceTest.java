@@ -938,6 +938,135 @@ class PortfolioImportServiceTest {
         assertThat(result.warnings()).anySatisfy(w -> assertThat(w.getField()).isEqualTo("AdminFeeVatApplicable"));
     }
 
+    /** Today, fixed: 15 Dec 2026 in Dubai. */
+    private void onTheFifteenth() {
+        service.setClock(java.time.Clock.fixed(java.time.Instant.parse("2026-12-15T08:00:00Z"),
+                java.time.ZoneId.of("Asia/Dubai")));
+    }
+
+    /** The legacy fixture as Tower A, let to test@example.com. */
+    private static Workbook towerA() {
+        Workbook wb = buildLegacyWorkbook();
+        setCell(wb, "Properties", 1, "PropertyName", "Tower A");
+        setCell(wb, "Units", 1, "PropertyName", "Tower A");
+        setCell(wb, "Renters", 1, "Name", "Test Tenant");
+        setCell(wb, "Renters", 1, "Email", "test@example.com");
+        setCell(wb, "Leases", 1, "PropertyName", "Tower A");
+        setCell(wb, "Leases", 1, "RenterEmail", "test@example.com");
+        addChequesSheet(wb);
+        return wb;
+    }
+
+    private static void towerACheque(Workbook wb, int n, String date, String amount, String method, String status) {
+        addChequeRow(wb, n, "Tower A", "101", "test@example.com", String.valueOf(n), date, date, "TA-" + n, "FAB",
+                amount, method);
+        setCell(wb, "Cheques", n, "Status", status);
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a Cheques row dated before today with no Status is
+     * taken as cleared when the contract posts — said once per contract, with the way
+     * to say otherwise. A Status says what the bank did, and is not counted.
+     */
+    @Test
+    void pastDatedRowsAreTakenAsCleared_saidOncePerContract_andAStatusSaysOtherwise() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
+        towerACheque(wb, 1, "2026-01-01", "15000", "CHEQUE", "");
+        towerACheque(wb, 2, "2026-04-01", "15000", "CHEQUE", "BOUNCED");
+        towerACheque(wb, 3, "2026-07-01", "15000", "CHEQUE", "in hand");
+        towerACheque(wb, 4, "2026-12-20", "15000", "CHEQUE", "DEPOSITED");
+
+        var result = service.validateAll(wb);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.warnings()).filteredOn(w -> w.getMessage().contains("taken as cleared"))
+                .singleElement().satisfies(w -> {
+                    assertThat(w.getSheet()).isEqualTo("Leases");
+                    assertThat(w.getRow()).isEqualTo(2);
+                    assertThat(w.getMessage()).isEqualTo("1 past-dated cheque taken as cleared; add a Status column to"
+                            + " the Cheques sheet (CLEARED, DEPOSITED, BOUNCED or IN_HAND) to mark any that bounced"
+                            + " or are still held");
+                });
+
+        // A draft contract is not posted, so nothing is taken as cleared.
+        setCell(wb, "Leases", 1, "Status", "DRAFT");
+        assertThat(service.validateAll(wb).warnings()).noneSatisfy(w -> assertThat(w.getMessage())
+                .contains("taken as cleared"));
+    }
+
+    /** A Status the import cannot act on is refused on its row, with what it may be. */
+    @Test
+    void aStatusItCannotActOn_isAnErrorOnItsRow() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
+        towerACheque(wb, 1, "2026-01-01", "15000", "CHEQUE", "PAID");
+        towerACheque(wb, 2, "2026-04-01", "15000", "CASH", "BOUNCED");
+        towerACheque(wb, 3, "2026-07-01", "15000", "CHEQUE", "");
+        towerACheque(wb, 4, "2026-12-20", "15000", "CHEQUE", "CLEARED");
+
+        var errors = service.validateAll(wb).errors();
+
+        assertThat(errors).filteredOn(e -> "Status".equals(e.getField()))
+                .extracting(ImportErrorDTO::getRow, ImportErrorDTO::getMessage)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(2, "Status must be CLEARED, DEPOSITED, BOUNCED or IN_HAND,"
+                                + " or blank; 'PAID' is not one"),
+                        org.assertj.core.groups.Tuple.tuple(3, "A CASH payment is never banked, so it cannot be"
+                                + " BOUNCED; a payment that arrived is CLEARED"),
+                        org.assertj.core.groups.Tuple.tuple(5, "This row is dated 2026-12-20, after today (2026-12-15):"
+                                + " it cannot have cleared yet. Leave Status blank or IN_HAND."));
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a deposit no Cheques row pays, with DepositPaymentMethod
+     * blank, is taken as received in cash and flagged — no longer a generated cheque that
+     * leaves the contract a draft. Named as a cheque, it still is one.
+     */
+    @Test
+    void aDepositNoRowPaysAndNoMethodNames_isTakenAsCash_andSaysSo() {
+        onTheFifteenth();
+        Workbook wb = towerA();
+        setCell(wb, "Leases", 1, "AdminFee", "1000");
+        towerACheque(wb, 1, "2026-01-01", "31000", "CHEQUE", "");
+        towerACheque(wb, 2, "2026-07-01", "30000", "CHEQUE", "");
+
+        var warnings = service.validateAll(wb).warnings();
+
+        assertThat(warnings).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Leases");
+            assertThat(w.getRow()).isEqualTo(2);
+            assertThat(w.getMessage()).isEqualTo("Security deposit assumed received in cash at import — confirm:"
+                    + " DepositPaymentMethod is blank and no Cheques row pays the security deposit (5,000.00), so it is"
+                    + " recorded as paid in cash, and the contract carries a note to confirm it.");
+        });
+        assertThat(warnings).noneSatisfy(w -> assertThat(w.getMessage()).contains("do not include"));
+
+        setCell(wb, "Leases", 1, "DepositPaymentMethod", "CHEQUE");
+        var named = service.validateAll(wb).warnings();
+        assertThat(named).noneSatisfy(w -> assertThat(w.getMessage()).contains("assumed received in cash"));
+        assertThat(named).anySatisfy(w -> assertThat(w.getMessage())
+                .contains("do not include the security deposit (5,000.00)"));
+    }
+
+    /** The template's Cheques sheet carries the Status column, its values and its help. */
+    @Test
+    void theTemplatesChequesSheetHasAStatusColumnWithHelp() throws Exception {
+        byte[] template = new PortfolioTemplateService().generateTemplate();
+        try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(template))) {
+            Sheet cheques = wb.getSheet("Cheques");
+            Cell status = cheques.getRow(0).getCell(12);
+            assertThat(status.getStringCellValue()).isEqualTo("Status");
+            assertThat(status.getCellComment().getString().getString())
+                    .contains("taken as cleared").contains("IN_HAND");
+            assertThat(cheques.getDataValidations()).anySatisfy(v -> assertThat(
+                    v.getValidationConstraint().getExplicitListValues())
+                    .containsExactly("CLEARED", "DEPOSITED", "BOUNCED", "IN_HAND"));
+        }
+    }
+
     /**
      * PR #344 review I1/I2/I3: the Cheques-sheet total is checked exactly, against
      * the rent including VAT when the rent carries it, and for MonthlyRent against

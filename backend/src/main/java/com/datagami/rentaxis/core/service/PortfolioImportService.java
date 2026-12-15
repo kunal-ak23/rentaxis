@@ -198,7 +198,15 @@ public class PortfolioImportService {
                            LocalDate startDate, LocalDate endDate,
                            BigDecimal monthlyRent, long months, boolean rentVat,
                            BigDecimal deposit, String label, int leaseRow,
-                           ChequeCover.Terms terms, boolean depositMethodBlank) {
+                           ChequeCover.Terms terms, boolean depositMethodBlank,
+                           boolean posts, LocalDate bookingDate, BigDecimal bookingAmount) {
+        LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate,
+                        BigDecimal monthlyRent, long months, boolean rentVat, BigDecimal deposit, String label,
+                        int leaseRow, ChequeCover.Terms terms, boolean depositMethodBlank) {
+            this(paymentMethod, totalRent, startDate, endDate, monthlyRent, months, rentVat, deposit, label, leaseRow,
+                    terms, depositMethodBlank, false, null, null);
+        }
+
         LeaseRowSummary(String paymentMethod, BigDecimal totalRent, LocalDate startDate, LocalDate endDate) {
             this(paymentMethod, totalRent, startDate, endDate, null, 0, false);
         }
@@ -779,7 +787,8 @@ public class PortfolioImportService {
                             ChequeCover.boolOr(cell(row, hi, "ParkingRemoteVatApplicable"), commercialRow));
                     leaseIndex.put(key, new LeaseRowSummary(method, totalRent, startDate, endDate, monthly,
                             months, rentVat, deposit, "unit " + unitNumber + " / " + renterEmail, rowNum,
-                            terms, depositPaymentMethod.isEmpty()));
+                            terms, depositPaymentMethod.isEmpty(), !"DRAFT".equals(status),
+                            bdAmt.isEmpty() ? null : parseDate(bdDate), decimalOrNull(bdAmt)));
                 }
             }
         }
@@ -893,6 +902,7 @@ public class PortfolioImportService {
         // Per-lease state: installments seen (for dup detection) and running sum (for total check).
         Map<String, Map<Integer, Integer>> seenInstallments = new HashMap<>(); // lease -> InstallmentNo -> first row
         Map<String, BigDecimal> sumByLease = new HashMap<>();
+        Map<String, Integer> pastByLease = new HashMap<>();
         Set<String> chequedLeases = new LinkedHashSet<>();
 
         for (int r = 1; r <= sheet.getLastRowNum(); r++) {
@@ -1010,6 +1020,33 @@ public class PortfolioImportService {
                                     + lease.startDate() + ".." + lease.endDate()));
                 }
             }
+            // Kunal's ruling, 15 Dec 2026: the optional Status column. A row without one
+            // dated before today is taken as cleared when the contract posts.
+            String statusCell = cell(row, hi, "Status");
+            ChequeStatus stated = null;
+            boolean statusOk = true;
+            try {
+                stated = PortfolioImportPersistService.sheetStatus(statusCell);
+            } catch (IllegalArgumentException e) {
+                statusOk = false;
+                errors.add(new ImportErrorDTO("Cheques", rowNum, "Status", "Status must be "
+                        + PortfolioImportPersistService.STATUS_VALUES + ", or blank; '" + statusCell + "' is not one"));
+            }
+            LocalDate onDate = !chequeOrPaymentDate.isEmpty() ? parseDate(chequeOrPaymentDate)
+                    : dueDate.isEmpty() ? null : parseDate(dueDate);
+            if (stated != null && !PortfolioImportPersistService.isPdcMethod(method)
+                    && (stated == ChequeStatus.DEPOSITED || stated == ChequeStatus.BOUNCED)) {
+                errors.add(new ImportErrorDTO("Cheques", rowNum, "Status", "A " + method + " payment is never"
+                        + " banked, so it cannot be " + stated + "; a payment that arrived is CLEARED"));
+            } else if (onDate != null && onDate.isAfter(today())
+                    && (stated == ChequeStatus.CLEARED || stated == ChequeStatus.BOUNCED)) {
+                errors.add(new ImportErrorDTO("Cheques", rowNum, "Status", "This row is dated " + onDate
+                        + ", after today (" + today() + "): it cannot have " + (stated == ChequeStatus.CLEARED
+                        ? "cleared" : "bounced") + " yet. Leave Status blank or IN_HAND."));
+            } else if (statusOk && stated == null && onDate != null && onDate.isBefore(today())) {
+                pastByLease.merge(key, 1, Integer::sum);
+            }
+
             // Read by the persist phase as the date on the instrument; a value it
             // cannot read used to be dropped silently in favour of DueDate.
             if (!chequeOrPaymentDate.isEmpty() && parseDate(chequeOrPaymentDate) == null) {
@@ -1043,7 +1080,27 @@ public class PortfolioImportService {
                         ? ImportErrorDTO.warning("Leases", lease.leaseRow(), "Cheques", note)
                         : ImportErrorDTO.warning("Cheques", null, "Amount", note));
             }
+            // Kunal's ruling, 15 Dec 2026: once per contract that posts, the rows it takes
+            // as cleared — the Cheques rows without a Status and the booking cheque.
+            int past = pastByLease.getOrDefault(key, 0);
+            if (lease.bookingDate() != null && lease.bookingDate().isBefore(today())) past++;
+            if (lease.posts() && past > 0 && lease.leaseRow() > 0) {
+                warnings.add(ImportErrorDTO.warning("Leases", lease.leaseRow(), "Cheques",
+                        PortfolioImportPersistService.pastDatedNote(past)));
+            }
         }
+    }
+
+    private java.time.Clock clock = java.time.Clock.system(java.time.ZoneId.of("Asia/Dubai"));
+
+    /** The app clock (Asia/Dubai); setter-injected so the hand-built unit-test instances keep their constructor. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClock(java.time.Clock clock) {
+        if (clock != null) this.clock = clock;
+    }
+
+    private LocalDate today() {
+        return LocalDate.now(clock);
     }
 
     /** What the Cheques check says of one contract: a refusal (or null) and the notes beside it. */
@@ -1081,6 +1138,8 @@ public class PortfolioImportService {
             // Kunal's ruling (15 Dec 2026, changeset 228): imported as given, at the typed
             // rent; the difference is kept on the contract and stays on the tenant's account.
             notes.add(totalMismatch(sum, match, lease));
+            String cash = depositAssumedCashNote(match, lease);
+            if (cash != null) notes.add(cash);
             String unnumbered = unnumberedChequesNote(match, lease);
             if (unnumbered != null) notes.add(unnumbered);
             return new SheetCheck(null, notes);
@@ -1094,9 +1153,31 @@ public class PortfolioImportService {
             }
             notes.add(note);
         }
+        String cash = depositAssumedCashNote(match, lease);
+        if (cash != null) notes.add(cash);
         String unnumbered = unnumberedChequesNote(match, lease);
         if (unnumbered != null) notes.add(unnumbered);
         return new SheetCheck(null, notes);
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a deposit with a blank DepositPaymentMethod that no
+     * Cheques row pays is taken as received in cash, and flagged — here, in the result
+     * and on the contract. Not when the booking cheque pays all of it.
+     */
+    private static boolean depositAssumedCash(ChequeCover.Match match, LeaseRowSummary lease) {
+        BigDecimal deposit = lease.terms().deposit();
+        boolean booked = lease.bookingAmount() != null && deposit != null
+                && lease.bookingAmount().compareTo(deposit) >= 0;
+        return lease.depositMethodBlank() && !booked
+                && PortfolioImportPersistService.depositAssumedCash("", deposit, false, match);
+    }
+
+    private static String depositAssumedCashNote(ChequeCover.Match match, LeaseRowSummary lease) {
+        if (!depositAssumedCash(match, lease)) return null;
+        return PortfolioImportPersistService.DEPOSIT_ASSUMED_CASH_NOTE + ": DepositPaymentMethod is blank and no"
+                + " Cheques row pays the security deposit (" + money(lease.terms().deposit()) + "), so it is"
+                + " recorded as paid in cash, and the contract carries a note to confirm it.";
     }
 
     /**
@@ -1112,7 +1193,9 @@ public class PortfolioImportService {
                 : lease.terms().depositMayBeInSheet();
         if (!signingByCheque) return null;
         List<String> missing = new ArrayList<>();
+        boolean cashDeposit = depositAssumedCash(match, lease);
         for (ChequeCover.Part p : ChequeCover.Part.values()) {
+            if (p == ChequeCover.Part.DEPOSIT && cashDeposit) continue;
             BigDecimal g = lease.terms().gross(p);
             if (g.signum() > 0 && !match.covered().contains(p)) missing.add("the " + p.label + " (" + money(g) + ")");
         }

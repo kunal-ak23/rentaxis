@@ -306,6 +306,7 @@
     "templateDownloadFailed": "Failed to download template. Please try again.",
     "dropXlsx": "Drop .xlsx file here or click to browse",
     "portfolioSheets": "Sheets: Properties, Units, Tenants, Tenancy Contracts (optional: Parking)",
+    "portfolioChequesStatusHelp": "Cheques sheet: a row dated before today is taken as cleared on its date when the contract is posted. Add a Status column (CLEARED, DEPOSITED, BOUNCED or IN_HAND) to say otherwise.",
     "fileSizeKb": "{size} KB",
     "uploading": "Uploading...",
     "uploadAndImport": "Upload & Import",
@@ -1452,6 +1453,7 @@
     "followUpDueBadge": "{count} follow-ups due",
     "cannotEditSystemEntry": "System entries cannot be edited",
     "confirmDelete": "Delete this interaction?",
+    "clearNote": "Clear",
     "fields": {
       "type": "Type",
       "direction": "Direction",

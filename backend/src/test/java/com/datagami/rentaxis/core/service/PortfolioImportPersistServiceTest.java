@@ -184,7 +184,7 @@ class PortfolioImportPersistServiceTest {
         assertThat(captureLastSavedUnit().getStatus()).isEqualTo(UnitStatus.VACANT);
         assertThat(result.toPost()).singleElement()
                 .satisfies(p -> assertThat(p.rowNum()).isEqualTo(2));
-        verify(leasePoster, org.mockito.Mockito.never()).postPortfolioLease(any(), any());
+        verify(leasePoster, org.mockito.Mockito.never()).postPortfolioLease(any(), any(), any());
     }
 
     @Test
@@ -210,7 +210,7 @@ class PortfolioImportPersistServiceTest {
         Workbook wb = buildWorkbookWithOneLease(b -> b.status("ACTIVE"));
         ImportJob job = newJob();
         PortfolioImportPersistService.PersistResult result = service.persistWorkbook(wb, job);
-        org.mockito.Mockito.when(leasePoster.postPortfolioLease(any(), any())).thenThrow(
+        org.mockito.Mockito.when(leasePoster.postPortfolioLease(any(), any(), any())).thenThrow(
                 new com.datagami.rentaxis.api.exception.BusinessRuleViolationException(
                         "Cheque grid totals 38,000.00 but the amount to collect is 42,800.00."));
 

@@ -50,6 +50,14 @@ public class PortfolioImportPersistService {
     private FacilityService facilityService;
     private ParkingSheetResolver parkingSheetResolver;
 
+    private com.datagami.rentaxis.domain.repository.LeaseInteractionRepository leaseNotes;
+
+    /** Setter-injected, as the Parking sheet's: the contract's staff note (Activity tab). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLeaseNotes(com.datagami.rentaxis.domain.repository.LeaseInteractionRepository leaseNotes) {
+        this.leaseNotes = leaseNotes;
+    }
+
     /** Setter-injected: the hand-built instances in the unit tests need no new argument (and skip the Parking sheet). */
     @org.springframework.beans.factory.annotation.Autowired
     public void setParkingImport(FacilityService facilityService, ParkingSheetResolver parkingSheetResolver) {
@@ -149,9 +157,14 @@ public class PortfolioImportPersistService {
      * A row the sheet marked ACTIVE, now a DRAFT lease with its grid, waiting for
      * the post phase.
      */
-    public record PendingPost(UUID leaseId, int rowNum, String label, Set<UUID> generatedUnnumbered) {
+    public record PendingPost(UUID leaseId, int rowNum, String label, Set<UUID> generatedUnnumbered,
+                              ContractImportLeasePoster.PortfolioStatuses statuses) {
         public PendingPost(UUID leaseId, int rowNum, String label) {
             this(leaseId, rowNum, label, Set.of());
+        }
+
+        public PendingPost(UUID leaseId, int rowNum, String label, Set<UUID> generatedUnnumbered) {
+            this(leaseId, rowNum, label, generatedUnnumbered, ContractImportLeasePoster.PortfolioStatuses.NONE);
         }
     }
 
@@ -613,6 +626,7 @@ public class PortfolioImportPersistService {
             // the instalments, first first — as the generator writes a contract made on screen.
             List<ChequeCover.RowCover> rowCovers = cover == null ? List.of() : coverByRow(chequeRows, cover, terms);
             int[] rentNo = cover == null ? new int[0] : rentOrdinals(chequeRows, rowCovers, cover);
+            boolean depositAssumedCash = depositAssumedCash(depMethod, deposit, chequeRows.isEmpty(), cover);
             List<ChequeRowInput> sheetRows = new ArrayList<>();
             int instalments = 0;
             for (int k = 0; k < chequeRows.size(); k++) {
@@ -652,9 +666,14 @@ public class PortfolioImportPersistService {
                         // The generator's own VAT for the row (review P2-3): a deposit
                         // row it wrote carries none, and must not be handed the rent's
                         // VAT by the pro-rata default.
+                        // Kunal's ruling, 15 Dec 2026: a deposit with no DepositPaymentMethod that
+                        // no Cheques row pays is taken as received in cash, and flagged.
+                        boolean cash = depositAssumedCash
+                                && r.kind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT;
                         generated.add(new ChequeRowInput(null, null, r.postingDate(), null, r.chequeDate(),
-                                null, null, null, r.amount(), r.narration(),
-                                atSigning ? signingMode : leaseMode, r.vat(), r.kind()));
+                                null, null, null, r.amount(),
+                                cash ? r.narration() + ASSUMED_CASH_NARRATION : r.narration(),
+                                cash ? ChequeMode.CASH : atSigning ? signingMode : leaseMode, r.vat(), r.kind()));
                     }
                 }
             } else {
@@ -674,6 +693,8 @@ public class PortfolioImportPersistService {
 
             int chequesOnThisLease = 0;
             Set<UUID> generatedUnnumbered = new HashSet<>();
+            Map<UUID, ChequeStatus> stated = new HashMap<>();
+            Set<UUID> byDate = new HashSet<>();
             if (!gridRows.isEmpty()) {
                 // Validated up front with the pure rules rather than by catching what
                 // saveRowsFor throws: a BusinessRuleViolationException out of a nested
@@ -698,12 +719,28 @@ public class PortfolioImportPersistService {
                             generatedUnnumbered.add(c.id());
                         }
                     }
+                    // Kunal's ruling, 15 Dec 2026: what the post does with each row the
+                    // landlord stated — the sheet's Status, else cleared when dated before
+                    // today. The booking cheque is last, as it was written.
+                    for (int k = 0; k < sheetRows.size() && k < saved.size(); k++) {
+                        ChequeStatus st = chequeRows.get(k).status();
+                        if (st != null) stated.put(saved.get(k).id(), st);
+                        else byDate.add(saved.get(k).id());
+                    }
+                    if (bookingDeposit != null && saved.size() == gridRows.size()) {
+                        byDate.add(saved.get(saved.size() - 1).id());
+                    }
                     chequesOnThisLease = gridRows.size();
                     chequesFromSheet += chequeRows.size();
                 }
             }
             chequesCreated += chequesOnThisLease;
             savedLease = leaseRepository.save(savedLease);
+            if (depositAssumedCash && chequesOnThisLease > 0 && generated.stream().anyMatch(g -> g.mode() == ChequeMode.CASH
+                    && g.rowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)) {
+                // Flagged where staff will see it after the import, not only in the dry run.
+                note(savedLease, DEPOSIT_ASSUMED_CASH_NOTE);
+            }
 
             // The unit stays VACANT here whatever the row asked for: the post claims
             // it, so a row that does not post never shows as occupied.
@@ -717,7 +754,8 @@ public class PortfolioImportPersistService {
                     // the post's own gate asks for them.
                     allWarnings.add(new ImportErrorDTO("Leases", i + 1, "Status", SHEETLESS_DRAFT));
                 } else if (gridProblem == null) {
-                    toPost.add(new PendingPost(savedLease.getId(), i + 1, label, Set.copyOf(generatedUnnumbered)));
+                    toPost.add(new PendingPost(savedLease.getId(), i + 1, label, Set.copyOf(generatedUnnumbered),
+                            new ContractImportLeasePoster.PortfolioStatuses(stated, byDate)));
                 } else {
                     allWarnings.add(importedAsDraft(i + 1, gridProblem));
                 }
@@ -777,11 +815,23 @@ public class PortfolioImportPersistService {
         int unnumbered = 0;
         for (PendingPost p : persisted.toPost()) {
             try {
-                leasePoster.postPortfolioLease(p.leaseId(), p.generatedUnnumbered());
+                ContractImportLeasePoster.Posted done = leasePoster.postPortfolioLease(p.leaseId(),
+                        p.generatedUnnumbered(), p.statuses());
                 posted++;
                 unnumbered += p.generatedUnnumbered().size();
+                if (done != null && done.takenAsCleared() > 0) {
+                    // The dry run said it; the result says what was done (the same line once,
+                    // under the contracts sheet's own name).
+                    String sheet = warnings.stream().filter(w -> isPastDatedNote(w, p.rowNum()))
+                            .map(ImportErrorDTO::getSheet).findFirst().orElse("Leases");
+                    warnings.removeIf(w -> isPastDatedNote(w, p.rowNum()));
+                    warnings.add(ImportErrorDTO.warning(sheet, p.rowNum(), "Cheques",
+                            pastDatedNote(done.takenAsCleared())));
+                }
             } catch (RuntimeException e) {
                 log.info("Imported lease {} (row {}) left as draft: {}", p.leaseId(), p.rowNum(), e.getMessage());
+                // Nothing was taken as cleared: the lease is a draft.
+                warnings.removeIf(w -> isPastDatedNote(w, p.rowNum()));
                 // Break-it R3 data3 F4 (review r3-E): the job's warnings are shown to the user.
                 warnings.add(importedAsDraft(p.rowNum(), ImportFailures.safe(e, ImportFailures.Kind.POST, log,
                         "Portfolio lease " + p.leaseId() + " post").message()));
@@ -800,6 +850,74 @@ public class PortfolioImportPersistService {
         details.setWarnings(warnings.isEmpty() ? null : warnings);
         writeDetails(job, details);
         importJobRepository.save(job);
+    }
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: the line the dry run and the result give a contract
+     * whose past-dated rows are taken as cleared.
+     */
+    public static String pastDatedNote(int n) {
+        return n + " past-dated cheque" + (n == 1 ? "" : "s") + " taken as cleared; add a Status column to the"
+                + " Cheques sheet (" + STATUS_VALUES + ") to mark any that bounced or are still held";
+    }
+
+    /** The contract row's line (on "Leases" or, relabelled, "Tenancy Contracts"). */
+    private static boolean isPastDatedNote(ImportErrorDTO w, int rowNum) {
+        return "Cheques".equals(w.getField()) && Integer.valueOf(rowNum).equals(w.getRow())
+                && w.getMessage() != null && w.getMessage().contains(" taken as cleared; add a Status column");
+    }
+
+    /** The Cheques sheet's Status values (Kunal's ruling, 15 Dec 2026). */
+    static final String STATUS_VALUES = "CLEARED, DEPOSITED, BOUNCED or IN_HAND";
+
+    /**
+     * A Cheques row's Status: null when blank; IN_HAND (a cheque still held, or
+     * REGISTERED) stays a PDC. Throws IllegalArgumentException for anything else.
+     */
+    static ChequeStatus sheetStatus(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        return switch (raw.trim().toUpperCase(Locale.ROOT).replace(' ', '_').replace('-', '_')) {
+            case "IN_HAND", "REGISTERED" -> ChequeStatus.REGISTERED;
+            case "DEPOSITED" -> ChequeStatus.DEPOSITED;
+            case "CLEARED" -> ChequeStatus.CLEARED;
+            case "BOUNCED" -> ChequeStatus.BOUNCED;
+            default -> throw new IllegalArgumentException(raw);
+        };
+    }
+
+    /** The deposit row's narration suffix, and so its receipt's (Kunal's ruling, 15 Dec 2026). */
+    static final String ASSUMED_CASH_NARRATION = " - assumed cash (import)";
+
+    /** The contract's note for a deposit taken as cash; staff clear it once checked. */
+    public static final String DEPOSIT_ASSUMED_CASH_NOTE =
+            "Security deposit assumed received in cash at import — confirm";
+
+    /**
+     * Kunal's ruling, 15 Dec 2026: a security deposit with a blank DepositPaymentMethod
+     * that no Cheques row pays is taken as paid in cash, and flagged. A contract with no
+     * Cheques rows keeps its generated grid (a draft since changeset 210).
+     */
+    static boolean depositAssumedCash(String depMethod, BigDecimal deposit, boolean noChequeRows,
+                                      ChequeCover.Match cover) {
+        return (depMethod == null || depMethod.isBlank()) && deposit != null && deposit.signum() > 0
+                && !noChequeRows && cover != null && !cover.covered().contains(ChequeCover.Part.DEPOSIT);
+    }
+
+    /**
+     * A staff-only note on the contract's Activity tab (lease interactions). A system
+     * note: {@code created_by} is a user's id (fk_interaction_user), and the job's
+     * uploader need not be one.
+     */
+    private void note(Lease lease, String text) {
+        if (leaseNotes == null) return;
+        com.datagami.rentaxis.domain.entity.LeaseInteraction i = new com.datagami.rentaxis.domain.entity.LeaseInteraction();
+        i.setTenantId(lease.getTenantId());
+        i.setLease(lease);
+        i.setType(com.datagami.rentaxis.domain.entity.enums.InteractionType.NOTE);
+        i.setDirection(com.datagami.rentaxis.domain.entity.enums.InteractionDirection.INTERNAL);
+        i.setOccurredAt(java.time.Instant.now());
+        i.setSummary(text);
+        leaseNotes.save(i);
     }
 
     /** Changeset 210: a contract whose cheque grid the import had to generate is left a draft. */
@@ -977,7 +1095,8 @@ public class PortfolioImportPersistService {
                     method.isEmpty() ? null : method,
                     // Changeset 210: required on a CHEQUE row by the validator.
                     ChequeMicrColumns.routing(row, hi.col(ChequeMicrColumns.ROUTING)),
-                    ChequeMicrColumns.account(row, hi.col(ChequeMicrColumns.ACCOUNT)));
+                    ChequeMicrColumns.account(row, hi.col(ChequeMicrColumns.ACCOUNT)),
+                    statusOrNull(cell(row, hi, "Status")));
             byKey.computeIfAbsent(leaseKey(pname, unum, email), k -> new ArrayList<>()).add(ch);
         }
         return byKey;
@@ -995,10 +1114,17 @@ public class PortfolioImportPersistService {
 
     record ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
                              String uniqueId, String bank, BigDecimal amount, String method,
-                             String routingNo, String accountNo) {
+                             String routingNo, String accountNo, ChequeStatus status) {
         ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
                   String uniqueId, String bank, BigDecimal amount, String method) {
             this(installmentNo, dueDate, chequeOrPaymentDate, uniqueId, bank, amount, method, null, null);
+        }
+
+        ChequeRow(int installmentNo, LocalDate dueDate, LocalDate chequeOrPaymentDate,
+                  String uniqueId, String bank, BigDecimal amount, String method,
+                  String routingNo, String accountNo) {
+            this(installmentNo, dueDate, chequeOrPaymentDate, uniqueId, bank, amount, method, routingNo, accountNo,
+                    null);
         }
     }
 
@@ -1140,6 +1266,15 @@ public class PortfolioImportPersistService {
             if (!cover.covered().contains(charged.get(i))) out.add(generated.get(i));
         }
         return out;
+    }
+
+    /** The validator refuses a Status it cannot read; here such a value is read as blank. */
+    private static ChequeStatus statusOrNull(String raw) {
+        try {
+            return sheetStatus(raw);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private static String blankOrNull(String s) {

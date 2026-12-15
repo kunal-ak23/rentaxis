@@ -865,6 +865,7 @@ function PropertiesPageInner() {
                                                 <Upload size={28} className="text-muted" />
                                                 <span className="text-xs text-muted font-medium">{t("dropXlsx")}</span>
                                                 <span className="text-[10px] text-muted/60">{t("portfolioSheets")}</span>
+                                                <span className="text-[10px] text-muted/60 max-w-sm text-center">{t("portfolioChequesStatusHelp")}</span>
                                             </div>
                                             <input
                                                 type="file"
