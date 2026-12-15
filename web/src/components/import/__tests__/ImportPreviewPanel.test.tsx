@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import ar from "../../../../messages/ar.json";
 import { ImportPreviewPanel } from "../ImportPreviewPanel";
-import { refusalCode, waitForPreview, type ImportPreview, type PreviewPlan } from "@/lib/api/importPreview";
+import { previewFailure, refusalCode, waitForPreview, type ImportPreview, type PreviewPlan } from "@/lib/api/importPreview";
 import { ApiError } from "@/lib/api/facilities";
 
 /**
@@ -137,6 +137,35 @@ describe("ImportPreviewPanel", () => {
         expect(within(screen.getByTestId("import-preview-rows")).getByText("overlaps an open contract")).toBeInTheDocument();
     });
 
+    it("labels reused rows 'Uses existing' in a neutral style, says they are not duplicates, and shows warnings amber (15 Dec 2026)", () => {
+        renderPanel({
+            ...PLAN,
+            warnings: [{ sheet: "Properties", row: 2, field: "PropertyName", severity: "WARNING",
+                message: "Property 'Tower A' already exists, so it is used, not created again." }],
+            rows: [
+                { ...PLAN.rows[0], label: "Tower A", reason: "Property 'Tower A' already exists, so it is used, not created again." },
+                { ...PLAN.rows[4] },
+            ],
+        });
+        const reused = screen.getAllByTestId("import-preview-row").find(r => r.getAttribute("data-action") === "REUSE")!;
+        const badge = within(reused).getByText("Uses existing");
+        expect(badge.className).toContain("sky");
+        expect(badge.className).not.toContain("red");
+        expect(within(reused).getByText(/already exists, so it is used/).className).not.toContain("red");
+        const skipped = screen.getAllByTestId("import-preview-row").find(r => r.getAttribute("data-action") === "SKIP")!;
+        expect(within(skipped).getByText("already in the system; not imported again").className).toContain("amber");
+        expect(screen.getByTestId("import-preview-reuse-hint")).toHaveTextContent("not created again");
+        expect(screen.getByTestId("preview-filter-REUSE")).toHaveTextContent("Uses existing");
+        expect(screen.getByTestId("import-preview-approve")).toBeEnabled();
+        expect(screen.queryByTestId("import-preview-blocked")).toBeNull();
+    });
+
+    it("says 'Uses existing' in Arabic too", () => {
+        renderPanel(PLAN, "ar");
+        expect(screen.getByTestId("preview-filter-REUSE")).toHaveTextContent("يُستخدم الموجود");
+        expect(screen.getByTestId("import-preview-reuse-hint")).toHaveTextContent("لا تُنشأ مرة أخرى");
+    });
+
     it("shows a refusal above the buttons", () => {
         renderPanel(PLAN, "en", { error: "The data changed since the preview; run the preview again." });
         expect(screen.getByTestId("import-preview-error")).toHaveTextContent("run the preview again");
@@ -155,6 +184,17 @@ describe("importPreview client", () => {
         expect(refusalCode(new ApiError(409, "stale", JSON.stringify({ code: "import.previewStale" })))).toBe("import.previewStale");
         expect(refusalCode(new ApiError(500, "boom", "<html>"))).toBeNull();
         expect(refusalCode(new Error("x"))).toBeNull();
+    });
+
+    it("reads why a preview FAILED from its plan, and nothing from a READY one (15 Dec 2026)", () => {
+        const reason = { sheet: "General", row: null, field: "File", code: "preview.failedRef", args: { reference: "ABCD1234" },
+            message: "The preview could not be completed — reference ABCD1234" };
+        const failed = { status: "FAILED", plan: { ...PLAN, canApprove: false, errors: [reason] } } as unknown as ImportPreview;
+        expect(previewFailure(failed)).toEqual(reason);
+        expect(previewFailure({ status: "FAILED", plan: null } as unknown as ImportPreview)).toBeNull();
+        expect(previewFailure({ status: "READY", plan: PLAN } as unknown as ImportPreview)).toBeNull();
+        expect(en.ImportErrors.preview_failedRef).toContain("{reference}");
+        expect(ar.ImportErrors.preview_failedRef).toContain("{reference}");
     });
 
     it("polls a workbook preview until it leaves PREVIEWING", async () => {

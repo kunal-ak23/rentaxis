@@ -49,6 +49,49 @@ public final class PortfolioSheets {
         return wb.getSheet(PARKING);
     }
 
+    /**
+     * 15 Dec 2026: every property name the workbook mentions — the Properties sheet's
+     * names and the PropertyName of every Units, Tenancy Contracts, Cheques and Parking
+     * row. A property the organisation already has may be named only on the Units sheet
+     * (a client blanked its Properties row so it would not be made twice), and it is
+     * used, not refused. Looked up through {@code PortfolioExisting}, tenant-scoped.
+     */
+    public static java.util.Set<String> referencedPropertyNames(Workbook wb) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        Sheet props = wb.getSheet("Properties");
+        if (props != null) {
+            for (int i = 1; i <= props.getLastRowNum(); i++) {
+                org.apache.poi.ss.usermodel.Row row = props.getRow(i);
+                if (row == null || SheetCells.isRowEmpty(row)) continue;
+                add(out, SheetCells.getCellString(row, 0));
+            }
+        }
+        Sheet units = wb.getSheet("Units");
+        if (units != null) {
+            UnitsSheetColumns cols = UnitsSheetColumns.of(units);
+            for (int i = 1; i <= units.getLastRowNum(); i++) {
+                org.apache.poi.ss.usermodel.Row row = units.getRow(i);
+                if (row == null || SheetCells.isRowEmpty(row)) continue;
+                add(out, cols.read(row).property());
+            }
+        }
+        for (Sheet sheet : new Sheet[]{contracts(wb), wb.getSheet("Cheques"), parking(wb)}) {
+            if (sheet == null) continue;
+            SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(sheet);
+            if (!hi.has("PropertyName")) continue;
+            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+                org.apache.poi.ss.usermodel.Row row = sheet.getRow(i);
+                if (row == null || SheetCells.isRowEmpty(row)) continue;
+                add(out, SheetCells.cell(row, hi, "PropertyName"));
+            }
+        }
+        return out;
+    }
+
+    private static void add(java.util.Set<String> out, String name) {
+        if (name != null && !name.isBlank()) out.add(name.trim());
+    }
+
     static String missing(String name, String oldName) {
         return "Sheet '" + name + "' is missing (the older name '" + oldName + "' is accepted too)";
     }

@@ -236,6 +236,28 @@ class PlanApplierTest {
         assertThat(o.rowsBySheet().get("Tenancy Contracts").get(0).flags()[pm]).contains("is not one of");
     }
 
+    /** 15 Dec 2026: the formatter reads a unit type through the import's own normaliser. */
+    @Test
+    void unitTypeSpellingsTheImportAcceptsAreFittedNotFlagged() {
+        SourceTable t = new SourceTable("S", List.of(List.of("Unit", "Type"),
+                List.of("101", "1BHK"), List.of("102", "2 Bedroom"), List.of("103", "PH"), List.of("104", "4BHK")));
+        String plan = """
+                {"canExpress":true,"reason":"","sources":[],"assumptions":[],
+                 "targets":[{"sheet":"Units","sourceSheet":"S","dedupeBy":[],"groups":[],
+                  "columns":[%s,%s]}]}""".formatted(
+                ClientStyleFixture.src("UnitNumber", "A"), ClientStyleFixture.src("UnitType", "B"));
+        var p = MappingPlanParser.parse(plan, schema, List.of(t));
+        FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
+        int ut = schema.sheet("Units").orElseThrow().column("UnitType").orElseThrow().index();
+        var rows = o.rowsBySheet().get("Units");
+        assertThat(rows.get(0).values()[ut]).isEqualTo("BHK1");
+        assertThat(rows.get(0).flags()[ut]).isNull();
+        assertThat(rows.get(1).values()[ut]).isEqualTo("BHK2");
+        assertThat(rows.get(2).values()[ut]).isEqualTo("PENTHOUSE");
+        assertThat(rows.get(3).values()[ut]).isEqualTo("4BHK");
+        assertThat(rows.get(3).flags()[ut]).contains("is not one of");
+    }
+
     @Test
     void mergedRowsThatDisagreeKeepTheFirstValueAndSaySo() {
         SourceTable t = new SourceTable("S", List.of(

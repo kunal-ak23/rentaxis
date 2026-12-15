@@ -147,8 +147,21 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
                 .singleElement().satisfies(r -> assertThat(r.differences()).extracting(ImportPlan.Difference::field)
                         .containsExactly("ExpectedRent"));
 
+        // 15 Dec 2026: what is reused is a WARNING, said once on its row, and never blocks.
+        assertThat(p2.warnings()).isNotEmpty()
+                .allSatisfy(w -> assertThat(w.getSeverity()).isEqualTo(com.datagami.rentaxis.api.dto.ImportErrorDTO.Severity.WARNING));
+        assertThat(p2.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY)
+                .singleElement().satisfies(r -> {
+                    assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE);
+                    assertThat(r.reason()).isEqualTo(ImportPlan.reusedProperty("Marina Heights"));
+                    assertThat(r.warnings()).isEmpty();
+                });
+
         ImportJob job2 = approve(secondId);
         assertThat(job2.getStatus()).as(job2.getErrors()).isEqualTo("COMPLETED");
+        // The completed import's stored warnings: WARNING, as written, not re-stamped on read.
+        assertThat(job2.getErrors()).contains("already exists, so it is used")
+                .contains("\"WARNING\"").doesNotContain("\"ERROR\"");
         Map<String, Long> afterSecond = counts();
         assertThat(afterSecond.get("properties")).isOne();
         assertThat(afterSecond.get("buildings")).isEqualTo(afterFirst.get("buildings"));
@@ -159,6 +172,108 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
                 BigDecimal.class, tenantId)).isEqualByComparingTo("60000");
         // The file is not kept after the import.
         assertThat(previewRepo.findByIdAndTenantId(secondId, tenantId).orElseThrow().getFileBytes()).isNull();
+    }
+
+    /** 15 Dec 2026, prod: an Excel error cell failed the whole preview with no message. */
+    @Test
+    void excelErrorCellsMakeAReadyPreviewThatCannotBeApproved() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        PortfolioImportServiceTest.addChequesSheet(wb);
+        PortfolioImportServiceTest.addChequeRow(wb, 1, "Marina Heights", "101", "ahmed@email.com",
+                "1", "2026-01-01", "2026-01-01", "C-1", "Emirates NBD", "60000", "CHEQUE");
+        PortfolioImportErrorCellsTest.formulaErrorCell(wb, "Cheques", 1, "Amount", "1/0");
+        PortfolioImportErrorCellsTest.errorCell(wb, "Units", 1, "ExpectedRent", org.apache.poi.ss.usermodel.FormulaError.REF);
+        Map<String, Long> before = counts();
+
+        UUID previewId = preview(wb);   // READY, not FAILED
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.canApprove()).isFalse();
+        assertThat(p.errors()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage).contains(
+                "Cheques row 2, Amount: the cell shows an Excel error (#DIV/0!). Fix the formula or type the value.",
+                "Units row 2, ExpectedRent: the cell shows an Excel error (#REF!). Fix the formula or type the value.");
+        assertThat(p.rows()).filteredOn(r -> "Cheques".equals(r.sheet()) && Integer.valueOf(2).equals(r.row()))
+                .isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
+        assertThatThrownBy(() -> previews.approveWorkbook(previewId, ImportPreview.Kind.PORTFOLIO, userId))
+                .isInstanceOfSatisfying(ImportPreviewService.PreviewRefusedException.class,
+                        e -> assertThat(e.code()).isEqualTo("import.previewHasErrors"));
+        assertThat(counts()).isEqualTo(before);
+    }
+
+    /** 15 Dec 2026, prod: "1BHK" was refused on 57 rows. The persist step reads it the same way. */
+    @Test
+    void aUnitTypedInAnotherSpellingIsImportedAsItsType() throws Exception {
+        Workbook wb = buildLegacyWorkbook();
+        PortfolioImportServiceTest.setCell(wb, "Units", 1, "UnitType", "1 Bedroom");
+        UUID previewId = preview(wb);
+        assertThat(plan(previewId).canApprove()).as(plan(previewId).errors().toString()).isTrue();
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select type from units where tenant_id = ? and unit_number = '101'",
+                String.class, tenantId)).isEqualTo("BHK1");
+    }
+
+    /**
+     * 15 Dec 2026, prod: the property exists (an earlier import made it); the new
+     * workbook blanks its Properties row so it is not made twice. Its Units and
+     * Contracts rows used to fail "not found in Properties sheet"; now they use it.
+     */
+    @Test
+    void anExistingPropertyLeftOffThePropertiesSheetIsUsed_notRefused_notDuplicated() throws Exception {
+        ImportJob first = approve(preview(buildLegacyWorkbook()));
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        UUID propertyId = jdbc.queryForObject("select id from properties where tenant_id = ?", UUID.class, tenantId);
+
+        Workbook wb = second();
+        // The client's blank row: every cell emptied, so it is skipped without a word.
+        writeRow(wb.getSheet("Properties"), 1, "", "", "", "", "", "");
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.errors()).isEmpty();
+        assertThat(p.canApprove()).isTrue();
+        assertThat(p.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Units");
+            assertThat(w.getMessage()).isEqualTo(ImportPlan.reusedProperty("Marina Heights"));
+            assertThat(w.getSeverity()).isEqualTo(com.datagami.rentaxis.api.dto.ImportErrorDTO.Severity.WARNING);
+        });
+        assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY).singleElement()
+                .satisfies(r -> {
+                    assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE);
+                    assertThat(r.target()).isEqualTo(propertyId.toString());
+                });
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(counts().get("properties")).isOne();
+        assertThat(jdbc.queryForObject("select property_id from units where tenant_id = ? and unit_number = '102'",
+                UUID.class, tenantId)).isEqualTo(propertyId);
+        assertThat(counts().get("units")).isEqualTo(2);
+    }
+
+    /** P0: a property of the same name in another organisation is never used. */
+    @Test
+    void aPropertyOfAnotherOrganisationIsNeverUsed() throws Exception {
+        LandlordOrg other = new LandlordOrg();
+        other.setName("IT-PREVIEW-OTHER-" + UUID.randomUUID());
+        UUID otherId = orgs.save(other).getId();
+        // Written straight to the table, so the check depends on the import's own lookup only.
+        jdbc.update("insert into properties (id, tenant_id, name_en, emirate, type) values (?, ?, 'Marina Heights', 'DUBAI', 'RESIDENTIAL')",
+                UUID.randomUUID(), otherId);
+        assertThat(jdbc.queryForObject("select count(*) from properties where tenant_id = ? and name_en = 'Marina Heights'",
+                Long.class, otherId)).isOne();
+
+        Workbook wb = buildLegacyWorkbook();
+        wb.getSheet("Properties").removeRow(wb.getSheet("Properties").getRow(1));
+        Map<String, Long> before = counts();
+        UUID previewId = preview(wb);
+        ImportPlan.Preview p = plan(previewId);
+        assertThat(p.canApprove()).isFalse();
+        assertThat(p.errors()).anySatisfy(e -> {
+            assertThat(e.getSheet()).isEqualTo("Units");
+            assertThat(e.getMessage()).isEqualTo(
+                    "Property 'Marina Heights' is not on the Properties sheet and does not exist yet. Add it to the Properties sheet.");
+        });
+        assertThat(p.rows()).noneSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE));
+        assertThat(counts()).isEqualTo(before);
     }
 
     @Test

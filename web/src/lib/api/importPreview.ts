@@ -48,6 +48,7 @@ export type PreviewIssue = {
     message: string;
     severity?: string | null;
     code?: string | null;
+    args?: Record<string, string> | null;
 };
 
 export type PreviewPlan = {
@@ -73,6 +74,15 @@ export type ImportPreview = {
     plan: PreviewPlan | null;
     result: Record<string, unknown> | null;
 };
+
+/**
+ * Why a preview FAILED (15 Dec 2026): the server stores the reason as the plan's one
+ * error (`preview.failedRef` with a `reference`). Null when it stored none.
+ */
+export function previewFailure(p: ImportPreview): PreviewIssue | null {
+    if (p.status !== "FAILED") return null;
+    return p.plan?.errors?.[0] ?? null;
+}
 
 /** The stable code of a refusal (`import.previewStale`, …), when the body carries one. */
 export function refusalCode(e: unknown): string | null {
