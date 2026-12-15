@@ -132,7 +132,8 @@ public final class PortfolioExisting {
      * through a property {@link #load} proved to be this tenant's, and compared again.
      */
     public PortfolioExisting withBuildings(com.datagami.rentaxis.domain.repository.BuildingRepository buildings) {
-        for (List<Property> held : propertiesByName.values()) {
+        // Null: only the buildings the loaded units name (a unit test's hand-built service).
+        for (List<Property> held : buildings == null ? List.<List<Property>>of() : propertiesByName.values()) {
             if (held.size() != 1 || held.get(0).getId() == null) continue;
             for (com.datagami.rentaxis.domain.entity.Building b : buildings.findByPropertyId(held.get(0).getId())) {
                 if (b.getNameEn() == null || !tenantId.equals(b.getTenantId())) continue;
@@ -152,6 +153,41 @@ public final class PortfolioExisting {
         Property p = property(propertyName);
         if (p == null || buildingName == null || buildingName.isBlank()) return null;
         return buildingsByPlace.get(p.getId() + "|" + lower(buildingName));
+    }
+
+    /**
+     * Safe delete (changeset 227): an archived property or building is neither reused
+     * nor shadowed by a new one of the same name. The row naming it is refused with
+     * this sentence, so a partial import drops it; nothing is created twice.
+     * Null when neither the property nor the building (blank: none) is archived.
+     */
+    public String archivedProblem(String propertyName, String buildingName) {
+        Property p = property(propertyName);
+        if (p != null && p.getArchivedAt() != null) return archivedPropertySentence(p.getNameEn());
+        com.datagami.rentaxis.domain.entity.Building b = building(propertyName, buildingName);
+        if (b != null && b.getArchivedAt() != null) return archivedBuildingSentence(b.getNameEn(), propertyName);
+        return null;
+    }
+
+    public static String archivedPropertySentence(String name) {
+        return "Property '" + name + "' is archived. Unarchive it first, or use another name.";
+    }
+
+    public static String archivedBuildingSentence(String building, String property) {
+        return "Building '" + building + "' of '" + property + "' is archived. Unarchive it first, or use another name.";
+    }
+
+    /** The same refusal for a unit the persist phase is about to write a contract on. */
+    public static String archivedProblem(Unit unit) {
+        if (unit == null) return null;
+        if (unit.getProperty() != null && unit.getProperty().getArchivedAt() != null) {
+            return archivedPropertySentence(unit.getProperty().getNameEn());
+        }
+        if (unit.getBuilding() != null && unit.getBuilding().getArchivedAt() != null) {
+            return archivedBuildingSentence(unit.getBuilding().getNameEn(),
+                    unit.getProperty() == null ? "" : unit.getProperty().getNameEn());
+        }
+        return null;
     }
 
     /** One unit number in one building of one property — compared the way Add Unit compares it. */

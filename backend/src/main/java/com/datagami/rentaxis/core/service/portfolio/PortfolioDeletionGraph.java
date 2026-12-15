@@ -42,9 +42,9 @@ public final class PortfolioDeletionGraph {
             // Set-up of the property.
             entry("parking_spots.property_id", new Rule(Handling.DELETE, "parking bays")),
             entry("parking_spots.attached_unit_id", new Rule(Handling.DETACH, "ON DELETE SET NULL: a bay outlives a deleted building's unit")),
-            entry("parking_spot_building_scopes.building_id", new Rule(Handling.CASCADE, "bay-to-tower scope rows")),
+            entry("parking_spot_building_scopes.building_id", new Rule(Handling.CASCADE, "bay-to-tower scope rows; a bay scoped only to a deleted tower is deactivated first")),
             entry("property_amenities.property_id", new Rule(Handling.DELETE, "amenities / facilities")),
-            entry("amenity_building_scopes.building_id", new Rule(Handling.CASCADE, "amenity-to-tower scope rows")),
+            entry("amenity_building_scopes.building_id", new Rule(Handling.CASCADE, "amenity-to-tower scope rows; an amenity scoped only to a deleted tower is deactivated first")),
             entry("unit_listings.unit_id", new Rule(Handling.DELETE, "marketplace listings (media, amenities, interests cascade)")),
             entry("property_contacts.property_id", new Rule(Handling.DELETE, "property contacts")),
             entry("property_geo.property_id", new Rule(Handling.CASCADE, "map pin")),

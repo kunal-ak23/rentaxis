@@ -158,6 +158,21 @@ class PortfolioSafeDeleteIT extends AbstractPostgresIT {
         LeaseTestFixtures.clearAuth();
     }
 
+    private UUID amenity(String name, Building... scopes) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into property_amenities (id, tenant_id, property_id, name_en) values (?,?,?,?)",
+                id, tenant, property.getId(), name);
+        for (Building b : scopes) {
+            jdbc.update("insert into amenity_building_scopes (id, tenant_id, amenity_id, building_id) values (?,?,?,?)",
+                    UUID.randomUUID(), tenant, id, b.getId());
+        }
+        return id;
+    }
+
+    private boolean active(String table, UUID id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select active from " + table + " where id = ?", Boolean.class, id));
+    }
+
     private long n(String sql, Object... args) {
         return jdbc.queryForObject(sql, Long.class, args);
     }
@@ -408,6 +423,70 @@ class PortfolioSafeDeleteIT extends AbstractPostgresIT {
         assertThat(res.getBody().get("code")).isEqualTo("property.archiveBlocked");
         assertThat(n("select count(*) from properties where id = ? and archived_at is null", property.getId())).isEqualTo(1);
         // The empty tower can be.
+        assertThat(call(admin, HttpMethod.POST, "/api/v1/buildings/" + towerB.getId() + "/archive").getStatusCode().value())
+                .isEqualTo(200);
+    }
+
+    /**
+     * An amenity or bay scoped to the deleted tower alone would read as "every tower"
+     * once its scope rows cascade ({@code FacilityService.visible}): it is deactivated
+     * instead, and the check says so. One scoped to another tower too keeps that scope.
+     */
+    @Test
+    void deletingATowerDeactivatesAmenitiesAndBaysScopedOnlyToIt_neverWidensThem() {
+        UUID gym = amenity("Gym", towerA);
+        UUID lounge = amenity("Lounge", towerA, towerB);
+        UUID pool = jdbc.queryForObject("select id from property_amenities where tenant_id = ? and name_en = 'Pool'",
+                UUID.class, tenant);
+        ParkingSpot shared = new ParkingSpot();
+        shared.setTenantId(tenant);
+        shared.setPropertyId(property.getId());
+        shared.setSpotNumber("P-3");
+        shared = spotRepo.save(shared);
+        for (Building b : List.of(towerA, towerB)) {
+            jdbc.update("insert into parking_spot_building_scopes (id, tenant_id, parking_spot_id, building_id) values (?,?,?,?)",
+                    UUID.randomUUID(), tenant, shared.getId(), b.getId());
+        }
+
+        var check = call(admin, HttpMethod.GET, "/api/v1/buildings/" + towerA.getId() + "/delete-check");
+        assertThat(check.getStatusCode().value()).isEqualTo(200);
+        Map<String, Number> removes = byKey(check.getBody().get("removes"));
+        assertThat(removes.get("amenitiesDeactivated")).as(String.valueOf(removes)).isNotNull();
+        assertThat(removes.get("amenitiesDeactivated").longValue()).isEqualTo(1);
+        assertThat(removes.get("parkingBaysDeactivated").longValue()).isEqualTo(1);
+
+        var res = call(admin, HttpMethod.DELETE, "/api/v1/buildings/" + towerA.getId());
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+        assertThat(byKey(res.getBody().get("removed"))).containsEntry("amenitiesDeactivated", 1);
+
+        assertThat(active("property_amenities", gym)).as("tower-only amenity").isFalse();
+        assertThat(n("select count(*) from amenity_building_scopes where amenity_id = ?", gym)).isZero();
+        assertThat(active("property_amenities", lounge)).as("amenity of another tower too").isTrue();
+        assertThat(jdbc.queryForList("select building_id from amenity_building_scopes where amenity_id = ?", UUID.class, lounge))
+                .containsExactly(towerB.getId());
+        assertThat(active("property_amenities", pool)).as("property-wide amenity").isTrue();
+        assertThat(active("parking_spots", bay.getId())).as("tower-only bay").isFalse();
+        assertThat(active("parking_spots", shared.getId())).as("bay of another tower too").isTrue();
+    }
+
+    /** Archive is refused while a draft exists: the draft could still be posted onto a hidden property. */
+    @Test
+    void aDraftContractBlocksArchiveAndTheCheckSaysSo() {
+        asTenant();
+        fx.draftLease(unit101, fx.renter(), today, today.plusDays(10), today.plusDays(375), List.of(line("RENT", "60000")));
+        done();
+
+        var check = call(admin, HttpMethod.GET, "/api/v1/properties/" + property.getId() + "/delete-check");
+        assertThat(byKey(check.getBody().get("archiveBlockers"))).containsEntry("draftContracts", 1);
+
+        var res = call(admin, HttpMethod.POST, "/api/v1/properties/" + property.getId() + "/archive");
+        assertThat(res.getStatusCode().value()).isEqualTo(400);
+        assertThat(res.getBody().get("code")).isEqualTo("property.archiveBlocked");
+        assertThat(call(admin, HttpMethod.POST, "/api/v1/buildings/" + towerA.getId() + "/archive").getStatusCode().value())
+                .isEqualTo(400);
+        assertThat(n("select count(*) from properties where id = ? and archived_at is null", property.getId())).isEqualTo(1);
+        assertThat(n("select count(*) from buildings where id = ? and archived_at is null", towerA.getId())).isEqualTo(1);
+        // The tower without the draft can be.
         assertThat(call(admin, HttpMethod.POST, "/api/v1/buildings/" + towerB.getId() + "/archive").getStatusCode().value())
                 .isEqualTo(200);
     }

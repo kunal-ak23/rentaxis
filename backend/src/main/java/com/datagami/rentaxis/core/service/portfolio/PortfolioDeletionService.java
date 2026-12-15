@@ -78,7 +78,7 @@ public class PortfolioDeletionService {
         Target t = resolve(kind, id, false);
         List<Blocker> blockers = blockers(t);
         return new PortfolioDeleteCheckDTO(kind.name(), t.id, t.nameEn, t.nameAr, t.archivedAt,
-                blockers.isEmpty(), removes(t), blockers);
+                blockers.isEmpty(), removes(t), blockers, archiveBlockers(t));
     }
 
     // ----------------------------------------------------------------- delete
@@ -121,6 +121,13 @@ public class PortfolioDeletionService {
             jdbc.update("delete from property_contacts where tenant_id = :t and property_id = :p", p);
             jdbc.update("delete from rent_collection_settings where tenant_id = :t and property_id = :p", p);
         }
+        if (kind == Kind.BUILDING) {
+            // 4b. An amenity or bay scoped to this tower alone would, once its scope rows
+            //     cascade away, read as "every tower" (FacilityService.visible). Deactivated
+            //     first instead, so deleting a tower never widens who can book it.
+            jdbc.update("update property_amenities a set active = false, updated_at = now() where " + AMENITY_ONLY_HERE, p);
+            jdbc.update("update parking_spots b set active = false, updated_at = now() where " + BAY_ONLY_HERE, p);
+        }
         // 5. Units (gate visitor registrations cascade; an attached bay of another
         //    building's property and a rental-index source unit are set null by their FKs).
         jdbc.update("delete from units where tenant_id = :t and id in (:units)", p);
@@ -155,13 +162,15 @@ public class PortfolioDeletionService {
     @Transactional
     public PortfolioDeleteCheckDTO archive(Kind kind, UUID id) {
         Target t = resolve(kind, id, true);
-        long live = count("select count(*) from leases where tenant_id = :t and unit_id in (:units) and status in (:live)",
-                t.params().addValue("live", LIVE_LEASE_STATUSES));
-        if (live > 0) {
+        List<Count> archiveBlockers = archiveBlockers(t);
+        if (!archiveBlockers.isEmpty()) {
             String what = kind == Kind.PROPERTY ? "property" : "building";
+            long live = archiveBlockers.stream().filter(c -> c.key().equals("liveContracts")).mapToLong(Count::count).sum();
+            long drafts = archiveBlockers.stream().filter(c -> c.key().equals("draftContracts")).mapToLong(Count::count).sum();
             throw new BusinessRuleViolationException(
-                    "This " + what + " has " + live + " live contract(s). Terminate or close them before archiving it.",
-                    what + ".archiveBlocked", Map.of("count", live));
+                    "This " + what + " has " + live + " live and " + drafts + " draft contract(s). Terminate or close the"
+                            + " live ones and delete the drafts before archiving it.",
+                    what + ".archiveBlocked", Map.of("count", live + drafts, "live", live, "drafts", drafts));
         }
         if (t.archivedAt == null) {
             jdbc.update("update " + table(kind) + " set archived_at = now(), archived_by = :by where tenant_id = :t and id = :id",
@@ -251,6 +260,20 @@ public class PortfolioDeletionService {
         return n == null ? 0 : n;
     }
 
+    /**
+     * What stops an archive: a live contract (its rent would go on under a hidden
+     * property) or a draft (it could still be posted onto one). Drafts are refused
+     * rather than deleted on archive: deleting is the Delete button's job.
+     */
+    private List<Count> archiveBlockers(Target t) {
+        MapSqlParameterSource p = t.params().addValue("live", LIVE_LEASE_STATUSES);
+        List<Count> out = new ArrayList<>();
+        long live = count("select count(*) from leases where tenant_id = :t and unit_id in (:units) and status in (:live)", p);
+        if (live > 0) out.add(new Count("liveContracts", live));
+        if (!t.draftLeaseIds.isEmpty()) out.add(new Count("draftContracts", t.draftLeaseIds.size()));
+        return out;
+    }
+
     // ------------------------------------------------------- what is removed
 
     private List<Count> removes(Target t) {
@@ -285,6 +308,8 @@ public class PortfolioDeletionService {
                     + count("select count(*) from rental_index_rates where tenant_id = :t and property_id = :p", p)
                     + count("select count(*) from gate_access_policies where tenant_id = :t and property_id = :p", p));
         } else {
+            m.put("amenitiesDeactivated", count("select count(*) from property_amenities a where " + AMENITY_ONLY_HERE, p));
+            m.put("parkingBaysDeactivated", count("select count(*) from parking_spots b where " + BAY_ONLY_HERE, p));
             m.put("settings",
                     count("select count(*) from rental_index_rates where tenant_id = :t and building_id in (:buildings)", p)
                     + count("select count(*) from gate_access_policies where tenant_id = :t and building_id in (:buildings)", p));
@@ -413,6 +438,26 @@ public class PortfolioDeletionService {
               or exists (select 1 from vouchers x where x.payment_account_id = a.id)
               or exists (select 1 from parking_spots x where x.income_account_id = a.id and x.property_id <> :p)
               or exists (select 1 from property_amenities x where x.income_account_id = a.id and x.property_id <> :p))
+            """;
+
+    /**
+     * Active amenities whose every scope row names a building being deleted: with those
+     * rows gone ("no scope rows = all towers") they would open to the whole property.
+     */
+    static final String AMENITY_ONLY_HERE = """
+            a.tenant_id = :t and a.active
+              and exists (select 1 from amenity_building_scopes s where s.amenity_id = a.id and s.building_id in (:buildings))
+              and not exists (select 1 from amenity_building_scopes s where s.amenity_id = a.id
+                              and s.building_id not in (:buildings))
+            """;
+
+    /** The same for parking bays and their tower scopes. */
+    static final String BAY_ONLY_HERE = """
+            b.tenant_id = :t and b.active
+              and exists (select 1 from parking_spot_building_scopes s where s.parking_spot_id = b.id
+                          and s.building_id in (:buildings))
+              and not exists (select 1 from parking_spot_building_scopes s where s.parking_spot_id = b.id
+                              and s.building_id not in (:buildings))
             """;
 
     private void add(List<Blocker> out, String key, String sql, MapSqlParameterSource p, String reason) {

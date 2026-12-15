@@ -622,4 +622,41 @@ class PortfolioImportExistingDataTest {
                     + " (Leases row 2): already used on Cheques row 2");
         });
     }
+
+    // ---- Changeset 227: an archived property or building is refused, never reused or duplicated ----
+
+    @Test
+    void anArchivedPropertyIsAnErrorOnEveryRowNamingIt_notAReuse() {
+        Property p = existingProperty("Marina Heights");
+        p.setArchivedAt(java.time.Instant.now());
+        existingUnit(p, "Tower A", "101");
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(buildLegacyWorkbook());
+
+        String why = "Property 'Marina Heights' is archived. Unarchive it first, or use another name.";
+        assertThat(out.errors()).filteredOn(e -> why.equals(e.getMessage()))
+                .extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getRow)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("Properties", 2),
+                        org.assertj.core.groups.Tuple.tuple("Units", 2),
+                        org.assertj.core.groups.Tuple.tuple("Leases", 2));
+        assertThat(out.warnings()).extracting(ImportErrorDTO::getMessage)
+                .noneMatch(m -> m.startsWith("Property 'Marina Heights' already exists"));
+    }
+
+    @Test
+    void anArchivedBuildingIsAnErrorOnItsUnitAndContractRows() {
+        Property p = existingProperty("Marina Heights");
+        Unit u = existingUnit(p, "Tower A", "101");
+        u.getBuilding().setArchivedAt(java.time.Instant.now());
+
+        PortfolioImportService.ValidationOutcome out = service.validateAll(buildLegacyWorkbook());
+
+        String why = "Building 'Tower A' of 'Marina Heights' is archived. Unarchive it first, or use another name.";
+        assertThat(out.errors()).filteredOn(e -> why.equals(e.getMessage()))
+                .extracting(ImportErrorDTO::getSheet, ImportErrorDTO::getField)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("Units", "BuildingName"),
+                        org.assertj.core.groups.Tuple.tuple("Leases", "BuildingName"));
+        // The live property itself is still used.
+        assertThat(out.errors()).extracting(ImportErrorDTO::getSheet).doesNotContain("Properties");
+    }
 }

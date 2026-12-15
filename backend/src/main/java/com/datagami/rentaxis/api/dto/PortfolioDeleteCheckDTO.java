@@ -10,7 +10,8 @@ import java.util.UUID;
  * <p>{@code removes} and {@code blockers} carry stable keys (the web translates
  * them) and only the kinds with a non-zero count. {@code canDelete} is
  * {@code blockers.isEmpty()}: a hard delete is allowed only with no accounting or
- * history behind the row; otherwise the answer is Archive.</p>
+ * history behind the row; otherwise the answer is Archive. {@code archiveBlockers}
+ * ({@code liveContracts}, {@code draftContracts}) is what stops an archive.</p>
  */
 public record PortfolioDeleteCheckDTO(
         String entityType,
@@ -20,7 +21,8 @@ public record PortfolioDeleteCheckDTO(
         Instant archivedAt,
         boolean canDelete,
         List<Count> removes,
-        List<Blocker> blockers) {
+        List<Blocker> blockers,
+        List<Count> archiveBlockers) {
 
     /** A kind of row that goes with the delete, e.g. {@code units: 12}. */
     public record Count(String key, long count) {

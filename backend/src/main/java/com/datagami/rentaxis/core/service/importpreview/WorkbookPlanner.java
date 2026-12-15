@@ -101,7 +101,11 @@ public class WorkbookPlanner {
             String name = SheetCells.getCellString(row, 0);
             if (name.isEmpty() || !seenProperties.add(name)) continue;
             Property held = existing.property(name);
-            if (held != null) {
+            if (held != null && held.getArchivedAt() != null) {
+                // Changeset 227: refused, neither reused nor made again.
+                plan.add("Properties", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.ERROR,
+                        PortfolioExisting.archivedPropertySentence(held.getNameEn()));
+            } else if (held != null) {
                 plan.add("Properties", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.REUSE,
                         ImportPlan.reusedProperty(held.getNameEn()), List.of(),
                         held.getId());
@@ -122,7 +126,10 @@ public class WorkbookPlanner {
             String name = unitCols.read(row).property();
             if (name.isEmpty() || !seenLower.add(lower(name))) continue;
             Property held = existing.property(name);
-            if (held != null) {
+            if (held != null && held.getArchivedAt() != null) {
+                plan.add("Units", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.ERROR,
+                        PortfolioExisting.archivedPropertySentence(held.getNameEn()));
+            } else if (held != null) {
                 plan.add("Units", i + 1, ImportPlan.Kind.PROPERTY, name, ImportPlan.Action.REUSE,
                         ImportPlan.reusedProperty(held.getNameEn()), List.of(), held.getId());
             }
@@ -244,13 +251,24 @@ public class WorkbookPlanner {
             if (c.property().isEmpty()) continue;
             if (!c.building().isEmpty() && seenBuildings.add(lower(c.property()) + "|" + lower(c.building()))) {
                 Building b = existing.building(c.property(), c.building());
-                plan.add("Units", rowNum, ImportPlan.Kind.BUILDING, c.property() + " / " + c.building(),
-                        b == null ? ImportPlan.Action.CREATE : ImportPlan.Action.REUSE,
-                        b == null ? null : ImportPlan.reusedBuilding(b.getNameEn()), List.of(),
-                        b == null ? null : b.getId());
+                if (b != null && b.getArchivedAt() != null) {
+                    plan.add("Units", rowNum, ImportPlan.Kind.BUILDING, c.property() + " / " + c.building(),
+                            ImportPlan.Action.ERROR, PortfolioExisting.archivedBuildingSentence(b.getNameEn(), c.property()));
+                } else {
+                    plan.add("Units", rowNum, ImportPlan.Kind.BUILDING, c.property() + " / " + c.building(),
+                            b == null ? ImportPlan.Action.CREATE : ImportPlan.Action.REUSE,
+                            b == null ? null : ImportPlan.reusedBuilding(b.getNameEn()), List.of(),
+                            b == null ? null : b.getId());
+                }
             }
             if (c.unitNumber().isEmpty()) continue;
             String label = c.property() + (c.building().isEmpty() ? "" : " / " + c.building()) + " / " + c.unitNumber();
+            // Changeset 227: a unit of an archived property or building is refused with it.
+            String archived = existing.archivedProblem(c.property(), c.building());
+            if (archived != null) {
+                plan.add("Units", rowNum, ImportPlan.Kind.UNIT, label, ImportPlan.Action.ERROR, archived);
+                continue;
+            }
             boolean twice = !seenUnits.add(lower(c.property()) + "|" + lower(c.building()) + "|"
                     + UnitRules.normalise(c.unitNumber()));
             Unit held = twice ? null : existing.unit(c.property(), c.building(), c.unitNumber());

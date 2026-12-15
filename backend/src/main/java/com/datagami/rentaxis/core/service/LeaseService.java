@@ -1041,6 +1041,9 @@ public class LeaseService {
         Unit targetUnit = unitChanged
                 ? unitRepository.findById(dto.getUnitId()).orElseThrow(() -> new NotFoundException("Unit not found"))
                 : lease.getUnit();
+        // Changeset 227: a draft is not moved onto, or edited on, an archived unit (archive
+        // is refused while drafts exist, so a draft there predates nothing but a race).
+        requireNotArchived(targetUnit);
         requireUnitFreeFor(targetUnit, newStart, newEnd, lease.getId(), lease.getRenewedFromLeaseId(),
                 unitChanged ? "Cannot assign lease. Unit is not vacant." : "Cannot update lease. Unit is not vacant.");
         if (unitChanged) lease.setUnit(targetUnit);

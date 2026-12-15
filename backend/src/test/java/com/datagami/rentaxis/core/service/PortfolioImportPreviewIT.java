@@ -258,6 +258,59 @@ class PortfolioImportPreviewIT extends AbstractPostgresIT {
         assertThat(counts().get("units")).isEqualTo(2);
     }
 
+    /**
+     * Changeset 227: an archived property is neither reused nor made again. Its rows
+     * are errors; partial import leaves them out and imports the rest.
+     */
+    @Test
+    void anArchivedPropertyIsRefused_notReused_notDuplicated() throws Exception {
+        ImportJob first = approve(preview(buildLegacyWorkbook()));
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        jdbc.update("update properties set archived_at = now() where tenant_id = ?", tenantId);
+        Map<String, Long> before = counts();
+
+        UUID previewId = preview(second());
+        ImportPlan.Preview p = plan(previewId);
+        String why = "Property 'Marina Heights' is archived. Unarchive it first, or use another name.";
+        assertThat(p.errors()).filteredOn(e -> why.equals(e.getMessage())).extracting(e -> e.getSheet())
+                .contains("Properties", "Units");
+        assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY || r.kind() == ImportPlan.Kind.UNIT)
+                .isNotEmpty().allSatisfy(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> after = counts();
+        assertThat(after.get("properties")).as("no duplicate property").isEqualTo(before.get("properties"));
+        assertThat(after.get("buildings")).isEqualTo(before.get("buildings"));
+        assertThat(after.get("units")).as("unit 102 not added to the archived property").isEqualTo(before.get("units"));
+        assertThat(after.get("leases")).isEqualTo(before.get("leases"));
+    }
+
+    /** Changeset 227: the same for an archived building of a live property. */
+    @Test
+    void anArchivedBuildingIsRefused_notReused_notDuplicated() throws Exception {
+        ImportJob first = approve(preview(buildLegacyWorkbook()));
+        assertThat(first.getStatus()).as(first.getErrors()).isEqualTo("COMPLETED");
+        jdbc.update("update buildings set archived_at = now() where tenant_id = ?", tenantId);
+        Map<String, Long> before = counts();
+
+        UUID previewId = preview(second());
+        ImportPlan.Preview p = plan(previewId);
+        String why = "Building 'Tower A' of 'Marina Heights' is archived. Unarchive it first, or use another name.";
+        assertThat(p.errors()).filteredOn(e -> why.equals(e.getMessage())).extracting(e -> e.getRow())
+                .contains(2, 3);
+        assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.BUILDING).singleElement()
+                .satisfies(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.ERROR));
+        assertThat(p.rows()).filteredOn(r -> r.kind() == ImportPlan.Kind.PROPERTY).singleElement()
+                .satisfies(r -> assertThat(r.action()).isEqualTo(ImportPlan.Action.REUSE));
+
+        ImportJob job = approve(previewId);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        Map<String, Long> after = counts();
+        assertThat(after.get("buildings")).as("no second 'Tower A'").isEqualTo(before.get("buildings"));
+        assertThat(after.get("units")).isEqualTo(before.get("units"));
+    }
+
     /** P0: a property of the same name in another organisation is never used. */
     @Test
     void aPropertyOfAnotherOrganisationIsNeverUsed() throws Exception {
