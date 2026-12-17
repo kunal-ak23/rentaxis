@@ -445,3 +445,5 @@ databaseChangeLog:
       file: db/changelog/changesets/227-property-building-archive-and-deletion-log.yaml
   - include:
       file: db/changelog/changesets/228-lease-accepted-cheque-difference.yaml
+  - include:
+      file: db/changelog/changesets/229-vendor-default-expense-account.yaml
