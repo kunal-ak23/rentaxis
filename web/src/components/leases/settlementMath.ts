@@ -41,6 +41,8 @@ export type SettlementRow = {
     accountId: string | null;
     accountName?: string | null;
     autoCalculated: boolean;
+    /** Changeset 234: placed by an approved move-out case; read-only on the grid. */
+    moveOutCaseId?: string | null;
     attachments: DeductionAttachment[];
     /**
      * F14-37/F14-61: the VAT a stored recharge line carries on top of `amount`

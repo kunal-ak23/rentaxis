@@ -56,6 +56,7 @@ import TransferLeaseDialog from "@/components/leases/TransferLeaseDialog";
 import LeaseHistoryStrip from "@/components/leases/LeaseHistoryStrip";
 import LeaseAddendaPanel from "@/components/leases/LeaseAddendaPanel";
 import NocPanel from "@/components/leases/NocPanel";
+import MoveOutPanel from "@/components/leases/MoveOutPanel";
 import LeaseIndexChecks from "@/components/rentalIndex/LeaseIndexChecks";
 import LeaseJournalsTab from "@/components/leases/LeaseJournalsTab";
 import LeasePenaltiesTab from "@/components/leases/LeasePenaltiesTab";
@@ -178,6 +179,7 @@ export default function LeaseDetailPage() {
     const tRenewal = useTranslations("Renewal");
     const tA = useTranslations("LeaseActions");
     const tNoc = useTranslations("Noc");
+    const tMoveOut = useTranslations("MoveOut");
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
     const userId = session?.user?.id as string | undefined;
@@ -1215,6 +1217,14 @@ export default function LeaseDetailPage() {
                                 </div>
                             </div>
                         </LeaseSection>
+                        {/* Vacating SOP: the tenant's notice, the move-out penalty and its accounts approval. */}
+                        {canView && lease.status !== "DRAFT" && lease.status !== "PENDING_SIGNATURE" && (
+                        <LeaseSection id="moveout" title={tMoveOut("title")} defaultOpen={true} forceOpen={focus.section === "moveout"} focusSeq={focus.seq}>
+                            <div className="bg-surface rounded-xl border border-border p-4">
+                                <MoveOutPanel leaseId={leaseId} endDate={lease.endDate ?? null} userRole={userRole} userId={userId} />
+                            </div>
+                        </LeaseSection>
+                        )}
                         {/* Final settlement brief (4 Dec 2026): the NOC, once the contract is signed. */}
                         {canView && lease.status !== "DRAFT" && lease.status !== "PENDING_SIGNATURE" && (
                         <LeaseSection id="noc" title={tNoc("title")} defaultOpen={true} forceOpen={focus.section === "noc"} focusSeq={focus.seq}>
