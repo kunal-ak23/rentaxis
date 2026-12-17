@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useStableRole } from "@/lib/session/useStableRole";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, Lock, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -23,7 +23,7 @@ import {
 } from "@/lib/cutoverRules";
 import { differenceOf, moneyValueOrNull, sumAmounts } from "@/lib/money";
 import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
-import { hasPermission, type UserRole } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 
 /**
  * Step 2 of the cut-over (spec §10.3): the opening-balance grid, PACT's trial
@@ -99,8 +99,8 @@ export default function OpeningBalancesPage() {
     const tLedger = useTranslations("Ledger");
     const tCommon = useTranslations("Common");
     const locale = useLocale();
-    const { data: session } = useSession();
-    const userRole = session?.user?.role as UserRole | undefined;
+    // Review r1 (PR #558): the last role seen, so a failed session refetch never unmounts the form.
+    const userRole = useStableRole();
     const allowed = hasPermission(userRole, "canManageOpeningBalances");
 
     const [grid, setGrid] = useState<OpeningBalanceGrid | null>(null);

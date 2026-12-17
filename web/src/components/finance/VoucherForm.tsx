@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { CheckCircle, FileText, Loader2, Paperclip, Plus, Trash2, Upload } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import AccountPicker, { loadAccounts } from "@/components/finance/AccountPicker";
@@ -250,6 +250,7 @@ export default function VoucherForm({
     onDeleted?: () => void;
 }) {
     const t = useTranslations("Vouchers");
+    const locale = useLocale();
     const tm = useTranslations("MoneyInput");
     const tLedger = useTranslations("Ledger");
     const tCommon = useTranslations("Common");
@@ -324,6 +325,11 @@ export default function VoucherForm({
      * change drops it.
      */
     const [allocOverride, setAllocOverride] = useState<Record<string, number> | null>(null);
+    /**
+     * The amount paid was typed by hand. Ticks then only re-allocate it; they
+     * fill it only on a fresh payment whose amount nobody has typed (review r1).
+     */
+    const [amountTouched, setAmountTouched] = useState(false);
     const [attachments, setAttachments] = useState<VoucherAttachment[]>([]);
 
     const [savedId, setSavedId] = useState<string | undefined>(voucherId);
@@ -535,6 +541,8 @@ export default function VoucherForm({
     );
 
     const vendor = useMemo(() => vendors.find(v => v.id === vendorId) ?? null, [vendors, vendorId]);
+    /** The vendor's name in the reader's language: the Arabic name in Arabic when there is one. */
+    const vendorDisplayName = (locale === "ar" && vendor?.nameAr?.trim() ? vendor.nameAr : vendor?.nameEn) ?? "";
     /** Unknown until the vendor list has loaded; only a known "no TRN" disables VAT. */
     const vendorHasTrn = vendor ? !!vendor.trn?.trim() : undefined;
     const vatBlocked = isExpenseLike && vendorHasTrn === false;
@@ -554,7 +562,8 @@ export default function VoucherForm({
     const vendorFirst = type === "BPV" && !isRefund && !!vendorId && !manualLines && (canEditVoucher(status) || amending);
     /** The open items as the payment panel lists them: due first, then the oldest. */
     const payItems = useMemo(
-        () => paymentOrder(openItems.map(i => ({ ...i, key: itemKey(i) })), vendor?.paymentTermsDays, docDate),
+        () => paymentOrder(openItems.map(i => ({ ...i, key: itemKey(i), ownDueDate: i.dueDateSet ? i.dueDate : null })),
+            vendor?.paymentTermsDays, docDate),
         [openItems, vendor?.paymentTermsDays, docDate],
     );
     /** Vendor-first: the amount paid is the one payable line's amount. */
@@ -672,14 +681,17 @@ export default function VoucherForm({
     }, [type, editable, chequeTouched, chequeDate, docDate]);
 
     // A loaded payment opens vendor-first when its one line is its vendor's payable; anything else keeps the grid.
+    const isOneVendorPayableLine = useCallback((v: VoucherDetail) => {
+        const payable = vendors.find(x => x.id === v.vendorId)?.payableAccount?.id;
+        return !!(v.vendorId && payable && v.lines.length === 1 && v.lines[0].accountId === payable && !v.lines[0].splitMode);
+    }, [vendors]);
     const modeDecidedFor = useRef<string | null>(null);
     useEffect(() => {
         if (type !== "BPV" || !posted || modeDecidedFor.current === posted.id) return;
         if (posted.vendorId && vendors.length === 0) return;
         modeDecidedFor.current = posted.id;
-        const payable = vendors.find(v => v.id === posted.vendorId)?.payableAccount?.id;
-        setManualLines(!(posted.vendorId && payable && posted.lines.length === 1 && posted.lines[0].accountId === payable));
-    }, [type, posted, vendors]);
+        setManualLines(!isOneVendorPayableLine(posted));
+    }, [type, posted, vendors.length, isOneVendorPayableLine]);
 
     // No TRN, no input VAT: the rates drop to 0 and the column is disabled.
     useEffect(() => {
@@ -899,7 +911,7 @@ export default function VoucherForm({
         : dateTooFar
         ? tm("dateTooFar", { max: formatDate(maxManualPostingDateIso()) })
         : vendorFirst && vendors.length > 0 && !vendorPayableAccountId
-        ? t("vendorNoPayable", { vendor: vendor?.nameEn ?? "" })
+        ? t("vendorNoPayable", { vendor: vendorDisplayName })
         : vendorFirst && !(paidAmount > 0)
         ? t("paidAmountRequired")
         : refusal
@@ -1014,6 +1026,9 @@ export default function VoucherForm({
         setAmending(false);
         setFormError(null);
         setTicked([]);
+        setAmountTouched(false);
+        // Review r1 nit: back to the mode the posted voucher opened in.
+        if (posted && type === "BPV") setManualLines(!isOneVendorPayableLine(posted));
         if (posted) applyDetail(posted);
     };
 
@@ -1101,6 +1116,7 @@ export default function VoucherForm({
         setVendorId(id);
         setTicked([]);
         setAllocOverride(null);
+        setAmountTouched(false);
         if (type !== "BPV" || isRefund || manualLines) return;
         const typed = lines.length > 1
             || lines.some(l => (l.accountId && !payableAccountIds.includes(l.accountId)) || l.description.trim());
@@ -1114,16 +1130,30 @@ export default function VoucherForm({
         setLines([{ ...newLine(), accountId: payable, amount: keep }]);
     };
 
-    /** The paid amount, as typed: the vendor's payable line carries it. */
+    /** The paid amount: the vendor's payable line carries it, its property, unit and description kept. */
     const setPaid = (amount: string) => {
         setAllocOverride(null);
         setLines(ls => [{ ...(ls[0] ?? newLine()), accountId: vendorPayableAccountId, amount }]);
     };
 
-    /** Tick or untick an invoice: the paid amount becomes the ticked open total. */
+    /** The amount paid, typed by hand: from now on the ticks only re-allocate it. */
+    const typePaid = (amount: string) => {
+        setAmountTouched(true);
+        setPaid(amount);
+    };
+
+    /**
+     * Tick or untick an invoice. On a fresh payment whose amount nobody has typed
+     * the amount becomes the ticked open total; on an amendment, a saved draft or
+     * a typed amount it stays as it is and is only re-allocated (review r1).
+     */
     const toggleTick = (key: string) => {
         const next = ticked.includes(key) ? ticked.filter(k => k !== key) : [...ticked, key];
         setTicked(next);
+        if (amending || amountTouched || voucherId) {
+            setAllocOverride(null);
+            return;
+        }
         const total = tickedTotal(payItems, next);
         setPaid(total > 0 ? total.toFixed(2) : "");
     };
@@ -1134,14 +1164,22 @@ export default function VoucherForm({
         setManualLines(true);
     };
 
-    /** Back to vendor-first: one payable line for what the grid pays the vendor, the allocations kept. */
+    /**
+     * Back to vendor-first, offered only when the grid is exactly one line on the
+     * vendor's payable (review r1): any other line — bank charges, a second
+     * payable line — would have to be dropped, which silently changes what the
+     * bank pays. The line itself is kept as it is, its property, unit and
+     * description with it; the allocations carry over.
+     */
+    const canPayVendorFirst = lines.length === 1 && !!vendorPayableAccountId
+        && lines[0].accountId === vendorPayableAccountId && !lines[0].common;
     const toVendorFirst = () => {
+        if (!canPayVendorFirst) return;
         const kept = Object.fromEntries(Object.entries(allocate)
             .map(([k, v]) => [k, moneyNum(v ?? "")] as const).filter(([, v]) => v > 0));
         setTicked(Object.keys(kept));
         setAllocOverride(kept);
-        setLines([{ ...newLine(), accountId: vendorPayableAccountId,
-            amount: bpvPayableTotal > 0 ? bpvPayableTotal.toFixed(2) : "" }]);
+        setAmountTouched(true);
         setManualLines(false);
     };
 
@@ -1796,7 +1834,7 @@ export default function VoucherForm({
                         </button>
                     </div>
                 )}
-                {type === "BPV" && editable && !isRefund && vendorId && manualLines && (
+                {type === "BPV" && editable && !isRefund && vendorId && manualLines && canPayVendorFirst && (
                     <div className="px-4 py-3 border-t border-border">
                         <button
                             type="button"
@@ -1835,10 +1873,10 @@ export default function VoucherForm({
                     docDate={docDate}
                     headerPropertyId={propertyId}
                     propertyName={properties.name}
-                    vendorName={vendor?.nameEn ?? ""}
+                    vendorName={vendorDisplayName}
                     amount={lines[0]?.amount ?? ""}
                     onToggle={toggleTick}
-                    onAmount={setPaid}
+                    onAmount={typePaid}
                     onManual={toManualLines}
                 />
             )}

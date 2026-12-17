@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
+import ar from "../../../../messages/ar.json";
 import type { VoucherDetail, VoucherStatus } from "@/lib/api/vouchers";
 
 /**
@@ -1589,6 +1590,78 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
             { invoiceId: "inv-90", amount: 600 }, { invoiceId: "inv-81", amount: 1450 }]);
     });
 
+    // ---- review r1 (PR #558) ----
+
+    const PAY_AND_CHARGES = () => detail({
+        docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/70", paymentAccountId: "bank-1",
+        paymentMethod: "TRANSFER", paymentReference: "TRF-1",
+        lines: [
+            { lineNo: 1, accountId: "pay-1", accountCode: "210101", accountName: "Emirates Facilities",
+              description: "Settlement", amount: 1450, vatRate: 0, vatAmount: 0, propertyId: null, unitId: null },
+            { lineNo: 2, accountId: "acct-1", accountCode: "510900", accountName: "Bank charges",
+              description: "Charges", amount: 10, vatRate: 0, vatAmount: 0, propertyId: "prop-1", unitId: null },
+        ],
+    });
+
+    it("never offers vendor-first on an amendment whose lines are not one payable line, so bank charges are not dropped", async () => {
+        api.get.mockResolvedValue(PAY_AND_CHARGES());
+        api.amend.mockResolvedValue(detail({ id: "v2", docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/71" }));
+        renderForm("BPV", { voucherId: "v1" });
+        fireEvent.click(await screen.findByTestId("amend-voucher"));
+        expect(await screen.findByTestId("voucher-lines")).toBeInTheDocument();
+        expect(screen.queryByTestId("bpv-vendor-mode")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("amount-paid")).not.toBeInTheDocument();
+        fireEvent.change(screen.getByTestId("payment-reference"), { target: { value: "TRF-1B" } });
+        await waitFor(() => expect(screen.getByTestId("post-amendment")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-amendment"));
+        fireEvent.change(await screen.findByTestId("amend-reason"), { target: { value: "correction" } });
+        fireEvent.click(screen.getByTestId("confirm-amend"));
+        await waitFor(() => expect(api.amend).toHaveBeenCalled());
+        expect(api.amend.mock.calls.at(-1)![1].replacement.lines.map((l: { amount: number }) => l.amount)).toEqual([1450, 10]);
+    });
+
+    it("keeps an amended payment's amount when an invoice is unticked, the rest becoming an advance", async () => {
+        allocations = [{ id: "a1", live: true, invoiceNumber: "INV-7781", invoiceVoucherId: "inv-81", amount: 1450 },
+            { id: "a2", live: true, invoiceNumber: "INV-7790", invoiceVoucherId: "inv-90", amount: 600 }];
+        // What the server says once this payment has settled 1,450 in full and 600 of 2,100.
+        const settled = [{ ...OPEN_ITEMS[0], allocated: 600, open: 1500, status: "PART_PAID" },
+            { ...OPEN_ITEMS[1], allocated: 1450, open: 0, status: "PAID" }];
+        const base = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).getMockImplementation() as
+            (url: string) => Promise<Response>;
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/open-items")
+            ? new Response(JSON.stringify(settled), { status: 200, headers: { "Content-Type": "application/json" } })
+            : base(url)));
+        api.get.mockResolvedValue(detail({
+            docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/55", paymentAccountId: "bank-1",
+            paymentMethod: "TRANSFER", paymentReference: "TRF-7781",
+            lines: [{ lineNo: 1, accountId: "pay-1", accountCode: "210101", accountName: "Emirates Facilities",
+                description: null, amount: 2050, vatRate: 0, vatAmount: 0, propertyId: null, unitId: null }],
+        }));
+        renderForm("BPV", { voucherId: "v1" });
+        await waitFor(() => expect(screen.queryByTestId("settlements-panel")).toBeInTheDocument());
+        fireEvent.click(screen.getByTestId("amend-voucher"));
+        fireEvent.click(await screen.findByTestId("pay-tick-INV-7790"));
+        expect(screen.getByTestId("amount-paid")).toHaveValue("2050");
+        expect(screen.getByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-advance")).toHaveTextContent("600.00");
+    });
+
+    it("goes back to the posted voucher's own mode when an amendment is cancelled", async () => {
+        api.get.mockResolvedValue(detail({
+            docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/55", paymentAccountId: "bank-1",
+            paymentMethod: "TRANSFER", paymentReference: "TRF-7781",
+            lines: [{ lineNo: 1, accountId: "pay-1", accountCode: "210101", accountName: "Emirates Facilities",
+                description: null, amount: 2050, vatRate: 0, vatAmount: 0, propertyId: null, unitId: null }],
+        }));
+        renderForm("BPV", { voucherId: "v1" });
+        fireEvent.click(await screen.findByTestId("amend-voucher"));
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
+        expect(screen.getByTestId("voucher-lines")).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("cancel-amendment"));
+        fireEvent.click(await screen.findByTestId("amend-voucher"));
+        expect(await screen.findByTestId("amount-paid")).toBeInTheDocument();
+    });
+
     it("keeps an amended vendor payment's own split rather than refilling it oldest first", async () => {
         // Settled 1,000 / 1,050 by hand: oldest first would have been 1,450 / 600.
         allocations = [{ id: "a1", live: true, invoiceNumber: "INV-7781", invoiceVoucherId: "inv-81", amount: 1000 },
@@ -2062,5 +2135,63 @@ describe("VoucherForm — BPV vendor first", () => {
         fireEvent.change(screen.getByTestId("doc-date"), { target: { value: "2026-09-06" } });
         await waitFor(() => expect(screen.getByTestId("doc-date")).toHaveValue("2026-09-06"));
         expect(screen.getByTestId("cheque-date")).toHaveValue("2026-09-30");
+    });
+
+    // ---- review r1 (PR #558) ----
+
+    it("offers vendor-first back from the grid only while it is one payable line, keeping that line's property", async () => {
+        api.create.mockResolvedValue(detail({ id: "bpv-new", docType: "BPV", lines: [] }));
+        await vendorPayment();
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        fireEvent.click(screen.getByTestId("bpv-manual-lines"));
+        fireEvent.change(screen.getByTestId("line-property-0"), { target: { value: "prop-1" } });
+        expect(screen.getByTestId("bpv-vendor-mode")).toBeInTheDocument();
+        // A bank-charge line: going back would drop it, so it is not offered.
+        fireEvent.click(screen.getByTestId("add-line"));
+        fillLine(1, "10", undefined, "acct-1");
+        expect(screen.queryByTestId("bpv-vendor-mode")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("remove-line-1"));
+        fireEvent.click(await screen.findByTestId("bpv-vendor-mode"));
+        expect(screen.getByTestId("amount-paid")).toHaveValue("1450.00");
+        fireEvent.click(screen.getByTestId("save-draft"));
+        await waitFor(() => expect(api.create).toHaveBeenCalled());
+        expect(api.create.mock.calls.at(-1)![0].lines).toEqual([
+            expect.objectContaining({ accountId: "pay-1", amount: 1450, propertyId: "prop-1" })]);
+    });
+
+    it("keeps a typed amount when invoices are ticked afterwards, allocating it oldest first", async () => {
+        await vendorPayment();
+        fireEvent.change(screen.getByTestId("amount-paid"), { target: { value: "1000" } });
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7790"));
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        expect(screen.getByTestId("amount-paid")).toHaveValue("1000");
+        expect(screen.getByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,000.00");
+        expect(screen.getByTestId("pay-alloc-INV-7790")).toHaveTextContent("0.00");
+    });
+
+    it("calls an invoice due by its own due date when it has one", async () => {
+        const own = VF_ITEMS.map(i => i.id === "inv-90" ? { ...i, dueDate: "2026-09-01", dueDateSet: true } : i);
+        const base = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).getMockImplementation() as
+            (url: string) => Promise<Response>;
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/open-items")
+            ? new Response(JSON.stringify(own), { status: 200, headers: { "Content-Type": "application/json" } })
+            : base(url)));
+        await vendorPayment("2026-09-05");
+        // 20/08 + 30 days is 19/09, but the invoice's own due date is 01/09: due on 05/09.
+        expect(screen.getByTestId("pay-due-INV-7790")).toHaveAttribute("data-due", "true");
+    });
+
+    it("names the vendor in Arabic for an Arabic reader", async () => {
+        render(
+            <NextIntlClientProvider locale="ar" messages={ar}>
+                <VoucherForm type="BPV" />
+            </NextIntlClientProvider>,
+        );
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        fireEvent.click(await screen.findByTestId("pay-tick-INV-7781"));
+        fireEvent.change(screen.getByTestId("amount-paid"), { target: { value: "2000" } });
+        expect(screen.getByTestId("pay-advance")).toHaveTextContent("الإمارات للمرافق");
+        expect(screen.getByTestId("pay-advance")).not.toHaveTextContent("Emirates Facilities");
     });
 });

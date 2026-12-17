@@ -20,6 +20,20 @@ describe("isDue", () => {
         expect(isDue("2026-08-01", 0, "2026-08-01")).toBe(true);
     });
 
+    it("uses the invoice's own due date when it has one, before the vendor's terms (review r1)", () => {
+        // Typed due date 05/08, well before 01/08 + 30.
+        expect(isDue("2026-08-01", 30, "2026-08-10", "2026-08-05")).toBe(true);
+        // Typed due date 30/09, after 01/08 + 30: not due on 15/09 even though the terms say so.
+        expect(isDue("2026-08-01", 30, "2026-09-15", "2026-09-30")).toBe(false);
+        expect(isDue("2026-08-01", 30, "2026-09-15", null)).toBe(true);
+    });
+
+    it("orders by the invoice's own due date too", () => {
+        const items = [item("terms", "2026-08-01", 1), { ...item("own", "2026-08-10", 1), ownDueDate: "2026-08-12" }];
+        // As of 15/08: "own" is due (12/08), "terms" is not (31/08).
+        expect(paymentOrder(items, 30, "2026-08-15").map(i => i.key)).toEqual(["own", "terms"]);
+    });
+
     it("is never due without both dates", () => {
         expect(isDue("", 30, "2026-08-31")).toBe(false);
         expect(isDue("2026-08-01", 30, "")).toBe(false);

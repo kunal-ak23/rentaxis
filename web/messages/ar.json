@@ -3915,6 +3915,7 @@
     "payStatus": "الحالة",
     "payDue": "مستحقة",
     "payNotDue": "غير مستحقة",
+    "payDueOn": "تستحق في {date}",
     "payThisPayment": "هذه الدفعة",
     "payLeftOpen": "يبقى {amount} مفتوحاً",
     "payTickedTotal": "الفواتير المحددة",

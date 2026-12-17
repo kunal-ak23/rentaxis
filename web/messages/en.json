@@ -3915,6 +3915,7 @@
     "payStatus": "Status",
     "payDue": "Due",
     "payNotDue": "Not due",
+    "payDueOn": "Due on {date}",
     "payThisPayment": "This payment",
     "payLeftOpen": "{amount} stays open",
     "payTickedTotal": "Ticked invoices",

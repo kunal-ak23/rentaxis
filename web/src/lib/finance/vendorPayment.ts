@@ -19,18 +19,30 @@ export type PayableItem = {
     docDate: string;
     invoiceNumber: string | null;
     open: number;
+    /**
+     * The item's own due date, when it has one (`OpenItemDTO.dueDateSet`): a
+     * PISR's stored due date or an opening item's imported one. Null when the
+     * server's `dueDate` is only the supplier or posting date standing in.
+     */
+    ownDueDate?: string | null;
 };
 
 const fils = (n: number) => Math.round(n * 100);
 
 /**
- * Due when the supplier's invoice date plus the vendor's payment terms (30
- * days when unset, as `VoucherService.defaultDueDate` reads it) is on or before
- * the voucher's own date. ISO strings compare as dates.
+ * When an invoice falls due: its own due date when it has one (what the
+ * payables aging uses), else the supplier's invoice date plus the vendor's
+ * payment terms (30 days when unset, as `VoucherService.defaultDueDate` reads it).
  */
-export function isDue(invoiceDate: string, termsDays: number | null | undefined, asOf: string): boolean {
-    if (!invoiceDate || !asOf) return false;
-    return dueDateFrom(invoiceDate, termsDays) <= asOf;
+export function dueOn(invoiceDate: string, termsDays: number | null | undefined, ownDueDate?: string | null): string {
+    return ownDueDate || dueDateFrom(invoiceDate, termsDays);
+}
+
+/** Due when `dueOn` is on or before the voucher's own date. ISO strings compare as dates. */
+export function isDue(invoiceDate: string, termsDays: number | null | undefined, asOf: string,
+                      ownDueDate?: string | null): boolean {
+    if ((!invoiceDate && !ownDueDate) || !asOf) return false;
+    return dueOn(invoiceDate, termsDays, ownDueDate) <= asOf;
 }
 
 /** Oldest first: the supplier's invoice date, then the GL date, then the invoice number. */
@@ -44,7 +56,8 @@ export function byInvoiceAge(a: PayableItem, b: PayableItem): number {
 /** The order the invoices are listed in: due ones first, then the oldest first. */
 export function paymentOrder<T extends PayableItem>(items: T[], termsDays: number | null | undefined, asOf: string): T[] {
     return [...items].sort((a, b) =>
-        Number(isDue(b.invoiceDate, termsDays, asOf)) - Number(isDue(a.invoiceDate, termsDays, asOf)) || byInvoiceAge(a, b));
+        Number(isDue(b.invoiceDate, termsDays, asOf, b.ownDueDate)) - Number(isDue(a.invoiceDate, termsDays, asOf, a.ownDueDate))
+        || byInvoiceAge(a, b));
 }
 
 /** The open total of the ticked invoices. */

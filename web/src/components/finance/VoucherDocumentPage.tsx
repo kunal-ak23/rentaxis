@@ -2,12 +2,12 @@
 
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useStableRole } from "@/lib/session/useStableRole";
 import { useTranslations } from "next-intl";
 import { ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import { Link, useRouter } from "@/i18n/routing";
 import VoucherForm from "@/components/finance/VoucherForm";
-import { hasPermission, type UserRole } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 import type { EditableVoucherType } from "@/lib/api/vouchers";
 
 /**
@@ -21,6 +21,10 @@ import type { EditableVoucherType } from "@/lib/api/vouchers";
  * FORM A SECOND TIME, with fresh state, throwing away anything typed into the
  * first. That is the plan 3 walkthrough's 240-second timeout (commit a2bbd01f)
  * in a new place. Nothing renders until the role is known.
+ *
+ * Once known, the role stays known (`useStableRole`): a failed refetch on
+ * window focus briefly reports no session, and swapping the form for the
+ * spinner then would unmount it the same way (PR #558 review).
  *
  * `useSearchParams` needs a Suspense boundary for `next build` to prerender the
  * route, which is why the default export is a wrapper.
@@ -60,8 +64,8 @@ function VoucherDocument({
     const tLedger = useTranslations("Ledger");
     const router = useRouter();
     const params = useSearchParams();
-    const { data: session } = useSession();
-    const userRole = session?.user?.role as UserRole | undefined;
+    // Review r1 (PR #558): the last role seen, so a failed session refetch never unmounts the form.
+    const userRole = useStableRole();
 
     if (!userRole) {
         return (

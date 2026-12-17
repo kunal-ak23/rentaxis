@@ -6,14 +6,14 @@ import type { OpenItem } from "@/lib/api/payables";
 import { formatDate } from "@/lib/format";
 import { moneyInputError, parseMoneyInput } from "@/lib/money";
 import { MoneyFieldError } from "@/components/ui/NumberInput";
-import { advanceOf, isDue, tickedTotal } from "@/lib/finance/vendorPayment";
+import { advanceOf, dueOn, isDue, tickedTotal } from "@/lib/finance/vendorPayment";
 
 const field =
     "w-full bg-input border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
 const th = "text-start px-4 py-3 text-[11px] font-semibold text-muted uppercase tracking-wider";
 const td = "px-4 py-2 text-xs";
 
-type Item = OpenItem & { key: string };
+type Item = OpenItem & { key: string; ownDueDate?: string | null };
 
 /**
  * The vendor-first payment voucher's invoice panel (16 Dec meeting): every open
@@ -95,7 +95,8 @@ export default function VendorPaymentPanel({
                         <tbody className="divide-y divide-border">
                             {items.map(i => {
                                 const on = ticked.includes(i.key);
-                                const due = isDue(i.invoiceDate, termsDays, docDate);
+                                const due = isDue(i.invoiceDate, termsDays, docDate, i.ownDueDate);
+                                const dueDate = dueOn(i.invoiceDate, termsDays, i.ownDueDate);
                                 const mine = !!headerPropertyId && i.propertyId === headerPropertyId;
                                 const put = allocations[i.key] ?? 0;
                                 const left = Math.round((i.open - put) * 100) / 100;
@@ -131,6 +132,7 @@ export default function VendorPaymentPanel({
                                             <span
                                                 data-testid={`pay-due-${label(i)}`}
                                                 data-due={due ? "true" : "false"}
+                                                title={t("payDueOn", { date: formatDate(dueDate) })}
                                                 className={`inline-block px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${due
                                                     ? "bg-error/10 text-error border-error/30"
                                                     : "bg-input text-muted border-border"}`}
