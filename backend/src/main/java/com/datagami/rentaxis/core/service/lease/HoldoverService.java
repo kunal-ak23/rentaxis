@@ -95,7 +95,7 @@ public class HoldoverService {
                                boolean approved) { }
 
     /** The RENT line(s) covering the old end date: their rent, their window, and the day rate. */
-    record RentBasis(BigDecimal rent, LocalDate from, LocalDate to, BigDecimal dayRate) { }
+    public record RentBasis(BigDecimal rent, LocalDate from, LocalDate to, BigDecimal dayRate) { }
 
     public static final String REASON_REQUIRED = "holdover.reasonRequired";
     public static final String NOTHING_TO_CHARGE = "holdover.nothingToCharge";
@@ -207,7 +207,7 @@ public class HoldoverService {
      * net ÷ the days of its own window (the per-day rule recognition uses). Client answer #14:
      * with the rent and window those lines cover, for the charge's basis column.
      */
-    RentBasis oldRent(Lease lease) {
+    public RentBasis oldRent(Lease lease) {
         BigDecimal rate = BigDecimal.ZERO;
         BigDecimal rent = BigDecimal.ZERO;
         LocalDate basisFrom = null;

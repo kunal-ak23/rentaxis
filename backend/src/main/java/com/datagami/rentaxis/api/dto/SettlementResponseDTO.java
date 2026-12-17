@@ -108,6 +108,8 @@ public class SettlementResponseDTO {
         private BigDecimal vatAmount;
         private BigDecimal grossAmount;
         private boolean autoCalculated;
+        /** Changeset 234: the approved move-out case that placed this line; read-only on the grid. */
+        private UUID moveOutCaseId;
         private String type;
         private String additionCategory;
         /** The leaf this line posts to: its own override, else the category's default. */

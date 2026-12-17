@@ -197,6 +197,8 @@ public class SettlementService {
                     // Plan A7: pulling a cheque back from the bank is a penalty the
                     // tenant pays, booked to the building's rent-penalty income.
                     DeductionCategory.CHEQUE_PULLBACK, AccountRole.RENT_PENALTY,
+                    // Vacating SOP: the short-notice penalty is a penalty, like the early-termination fee.
+                    DeductionCategory.NOTICE_PENALTY, AccountRole.RENT_PENALTY,
                     DeductionCategory.OTHER, AccountRole.OTHER_INCOME));
 
     /**
@@ -846,6 +848,10 @@ public class SettlementService {
             if (item.getId() != null && byId.containsKey(item.getId())) {
                 row = byId.get(item.getId());
                 kept.add(item.getId());
+                if (row.getMoveOutCaseId() != null) {
+                    requireMoveOutLineUnchanged(row, item);
+                    continue;   // the case's line stays exactly as the approved case placed it
+                }
             } else {
                 row = new LeaseSettlementDeduction();
                 row.setSettlementId(settlementId);
@@ -854,6 +860,9 @@ public class SettlementService {
             leaseSettlementDeductionRepository.save(row);
         }
         for (LeaseSettlementDeduction old : existing) {
+            if (!kept.contains(old.getId()) && old.getMoveOutCaseId() != null) {
+                throw moveOutLineLocked();
+            }
             if (!kept.contains(old.getId())) {
                 deductionAttachmentService.deleteAllByDeductionId(old.getId());
                 leaseSettlementDeductionRepository.delete(old);
@@ -985,6 +994,7 @@ public class SettlementService {
                 Forfeit.of(settlement));
         requireForfeitable(settlement, statement);
         requireNoPendingOverstay(statement);
+        requireNoOpenMoveOutCase(leaseId);
         requireFiguresSeen(statement, request.expectedNetRefund(), request.expectedDepositForfeited());
         // F14-36: the refund is not paid here. It is owed to the renter (Cr
         // RENTER_REFUND_PAYABLE) and paid by a payment voucher that names this
@@ -1447,6 +1457,7 @@ public class SettlementService {
                 dto.setGrossAmount(money(money(d.getAmount()).add(vat)));
             }
             dto.setAutoCalculated(d.isAutoCalculated());
+            dto.setMoveOutCaseId(d.getMoveOutCaseId());
             dto.setType(d.getType().name());
             dto.setAdditionCategory(d.getAdditionCategory() != null ? d.getAdditionCategory().name() : null);
             Account account = accountOfLine(d, propertyId);
@@ -1458,6 +1469,135 @@ public class SettlementService {
         response.setTotalDeductionVat(money(vatTotal[0]));
         response.setTotalDeductionsGross(money(money(settlement.getTotalDeductions()).add(vatTotal[0])));
         return response;
+    }
+
+    // ------------------------------------------------------------------
+    // move-out case charges (vacating SOP, changeset 234)
+    // ------------------------------------------------------------------
+
+    /** One charge an approved move-out case puts on the settlement. */
+    public record MoveOutCharge(DeductionCategory category, BigDecimal amount, String description) { }
+
+    /** The 422 code for a finalise while a move-out case on the contract is still undecided. */
+    public static final String MOVE_OUT_PENDING = "settlement.moveOutPending";
+    /** The 422 code for a save that changes or drops a line an approved move-out case placed. */
+    public static final String MOVE_OUT_LINE_LOCKED = "settlement.moveOutLineLocked";
+    /** The 422 code for placing or withdrawing a case's charges on a settlement already finalised. */
+    public static final String MOVE_OUT_SETTLED = "settlement.moveOutSettled";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.MoveOutCaseRepository moveOutCases;
+
+    /**
+     * Accounts approved a move-out case: its penalty and pull-out charge become deduction
+     * lines on the contract's settlement, linked to the case, and post with the {@code STL}
+     * when the settlement is finalised — through this class's one posting path. Replaces
+     * any lines the case placed before (a re-approval after a reopen). The settlement is
+     * created as a DRAFT when the contract has none yet, as finalise does: a normal vacating
+     * case is approved while the contract still runs, and the lines wait for the settlement.
+     * Refused once the settlement is FINALIZED.
+     *
+     * <p>Joins the caller's transaction; the caller holds the lease's row lock.</p>
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void placeMoveOutCharges(Lease lease, UUID caseId, List<MoveOutCharge> charges) {
+        LeaseSettlement settlement = leaseSettlementRepository.findByLeaseId(lease.getId()).orElse(null);
+        if (settlement != null && settlement.getStatus() == SettlementStatus.FINALIZED) {
+            throw new BusinessRuleViolationException("The contract's settlement is already finalised; the move-out"
+                    + " charges can no longer be added to it.", MOVE_OUT_SETTLED, Map.of());
+        }
+        UUID propertyId = propertyIdOf(lease);
+        for (MoveOutCharge c : charges) {
+            requireAllowed(c.category());
+            accountResolver.resolve(DEDUCTION_ROLES.get(c.category()), propertyId);
+        }
+        if (settlement == null) {
+            settlement = new LeaseSettlement();
+            settlement.setLeaseId(lease.getId());
+            settlement.setStatus(SettlementStatus.DRAFT);
+            settlement.setDepositAmount(BigDecimal.ZERO);
+            settlement.setTotalDeductions(BigDecimal.ZERO);
+            settlement.setTotalAdditions(BigDecimal.ZERO);
+            settlement.setRefundAmount(BigDecimal.ZERO);
+            settlement = leaseSettlementRepository.saveAndFlush(settlement);
+        }
+        dropCaseLines(settlement.getId(), caseId);
+        BigDecimal added = BigDecimal.ZERO;
+        for (MoveOutCharge c : charges) {
+            if (c.amount() == null || c.amount().signum() <= 0) continue;
+            LeaseSettlementDeduction row = new LeaseSettlementDeduction();
+            row.setSettlementId(settlement.getId());
+            row.setType(LineItemType.DEDUCTION);
+            row.setCategory(c.category());
+            row.setDescription(c.description());
+            row.setAmount(money(c.amount()));
+            row.setAutoCalculated(true);
+            row.setMoveOutCaseId(caseId);
+            leaseSettlementDeductionRepository.save(row);
+            added = added.add(money(c.amount()));
+        }
+        leaseSettlementDeductionRepository.flush();
+        // The header's totals are a snapshot the statement overwrites on every save; keep
+        // the deduction total honest for readers of the draft row in the meantime.
+        BigDecimal total = BigDecimal.ZERO;
+        for (LeaseSettlementDeduction l : leaseSettlementDeductionRepository.findBySettlementIdOrderByCreatedAtAsc(settlement.getId())) {
+            if (l.getType() != LineItemType.ADDITION) total = total.add(money(l.getAmount()));
+        }
+        settlement.setTotalDeductions(money(total));
+        leaseSettlementRepository.save(settlement);
+    }
+
+    /** A reopened move-out case takes its lines back off a settlement that is still a draft. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void removeMoveOutCharges(Lease lease, UUID caseId) {
+        LeaseSettlement settlement = leaseSettlementRepository.findByLeaseId(lease.getId()).orElse(null);
+        if (settlement == null) return;
+        if (settlement.getStatus() == SettlementStatus.FINALIZED) {
+            throw new BusinessRuleViolationException("The contract's settlement is already finalised with this case's"
+                    + " charges; they can no longer be withdrawn.", MOVE_OUT_SETTLED, Map.of());
+        }
+        dropCaseLines(settlement.getId(), caseId);
+    }
+
+    private void dropCaseLines(UUID settlementId, UUID caseId) {
+        for (LeaseSettlementDeduction l : leaseSettlementDeductionRepository.findBySettlementIdOrderByCreatedAtAsc(settlementId)) {
+            if (caseId.equals(l.getMoveOutCaseId())) {
+                deductionAttachmentService.deleteAllByDeductionId(l.getId());
+                leaseSettlementDeductionRepository.delete(l);
+            }
+        }
+        leaseSettlementDeductionRepository.flush();
+    }
+
+    /**
+     * A move-out case still open (drafted, submitted or sent back) has a penalty nobody has
+     * decided on. Finalising first would release the deposit it should come out of, so it
+     * is refused, as a pending overstay is.
+     */
+    private void requireNoOpenMoveOutCase(UUID leaseId) {
+        if (moveOutCases == null) return;
+        UUID tenantId = TenantContextHolder.getTenantId();
+        boolean open = !moveOutCases.findByLeaseAndStatusIn(leaseId, tenantId, java.util.EnumSet.of(
+                com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.DRAFT,
+                com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.SUBMITTED,
+                com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.REJECTED)).isEmpty();
+        if (open) {
+            throw new BusinessRuleViolationException("A move-out case on this contract is waiting for accounts approval."
+                    + " Approve or cancel it before finalising the settlement.", MOVE_OUT_PENDING, Map.of());
+        }
+    }
+
+    private static void requireMoveOutLineUnchanged(LeaseSettlementDeduction row, SaveSettlementDTO.DeductionItemDTO item) {
+        LineItemType type = item.getType() != null ? item.getType() : LineItemType.DEDUCTION;
+        if (type != row.getType() || item.getCategory() != row.getCategory()
+                || item.getAmount() == null || money(item.getAmount()).compareTo(money(row.getAmount())) != 0) {
+            throw moveOutLineLocked();
+        }
+    }
+
+    private static BusinessRuleViolationException moveOutLineLocked() {
+        return new BusinessRuleViolationException("This line comes from the contract's approved move-out case;"
+                + " change it on the case (reopen it), not on the settlement.", MOVE_OUT_LINE_LOCKED, Map.of());
     }
 
     // ------------------------------------------------------------------

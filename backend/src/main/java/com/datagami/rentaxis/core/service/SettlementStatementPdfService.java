@@ -67,6 +67,7 @@ public class SettlementStatementPdfService {
             "UTILITY_ARREARS", new String[]{"Utility arrears", "متأخرات خدمات"},
             "KEY_REPLACEMENT", new String[]{"Key replacement", "استبدال مفاتيح"},
             "CHEQUE_PULLBACK", new String[]{"Cheque pull-back charge", "رسوم سحب شيك"},
+            "NOTICE_PENALTY", new String[]{"Short-notice penalty", "غرامة الإشعار المتأخر"},
             "OTHER", new String[]{"Other", "أخرى"});
     private static final Map<String, String[]> ADDITION_LABELS = Map.of(
             "UNEARNED_FEE_REFUND", new String[]{"Unearned fee refunded", "رسوم غير مكتسبة مستردة"},

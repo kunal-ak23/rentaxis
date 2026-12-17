@@ -10,5 +10,7 @@ public enum DeductionCategory {
     KEY_REPLACEMENT,
     /** Plan A7: the charge for pulling a cheque back from the bank (e.g. AED 500). */
     CHEQUE_PULLBACK,
+    /** Vacating SOP: notice given less than the threshold before expiry costs N days' rent. */
+    NOTICE_PENALTY,
     OTHER
 }

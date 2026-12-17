@@ -237,6 +237,9 @@ public class NocEligibilityService {
                     total, Map.of("count", proposed.size(), "amount", fmt(total)), items));
         }
 
+        // (4b) Vacating SOP: a move-out case whose penalty accounts have not approved yet.
+        openMoveOutCaseBlocker(lease).ifPresent(blockers::add);
+
         // (5) and (6) The move-out settlement.
         settlementBlocker(lease).ifPresent(blockers::add);
         if (requireFinalSettlement) {
@@ -248,6 +251,30 @@ public class NocEligibilityService {
             otherContractsBlocker(lease).ifPresent(blockers::add);
         }
         return new Result(List.copyOf(blockers), receivable);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.MoveOutCaseRepository moveOutCases;
+
+    /**
+     * Vacating SOP (changeset 234): an open move-out case (drafted, submitted or sent back)
+     * carries a penalty and a cheque pull-out charge nobody has decided on, so the "no unpaid
+     * penalties" condition cannot be vouched for. Once accounts approve it, its charges are on
+     * the settlement and the settlement rules below take over.
+     */
+    private Optional<NocBlockerDTO> openMoveOutCaseBlocker(Lease lease) {
+        if (moveOutCases == null) return Optional.empty();
+        List<com.datagami.rentaxis.domain.entity.MoveOutCase> open = moveOutCases.findByLeaseAndStatusIn(lease.getId(),
+                lease.getTenantId(), EnumSet.of(com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.DRAFT,
+                        com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.SUBMITTED,
+                        com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.REJECTED));
+        if (open.isEmpty()) return Optional.empty();
+        var c = open.get(0);
+        BigDecimal charges = money(money(c.getAppliedPenalty()).add(money(c.getAppliedPullout())));
+        return Optional.of(blocker("MOVE_OUT_CASE_OPEN", "The move-out case is waiting for accounts approval"
+                        + (charges.signum() > 0 ? " (penalty and charges AED " + fmt(charges) + ")" : ""),
+                charges.signum() > 0 ? charges : null,
+                Map.of("status", c.getStatus().name(), "amount", fmt(charges)), List.of()));
     }
 
     /**
