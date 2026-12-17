@@ -64,6 +64,8 @@ public class SupplierLedgerReportService {
 
     static final List<ReportColumn> COLUMNS = List.of(
             ReportColumn.date("docDate", "col.docDate", 12, DAY),
+            // 16 Dec meeting: the supplier's own invoice date beside the GL date (purchase invoices only).
+            ReportColumn.date("supplierDate", "col.supplierInvoiceDate", 12, DAY),
             ReportColumn.text("docType", "col.docType", 20),
             ReportColumn.idText("voucherNo", "col.voucherNo", 16, "journal"),
             ReportColumn.idText("reference", "col.supplierRef", 20),
@@ -73,7 +75,7 @@ public class SupplierLedgerReportService {
             ReportColumn.balance("balance", "col.balance", 16, "debit", "credit"));
 
     /** The columns a viewer may hide (left out of the file too). */
-    static final Set<String> HIDEABLE = Set.of("reference", "description");
+    static final Set<String> HIDEABLE = Set.of("supplierDate", "reference", "description");
 
     private final VendorRepository vendors;
     private final LedgerQueryService ledger;
@@ -143,6 +145,7 @@ public class SupplierLedgerReportService {
                 Ref ref = refs.get(r.entryId());
                 Map<String, Object> cells = new LinkedHashMap<>();
                 cells.put("docDate", r.entryDate());
+                cells.put("supplierDate", ref == null ? null : ref.supplierDate());
                 cells.put("docType", docType(r.docType(), l));
                 cells.put("voucherNo", r.entryNumber());
                 cells.put("reference", ref == null ? null : ref.reference());
@@ -167,8 +170,11 @@ public class SupplierLedgerReportService {
 
     // ------------------------------------------------------------------
 
-    /** What a ledger row's voucher adds: the supplier's invoice number, or the payment's reference or cheque number. */
-    record Ref(String reference) { }
+    /**
+     * What a ledger row's voucher adds: the supplier's invoice number, or the payment's reference or cheque number;
+     * and a purchase invoice's supplier date (the posting date when none was given, as the open items read it).
+     */
+    record Ref(String reference, LocalDate supplierDate) { }
 
     /**
      * The voucher behind each entry (its own journal, or the journal a reversal reverses), for the reference column.
@@ -183,12 +189,17 @@ public class SupplierLedgerReportService {
         jdbc.query("""
                 select e.id as entry_id,
                        case when v.doc_type in ('PISR', 'PCN') then v.invoice_number
-                            else coalesce(nullif(v.cheque_number, ''), v.payment_reference) end as reference
+                            else coalesce(nullif(v.cheque_number, ''), v.payment_reference) end as reference,
+                       case when v.doc_type = 'PISR' then coalesce(v.supplier_invoice_date, v.doc_date) end as supplier_date
                 from journal_entries e
                 join vouchers v on v.tenant_id = e.tenant_id and v.journal_id = coalesce(e.reversal_of_id, e.id)
                 where e.tenant_id = :t and e.id in (:ids)
                 """, new MapSqlParameterSource("t", tenantId).addValue("ids", ids),
-                rs -> { out.put(rs.getObject("entry_id", UUID.class), new Ref(rs.getString("reference"))); });
+                rs -> {
+                    java.sql.Date d = rs.getDate("supplier_date");
+                    out.put(rs.getObject("entry_id", UUID.class),
+                            new Ref(rs.getString("reference"), d == null ? null : d.toLocalDate()));
+                });
         return out;
     }
 

@@ -87,12 +87,13 @@ public class PayablesService {
     /** One row of {@link #ITEMS_SQL}. {@code propertyGross} is zero when no property was asked for. */
     record ItemRow(String kind, UUID id, UUID vendorId, String docNumber, String invoiceNumber, LocalDate docDate,
                    LocalDate invoiceDate, LocalDate dueDate, BigDecimal gross, BigDecimal propertyGross,
-                   UUID propertyId, BigDecimal allocated) { }
+                   UUID propertyId, BigDecimal allocated, boolean dueDateSet) { }
 
     private static final String ITEMS_SQL = """
         select 'PISR' as kind, v.id, v.vendor_id, v.voucher_number as doc_number, v.invoice_number, v.doc_date,
                coalesce(v.supplier_invoice_date, v.doc_date) as invoice_date,
                coalesce(v.due_date, v.supplier_invoice_date, v.doc_date) as due_date,
+               v.due_date is not null as due_date_set,
                g.gross, g.property_gross, v.property_id,
                coalesce((select sum(a.amount) from voucher_allocations a
                          where a.tenant_id = v.tenant_id and a.invoice_voucher_id = v.id
@@ -116,6 +117,7 @@ public class PayablesService {
           and (cast(:vendorId as uuid) is null or v.vendor_id = cast(:vendorId as uuid))
         union all
         select 'OPENING' as kind, o.id, o.vendor_id, null, o.invoice_number, o.invoice_date, o.invoice_date, o.due_date,
+               o.due_date is not null,
                o.amount, case when o.property_id = cast(:propertyId as uuid) then o.amount else 0 end, o.property_id,
                coalesce((select sum(a.amount) from voucher_allocations a
                          where a.tenant_id = o.tenant_id and a.opening_item_id = o.id
@@ -131,7 +133,7 @@ public class PayablesService {
                 rs.getString("doc_number"), rs.getString("invoice_number"), rs.getDate("doc_date").toLocalDate(),
                 rs.getDate("invoice_date").toLocalDate(), rs.getDate("due_date").toLocalDate(),
                 rs.getBigDecimal("gross"), rs.getBigDecimal("property_gross"), rs.getObject("property_id", UUID.class),
-                rs.getBigDecimal("allocated")));
+                rs.getBigDecimal("allocated"), rs.getBoolean("due_date_set")));
     }
 
     /**
@@ -163,7 +165,8 @@ public class PayablesService {
         Vendor v = names.get(r.vendorId());
         return new OpenItemDTO(r.kind(), r.id(), r.vendorId(), v == null ? null : v.getNameEn(), r.docNumber(),
                 r.invoiceNumber(), r.docDate(), r.invoiceDate(), r.dueDate(), Math.max(days, 0),
-                bucketOf(days).name(), gross, allocated, open, statusOf(gross, allocated), r.propertyId());
+                bucketOf(days).name(), gross, allocated, open, statusOf(gross, allocated), r.propertyId(),
+                r.dueDateSet());
     }
 
     /**
