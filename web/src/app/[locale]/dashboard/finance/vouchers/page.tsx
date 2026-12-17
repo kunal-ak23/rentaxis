@@ -289,6 +289,8 @@ export default function VoucherListPage() {
                             <thead className="bg-input/60 border-b border-border">
                                 <tr>
                                     <th className={th}>{tLedger("docDate")}</th>
+                                    {/* 16 Dec meeting: the supplier's invoice date beside the GL date. */}
+                                    <th className={th}>{t("supplierInvoiceDate")}</th>
                                     <th className={th}>{tLedger("docNo")}</th>
                                     <th className={th}>{t("type")}</th>
                                     <th className={th}>{t("vendor")}</th>
@@ -308,6 +310,9 @@ export default function VoucherListPage() {
                                         className="hover:bg-input/30 transition-colors"
                                     >
                                         <td className={`${td} tabular-nums`}>{fmtIsoDate(v.docDate, locale)}</td>
+                                        <td className={`${td} tabular-nums`} data-testid={`voucher-supplier-date-${v.id}`}>
+                                            {v.docType === "PISR" ? fmtIsoDate(v.supplierInvoiceDate ?? v.docDate, locale) : "—"}
+                                        </td>
                                         <td className={`${td} font-mono`} data-testid={`voucher-number-${v.id}`}>
                                             {v.voucherNumber ?? "—"}
                                         </td>

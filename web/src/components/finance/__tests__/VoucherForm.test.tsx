@@ -131,6 +131,7 @@ vi.mock("@/lib/api/ledger", async orig => {
 });
 
 import VoucherForm from "../VoucherForm";
+import { businessTodayIso } from "@/lib/businessDate";
 
 function detail(over: Partial<VoucherDetail> = {}): VoucherDetail {
     return {
@@ -427,6 +428,8 @@ describe("VoucherForm — Post gating", () => {
         pickPaymentAccount("bank-1");
         fireEvent.change(screen.getByTestId("line-amount-0"), { target: { value: "500" } });
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        // The free-form grid, still reachable from a vendor payment.
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         // Line 0 sits on vendor 2's payable while vendor 1 is on the header.
         pickLineAccount(0, "pay-2");
 
@@ -996,6 +999,8 @@ describe("VoucherForm — two vendors sharing one payable account", () => {
         pickPaymentAccount("bank-1");
         fireEvent.change(screen.getByTestId("line-amount-0"), { target: { value: "500" } });
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: vendorId } });
+        // The free-form grid, still reachable from a vendor payment.
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         pickLineAccount(0, "pay-shared");
 
         await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
@@ -1009,6 +1014,8 @@ describe("VoucherForm — two vendors sharing one payable account", () => {
         pickPaymentAccount("bank-1");
         fireEvent.change(screen.getByTestId("line-amount-0"), { target: { value: "500" } });
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        // The free-form grid, still reachable from a vendor payment.
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         pickLineAccount(0, "pay-3");
 
         await waitFor(() =>
@@ -1403,6 +1410,8 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV");
         await screen.findByTestId("line-amount-0");
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        // The hand-entered grid and its per-invoice Allocate panel (the vendor-first panel is tested below).
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         pickPaymentAccount("bank-1");
         fireEvent.change(screen.getByTestId("payment-reference"), { target: { value: "TRF-7781" } });
         pickLineAccount(0, "pay-1");
@@ -1479,6 +1488,8 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV");
         await screen.findByTestId("line-amount-0");
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        // The hand-entered grid and its per-invoice Allocate panel (the vendor-first panel is tested below).
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         pickPaymentAccount("bank-1");
         pickLineAccount(0, "pay-1");
         fireEvent.change(screen.getByTestId("line-amount-0"), { target: { value: "500" } });
@@ -1496,6 +1507,8 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV");
         await screen.findByTestId("line-amount-0");
         fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        // The hand-entered grid and its per-invoice Allocate panel (the vendor-first panel is tested below).
+        fireEvent.click(await screen.findByTestId("bpv-manual-lines"));
         pickPaymentAccount("bank-1");
         pickLineAccount(0, "pay-1");
         fireEvent.change(screen.getByTestId("line-amount-0"), { target: { value: "500" } });
@@ -1558,9 +1571,11 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV", { voucherId: "v1" });
         await waitFor(() => expect(screen.queryByTestId("settlements-panel")).toBeInTheDocument());
         fireEvent.click(await screen.findByTestId("amend-voucher"));
-        // The panel starts from what the payment settles today (review P3-3).
-        expect(await screen.findByTestId("allocate-amount-INV-7781")).toHaveValue("1450.00");
-        expect(screen.getByTestId("allocate-amount-INV-7790")).toHaveValue("600.00");
+        // The panel starts from what the payment settles today (review P3-3): both ticked, as allocated.
+        expect(await screen.findByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-alloc-INV-7790")).toHaveTextContent("600.00");
+        expect(screen.getByTestId("pay-tick-INV-7781")).toBeChecked();
+        expect(screen.getByTestId("amount-paid")).toHaveValue("2050");
         // A reference-only amend is not "no change"… but nothing is re-opened.
         fireEvent.change(screen.getByTestId("payment-reference"), { target: { value: "TRF-7781B" } });
         await waitFor(() => expect(screen.getByTestId("post-amendment")).toBeEnabled());
@@ -1572,6 +1587,32 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         await waitFor(() => expect(api.amend).toHaveBeenCalled());
         expect(api.amend.mock.calls.at(-1)![1].allocations).toEqual([
             { invoiceId: "inv-90", amount: 600 }, { invoiceId: "inv-81", amount: 1450 }]);
+    });
+
+    it("keeps an amended vendor payment's own split rather than refilling it oldest first", async () => {
+        // Settled 1,000 / 1,050 by hand: oldest first would have been 1,450 / 600.
+        allocations = [{ id: "a1", live: true, invoiceNumber: "INV-7781", invoiceVoucherId: "inv-81", amount: 1000 },
+            { id: "a2", live: true, invoiceNumber: "INV-7790", invoiceVoucherId: "inv-90", amount: 1050 }];
+        api.get.mockResolvedValue(detail({
+            docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/55", paymentAccountId: "bank-1",
+            paymentMethod: "TRANSFER", paymentReference: "TRF-7781",
+            lines: [{ lineNo: 1, accountId: "pay-1", accountCode: "210101", accountName: "Emirates Facilities",
+                description: null, amount: 2050, vatRate: 0, vatAmount: 0, propertyId: null, unitId: null }],
+        }));
+        api.amend.mockResolvedValue(detail({ id: "v2", docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/56" }));
+        renderForm("BPV", { voucherId: "v1" });
+        await waitFor(() => expect(screen.queryByTestId("settlements-panel")).toBeInTheDocument());
+        fireEvent.click(screen.getByTestId("amend-voucher"));
+        expect(await screen.findByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,000.00");
+        expect(screen.getByTestId("pay-alloc-INV-7790")).toHaveTextContent("1,050.00");
+        fireEvent.change(screen.getByTestId("payment-reference"), { target: { value: "TRF-7781B" } });
+        await waitFor(() => expect(screen.getByTestId("post-amendment")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-amendment"));
+        fireEvent.change(await screen.findByTestId("amend-reason"), { target: { value: "correction" } });
+        fireEvent.click(screen.getByTestId("confirm-amend"));
+        await waitFor(() => expect(api.amend).toHaveBeenCalled());
+        expect(api.amend.mock.calls.at(-1)![1].allocations).toEqual([
+            { invoiceId: "inv-90", amount: 1050 }, { invoiceId: "inv-81", amount: 1000 }]);
     });
 
     it("names only the invoices an amended payment would leave less settled", async () => {
@@ -1586,7 +1627,7 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV", { voucherId: "v1" });
         await waitFor(() => expect(screen.queryByTestId("settlements-panel")).toBeInTheDocument());
         fireEvent.click(screen.getByTestId("amend-voucher"));
-        fireEvent.change(await screen.findByTestId("allocate-amount-INV-7790"), { target: { value: "" } });
+        fireEvent.click(await screen.findByTestId("pay-tick-INV-7790"));
         await waitFor(() => expect(screen.getByTestId("post-amendment")).toBeEnabled());
         fireEvent.click(screen.getByTestId("post-amendment"));
         expect(await screen.findByTestId("amend-releases"))
@@ -1614,8 +1655,8 @@ describe("VoucherForm — supplier AP (finance-ops spec §2)", () => {
         renderForm("BPV", { voucherId: "v1" });
         await waitFor(() => expect(screen.queryByTestId("settlements-panel")).toBeInTheDocument());
         fireEvent.click(screen.getByTestId("amend-voucher"));
-        expect(await screen.findByTestId("allocate-amount-INV-7790")).toHaveValue("600.00");
-        expect(screen.queryByTestId("allocate-amount-INV-7781")).not.toBeInTheDocument();
+        expect(await screen.findByTestId("pay-alloc-INV-7790")).toHaveTextContent("600.00");
+        expect(screen.queryByTestId("pay-row-INV-7781")).not.toBeInTheDocument();
         await waitFor(() => expect(screen.getByTestId("post-amendment")).toBeEnabled());
         fireEvent.click(screen.getByTestId("post-amendment"));
         expect(await screen.findByTestId("amend-releases"))
@@ -1851,5 +1892,175 @@ describe("VoucherForm — money guards (F1/F4)", () => {
         fireEvent.change(screen.getByTestId("doc-date"), { target: { value: "2126-09-28" } });
         await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeDisabled());
         expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(/one year/);
+    });
+});
+
+/**
+ * 16 Dec meeting: the payment voucher is "vendor first". Picking the header
+ * property must not reset the chosen vendor, and the vendor's open invoices
+ * are listed whatever property the header names.
+ */
+describe("VoucherForm — BPV vendor first", () => {
+    const VF_ITEMS = [
+        { kind: "PISR", id: "inv-90", vendorId: "ven-1", vendorName: "Emirates Facilities", docNumber: "PISR-26/21",
+          invoiceNumber: "INV-7790", docDate: "2026-08-22", invoiceDate: "2026-08-20", dueDate: "2026-09-19",
+          daysOverdue: 0, bucket: "CURRENT", gross: 2100, allocated: 0, open: 2100, status: "OPEN", propertyId: "prop-2" },
+        { kind: "PISR", id: "inv-81", vendorId: "ven-1", vendorName: "Emirates Facilities", docNumber: "PISR-26/20",
+          invoiceNumber: "INV-7781", docDate: "2026-08-03", invoiceDate: "2026-08-01", dueDate: "2026-08-31",
+          daysOverdue: 0, bucket: "CURRENT", gross: 1450, allocated: 0, open: 1450, status: "OPEN", propertyId: "prop-1" },
+        { kind: "PISR", id: "inv-70", vendorId: "ven-1", vendorName: "Emirates Facilities", docNumber: "PISR-26/10",
+          invoiceNumber: "INV-7700", docDate: "2026-07-01", invoiceDate: "2026-07-01", dueDate: "2026-07-31",
+          daysOverdue: 0, bucket: "CURRENT", gross: 900, allocated: 900, open: 0, status: "PAID", propertyId: null },
+    ];
+
+    beforeEach(() => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (url: string) => {
+                const u = String(url);
+                const body = u.includes("/open-items")
+                    ? VF_ITEMS
+                    : u.includes("/allocations")
+                      ? []
+                      : u.includes("/vendors")
+                        ? VENDORS
+                        : u.includes("/properties")
+                          ? PROPERTIES
+                          : [];
+                return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+            }),
+        );
+    });
+
+    it("keeps the vendor, and lists all of its open invoices, when the header property is chosen", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        expect(await screen.findByTestId("allocate-panel")).toHaveTextContent("INV-7790");
+        await waitFor(() => expect(screen.getByTestId("property").querySelector('option[value="prop-1"]')).toBeInTheDocument());
+        fireEvent.change(screen.getByTestId("property"), { target: { value: "prop-1" } });
+        await waitFor(() => expect(screen.getByTestId("property")).toHaveValue("prop-1"));
+        expect(screen.getByTestId("vendor")).toHaveValue("ven-1");
+        const panel = await screen.findByTestId("allocate-panel");
+        // Both open invoices, the other property's too; the settled one is not offered.
+        expect(panel).toHaveTextContent("INV-7790");
+        expect(panel).toHaveTextContent("INV-7781");
+        expect(panel).not.toHaveTextContent("INV-7700");
+        // The chosen property's invoice is marked, the other one is not hidden.
+        expect(screen.getByTestId("pay-row-INV-7781")).toHaveAttribute("data-highlight", "true");
+        expect(screen.getByTestId("pay-row-INV-7790")).toHaveAttribute("data-highlight", "false");
+    });
+
+    async function vendorPayment(docDate = "2026-09-05") {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("doc-date"), { target: { value: docDate } });
+        fireEvent.change(screen.getByTestId("vendor"), { target: { value: "ven-1" } });
+        await screen.findByTestId("pay-row-INV-7781");
+        pickPaymentAccount("bank-1");
+    }
+
+    it("lists each open invoice with its supplier date, GL date, property, gross, open and a due badge, due first", async () => {
+        await vendorPayment();
+        // No journal-line grid and no line account to pick: the vendor's payable is debited for the amount.
+        expect(screen.queryByTestId("voucher-lines")).not.toBeInTheDocument();
+        expect(screen.queryAllByLabelText(en.Ledger.account)).toHaveLength(0);
+        const rows = screen.getAllByTestId(/^pay-row-/);
+        // As of 05/09 with 30-day terms INV-7781 (01/08) is due and INV-7790 (20/08) is not: due first.
+        expect(rows.map(r => r.getAttribute("data-testid"))).toEqual(["pay-row-INV-7781", "pay-row-INV-7790"]);
+        expect(rows[0]).toHaveTextContent("01/08/2026");
+        expect(rows[0]).toHaveTextContent("03/08/2026");
+        expect(rows[0]).toHaveTextContent("Sample Heights");
+        expect(rows[0]).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-due-INV-7781")).toHaveAttribute("data-due", "true");
+        expect(screen.getByTestId("pay-due-INV-7781")).toHaveTextContent(en.Vouchers.payDue);
+        expect(screen.getByTestId("pay-due-INV-7790")).toHaveAttribute("data-due", "false");
+        expect(screen.getByTestId("pay-due-INV-7790")).toHaveTextContent(en.Vouchers.payNotDue);
+    });
+
+    it("fills the amount with the ticked total and posts the payable line with both allocations", async () => {
+        api.create.mockResolvedValue(detail({ id: "bpv-new", docType: "BPV", lines: [] }));
+        api.post.mockResolvedValue(detail({ id: "bpv-new", docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/60" }));
+        await vendorPayment();
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7790"));
+        expect(screen.getByTestId("amount-paid")).toHaveValue("3550.00");
+        expect(screen.getByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-alloc-INV-7790")).toHaveTextContent("2,100.00");
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-voucher"));
+        fireEvent.click(await screen.findByTestId("confirm-post"));
+        await waitFor(() => expect(api.post).toHaveBeenCalled());
+        const created = api.create.mock.calls.at(-1)![0];
+        expect(created.vendorId).toBe("ven-1");
+        expect(created.lines).toEqual([expect.objectContaining({ accountId: "pay-1", amount: 3550, vatRate: 0 })]);
+        expect(api.post.mock.calls.at(-1)![1]).toEqual([
+            { invoiceId: "inv-90", amount: 2100 }, { invoiceId: "inv-81", amount: 1450 }]);
+    });
+
+    it("allocates a short payment oldest first and leaves the rest of the newest invoice open", async () => {
+        api.create.mockResolvedValue(detail({ id: "bpv-new", docType: "BPV", lines: [] }));
+        api.post.mockResolvedValue(detail({ id: "bpv-new", docType: "BPV", status: "POSTED", voucherNumber: "BPV-26/61" }));
+        await vendorPayment();
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7790"));
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        fireEvent.change(screen.getByTestId("amount-paid"), { target: { value: "3000" } });
+        expect(screen.getByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-alloc-INV-7790")).toHaveTextContent("1,550.00");
+        expect(screen.getByTestId("pay-left-INV-7790")).toHaveTextContent("550.00");
+        expect(screen.queryByTestId("pay-advance")).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.getByTestId("post-voucher")).toBeEnabled());
+        fireEvent.click(screen.getByTestId("post-voucher"));
+        fireEvent.click(await screen.findByTestId("confirm-post"));
+        await waitFor(() => expect(api.post).toHaveBeenCalled());
+        expect(api.create.mock.calls.at(-1)![0].lines).toEqual([expect.objectContaining({ accountId: "pay-1", amount: 3000 })]);
+        expect(api.post.mock.calls.at(-1)![1]).toEqual([
+            { invoiceId: "inv-90", amount: 1550 }, { invoiceId: "inv-81", amount: 1450 }]);
+    });
+
+    it("says plainly that a payment above the ticked total leaves an advance on the vendor", async () => {
+        await vendorPayment();
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        fireEvent.change(screen.getByTestId("amount-paid"), { target: { value: "2000" } });
+        expect(screen.getByTestId("pay-alloc-INV-7781")).toHaveTextContent("1,450.00");
+        expect(screen.getByTestId("pay-advance")).toHaveTextContent("550.00");
+        expect(screen.getByTestId("pay-advance")).toHaveTextContent("Emirates Facilities");
+    });
+
+    it("asks for the amount before it can post", async () => {
+        await vendorPayment();
+        await waitFor(() => expect(screen.getByTestId("voucher-blocker")).toHaveTextContent(en.Vouchers.paidAmountRequired));
+        expect(screen.getByTestId("post-voucher")).toBeDisabled();
+    });
+
+    it("keeps the journal-line grid for a payment with no vendor", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        expect(screen.getByTestId("voucher-lines")).toBeInTheDocument();
+        expect(screen.queryByTestId("amount-paid")).not.toBeInTheDocument();
+    });
+
+    it("can switch to journal lines by hand and back", async () => {
+        await vendorPayment();
+        fireEvent.click(screen.getByTestId("pay-tick-INV-7781"));
+        fireEvent.click(screen.getByTestId("bpv-manual-lines"));
+        expect(screen.getByTestId("voucher-lines")).toBeInTheDocument();
+        expect(screen.getByTestId("line-amount-0")).toHaveValue("1450.00");
+        fireEvent.click(screen.getByTestId("bpv-vendor-mode"));
+        expect(screen.queryByTestId("voucher-lines")).not.toBeInTheDocument();
+        expect(screen.getByTestId("amount-paid")).toHaveValue("1450.00");
+    });
+
+    it("dates a cheque today by default, following the voucher date until it is typed", async () => {
+        renderForm("BPV");
+        await screen.findByTestId("line-amount-0");
+        fireEvent.change(screen.getByTestId("payment-method"), { target: { value: "CHEQUE" } });
+        expect(screen.getByTestId("cheque-date")).toHaveValue(businessTodayIso());
+        fireEvent.change(screen.getByTestId("doc-date"), { target: { value: "2026-09-05" } });
+        await waitFor(() => expect(screen.getByTestId("cheque-date")).toHaveValue("2026-09-05"));
+        fireEvent.change(screen.getByTestId("cheque-date"), { target: { value: "2026-09-30" } });
+        fireEvent.change(screen.getByTestId("doc-date"), { target: { value: "2026-09-06" } });
+        await waitFor(() => expect(screen.getByTestId("doc-date")).toHaveValue("2026-09-06"));
+        expect(screen.getByTestId("cheque-date")).toHaveValue("2026-09-30");
     });
 });
