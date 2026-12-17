@@ -293,14 +293,15 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
 
     /**
      * Kunal's ruling, 15 Dec 2026 (review C1 had these left as drafts): a tenancy already
-     * running when it is imported posts. Its Cheques rows dated before today are taken
-     * as cleared on their dates — deposited and cleared into the bank, quietly, with no
-     * batch id — and the rest stay post-dated cheques. Its cash deposit, dated the
+     * running when it is imported posts. Owner, 18 Dec 2026: its Cheques rows dated before
+     * today with no Status are taken as DEPOSITED on their dates into the property's bank,
+     * quietly, with no batch id — not cleared: bank reconciliation clears them against the
+     * statement — and the rest stay post-dated cheques. Its cash deposit, dated the
      * contract date, is received that day. The dry run and the result say how many were
-     * taken as cleared, and the contract carries a note staff can clear once checked.
+     * taken as deposited, and the contract carries a note staff can clear once checked.
      */
     @Test
-    void aRunningTenancy_postsWithItsPastDatedChequesTakenAsCleared() throws Exception {
+    void aRunningTenancy_postsWithItsPastDatedChequesTakenAsDeposited_notCleared() throws Exception {
         Workbook wb = alWahaWorkbook(nextMonth());
         LocalDate started = today().minusMonths(7).withDayOfMonth(1);
         int row = runningLease(wb, "A5", started, "CASH");
@@ -311,30 +312,39 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
         // 201 as ever, and A5.
         assertThat(details.getLeasesPosted()).as(job.getErrors()).isEqualTo(2);
         assertThat(details.getWarnings()).filteredOn(w -> "Leases".equals(w.getSheet()) && Integer.valueOf(row).equals(w.getRow())
-                        && w.getMessage().contains("taken as cleared"))
+                        && w.getMessage().contains("past-dated"))
                 .singleElement().satisfies(w -> assertThat(w.getMessage())
                         .isEqualTo(PortfolioImportPersistService.pastDatedNote(3)));
-        tx.executeWithoutResult(s -> {
+        UUID deposited = tx.execute(s -> {
             Lease a5 = leasesByUnit().get("A5");
             assertThat(a5.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+            UUID bank = bankLeafOf(a5);
             List<Cheque> grid = cheques.findByLease_IdOrderBySeqNoAsc(a5.getId());
             List<Cheque> pdcs = grid.stream()
                     .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
             assertThat(pdcs).hasSize(4);
             for (Cheque c : pdcs) {
+                // Every PDC is on the books by its PDR, whatever the bank did.
+                assertThat(c.getPdrJournalId()).as(c.getChequeNumber()).isNotNull();
                 if (c.getChequeDate().isBefore(today())) {
-                    assertThat(c.getStatus()).as(c.getChequeNumber()).isEqualTo(ChequeStatus.CLEARED);
+                    assertThat(c.getStatus()).as(c.getChequeNumber()).isEqualTo(ChequeStatus.DEPOSITED);
                     assertThat(c.getDepositedAt()).isEqualTo(c.getChequeDate());
-                    assertThat(c.getClearedAt()).isEqualTo(c.getChequeDate());
-                    JournalEntry crt = journals.findById(c.getCrtJournalId()).orElseThrow();
-                    assertThat(crt.getEntryDate()).isEqualTo(c.getChequeDate());
-                    assertThat(crt.getImportBatchId()).as("a portfolio import is not a cut-over batch").isNull();
+                    assertThat(c.getClearedAt()).as("not cleared: bank reconciliation clears it").isNull();
+                    assertThat(c.getCrtJournalId()).isNull();
+                    assertThat(c.getDebitAccount()).as("deposited into the property's bank").isNotNull();
+                    assertThat(c.getDebitAccount().getId()).isEqualTo(bank);
                 } else {
                     assertThat(c.getStatus()).as(c.getChequeNumber()).isEqualTo(ChequeStatus.REGISTERED);
+                    assertThat(c.getDepositedAt()).isNull();
                     assertThat(c.getCrtJournalId()).isNull();
                 }
             }
-            assertThat(pdcs).filteredOn(c -> c.getStatus() == ChequeStatus.CLEARED).hasSize(3);
+            assertThat(pdcs).filteredOn(c -> c.getStatus() == ChequeStatus.DEPOSITED).hasSize(3);
+            // A deposit posts nothing (spec §7.2): the PDRs and the TCO are the lease's journals,
+            // and no receipt (CRT) is written for any rent cheque.
+            assertThat(journals.findAll().stream().filter(j -> tenantId.equals(j.getTenantId())
+                    && j.getDocType() == JournalDocType.CRT
+                    && pdcs.stream().anyMatch(c -> c.getId().equals(j.getSourceId())))).isEmpty();
             // The cash deposit, dated the contract date, was received that day.
             assertThat(grid).filteredOn(c -> c.getRowKind() == com.datagami.rentaxis.domain.entity.enums.ChequeRowKind.DEPOSIT)
                     .singleElement().satisfies(c -> {
@@ -343,14 +353,73 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                         assertThat(c.getClearedAt()).isEqualTo(a5.getContractDate());
                     });
             assertThat(notesOn(a5)).containsExactly(
-                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(3));
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsDepositedNote(3));
+            assertTrialBalanceBalances();
+            return pdcs.get(0).getId();
+        });
+        // Bank reconciliation's clearing is the ordinary one: a CRT into the bank it was deposited in.
+        tx.executeWithoutResult(s -> {
+            Cheque c = cheques.findById(deposited).orElseThrow();
+            chequeService.clear(deposited, com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest.on(c.getChequeDate()));
+        });
+        tx.executeWithoutResult(s -> {
+            Cheque c = cheques.findById(deposited).orElseThrow();
+            assertThat(c.getStatus()).isEqualTo(ChequeStatus.CLEARED);
+            JournalEntry crt = journals.findById(c.getCrtJournalId()).orElseThrow();
+            assertThat(crt.getLines()).anySatisfy(l -> {
+                assertThat(l.getAccount().getId()).isEqualTo(c.getDebitAccount().getId());
+                assertThat(l.getDebit()).isEqualByComparingTo(c.getAmount());
+            });
+            assertTrialBalanceBalances();
+        });
+    }
+
+    @Autowired com.datagami.rentaxis.core.service.cheque.ChequeService chequeService;
+
+    /** The bank leaf a receipt of this lease's property lands in (the settlement target). */
+    private UUID bankLeafOf(Lease lease) {
+        Cheque any = cheques.findByLease_IdOrderBySeqNoAsc(lease.getId()).getFirst();
+        return chequeService.settlementTarget(any.getId()).target().id();
+    }
+
+    /**
+     * Owner, 18 Dec 2026: an explicit Status still wins — a CLEARED row is deposited and
+     * cleared on its date (a CRT), the blank past-dated rows beside it are only deposited.
+     */
+    @Test
+    void anExplicitClearedRowStaysCleared_besideStatusLessRowsTakenAsDeposited() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        runningLease(wb, "A9", started, "CASH", "CLEARED", "", "");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        assertThat(job.getErrors()).contains(PortfolioImportPersistService.pastDatedNote(2));
+        tx.executeWithoutResult(s -> {
+            Lease a9 = leasesByUnit().get("A9");
+            assertThat(a9.getStatus()).as(job.getErrors()).isEqualTo(LeaseStatus.ACTIVE);
+            List<Cheque> pdcs = cheques.findByLease_IdOrderBySeqNoAsc(a9.getId()).stream()
+                    .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
+            assertThat(pdcs).extracting(Cheque::getStatus).containsExactly(ChequeStatus.CLEARED,
+                    ChequeStatus.DEPOSITED, ChequeStatus.DEPOSITED, ChequeStatus.REGISTERED);
+            Cheque cleared = pdcs.get(0);
+            assertThat(cleared.getClearedAt()).isEqualTo(cleared.getChequeDate());
+            JournalEntry crt = journals.findById(cleared.getCrtJournalId()).orElseThrow();
+            assertThat(crt.getEntryDate()).isEqualTo(cleared.getChequeDate());
+            assertThat(crt.getImportBatchId()).as("a portfolio import is not a cut-over batch").isNull();
+            assertThat(pdcs.subList(1, 3)).allSatisfy(c -> {
+                assertThat(c.getDepositedAt()).isEqualTo(c.getChequeDate());
+                assertThat(c.getCrtJournalId()).isNull();
+            });
+            assertThat(notesOn(a9)).containsExactly(
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsDepositedNote(2));
             assertTrialBalanceBalances();
         });
     }
 
     /**
      * The Cheques sheet's Status column says what the bank did; a row without one is
-     * taken by its date. Only the rows taken by date are counted and noted.
+     * taken by its date (deposited, owner 18 Dec 2026). Only the rows taken by date are
+     * counted and noted.
      */
     @Test
     void aStatusColumnSaysWhatTheBankDid() throws Exception {
@@ -366,12 +435,13 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             List<Cheque> pdcs = cheques.findByLease_IdOrderBySeqNoAsc(a6.getId()).stream()
                     .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
             assertThat(pdcs).extracting(Cheque::getStatus).containsExactly(ChequeStatus.BOUNCED,
-                    ChequeStatus.REGISTERED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED);
+                    ChequeStatus.REGISTERED, ChequeStatus.DEPOSITED, ChequeStatus.DEPOSITED);
+            assertThat(pdcs.get(2).getDepositedAt()).isEqualTo(pdcs.get(2).getChequeDate());
             assertThat(pdcs.get(0).getBouncedAt()).isEqualTo(pdcs.get(0).getChequeDate());
             // Dated after today: banked early, today.
             assertThat(pdcs.get(3).getDepositedAt()).isEqualTo(today());
             assertThat(notesOn(a6)).containsExactly(
-                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(1));
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsDepositedNote(1));
             assertTrialBalanceBalances();
         });
         assertThat(row).isPositive();
@@ -411,7 +481,7 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
             assertThat(journals.findById(deposit.getCrtJournalId()).orElseThrow().getNarration())
                     .contains("assumed cash (import)");
             assertThat(notesOn(a7)).contains(PortfolioImportPersistService.DEPOSIT_ASSUMED_CASH_NOTE,
-                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsClearedNote(3));
+                    com.datagami.rentaxis.core.service.cutover.ContractImportLeasePoster.takenAsDepositedNote(3));
             assertTrialBalanceBalances();
         });
     }
@@ -453,6 +523,230 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                     statuses.length >= n ? statuses[n - 1] : "");
         }
         return leaseRow;
+    }
+
+    @Autowired com.datagami.rentaxis.domain.repository.TenantFiscalSettingsRepository fiscalSettings;
+
+    /**
+     * Owner, 18 Dec 2026: a portfolio import's deposit (a past cheque taken by date, or a
+     * re-upload moving one on) keeps the deposit floor and the period lock. Unlike a
+     * cut-over batch replay, it is not exempt from either.
+     */
+    @Test
+    void aPortfolioImportDeposit_keepsTheDepositFloorAndThePeriodLock() throws Exception {
+        Workbook wb = alWahaWorkbook(nextMonth());
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        runningLease(wb, "B2", started, "CASH", "IN_HAND", "IN_HAND", "IN_HAND", "IN_HAND");
+        ImportJob job = runImport(wb);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        List<Cheque> pdcs = tx.execute(s -> pdcsOf("B2"));
+        assertThat(pdcs).extracting(Cheque::getStatus).containsOnly(ChequeStatus.REGISTERED);
+        Cheque first = pdcs.get(0);
+        var replay = com.datagami.rentaxis.core.service.cheque.ChequeService.Replay.forPortfolioImport();
+
+        // The floor: before both the contract and the date on the cheque.
+        LocalDate tooEarly = started.minusDays(30);
+        assertThatThrownBy(() -> chequeService.deposit(first.getId(),
+                new com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest(tooEarly, null, null, null), replay))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("before both its contract and the date on the cheque");
+
+        // The lock: the books closed through the second cheque's date.
+        LocalDate lockedThrough = pdcs.get(1).getChequeDate();
+        tx.executeWithoutResult(s -> {
+            com.datagami.rentaxis.domain.entity.TenantFiscalSettings settings =
+                    fiscalSettings.findById(tenantId).orElseGet(() -> {
+                        com.datagami.rentaxis.domain.entity.TenantFiscalSettings fresh =
+                                new com.datagami.rentaxis.domain.entity.TenantFiscalSettings();
+                        fresh.setTenantId(tenantId);
+                        return fresh;
+                    });
+            settings.setBooksLockedThrough(lockedThrough);
+            fiscalSettings.saveAndFlush(settings);
+        });
+        assertThatThrownBy(() -> chequeService.deposit(first.getId(),
+                new com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest(first.getChequeDate(), null, null, null),
+                replay))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("the books are locked through");
+
+        // After the lock, on the cheque's own date: banked.
+        Cheque third = pdcs.get(2);
+        chequeService.deposit(third.getId(),
+                new com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest(third.getChequeDate(), null, null, null),
+                replay);
+        tx.executeWithoutResult(s -> {
+            assertThat(cheques.findById(first.getId()).orElseThrow().getStatus()).isEqualTo(ChequeStatus.REGISTERED);
+            Cheque banked = cheques.findById(third.getId()).orElseThrow();
+            assertThat(banked.getStatus()).isEqualTo(ChequeStatus.DEPOSITED);
+            assertThat(banked.getDepositedAt()).isEqualTo(third.getChequeDate());
+            assertTrialBalanceBalances();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Owner, 18 Dec 2026: uploading the file again moves on cheques not yet cleared.
+    // ------------------------------------------------------------------
+
+    @Autowired com.datagami.rentaxis.core.service.importpreview.ImportPreviewService previews;
+    @Autowired com.datagami.rentaxis.domain.repository.ImportPreviewRepository previewRepo;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /**
+     * The first upload leaves B1's cheques IN_HAND, DEPOSITED (taken by date), CLEARED and
+     * DEPOSITED. The file again, with Status DEPOSITED, CLEARED, BOUNCED and IN_HAND: the
+     * preview lists two changes (in hand to deposited, deposited to cleared) and warns that
+     * the cleared cheque is not bounced and the deposited one not moved back; Approve
+     * applies exactly the two through ChequeService, and the books balance. The same file
+     * a third time changes nothing.
+     */
+    @Test
+    void aReUploadMovesOnChequesNotYetCleared_neverAClearedOne_neverBackwards_andAgainIsANoOp() throws Exception {
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        Workbook first = alWahaWorkbook(nextMonth());
+        runningLease(first, "B1", started, "CASH", "IN_HAND", "", "CLEARED", "DEPOSITED");
+        ImportJob job = runImport(first);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        List<UUID> ids = tx.execute(s -> {
+            List<Cheque> pdcs = pdcsOf("B1");
+            assertThat(pdcs).extracting(Cheque::getStatus).containsExactly(ChequeStatus.REGISTERED,
+                    ChequeStatus.DEPOSITED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED);
+            return pdcs.stream().map(Cheque::getId).toList();
+        });
+        long leasesBefore = count("leases");
+
+        Workbook again = alWahaWorkbook(nextMonth());
+        runningLease(again, "B1", started, "CASH", "DEPOSITED", "CLEARED", "BOUNCED", "IN_HAND");
+        int lastRow = again.getSheet("Cheques").getLastRowNum() + 1;
+        long journalsBefore = count("journal_entries");
+        UUID previewId = preview(again);
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview plan = planOf(previewId);
+        assertThat(count("journal_entries")).as("the preview writes nothing").isEqualTo(journalsBefore);
+        assertThat(plan.summary().get(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CHEQUE).reuse())
+                .isEqualTo(2);
+        assertThat(plan.rows()).filteredOn(r -> r.kind() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CHEQUE
+                        && r.action() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.REUSE)
+                .satisfiesExactly(
+                        r -> {
+                            assertThat(r.row()).isEqualTo(lastRow - 3);
+                            assertThat(r.target()).isEqualTo(ids.get(0).toString());
+                            assertThat(r.differences()).singleElement().satisfies(d -> {
+                                assertThat(d.field()).isEqualTo("Status");
+                                assertThat(d.storedValue()).isEqualTo("IN_HAND");
+                                assertThat(d.sheetValue()).isEqualTo("DEPOSITED");
+                                assertThat(d.changed()).isTrue();
+                            });
+                        },
+                        r -> {
+                            assertThat(r.row()).isEqualTo(lastRow - 2);
+                            assertThat(r.target()).isEqualTo(ids.get(1).toString());
+                            assertThat(r.reason()).startsWith("Cheque TA-B1-2: status DEPOSITED → CLEARED on ");
+                        });
+        String notBounced = "Cheque TA-B1-3 is already CLEARED, not changed (the sheet says BOUNCED)";
+        String notBack = "Cheque TA-B1-4 is already DEPOSITED; the sheet's IN_HAND would move it back, so it is"
+                + " not changed";
+        assertThat(plan.warnings()).anySatisfy(w -> {
+            assertThat(w.getSheet()).isEqualTo("Cheques");
+            assertThat(w.getRow()).isEqualTo(lastRow - 1);
+            assertThat(w.getMessage()).isEqualTo(notBounced);
+        }).anySatisfy(w -> {
+            assertThat(w.getRow()).isEqualTo(lastRow);
+            assertThat(w.getMessage()).isEqualTo(notBack);
+        });
+        assertThat(plan.canApprove()).isTrue();
+
+        ImportJob applied = approve(previewId);
+        assertThat(applied.getStatus()).as(applied.getErrors()).isEqualTo("COMPLETED");
+        PortfolioImportJobDetailsDTO details = new ObjectMapper()
+                .readValue(applied.getErrors(), PortfolioImportJobDetailsDTO.class);
+        assertThat(details.getChequeStatusesChanged()).isEqualTo(2);
+        assertThat(details.getWarnings()).extracting(com.datagami.rentaxis.api.dto.ImportErrorDTO::getMessage)
+                .contains(notBounced, notBack);
+        assertThat(count("leases")).as("nothing else is imported again").isEqualTo(leasesBefore);
+        tx.executeWithoutResult(s -> {
+            List<Cheque> pdcs = pdcsOf("B1");
+            assertThat(pdcs).extracting(Cheque::getStatus).containsExactly(ChequeStatus.DEPOSITED,
+                    ChequeStatus.CLEARED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED);
+            Cheque deposited = pdcs.get(0);
+            assertThat(deposited.getDepositedAt()).isEqualTo(deposited.getChequeDate());
+            assertThat(deposited.getDebitAccount()).isNotNull();
+            assertThat(deposited.getCrtJournalId()).isNull();
+            Cheque cleared = pdcs.get(1);
+            assertThat(cleared.getClearedAt()).isEqualTo(cleared.getChequeDate());
+            JournalEntry crt = journals.findById(cleared.getCrtJournalId()).orElseThrow();
+            assertThat(crt.getDocType()).isEqualTo(JournalDocType.CRT);
+            assertThat(crt.getEntryDate()).isEqualTo(cleared.getChequeDate());
+            assertThat(crt.getImportBatchId()).isNull();
+            // The cleared cheque was not bounced: no CBR, ever (ruling 2026-11-10).
+            assertThat(pdcs.get(2).getCbrJournalId()).isNull();
+            assertThat(pdcs.get(2).getBouncedAt()).isNull();
+            assertTrialBalanceBalances();
+        });
+        // One clearing, so one journal more (a deposit posts none).
+        assertThat(count("journal_entries")).isEqualTo(journalsBefore + 1);
+
+        // The same file again: nothing to change, and nothing changes.
+        long journalsAfter = count("journal_entries");
+        UUID previewAgain = preview(again);
+        assertThat(planOf(previewAgain).rows())
+                .filteredOn(r -> r.kind() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CHEQUE
+                        && r.action() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.REUSE)
+                .isEmpty();
+        ImportJob noop = approve(previewAgain);
+        assertThat(noop.getStatus()).as(noop.getErrors()).isEqualTo("COMPLETED");
+        assertThat(new ObjectMapper().readValue(noop.getErrors(), PortfolioImportJobDetailsDTO.class)
+                .getChequeStatusesChanged()).isNull();
+        assertThat(count("journal_entries")).isEqualTo(journalsAfter);
+        assertThat(count("leases")).isEqualTo(leasesBefore);
+        tx.executeWithoutResult(s -> assertThat(pdcsOf("B1")).extracting(Cheque::getStatus).containsExactly(
+                ChequeStatus.DEPOSITED, ChequeStatus.CLEARED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED));
+    }
+
+    private List<Cheque> pdcsOf(String unit) {
+        return cheques.findByLease_IdOrderBySeqNoAsc(leasesByUnit().get(unit).getId()).stream()
+                .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();
+    }
+
+    private long count(String table) {
+        return jdbc.queryForObject("select count(*) from " + table + " where tenant_id = ?", Long.class, tenantId);
+    }
+
+    private UUID preview(Workbook wb) throws Exception {
+        byte[] bytes;
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            wb.write(out);
+            bytes = out.toByteArray();
+        }
+        var p = previews.startWorkbook(com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO, "again.xlsx",
+                bytes, UUID.fromString(admin.getName()));
+        importService.previewAsync(p.getId(), tenantId);
+        long deadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < deadline) {
+            var status = previewRepo.findByIdAndTenantId(p.getId(), tenantId).orElseThrow().getStatus();
+            if (status != com.datagami.rentaxis.domain.entity.ImportPreview.Status.PREVIEWING) {
+                assertThat(status).isEqualTo(com.datagami.rentaxis.domain.entity.ImportPreview.Status.READY);
+                return p.getId();
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("preview never finished");
+    }
+
+    private com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview planOf(UUID previewId) {
+        return previews.get(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO).plan();
+    }
+
+    private ImportJob approve(UUID previewId) throws Exception {
+        var a = previews.approveWorkbook(previewId, com.datagami.rentaxis.domain.entity.ImportPreview.Kind.PORTFOLIO,
+                UUID.fromString(admin.getName()));
+        if (a.started()) importService.applyPreviewAsync(previewId, tenantId, admin);
+        long deadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < deadline) {
+            ImportJob j = importJobs.findById(a.jobId()).orElseThrow();
+            if (List.of("COMPLETED", "VALIDATION_FAILED", "FAILED").contains(j.getStatus())) return j;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("job never finished");
     }
 
     @Autowired SettlementService settlements;

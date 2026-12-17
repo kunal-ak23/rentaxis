@@ -70,4 +70,10 @@ public class PortfolioImportJobDetailsDTO {
 
     /** @see #parkingBaysCreated */
     private Integer parkingBaysUpdated;
+    /**
+     * v1 portfolio import only (owner, 18 Dec 2026): cheques of contracts already in the
+     * system whose status the file moved forward (the file uploaded again). A change that
+     * was refused is a warning on its Cheques row instead.
+     */
+    private Integer chequeStatusesChanged;
 }

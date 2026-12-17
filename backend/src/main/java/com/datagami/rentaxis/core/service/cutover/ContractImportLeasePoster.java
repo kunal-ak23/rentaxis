@@ -90,12 +90,13 @@ public class ContractImportLeasePoster {
     }
 
     /**
-     * What one lease's post did, for the caller's result row. {@code takenAsCleared}:
-     * the portfolio import's past-dated rows it took as cleared without the sheet
-     * saying so (Kunal's ruling, 15 Dec 2026); zero for a cut-over.
+     * What one lease's post did, for the caller's result row. {@code takenByDate}: the
+     * portfolio import's past-dated rows it took by their date without the sheet saying
+     * what the bank did — deposited (owner, 18 Dec 2026; cleared before), cash and
+     * transfers received; zero for a cut-over.
      */
     public record Posted(int chequesDeposited, int chequesCleared, int chequesBounced,
-                         int recognitionEntriesPosted, int takenAsCleared) {
+                         int recognitionEntriesPosted, int takenByDate) {
         public Posted(int chequesDeposited, int chequesCleared, int chequesBounced, int recognitionEntriesPosted) {
             this(chequesDeposited, chequesCleared, chequesBounced, recognitionEntriesPosted, 0);
         }
@@ -108,7 +109,8 @@ public class ContractImportLeasePoster {
      *                 (REGISTERED for IN_HAND).
      * @param byDate   the rows the landlord stated without a Status — the Cheques
      *                 sheet's and the booking cheque: dated before today, each is
-     *                 taken as cleared on its date, counted and noted on the contract.
+     *                 taken as deposited on its date (owner, 18 Dec 2026), counted and
+     *                 noted on the contract.
      */
     public record PortfolioStatuses(java.util.Map<UUID, ChequeStatus> stated, Set<UUID> byDate) {
         public static final PortfolioStatuses NONE = new PortfolioStatuses(java.util.Map.of(), Set.of());
@@ -342,17 +344,21 @@ public class ContractImportLeasePoster {
      * <ul>
      *   <li>a row with a Status on the Cheques sheet ends in it (IN_HAND stays a PDC);</li>
      *   <li>a row the landlord stated without one — a Cheques row, the booking cheque —
-     *       dated before today is taken as cleared on its date: deposited and cleared
-     *       into the property's bank leaf, or received when it is cash or a transfer.
-     *       They are counted, and the contract carries a note to confirm them;</li>
+     *       dated before today is taken as deposited on its date into the property's
+     *       bank leaf, and left for bank reconciliation to clear against the statement
+     *       (owner, 18 Dec 2026; it was taken as cleared before), or received when it is
+     *       cash or a transfer. They are counted, and the contract carries a note to
+     *       confirm them;</li>
      *   <li>a cash or transfer row the import generated (a deposit paid in cash)
      *       dated before today is received on its date;</li>
      *   <li>anything dated today or later stays a PDC, as before.</li>
      * </ul>
-     * <p>A transition is dated the row's own date, or its booking date when that is
-     * later (a receipt cannot settle a row before its PDR), never after today. With
-     * no bank leaf to clear into, nothing is written and the lease stays DRAFT with
-     * the reason ({@link #NO_BANK}). Today is the app clock's (Asia/Dubai).</p>
+     * <p>A deposit is dated the cheque's own date ({@link #depositDate}); a clearing,
+     * receipt or return the row's own date, or its booking date when that is later (a
+     * receipt cannot settle a row before its PDR), never after today. A deposit is held
+     * to the deposit floor and the period lock as one typed by hand. With no bank leaf
+     * to bank into, nothing is written and the lease stays DRAFT with the reason
+     * ({@link #NO_BANK}). Today is the app clock's (Asia/Dubai).</p>
      *
      * <p>Its VAT stays on the lease's own model (INSTALMENT for a new draft): unlike
      * a cut-over contract, no other system has declared its VAT.</p>
@@ -383,11 +389,13 @@ public class ContractImportLeasePoster {
         for (Cheque c : cheques.findByLease_IdOrderBySeqNoAsc(leaseId)) {
             ChequeStatus target = portfolioTarget(c, said, today);
             targets.put(c.getId(), target);
-            if (target == ChequeStatus.CLEARED && !said.stated().containsKey(c.getId())
-                    && said.byDate().contains(c.getId())) {
+            boolean byDate = (target == ChequeStatus.DEPOSITED || target == ChequeStatus.CLEARED)
+                    && !said.stated().containsKey(c.getId()) && said.byDate().contains(c.getId());
+            if (byDate) {
                 taken++;
             }
-            if (target == ChequeStatus.CLEARED && c.getMode() != ChequeMode.CASH) {
+            if ((target == ChequeStatus.CLEARED && c.getMode() != ChequeMode.CASH)
+                    || (target == ChequeStatus.DEPOSITED && byDate)) {
                 toBank++;
                 if (firstToBank == null) firstToBank = c.getId();
             }
@@ -405,26 +413,97 @@ public class ContractImportLeasePoster {
         int[] n = new int[3];
         for (Cheque c : cheques.findByLease_IdOrderBySeqNoAsc(leaseId)) {
             ChequeStatus target = targets.getOrDefault(c.getId(), ChequeStatus.REGISTERED);
+            if (target == ChequeStatus.DEPOSITED) {
+                // Owner, 18 Dec 2026: into the bank a clearing would land in, so bank
+                // reconciliation offers it against the statement's credit line.
+                depositIntoBank(c, depositDate(c, today), replay);
+                n[0]++;
+                continue;
+            }
             LocalDate on = portfolioDate(c, today);
             replay(c, target, on, on, on, replay, n);
         }
         if (taken > 0) {
-            note(lease, takenAsClearedNote(taken));
+            note(lease, takenAsDepositedNote(taken));
         }
-        log.debug("Portfolio lease {} posted: {} deposited, {} cleared ({} taken as cleared by date), {} bounced",
-                leaseId, n[0], n[1], taken, n[2]);
+        log.debug("Portfolio lease {} posted: {} deposited ({} taken by date), {} cleared, {} bounced",
+                leaseId, n[0], taken, n[1], n[2]);
         return new Posted(n[0], n[1], n[2], 0, taken);
     }
 
-    /** Why a lease whose past-dated rows would clear into no bank stays a draft. */
-    public static final String NO_BANK = "%d past-dated cheque%s would be taken as cleared, but this property has no"
-            + " bank account to receive them into. Set up a bank account for it (Bank reconciliation), or mark those"
+    /**
+     * Owner, 18 Dec 2026: a portfolio workbook uploaded again moves on a cheque of a
+     * contract already in the system ({@code ChequeStatusReupload} decided it and the dry
+     * run listed it). One cheque, one transaction: a refusal costs this cheque only. The
+     * transitions are {@link ChequeService}'s own, quiet as the import's replay, so the
+     * renter is not told and no late fee is proposed; the deposit is held to the floor
+     * and the period lock, a clearing or return posts its journal through the ledger with
+     * no batch id (the period lock applies).
+     *
+     * <p>Only forward, and only from REGISTERED or DEPOSITED: a cheque that moved since
+     * the preview, or is in any other state, is refused here too.</p>
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void moveImportedCheque(UUID chequeId, ChequeStatus from, ChequeStatus to, LocalDate depositOn,
+                                   LocalDate settleOn) {
+        // findById is not filtered by tenant: the row must be this organisation's.
+        Cheque c = cheques.findById(chequeId)
+                .filter(x -> x.getTenantId() != null
+                        && x.getTenantId().equals(com.datagami.rentaxis.core.tenant.TenantContextHolder.getTenantId()))
+                .orElseThrow(() -> new BusinessRuleViolationException("This cheque no longer exists"));
+        if (c.getStatus() != from || (from != ChequeStatus.REGISTERED && from != ChequeStatus.DEPOSITED)) {
+            throw new BusinessRuleViolationException("Cheque " + label(c) + " is " + c.getStatus()
+                    + " now, not " + from + " as when the file was checked; not changed");
+        }
+        ChequeService.Replay replay = ChequeService.Replay.forPortfolioImport();
+        boolean banked = c.getMode() == ChequeMode.PDC;
+        switch (to) {
+            case DEPOSITED -> {
+                if (from != ChequeStatus.REGISTERED) throw backwards(c, from, to);
+                depositIntoBank(c, depositOn, replay);
+            }
+            case CLEARED -> {
+                if (from == ChequeStatus.REGISTERED && !banked) {
+                    chequeService.receive(chequeId, on(settleOn), replay);
+                } else {
+                    if (from == ChequeStatus.REGISTERED) depositIntoBank(c, depositOn, replay);
+                    chequeService.clear(chequeId, on(settleOn), replay);
+                }
+            }
+            case BOUNCED -> {
+                if (from == ChequeStatus.REGISTERED) depositIntoBank(c, depositOn, replay);
+                chequeService.bounce(chequeId, on(settleOn), replay);
+            }
+            default -> throw backwards(c, from, to);
+        }
+    }
+
+    private static BusinessRuleViolationException backwards(Cheque c, ChequeStatus from, ChequeStatus to) {
+        return new BusinessRuleViolationException("Cheque " + label(c) + " cannot go from " + from + " to " + to
+                + " by an import; not changed");
+    }
+
+    /**
+     * A portfolio row's deposit, stamped with the bank leaf its clearing will debit (the
+     * settlement target), so bank reconciliation finds it among that bank's deposits.
+     * With no bank leaf the deposit carries none, as a deposit typed by hand may.
+     */
+    private void depositIntoBank(Cheque c, LocalDate on, ChequeService.Replay replay) {
+        var target = chequeService.settlementTarget(c.getId()).target();
+        chequeService.deposit(c.getId(), new ChequeActionRequest(on, null, null, target == null ? null : target.id()),
+                replay);
+    }
+
+    /** Why a lease whose past-dated rows would be banked into no bank stays a draft. */
+    public static final String NO_BANK = "%d past-dated cheque%s would be deposited or cleared, but this property has"
+            + " no bank account to bank them into. Set up a bank account for it (Bank reconciliation), or mark those"
             + " rows IN_HAND in the Cheques sheet's Status column, then post the contract.";
 
-    /** The contract's note for the rows taken as cleared; staff clear it once checked. */
-    public static String takenAsClearedNote(int n) {
-        return n + " past-dated cheque" + (n == 1 ? " was" : "s were") + " taken as cleared at import, each on its"
-                + " date — confirm none bounced or is still held";
+    /** The contract's note for the rows taken by date (deposited); staff clear it once checked. */
+    public static String takenAsDepositedNote(int n) {
+        return n + " past-dated cheque" + (n == 1 ? " was" : "s were") + " taken as deposited at import, each on its"
+                + " date (cash and transfers as received) — bank reconciliation clears them against the statement;"
+                + " confirm none bounced or is still held";
     }
 
     /**
@@ -449,8 +528,20 @@ public class ContractImportLeasePoster {
         if (stated != null) return stated;
         boolean past = c.getChequeDate() != null && c.getChequeDate().isBefore(today);
         if (!past) return ChequeStatus.REGISTERED;
-        return said.byDate().contains(c.getId()) || c.getMode() != ChequeMode.PDC
-                ? ChequeStatus.CLEARED : ChequeStatus.REGISTERED;
+        // Cash and transfers never go to a bank: money that arrived is received.
+        if (c.getMode() != ChequeMode.PDC) return ChequeStatus.CLEARED;
+        // Owner, 18 Dec 2026: deposited, not cleared; bank reconciliation clears it.
+        return said.byDate().contains(c.getId()) ? ChequeStatus.DEPOSITED : ChequeStatus.REGISTERED;
+    }
+
+    /**
+     * The day a portfolio row's deposit is dated: the cheque's own date, never after
+     * today. A deposit posts nothing, so it may predate the row's PDR; the deposit floor
+     * (the earlier of the contract and the cheque's own date) is met by construction.
+     */
+    static LocalDate depositDate(Cheque c, LocalDate today) {
+        LocalDate on = c.getChequeDate() != null ? c.getChequeDate() : today;
+        return on.isAfter(today) ? today : on;
     }
 
     /**

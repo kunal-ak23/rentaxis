@@ -48,7 +48,7 @@ export default function LeaseInteractionsPanel({ leaseId, canClearNotes = false 
 
   useEffect(() => { void load(); }, [leaseId]);
 
-  // A note (the import's "assumed cash" / "taken as cleared" flags among them) is
+  // A note (the import's "assumed cash" / "taken as deposited" flags among them) is
   // cleared once staff have checked it.
   const clearNote = async (id: string) => {
     if (!window.confirm(t("confirmDelete"))) return;
