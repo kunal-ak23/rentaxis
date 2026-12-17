@@ -21,6 +21,9 @@ public interface PromoDirectoryCategoryRepository extends JpaRepository<PromoDir
 
     Optional<PromoDirectoryCategory> findByTenantIdAndId(UUID tenantId, UUID id);
 
+    /** Categories, of any org, whose icon is this uploaded image's route (the anonymous image route). */
+    List<PromoDirectoryCategory> findByIconUrl(String iconUrl);
+
     /**
      * The renter's directory: each live category with how many live businesses it
      * holds, categories with none left out, in one query. Every table is scoped by
