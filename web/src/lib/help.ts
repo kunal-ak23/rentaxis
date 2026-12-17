@@ -106,6 +106,7 @@ export const HELP_PAGE_MAP: Record<string, PageHelpEntry> = {
   '/dashboard/finance/vouchers': PAYABLES,
   '/dashboard/finance/vouchers/credit-note': PAYABLES,
   '/dashboard/finance/vouchers/purchase-invoice': PAYABLES,
+  '/dashboard/finance/vouchers/purchase-invoice/batch': PAYABLES,
   '/dashboard/finance/vouchers/payment': PAYABLES,
   '/dashboard/finance/vouchers/debit-note': { article: 'finance--ledgers-and-reports' },
   '/dashboard/finance/receivables/tenant-outstanding': { article: 'finance--ledgers-and-reports', videos: ['37'] },

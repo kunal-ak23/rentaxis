@@ -718,7 +718,10 @@
     "advance": "دفعات مقدمة",
     "openItems": "البنود المفتوحة وكشف الحساب",
     "paymentTerms": "شروط الدفع (بالأيام)",
-    "trnHint": "15 رقماً (الإمارات). مطلوب للمطالبة بضريبة المدخلات على فواتير هذا المورد."
+    "trnHint": "15 رقماً (الإمارات). مطلوب للمطالبة بضريبة المدخلات على فواتير هذا المورد.",
+    "defaultExpenseAccount": "حساب المصروف الافتراضي",
+    "defaultExpenseAccountHint": "تبدأ بنود فواتير المشتريات الجديدة لهذا المورد بهذا الحساب (نفس الفئة في كل عقار). يمكن تغييره في كل بند.",
+    "clearDefaultExpenseAccount": "مسح"
   },
   "BankAccounts": {
     "title": "الحسابات البنكية",
@@ -3537,10 +3540,39 @@
         "locked": "الدفاتر مقفلة حتى {locked}. الأرصدة الافتتاحية مؤرخة بـ {date} ولا يمكن تغييرها أثناء إقفال تلك الفترة.",
         "reasonRequired": "السبب مطلوب."
       },
+      "purchaseBatch": {
+        "empty": "أضف فاتورة واحدة على الأقل إلى الدفعة.",
+        "tooMany": "تقبل الدفعة {max} فاتورة كحد أقصى؛ وهذه فيها {count}. قسّمها.",
+        "emptyRow": "الصف فارغ.",
+        "vendorRequired": "اختر المورد.",
+        "vendorNotFound": "المورد غير موجود.",
+        "vendorInactive": "{vendor} غير نشط.",
+        "invoiceNumberRequired": "أدخل رقم فاتورة المورد.",
+        "invoiceDateRequired": "أدخل تاريخ الفاتورة.",
+        "invoiceDateFuture": "تاريخ الفاتورة {date} بعد تاريخ اليوم ({today}).",
+        "glDateFuture": "تاريخ القيد {date} بعد تاريخ اليوم ({today}).",
+        "invoiceAfterGl": "تاريخ الفاتورة {invoiceDate} بعد تاريخ القيد {glDate}.",
+        "periodLocked": "الدفاتر مقفلة حتى {locked}؛ وتاريخ القيد {date} داخل الفترة المقفلة.",
+        "vatPeriodFiled": "إقرار ضريبة القيمة المضافة الذي يشمل {date} مقدَّم؛ لا يمكن إضافة ضريبة إليه. استخدم تاريخ قيد لاحقاً.",
+        "beforePropertyBooks": "تبدأ دفاتر {property} في {start}؛ وتاريخ القيد {date} قبل ذلك.",
+        "accountRequired": "اختر حساب المصروف.",
+        "accountNotFound": "الحساب غير موجود.",
+        "accountOtherProperty": "{account} يخص عقاراً آخر.",
+        "netRequired": "أدخل مبلغاً صافياً أكبر من صفر.",
+        "netDecimals": "المبلغ الصافي فيه أكثر من منزلتين عشريتين.",
+        "netTooLarge": "المبلغ الصافي كبير جداً.",
+        "vatRate": "يجب أن تكون نسبة الضريبة 0 أو 5، والمُدخل {rate}.",
+        "vatMismatch": "الضريبة {vat} ليست {rate}% من {net} ({expected}).",
+        "commonAndProperty": "الفاتورة المشتركة تحدد عقاراتها في التوزيع، لا عقاراً واحداً.",
+        "propertyRequired": "اختر العقار، أو «مشترك» لتوزيع التكلفة.",
+        "propertyNotFound": "العقار غير موجود.",
+        "duplicateInBatch": "الفاتورة {invoice} من {vendor} موجودة بالفعل في الصف {row} من هذه الدفعة."
+      },
       "vendor": {
         "duplicateTrn": "{vendor} يستخدم بالفعل هذا الرقم الضريبي.",
         "duplicateName": "{vendor} يستخدم بالفعل هذا الاسم.",
-        "hasPostings": "لدى {vendor} قيود مرحّلة. اجعله غير نشط بدلاً من ذلك."
+        "hasPostings": "لدى {vendor} قيود مرحّلة. اجعله غير نشط بدلاً من ذلك.",
+        "defaultExpenseAccount": "يجب أن يكون حساب المصروف الافتراضي حساب مصروف نشطاً يقبل القيود؛ {account} ليس كذلك."
       },
       "account": {
         "deactivateWithBalance": "لا يزال الحساب {account} يحمل رصيداً قدره {balance}؛ انقل الرصيد (أو أقفل السنة المالية) قبل إيقافه."
@@ -3932,6 +3964,7 @@
     "paymentVoucher": "سند صرف",
     "supplierCreditNote": "إشعار دائن من المورد",
     "newPurchaseInvoice": "فاتورة مشتريات جديدة",
+    "batchInvoices": "فواتير دفعة واحدة",
     "newPaymentVoucher": "سند دفع جديد",
     "newSupplierCreditNote": "إشعار دائن جديد",
     "purchaseInvoiceDesc": "ما طالبك به المورّد، مع ضريبة القيمة المضافة لكل بند. يرفع التقييد ذمة المورّد الدائنة.",
@@ -7474,5 +7507,36 @@
       "gateVisitors": "{count, plural, one {سجل زائر واحد} two {سجلا زائر} other {# سجلات زوار}}",
       "other": "{count, plural, one {سجل آخر واحد} two {سجلان آخران} other {# سجلات أخرى}}"
     }
+  },
+  "PurchaseBatch": {
+    "title": "فواتير مشتريات دفعة واحدة",
+    "description": "أدخل فواتير موردين متعددة في شاشة واحدة ورحّلها معاً. يصبح كل صف فاتورة مشتريات مستقلة؛ وإذا كان في أي صف خطأ فلا يُرحَّل أي منها.",
+    "headerVendor": "المورد لكل الصفوف",
+    "headerVendorNone": "اختر لتعبئة كل الصفوف",
+    "headerVendorHint": "يعبّئ المورد في كل الصفوف. ويمكن أن يكون لكل صف مورده الخاص.",
+    "invoiceNumber": "رقم فاتورة المورد",
+    "invoiceDate": "تاريخ الفاتورة",
+    "glDate": "تاريخ القيد",
+    "glDateHint": "إذا تُرك فارغاً: تاريخ الفاتورة",
+    "chooseProperty": "اختر العقار",
+    "commonProperties": "العقارات التي تتقاسم التكلفة",
+    "expenseAccount": "حساب المصروف",
+    "net": "الصافي",
+    "gross": "الإجمالي",
+    "attachment": "مرفق",
+    "duplicateRow": "تكرار الصف",
+    "removeRow": "حذف الصف",
+    "addRow": "إضافة صف",
+    "validate": "تحقق",
+    "postAll": "{count, plural, one {ترحيل فاتورة واحدة} two {ترحيل الفاتورتين} other {ترحيل كل الفواتير (#)}}",
+    "allOrNothing": "الكل أو لا شيء: تُرحَّل كل الصفوف أو لا يُرحَّل أي منها.",
+    "problems": "{count, plural, one {مشكلة واحدة يجب إصلاحها} two {مشكلتان يجب إصلاحهما} other {# مشكلات يجب إصلاحها}}. لم يُرحَّل شيء.",
+    "allValid": "{count, plural, one {الفاتورة جاهزة للترحيل.} two {الفاتورتان جاهزتان للترحيل.} other {كل الفواتير (#) جاهزة للترحيل.}}",
+    "rowsCount": "{count} من {max} صف",
+    "rowN": "الصف {n}",
+    "postedTitle": "{count, plural, one {رُحّلت فاتورة مشتريات واحدة} two {رُحّلت فاتورتا مشتريات} other {رُحّلت # فواتير مشتريات}}",
+    "uploadFailed": "رُحّلت الفواتير، لكن مرفق الصف (الصفوف) {rows} لم يُرفع. أضفه من صفحة الفاتورة.",
+    "newBatch": "دفعة جديدة",
+    "backToList": "العودة إلى السندات"
   }
 }

@@ -166,6 +166,14 @@ export default function VoucherListPage() {
                         {t("newPurchaseInvoice")}
                     </Link>
                     <Link
+                        href="/dashboard/finance/vouchers/purchase-invoice/batch"
+                        data-testid="batch-purchase-invoices"
+                        className="border border-border px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 cursor-pointer text-foreground"
+                    >
+                        <Plus size={14} />
+                        {t("batchInvoices")}
+                    </Link>
+                    <Link
                         href="/dashboard/finance/vouchers/payment"
                         data-testid="new-payment-voucher"
                         className="border border-border px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 cursor-pointer text-foreground"
