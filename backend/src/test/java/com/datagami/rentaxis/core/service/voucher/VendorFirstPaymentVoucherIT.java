@@ -66,6 +66,7 @@ class VendorFirstPaymentVoucherIT extends AbstractPostgresIT {
     @Autowired PropertyRepository propertyRepo;
     @Autowired JournalLineRepository journalLines;
     @Autowired TransactionTemplate tx;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     Property towerA;
     Property towerB;
@@ -159,6 +160,22 @@ class VendorFirstPaymentVoucherIT extends AbstractPostgresIT {
                 .containsExactly(
                         tuple("INV-A1", LocalDate.of(2026, 8, 2), LocalDate.of(2026, 8, 3), towerA.getId()),
                         tuple("INV-B1", LocalDate.of(2026, 8, 18), LocalDate.of(2026, 8, 20), towerB.getId()));
+    }
+
+    /**
+     * Review r1 item 3: the Due badge uses an invoice's own due date when it has one. A PISR stores one (the
+     * supplier date plus the vendor's terms unless typed); one without (an older invoice) says so, rather than
+     * passing its supplier date off as a due date.
+     */
+    @Test
+    void anOpenItemSaysWhetherItsDueDateIsItsOwn() {
+        assertThat(item(payables.vendorItems(vendor.getId()), "INV-A1"))
+                .satisfies(i -> assertThat(i.dueDateSet()).isTrue())
+                .satisfies(i -> assertThat(i.dueDate()).isEqualTo(LocalDate.of(2026, 9, 1)));
+        jdbc.update("update vouchers set due_date = null where id = ?", older.getId());
+        assertThat(item(payables.vendorItems(vendor.getId()), "INV-A1"))
+                .satisfies(i -> assertThat(i.dueDateSet()).isFalse())
+                .satisfies(i -> assertThat(i.dueDate()).isEqualTo(LocalDate.of(2026, 8, 2)));
     }
 
     @Test
