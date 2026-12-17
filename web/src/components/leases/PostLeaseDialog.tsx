@@ -13,7 +13,7 @@ import {
     type TransferJournals,
 } from "@/lib/api/leasing";
 import { fmtAmount } from "@/lib/api/ledger";
-import { serverText } from "@/components/finance/bankrec/serverText";
+import { codedOf, serverText } from "@/components/finance/bankrec/serverText";
 import { formatDate } from "@/lib/format";
 import { isLeaseChanged } from "@/lib/leases/leaseVersion";
 
@@ -29,6 +29,22 @@ import { isLeaseChanged } from "@/lib/leases/leaseVersion";
  * Showing the first and hiding the rest turns one round of corrections into
  * four.
  */
+
+/** The figures of a `lease.chequeMismatch` refusal, already formatted by the server. */
+type ChequeMismatch = { amountToCollect: string; chequeTotal: string; difference: string; direction: "short" | "over" };
+
+/** The refusal's args when it is the cheque-grid difference the user may confirm, else null. */
+export function chequeMismatchOf(err: unknown): ChequeMismatch | null {
+    const c = codedOf(err);
+    if (c.code !== "lease.chequeMismatch" || !c.args) return null;
+    const a = c.args;
+    return {
+        amountToCollect: String(a.amountToCollect ?? ""),
+        chequeTotal: String(a.chequeTotal ?? ""),
+        difference: String(a.difference ?? ""),
+        direction: a.direction === "over" ? "over" : "short",
+    };
+}
 
 type Props = {
     open: boolean;
@@ -56,6 +72,8 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
     const backdated = isBackdated(lease);
     const [incomeFrom, setIncomeFrom] = useState<string | null>(null);
     const [income, setIncome] = useState<IncomeFromOptions | null>(null);
+    // Client ask (16 Dec 2026): the cheques differ from the contract; "Do you still want to post?"
+    const [mismatch, setMismatch] = useState<ChequeMismatch | null>(null);
 
     useEffect(() => {
         if (!open || !backdated) {
@@ -84,6 +102,7 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
             setDry(null);
             setError(null);
             setStale(null);
+            setMismatch(null);
             return;
         }
         let cancelled = false;
@@ -106,18 +125,28 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
         // lease.version: a reload after a 409 lease.changed prices the contract again.
     }, [open, lease.id, lease.version, t]);
 
-    const handlePost = async () => {
+    const handlePost = async (acceptChequeMismatch = false) => {
         setPosting(true);
         setError(null);
         setStale(null);
         try {
             // Break-it R2 F2: the version these figures were priced on; the server refuses a newer contract.
             const from = income?.backdated ? incomeFrom : null;
-            const res = from
+            const res = acceptChequeMismatch
+                ? await leaseApi.post(lease.id, lease.version, from, true)
+                : from
                 ? await leaseApi.post(lease.id, lease.version, from)
                 : await leaseApi.post(lease.id, lease.version);
+            setMismatch(null);
             onPosted(res);
         } catch (e) {
+            setMismatch(null);
+            const m = acceptChequeMismatch ? null : chequeMismatchOf(e);
+            if (m) {
+                // Not a dead end: show the figures and let the user confirm.
+                setMismatch(m);
+                return;
+            }
             if (isLeaseChanged(e)) {
                 setStale(serverText(tCommon, e) || (e as ApiError).message);
                 onStale?.();
@@ -133,11 +162,12 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
     const ok = !!dry?.ok;
 
     return (
+        <>
         <LeaseDialog
             open={open}
             title={t("dryRunTitle")}
             onClose={onClose}
-            onConfirm={handlePost}
+            onConfirm={() => handlePost()}
             confirmText={t("postLease")}
             cancelText={t("cancel")}
             // QA-22: a back-dated contract posts only once its income choice has loaded.
@@ -234,6 +264,32 @@ export default function PostLeaseDialog({ open, lease, onClose, onPosted, onStal
                 )}
             </div>
         </LeaseDialog>
+        {/* Client ask (16 Dec 2026): a grid that differs from the contract is confirmed, not refused. */}
+        <LeaseDialog
+            open={open && !!mismatch}
+            title={t("postMismatchTitle")}
+            onClose={() => setMismatch(null)}
+            onConfirm={() => handlePost(true)}
+            confirmText={t("postAnyway")}
+            cancelText={t("cancel")}
+            busy={posting}
+            confirmTestId="post-mismatch-confirm"
+        >
+            {mismatch && (
+                <div data-testid="post-mismatch" className="space-y-3 text-xs">
+                    <dl className="space-y-1.5 rounded-xl border border-warning/40 bg-warning/5 px-3 py-2.5">
+                        <Row label={t("postMismatchContractTotal")} value={mismatch.amountToCollect} testId="post-mismatch-contract" />
+                        <Row label={t("postMismatchChequeTotal")} value={mismatch.chequeTotal} testId="post-mismatch-cheques" />
+                        <Row label={t("postMismatchDifference")} value={mismatch.difference} testId="post-mismatch-difference" />
+                    </dl>
+                    <p>
+                        {t(mismatch.direction === "over" ? "postMismatchOver" : "postMismatchShort", { diff: mismatch.difference })}
+                    </p>
+                    <p className="font-semibold">{t("postMismatchQuestion")}</p>
+                </div>
+            )}
+        </LeaseDialog>
+        </>
     );
 }
 
@@ -333,7 +389,7 @@ function Row({ label, value, testId }: { label: string; value: string; testId?: 
         <div className="flex items-center justify-between gap-3">
             <dt className="text-muted">{label}</dt>
             <dd className="font-semibold tabular-nums" data-testid={testId}>
-                {value}
+                <bdi dir="ltr">{value}</bdi>
             </dd>
         </div>
     );

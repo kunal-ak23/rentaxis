@@ -268,8 +268,25 @@ public class LeasePostingService {
      */
     @Transactional
     public PostLeaseResponse post(UUID leaseId, Long expectedVersion, LocalDate incomeFrom) {
+        return post(leaseId, expectedVersion, incomeFrom, false);
+    }
+
+    /**
+     * The same, with the user's answer to "Do you still want to post?" (client ask,
+     * 16 Dec 2026). A cheque grid that does not total the amount to collect is refused
+     * with {@link #CHEQUE_MISMATCH_CODE} and its figures; with
+     * {@code acceptChequeMismatch} the difference (cheques minus the amount to collect)
+     * is kept on {@link Lease#getAcceptedChequeDifference()}, as the portfolio import
+     * keeps one (changeset 228), and the contract posts. The TCO debits the receivable
+     * with the lines and the PDRs credit it with the cheques, so a shortfall stays owed
+     * and an excess is the tenant's credit. Only the difference is waived: any other
+     * problem still refuses the post, and nothing is kept.
+     */
+    @Transactional
+    public PostLeaseResponse post(UUID leaseId, Long expectedVersion, LocalDate incomeFrom,
+                                  boolean acceptChequeMismatch) {
         LocalDate from = incomeFrom == null ? null : backdatedIncome.resolve(lockLease(leaseId), incomeFrom);
-        PostLeaseResponse posted = postChecked(leaseId, expectedVersion);
+        PostLeaseResponse posted = postChecked(leaseId, expectedVersion, acceptChequeMismatch);
         if (from != null) {
             Lease lease = lockLease(leaseId);
             lease.setIncomeFromDate(from);
@@ -279,12 +296,12 @@ public class LeasePostingService {
         return posted;
     }
 
-    private PostLeaseResponse postChecked(UUID leaseId, Long expectedVersion) {
+    private PostLeaseResponse postChecked(UUID leaseId, Long expectedVersion, boolean acceptChequeMismatch) {
         if (expectedVersion != null) {
             LeaseService.requireVersion(lockLease(leaseId), expectedVersion);
         }
         draftImportBatchProblem(leaseId).ifPresent(m -> { throw new BusinessRuleViolationException(m); });
-        return post(leaseId, (UUID) null);
+        return post(leaseId, null, Preconditions.FOR_POST, true, Set.of(), null, acceptChequeMismatch);
     }
 
     /**
@@ -409,6 +426,11 @@ public class LeasePostingService {
 
     private PostLeaseResponse post(UUID leaseId, UUID importBatchId, Preconditions checks, boolean announce,
                                    Set<UUID> numberExempt, LocalDate notBefore) {
+        return post(leaseId, importBatchId, checks, announce, numberExempt, notBefore, false);
+    }
+
+    private PostLeaseResponse post(UUID leaseId, UUID importBatchId, Preconditions checks, boolean announce,
+                                   Set<UUID> numberExempt, LocalDate notBefore, boolean acceptChequeMismatch) {
         Lease lease = lockLease(leaseId);
         if (checks == Preconditions.FOR_IMPORT_POST && notBefore == null && lease.getFeeTiming() != FeeTiming.AT_POSTING) {
             // F14-18: a cut-over replays PACT, which booked every fee as income on the
@@ -457,7 +479,12 @@ public class LeasePostingService {
         allocateVatIfNeverAllocated(lease, lines, cheques);
 
         PostingPlan plan = validate(lease, lines, cheques, checks, numberExempt, carried);
-        plan.throwIfRefused(propertyIdOf(lease));
+        plan.throwIfRefused(propertyIdOf(lease), acceptChequeMismatch);
+        // Client ask (16 Dec 2026): the user saw the difference and chose to post anyway.
+        GridMismatch acceptedMismatch = acceptChequeMismatch ? plan.chequeMismatch() : null;
+        if (acceptedMismatch != null) {
+            lease.setAcceptedChequeDifference(acceptedMismatch.difference());
+        }
 
         LocalDate contractOn = notBefore != null && lease.getContractDate().isBefore(notBefore)
                 ? notBefore : lease.getContractDate();
@@ -506,6 +533,9 @@ public class LeasePostingService {
         lease.setPostedBy(currentUserId());
 
         leaseService.markActiveOnPosting(lease, "Lease posted " + tco.getEntryNumber(), announce);
+        if (acceptedMismatch != null) {
+            noteAcceptedMismatch(lease, acceptedMismatch, tco.getEntryNumber());
+        }
         events.publishEvent(new LeasePostedEvent(lease.getTenantId(), lease.getId(), lease.getContractDate()));
 
         return response(lease, tco, cheques);
@@ -596,7 +626,16 @@ public class LeasePostingService {
         // First, because it is the only one of these that is not about the contract's
         // own contents: no amount of fixing the grid makes this door the right one.
         draftImportBatchProblem(leaseId).ifPresent(errors::add);
-        errors.addAll(plan.errors(propertyIdOf(lease)));
+        // Client ask (16 Dec 2026): a grid that differs from the amount to collect is not
+        // an error here; the post asks the user to confirm it. Said as a warning instead.
+        errors.addAll(plan.errorsExceptMismatch(propertyIdOf(lease)));
+        GridMismatch mismatch = plan.chequeMismatch();
+        if (mismatch != null) {
+            notices.add(mismatch.message().substring(0, mismatch.message().length() - 1) + " ("
+                    + money(mismatch.difference().abs()) + (mismatch.difference().signum() < 0 ? " short" : " over")
+                    + "). Posting asks you to confirm the difference; it stays on the tenant's account"
+                    + (mismatch.difference().signum() < 0 ? " as owed." : " as a credit."));
+        }
         // F14-13: the unit-occupancy refusal markActiveOnPosting gives at the end of
         // the post, asked the same way, so "Ready to post" cannot precede it.
         if (lease.getStatus() == LeaseStatus.DRAFT || lease.getStatus() == LeaseStatus.PENDING_SIGNATURE) {
@@ -631,7 +670,9 @@ public class LeasePostingService {
                 depositCarried,
                 new PostLeaseDryRunResponse.JournalPlan(1, plan.pairs().size() * 2, cheques.size() + carried.size(),
                         transferJournals),
-                carried, notices, deposit);
+                carried, notices, deposit,
+                mismatch == null ? null : new PostLeaseDryRunResponse.ChequeMismatch(
+                        mismatch.amountToCollect(), mismatch.chequeTotal(), mismatch.difference()));
     }
 
     /**
@@ -794,7 +835,7 @@ public class LeasePostingService {
         // ACTIVE is the right status for an amendment and the wrong one for a first
         // post, so the status rule is checked above and skipped here.
         PostingPlan plan = validate(lease, lines, cheques, Preconditions.FOR_AMEND);
-        plan.throwIfRefused(propertyIdOf(lease));
+        plan.throwIfRefused(propertyIdOf(lease), false);
         // S16-14 (#376 P1-1): VAT the amendment takes off an acquired lease is the previous
         // owner's to refund, as far as it is theirs — no document of ours for that part.
         // #376 R1-P2-1: the drop on the contract's own lines, times the vendor's share of
@@ -1089,6 +1130,7 @@ public class LeasePostingService {
         // its own. A surplus (the new term is worth less than the prepaid balance)
         // stays on the new lease's receivable as a credit for its settlement.
         boolean transfer = lease.getTransferredFromLeaseId() != null && checks != Preconditions.FOR_IMPORT_POST;
+        GridMismatch mismatch = null;
         boolean paidByCarriedBalance = transfer && noRows && balanceCarried.signum() < 0
                 && gross.signum() > 0 && expected.signum() <= 0;
         if (noRows && !paidByCarriedBalance && !(transfer && balanceCarried.signum() != 0)) {
@@ -1175,19 +1217,23 @@ public class LeasePostingService {
                     + ", so the rows must total " + money(expected) + " (" + money(gap.abs())
                     + (gap.signum() > 0 ? " still to collect)." : " too much)."));
         } else if (!noRows && chequeTotal.compareTo(expected) != 0 && acceptedDifference.signum() == 0) {
-            otherErrors.add("Cheque grid totals " + money(chequeTotal)
+            String message = "Cheque grid totals " + money(chequeTotal)
                     // QA-16: gross includes the refundable deposit, which the screens no
                     // longer call "contract value"; it is the amount the cheques collect.
                     + " but the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
-                    + money(gross) + ".");
+                    + money(gross) + ".";
+            otherErrors.add(message);
+            mismatch = confirmableMismatch(checks, transfer, gross.add(balanceCarried), chequeTotal, message);
         } else if (!noRows && chequeTotal.compareTo(expected) != 0) {
             // #556 review I1: never "totals X but the amount is X" — the rows are measured
             // against the amount plus the difference accepted with them.
-            otherErrors.add("Cheque grid totals " + money(chequeTotal) + " but must total " + money(expected)
+            String message = "Cheque grid totals " + money(chequeTotal) + " but must total " + money(expected)
                     + ": the amount to collect" + (gross.compareTo(net) == 0 ? " is " : " incl. VAT is ")
                     + money(gross) + " and the accepted cheque difference is " + money(acceptedDifference)
                     + (checks == Preconditions.FOR_AMEND ? "." : ". A grid saved again on the draft"
-                            + " drops the imported difference."));
+                            + " drops the imported difference.");
+            otherErrors.add(message);
+            mismatch = confirmableMismatch(checks, transfer, gross.add(balanceCarried), chequeTotal, message);
         }
         otherErrors.addAll(instalmentVatErrors(lease, lines, cheques, checks.periodLockApplies()));
         // F14-19: the same paper (drawer bank, number, renter) registered on another
@@ -1213,8 +1259,72 @@ public class LeasePostingService {
                     : periodLockErrors(lease, cheques));
         }
 
-        return new PostingPlan(pairs, net, gross, chequeTotal, missingRoles, accountErrors, otherErrors);
+        return new PostingPlan(pairs, net, gross, chequeTotal, missingRoles, accountErrors, otherErrors, mismatch);
     }
+
+    /** The refusal code of a cheque grid that differs from the amount to collect (Common.errors.lease.chequeMismatch). */
+    public static final String CHEQUE_MISMATCH_CODE = "lease.chequeMismatch";
+
+    /**
+     * A grid that differs from the amount to collect, which the user may confirm and post
+     * anyway (client ask, 16 Dec 2026).
+     *
+     * @param difference {@code chequeTotal - amountToCollect}: what the lease keeps as its
+     *                   accepted cheque difference once confirmed
+     * @param message    the refusal's English text, as it stands in the plan's errors
+     */
+    record GridMismatch(BigDecimal amountToCollect, BigDecimal chequeTotal, BigDecimal difference, String message) {
+
+        BusinessRuleViolationException refusal() {
+            return new BusinessRuleViolationException(message, CHEQUE_MISMATCH_CODE, java.util.Map.of(
+                    "amountToCollect", money(amountToCollect),
+                    "chequeTotal", money(chequeTotal),
+                    "difference", money(difference.abs()),
+                    "direction", difference.signum() < 0 ? "short" : "over"));
+        }
+    }
+
+    /**
+     * Only the interactive post of a contract made by hand may be confirmed: an amendment,
+     * a cut-over or portfolio import and a transfer successor keep their refusals.
+     */
+    private static GridMismatch confirmableMismatch(Preconditions checks, boolean transfer, BigDecimal amountToCollect,
+                                                    BigDecimal chequeTotal, String message) {
+        if (checks != Preconditions.FOR_POST || transfer) return null;
+        return new GridMismatch(amountToCollect, chequeTotal, chequeTotal.subtract(amountToCollect), message);
+    }
+
+    /**
+     * The contract's Activity tab says who posted it with a cheque difference, and what
+     * it was. created_by is a user (fk_interaction_user): set only when the caller is one.
+     */
+    private void noteAcceptedMismatch(Lease lease, GridMismatch m, String tcoNumber) {
+        if (leaseNotes == null) return;
+        UUID by = currentUserId();
+        String who = by == null || users == null ? null : users.findDisplayNameById(by).orElse(null);
+        com.datagami.rentaxis.domain.entity.LeaseInteraction note = new com.datagami.rentaxis.domain.entity.LeaseInteraction();
+        note.setTenantId(lease.getTenantId());
+        note.setLease(lease);
+        note.setType(com.datagami.rentaxis.domain.entity.enums.InteractionType.NOTE);
+        note.setDirection(com.datagami.rentaxis.domain.entity.enums.InteractionDirection.INTERNAL);
+        note.setOccurredAt(Instant.now());
+        note.setCreatedBy(who == null ? null : by);
+        boolean short_ = m.difference().signum() < 0;
+        note.setSummary("Posted (" + tcoNumber + ") with a cheque difference accepted"
+                + (who == null ? "" : " by " + who) + ": the cheques total " + money(m.chequeTotal())
+                + " and the amount to collect is " + money(m.amountToCollect()) + ", a difference of "
+                + money(m.difference().abs()) + (short_
+                        ? " short, which stays owed on the tenant's account."
+                        : " over, which stays on the tenant's account as a credit (an advance)."));
+        leaseNotes.save(note);
+    }
+
+    /** The note above. Field-injected like the other late collaborators, so the constructor stays as it was. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.LeaseInteractionRepository leaseNotes;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.UserRepository users;
 
     /**
      * The {@code TCO} pairs a set of lines would raise, and everything wrong with
@@ -1661,25 +1771,52 @@ public class LeasePostingService {
                                BigDecimal chequeTotal,
                                Set<AccountRole> missingRoles,
                                List<String> accountErrors,
-                               List<String> otherErrors) {
+                               List<String> otherErrors,
+                               /* Client ask (16 Dec 2026): set when the grid's difference may be confirmed; its message is in otherErrors too. */
+                               GridMismatch chequeMismatch) {
 
         List<String> errors(UUID propertyId) {
+            return errors(propertyId, otherErrors);
+        }
+
+        /** Every error but a confirmable grid difference (the dry run reports that as a warning). */
+        List<String> errorsExceptMismatch(UUID propertyId) {
+            return errors(propertyId, othersExceptMismatch());
+        }
+
+        private List<String> othersExceptMismatch() {
+            if (chequeMismatch == null) return otherErrors;
+            List<String> others = new ArrayList<>(otherErrors);
+            others.remove(chequeMismatch.message());
+            return others;
+        }
+
+        private List<String> errors(UUID propertyId, List<String> others) {
             List<String> all = new ArrayList<>(accountErrors);
             if (!missingRoles.isEmpty()) {
                 all.add(new UnmappedAccountRoleException(missingRoles, propertyId).getMessage());
             }
-            all.addAll(otherErrors);
+            all.addAll(others);
             return all;
         }
 
-        void throwIfRefused(UUID propertyId) {
-            if (accountErrors.isEmpty() && otherErrors.isEmpty() && !missingRoles.isEmpty()) {
+        /**
+         * @param acceptMismatch the user confirmed a grid that differs from the amount to
+         *                       collect; only that difference is waived
+         */
+        void throwIfRefused(UUID propertyId, boolean acceptMismatch) {
+            List<String> others = acceptMismatch ? othersExceptMismatch() : otherErrors;
+            if (accountErrors.isEmpty() && others.isEmpty() && !missingRoles.isEmpty()) {
                 throw new UnmappedAccountRoleException(missingRoles, propertyId);
             }
-            List<String> all = errors(propertyId);
-            if (!all.isEmpty()) {
-                throw new BusinessRuleViolationException(String.join(" ", all));
+            List<String> all = errors(propertyId, others);
+            if (all.isEmpty()) return;
+            if (!acceptMismatch && chequeMismatch != null && all.size() == 1) {
+                // The grid's difference is the only problem: coded, with its figures, so the
+                // screen can ask "Do you still want to post?".
+                throw chequeMismatch.refusal();
             }
+            throw new BusinessRuleViolationException(String.join(" ", all));
         }
     }
 

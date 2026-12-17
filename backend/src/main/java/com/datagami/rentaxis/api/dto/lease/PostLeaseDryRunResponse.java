@@ -42,7 +42,16 @@ public record PostLeaseDryRunResponse(boolean ok,
                                       List<CarriedCheque> carriedCheques,
                                       /* PR #369 R1 P3-8: what the post will do that is not an error (e.g. a prepaid transfer's VAT timing). */
                                       List<String> notices,
-                                      BigDecimal depositTotal) {
+                                      BigDecimal depositTotal,
+                                      /* Client ask (16 Dec 2026): the grid differs from the amount to collect; the post asks to confirm it. Null when it matches. */
+                                      ChequeMismatch chequeMismatch) {
+
+    public PostLeaseDryRunResponse(boolean ok, List<String> errors, BigDecimal contractValue, BigDecimal contractValueInclVat,
+                                   BigDecimal chequeTotal, BigDecimal depositCarriedForward, JournalPlan journals,
+                                   List<CarriedCheque> carriedCheques, List<String> notices, BigDecimal depositTotal) {
+        this(ok, errors, contractValue, contractValueInclVat, chequeTotal, depositCarriedForward, journals, carriedCheques,
+                notices, depositTotal, null);
+    }
 
     public PostLeaseDryRunResponse(boolean ok, List<String> errors, BigDecimal contractValue, BigDecimal contractValueInclVat,
                                    BigDecimal chequeTotal, BigDecimal depositCarriedForward, JournalPlan journals,
@@ -60,6 +69,18 @@ public record PostLeaseDryRunResponse(boolean ok,
     public PostLeaseDryRunResponse(boolean ok, List<String> errors, BigDecimal contractValue, BigDecimal contractValueInclVat,
                                    BigDecimal chequeTotal, BigDecimal depositCarriedForward, JournalPlan journals) {
         this(ok, errors, contractValue, contractValueInclVat, chequeTotal, depositCarriedForward, journals, List.of());
+    }
+
+    /**
+     * A cheque grid that does not total what the contract collects (client ask, 16 Dec 2026).
+     * Not an error: posting asks the user to confirm it ({@code acceptChequeMismatch}).
+     *
+     * @param amountToCollect the lines incl. VAT (and the deposit) the cheques should total
+     * @param chequeTotal     what the grid totals
+     * @param difference      {@code chequeTotal - amountToCollect}: negative = short (stays
+     *                        owed), positive = over (a credit on the tenant's account)
+     */
+    public record ChequeMismatch(BigDecimal amountToCollect, BigDecimal chequeTotal, BigDecimal difference) {
     }
 
     /** F15-13: one carried cheque — the old lease's row, re-registered on the new grid at posting. */

@@ -324,10 +324,21 @@ public class LeaseController {
 
     // --- Posting -----------------------------------------------------------
 
-    /** Break-it R2 F2: the optional body of a post — the lease version the dialog loaded. */
-    public record PostLeaseRequest(Long version, java.time.LocalDate incomeFrom) {
+    /**
+     * Break-it R2 F2: the optional body of a post — the lease version the dialog loaded.
+     *
+     * @param acceptChequeMismatch client ask (16 Dec 2026): the user saw the cheque grid's
+     *        difference from the amount to collect (the {@code lease.chequeMismatch}
+     *        refusal) and chose "Post anyway". The difference is kept on the lease and on
+     *        the tenant's receivable. Null or false: a mismatch is refused, with its figures.
+     */
+    public record PostLeaseRequest(Long version, java.time.LocalDate incomeFrom, Boolean acceptChequeMismatch) {
         public PostLeaseRequest(Long version) {
-            this(version, null);
+            this(version, null, null);
+        }
+
+        public PostLeaseRequest(Long version, java.time.LocalDate incomeFrom) {
+            this(version, incomeFrom, null);
         }
     }
     //
@@ -357,7 +368,8 @@ public class LeaseController {
         return ResponseEntity.ok(dryRun
                 ? leasePostingService.dryRun(id)
                 : guardedLeaseWrite(expected, () -> leasePostingService.post(id, expected,
-                        body != null ? body.incomeFrom() : null)));
+                        body != null ? body.incomeFrom() : null,
+                        body != null && Boolean.TRUE.equals(body.acceptChequeMismatch()))));
     }
 
     /**
