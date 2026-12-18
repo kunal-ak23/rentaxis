@@ -164,7 +164,7 @@ public final class SourceFileReader {
         try {
             wb = WorkbookGuard.open(bytes);
         } catch (BusinessRuleViolationException e) {
-            throw AiFormatException.badFile(e.getMessage());
+            throw AiFormatException.badFile(e.getMessage(), e.getCode());
         }
         try (wb) {
             return readWorkbook(wb);

@@ -180,7 +180,12 @@ public class AiImportFormatController {
             case BAD_FILE -> "aiFormat.badFile";
             case BUSY -> "aiFormat.busy";
         };
-        return ResponseEntity.status(e.reason().status())
-                .body(Map.of("error", e.getMessage(), "message", e.getMessage(), "code", code));
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("error", e.getMessage());
+        body.put("message", e.getMessage());
+        body.put("code", code);
+        // The sentence's own code (WorkbookGuard's, say), for the screen to translate it.
+        if (e.detailCode() != null) body.put("detailCode", e.detailCode());
+        return ResponseEntity.status(e.reason().status()).body(body);
     }
 }

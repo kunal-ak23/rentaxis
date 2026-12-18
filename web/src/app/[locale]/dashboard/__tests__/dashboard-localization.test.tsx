@@ -85,6 +85,8 @@ const ACTIVITIES = {
 };
 
 beforeEach(() => {
+    // Home's tab is in the URL; a test that opens Leasing must not leave the next one there.
+    window.history.replaceState(null, "", "/");
     global.fetch = vi.fn(async (url: unknown) => {
         const u = String(url);
         if (u.includes("monthly")) return { ok: true, json: async () => [] } as Response;
@@ -131,7 +133,10 @@ describe("dashboard home localization", () => {
         fireEvent.click(await screen.findByTestId("building-tile-p1"));
         expect(await screen.findByTestId("portfolio-unit-row-u1")).toHaveTextContent(ar.Portfolio.status.OCCUPIED);
         expect(await screen.findByTestId("home-vacancy")).toHaveTextContent(ar.HomeCards.vacancyTitle);
-        expect(screen.getByTestId("home-non-renewal-table")).toHaveTextContent("البرج أ");
+        // Home's tabs (16 Dec 2026): non-renewals and the day's contracts moved to Leasing & renewals.
+        fireEvent.click(screen.getByTestId("home-tab-leasing"));
+        expect(screen.getByTestId("home-tab-leasing")).toHaveTextContent(ar.HomeTabs.tab.leasing);
+        expect(await screen.findByTestId("home-non-renewal-table")).toHaveTextContent("البرج أ");
         expect(await screen.findByTestId("home-activities-table")).toHaveTextContent(ar.HomeCards.typeRenewal);
         expect(screen.getByText(ar.Dashboard.newLease)).toBeInTheDocument();
     });
@@ -143,8 +148,10 @@ describe("dashboard home localization", () => {
         );
         fireEvent.click(await screen.findByTestId("building-tile-p1"));
         await screen.findByTestId("portfolio-unit-row-u3");
+        const brief = container.textContent ?? "";
+        fireEvent.click(screen.getByTestId("home-tab-leasing"));
         await screen.findByTestId("home-activities-table");
-        const text = container.textContent ?? "";
+        const text = brief + (container.textContent ?? "");
 
         for (const literal of [
             "Collected against this month", "arrears collected", "Pending this month", "Portfolio snapshot",
@@ -162,6 +169,9 @@ describe("dashboard home localization", () => {
             // Home's lower cards (15 Dec 2026).
             "Building-wise Vacancy", "Non Renewal Buildings", "Daily Activities", "Remarks", "Expiring in next",
             "Contract Renewal", "Renewal processed", "View All", "View report", "Holdover",
+            // Home's tabs (16 Dec 2026).
+            "Brief", "Leasing & renewals", "Cheque returns", "Collections & units", "Renewals due in",
+            "Renewal activity", "Could not load",
         ]) {
             expect(text, `"${literal}" should not appear on the Arabic dashboard`).not.toContain(literal);
         }

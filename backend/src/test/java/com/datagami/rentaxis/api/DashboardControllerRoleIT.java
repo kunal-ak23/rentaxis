@@ -141,7 +141,9 @@ class DashboardControllerRoleIT extends AbstractPostgresIT {
         assertThat(get("/api/v1/dashboard/summary", caller).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(get("/api/v1/dashboard/monthly-collections", caller).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         // Home's lower cards (15 Dec 2026) keep the summary's roles.
-        for (String card : List.of("/api/v1/dashboard/vacancy", "/api/v1/dashboard/non-renewals", "/api/v1/dashboard/activities")) {
+        for (String card : List.of("/api/v1/dashboard/vacancy", "/api/v1/dashboard/non-renewals", "/api/v1/dashboard/activities",
+                "/api/v1/dashboard/brief", "/api/v1/dashboard/renewals", "/api/v1/dashboard/renewal-activity",
+                "/api/v1/dashboard/cheque-returns")) {
             assertThat(get(card, caller).getStatusCode()).as(card).isEqualTo(HttpStatus.FORBIDDEN);
         }
     }
@@ -164,6 +166,32 @@ class DashboardControllerRoleIT extends AbstractPostgresIT {
             assertThat(a.get("content").get(0).get("type").asText()).isEqualTo("NEW_CONTRACT");
         }
         assertThat(get("/api/v1/dashboard/activities?type=PAYMENT", user(UserRole.ACCOUNTANT, orgA)).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    /** Home's three tabs (16 Dec 2026) answer the summary's roles, each for its own organisation's buildings. */
+    @Test
+    void theHomeTabsAnswerTheSummarysRolesForTheirOwnOrganisation() {
+        for (UserRole role : List.of(UserRole.ACCOUNTANT, UserRole.TENANT_ADMIN, UserRole.PROPERTY_MANAGER)) {
+            User caller = user(role, orgA);
+            JsonNode brief = body(get("/api/v1/dashboard/brief", caller), HttpStatus.OK);
+            assertThat(brief.get("months").size()).as(role.name()).isEqualTo(4);
+            assertThat(brief.get("noticeFromDays").asInt()).isEqualTo(93);
+            JsonNode ren = body(get("/api/v1/dashboard/renewals", caller), HttpStatus.OK);
+            assertThat(ren.get("days").asInt()).isEqualTo(100);
+            JsonNode act = body(get("/api/v1/dashboard/renewal-activity", caller), HttpStatus.OK);
+            assertThat(act.get("items").isArray()).isTrue();
+            JsonNode cr = body(get("/api/v1/dashboard/cheque-returns?from=2026-01-01&to=2026-12-31", caller), HttpStatus.OK);
+            assertThat(cr.get("from").asText()).isEqualTo("2026-01-01");
+        }
+        User admin = user(UserRole.TENANT_ADMIN, orgA);
+        JsonNode a = body(get("/api/v1/dashboard/brief", admin), HttpStatus.OK);
+        JsonNode b = body(get("/api/v1/dashboard/brief", user(UserRole.TENANT_ADMIN, orgB)), HttpStatus.OK);
+        assertThat(a.get("buildings").size()).isEqualTo(1);
+        assertThat(b.get("buildings").size()).isEqualTo(1);
+        assertThat(a.get("buildings").get(0).get("propertyId").asText())
+                .isNotEqualTo(b.get("buildings").get(0).get("propertyId").asText());
+        assertThat(get("/api/v1/dashboard/cheque-returns?from=2026-12-31&to=2026-01-01", admin).getStatusCode())
                 .isEqualTo(HttpStatus.BAD_REQUEST);
     }
 

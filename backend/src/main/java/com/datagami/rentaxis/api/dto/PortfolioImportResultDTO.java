@@ -35,6 +35,8 @@ public class PortfolioImportResultDTO {
     /** Either dialect (changeset 175): the Parking sheet's bays, created and updated; null when it had none. */
     private Integer parkingBaysCreated;
     private Integer parkingBaysUpdated;
+    /** v1 import (owner, 18 Dec 2026): existing cheques whose status the re-upload moved forward; null when none. */
+    private Integer chequeStatusesChanged;
     private List<ImportErrorDTO> errors;
     private List<ImportErrorDTO> warnings;
     /** 15 Dec 2026 (partial import): the rows not added and why; null when none. */

@@ -90,6 +90,8 @@ public class ChequeController {
     private final com.datagami.rentaxis.core.service.bank.BankMatchService bankMatches;
     /** Only for {@link #image}: the scan sits in the organisation's private container. */
     private final BlobStorageService blobStorage;
+    /** Changeset 231: a returned cheque's follow-up status. */
+    private final com.datagami.rentaxis.core.service.cheque.ChequeFollowUpService followUps;
 
     // ------------------------------------------------------------------
     // reads
@@ -262,6 +264,24 @@ public class ChequeController {
     public ChequeDTO withdraw(@PathVariable UUID id,
                               @RequestBody(required = false) ChequeActionRequest request) {
         return chequeService.withdraw(id, request);
+    }
+
+    /**
+     * Changeset 231: where the chase of a returned cheque stands (null status: cleared), with an optional note.
+     * The same roles as bounce and replace; a property manager only in their own buildings.
+     */
+    @PutMapping("/{id}/follow-up")
+    @PreAuthorize(STAFF)
+    public com.datagami.rentaxis.api.dto.cheque.ChequeFollowUpDTO setFollowUp(@PathVariable UUID id,
+            @jakarta.validation.Valid @RequestBody com.datagami.rentaxis.api.dto.cheque.SetChequeFollowUpRequest request) {
+        return followUps.set(id, request);
+    }
+
+    /** Changeset 231: every change of the cheque's follow-up status, latest first: what, why, who and when. */
+    @GetMapping("/{id}/follow-ups")
+    @PreAuthorize(STAFF)
+    public List<com.datagami.rentaxis.api.dto.cheque.ChequeFollowUpDTO> followUpHistory(@PathVariable UUID id) {
+        return followUps.history(id);
     }
 
     /** Plan A4: several deposited cheques withdrawn in one act; all or nothing. */

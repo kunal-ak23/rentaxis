@@ -420,6 +420,13 @@ public class ChequeService {
             requireDepositOutsideLockedPeriod(cheque, r.dateOrToday());
             // Review r1 (14 Dec PR): but not before the contract existed.
             requireDepositNotBeforeContract(cheque, lease, r.dateOrToday());
+        } else if (replay.portfolioImport()) {
+            // Owner, 18 Dec 2026: a portfolio import deposits a running tenancy's past
+            // cheques (and a re-upload moves a cheque on) on the cheque's own date. Unlike
+            // a cut-over batch it is not exempt from the period lock, and the deposit
+            // floor holds as for a slip typed by hand.
+            requireDepositOutsideLockedPeriod(cheque, r.dateOrToday());
+            requireDepositNotBeforeContract(cheque, lease, r.dateOrToday());
         }
 
         applyDeposit(cheque, r.dateOrToday(), r.debitAccountId(), r.notes());
@@ -2070,8 +2077,11 @@ public class ChequeService {
         return own.isBefore(contract) ? own : contract;
     }
 
-    /** Why this deposit date predates both the contract and the cheque's own date, or null when it does not. */
-    static String depositBeforeContractProblem(Cheque cheque, Lease lease, LocalDate date) {
+    /**
+     * Why this deposit date predates both the contract and the cheque's own date, or null when it does not.
+     * Public for the portfolio import's dry run, which names a refused status change before Approve.
+     */
+    public static String depositBeforeContractProblem(Cheque cheque, Lease lease, LocalDate date) {
         LocalDate floor = depositFloor(cheque, lease);
         if (floor == null || date == null || !date.isBefore(floor)) return null;
         return label(cheque) + " cannot be deposited on " + date.format(DMY)

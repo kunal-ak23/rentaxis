@@ -723,8 +723,8 @@ public class PortfolioImportPersistService {
                         }
                     }
                     // Kunal's ruling, 15 Dec 2026: what the post does with each row the
-                    // landlord stated — the sheet's Status, else cleared when dated before
-                    // today. The booking cheque is last, as it was written.
+                    // landlord stated — the sheet's Status, else deposited when dated before
+                    // today (owner, 18 Dec 2026). The booking cheque is last, as it was written.
                     for (int k = 0; k < sheetRows.size() && k < saved.size(); k++) {
                         ChequeStatus st = chequeRows.get(k).status();
                         if (st != null) stated.put(saved.get(k).id(), st);
@@ -822,18 +822,18 @@ public class PortfolioImportPersistService {
                         p.generatedUnnumbered(), p.statuses());
                 posted++;
                 unnumbered += p.generatedUnnumbered().size();
-                if (done != null && done.takenAsCleared() > 0) {
+                if (done != null && done.takenByDate() > 0) {
                     // The dry run said it; the result says what was done (the same line once,
                     // under the contracts sheet's own name).
                     String sheet = warnings.stream().filter(w -> isPastDatedNote(w, p.rowNum()))
                             .map(ImportErrorDTO::getSheet).findFirst().orElse("Leases");
                     warnings.removeIf(w -> isPastDatedNote(w, p.rowNum()));
                     warnings.add(ImportErrorDTO.warning(sheet, p.rowNum(), "Cheques",
-                            pastDatedNote(done.takenAsCleared())));
+                            pastDatedNote(done.takenByDate())));
                 }
             } catch (RuntimeException e) {
                 log.info("Imported lease {} (row {}) left as draft: {}", p.leaseId(), p.rowNum(), e.getMessage());
-                // Nothing was taken as cleared: the lease is a draft.
+                // Nothing was taken as deposited: the lease is a draft.
                 warnings.removeIf(w -> isPastDatedNote(w, p.rowNum()));
                 // Break-it R3 data3 F4 (review r3-E): the job's warnings are shown to the user.
                 warnings.add(importedAsDraft(p.rowNum(), ImportFailures.safe(e, ImportFailures.Kind.POST, log,
@@ -856,18 +856,60 @@ public class PortfolioImportPersistService {
     }
 
     /**
-     * Kunal's ruling, 15 Dec 2026: the line the dry run and the result give a contract
-     * whose past-dated rows are taken as cleared.
+     * Owner, 18 Dec 2026: the file uploaded again moves on the cheques of contracts
+     * already in the system whose Status it changes ({@link ChequeStatusReupload}, decided
+     * before the persist wrote anything, as the dry run listed them). Each in a
+     * transaction of its own, through {@link ContractImportLeasePoster#moveImportedCheque};
+     * a refusal is a warning on its Cheques row and costs that cheque only.
+     *
+     * <p>Not transactional, like {@link #postRequested}, and run after it with the
+     * uploader's authentication: moving a cheque is access-checked.</p>
+     */
+    public void applyStatusMoves(PersistResult persisted, List<ChequeStatusReupload.Decision> moves, ImportJob job) {
+        if (moves.isEmpty()) return;
+        PortfolioImportJobDetailsDTO details = persisted.details();
+        List<ImportErrorDTO> warnings = details.getWarnings() == null
+                ? new ArrayList<>() : new ArrayList<>(details.getWarnings());
+        int moved = 0;
+        for (ChequeStatusReupload.Decision d : moves) {
+            if (!d.change()) continue;
+            try {
+                leasePoster.moveImportedCheque(d.chequeId(), d.from(), d.to(), d.depositOn(), d.settleOn());
+                moved++;
+            } catch (RuntimeException e) {
+                log.info("Cheque {} (Cheques row {}) not moved to {}: {}", d.chequeId(), d.row(), d.to(), e.getMessage());
+                warnings.add(ImportErrorDTO.warning(d.sheet(), d.row(), "Status", "Cheque " + d.label()
+                        + " was not moved to " + ChequeStatusReupload.sheetName(d.to()) + ": "
+                        + ImportFailures.safe(e, ImportFailures.Kind.POST, log, "Cheque " + d.chequeId() + " status")
+                        .message()));
+            }
+        }
+        if (moved > 0) details.setChequeStatusesChanged(moved);
+        details.setWarnings(warnings.isEmpty() ? null : warnings);
+        writeDetails(job, details);
+        importJobRepository.save(job);
+    }
+
+    /**
+     * The line the dry run and the result give a contract whose past-dated rows are taken
+     * by their date: deposited, not cleared (owner, 18 Dec 2026; Kunal's ruling of 15 Dec
+     * had them cleared).
      */
     public static String pastDatedNote(int n) {
-        return n + " past-dated cheque" + (n == 1 ? "" : "s") + " taken as cleared; add a Status column to the"
-                + " Cheques sheet (" + STATUS_VALUES + ") to mark any that bounced or are still held";
+        boolean one = n == 1;
+        return n + " past-dated cheque" + (one ? "" : "s") + PAST_DATED_MARK + (one ? "its date" : "their dates")
+                + " (cash and transfers as received), not cleared: bank reconciliation clears " + (one ? "it" : "them")
+                + " against the statement. Add a Status column to the Cheques sheet (" + STATUS_VALUES
+                + ") to mark any that cleared, bounced or are still held";
     }
+
+    private static final String PAST_DATED_MARK = " taken as deposited on ";
 
     /** The contract row's line (on "Leases" or, relabelled, "Tenancy Contracts"). */
     private static boolean isPastDatedNote(ImportErrorDTO w, int rowNum) {
         return "Cheques".equals(w.getField()) && Integer.valueOf(rowNum).equals(w.getRow())
-                && w.getMessage() != null && w.getMessage().contains(" taken as cleared; add a Status column");
+                && w.getMessage() != null && w.getMessage().contains(PAST_DATED_MARK)
+                && w.getMessage().contains("past-dated cheque");
     }
 
     /** The Cheques sheet's Status values (Kunal's ruling, 15 Dec 2026). */

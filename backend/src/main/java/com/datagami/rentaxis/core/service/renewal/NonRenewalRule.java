@@ -53,14 +53,23 @@ public final class NonRenewalRule {
     /** A holdover: ON_HOLD with its end date before the window's first day. */
     public static final String HOLDOVER = "(l.status = 'ON_HOLD' and l.end_date < :nrFrom)";
 
-    private static final String SIGNAL_AND_NO_RENEWAL = """
-              and l.unit_id is not null
-              and l.terminated_on is null
-              and (l.not_renewing_at is not null
+    /**
+     * The explicit signal alone, as a bracketed condition over {@code leases l}: the "Not renewing" mark, a notice to
+     * vacate, or the renter's "Move out" answer. Home's renewals figures (Dec 2026) read it to tell a contract marked
+     * not renewing from one still pending.
+     */
+    public static final String SIGNAL = """
+            (l.not_renewing_at is not null
                    or l.status = 'NOTICE_GIVEN'
                    or l.notice_date is not null
                    or exists (select 1 from renewal_opportunities ro
-                              where ro.lease_id = l.id and ro.tenant_id = l.tenant_id and ro.intent = 'MOVE_OUT'))
+                              where ro.lease_id = l.id and ro.tenant_id = l.tenant_id and ro.intent = 'MOVE_OUT'))""";
+
+    private static final String SIGNAL_AND_NO_RENEWAL = """
+              and l.unit_id is not null
+              and l.terminated_on is null
+              and """ + SIGNAL + """
+
               and not exists (select 1 from leases s
                               where s.renewed_from_lease_id = l.id and s.tenant_id = l.tenant_id)
             """;

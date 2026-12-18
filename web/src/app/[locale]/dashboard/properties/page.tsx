@@ -971,6 +971,10 @@ function PropertiesPageInner() {
                                                 ...(portfolioResult.parkingBaysUpdated > 0
                                                     ? [{ label: t("resultParkingBaysUpdated"), count: portfolioResult.parkingBaysUpdated }]
                                                     : []),
+                                                // A file uploaded again: existing cheques moved on (18 Dec 2026).
+                                                ...((portfolioResult.chequeStatusesChanged ?? 0) > 0
+                                                    ? [{ label: t("resultChequeStatusesChanged"), count: portfolioResult.chequeStatusesChanged ?? 0 }]
+                                                    : []),
                                             ].map(item => (
                                                 <div key={item.label} className="bg-input/50 rounded-lg p-3 border border-border text-center">
                                                     <p className="text-lg font-bold text-foreground tabular-nums">{item.count}</p>

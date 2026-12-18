@@ -141,6 +141,19 @@ describe("AiFormatPanel", () => {
         }
     });
 
+    it("shows a coded detail sentence in the viewer's language (PR #561 review M1)", async () => {
+        formatResponse = { status: 400, body: {
+            code: "aiFormat.badFile", detailCode: "import.workbookUnreadable", error: "English server sentence" } };
+        renderPanel("ar");
+        fireEvent.click(await screen.findByTestId("ai-format-open"));
+        chooseFile();
+        fireEvent.click(screen.getByTestId("ai-format-submit"));
+        expect(await screen.findByTestId("ai-format-error-message")).toHaveTextContent(ar.AiImportFormat.errors.badFile);
+        const detail = screen.getByTestId("ai-format-error-detail");
+        expect(detail).toHaveTextContent(ar.ImportErrors.import_workbookUnreadable);
+        expect(detail).not.toHaveTextContent("English server sentence");
+    });
+
     it("falls back to the status when the response has no code", async () => {
         formatResponse = { status: 400, body: { error: "Select an organisation first" } };
         renderPanel();

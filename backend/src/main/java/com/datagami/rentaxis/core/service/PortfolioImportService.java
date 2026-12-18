@@ -55,6 +55,18 @@ public class PortfolioImportService {
         this.buildingRepository = buildingRepository;
     }
 
+    /**
+     * Owner, 18 Dec 2026: the Status changes a file uploaded again makes to the cheques of
+     * contracts already in the system. Setter-injected so the unit tests' hand-built
+     * service keeps its constructor; without it a re-upload changes no status.
+     */
+    private ChequeStatusReupload statusReupload;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStatusReupload(ChequeStatusReupload statusReupload) {
+        this.statusReupload = statusReupload;
+    }
+
     // --- Validation Phase (no DB writes) ---
 
     /**
@@ -136,6 +148,14 @@ public class PortfolioImportService {
         Sheet chequesSheet = workbook.getSheet("Cheques");
         if (chequesSheet != null) {
             validateChequesSheet(chequesSheet, leaseIndex, errors, warnings);
+            // Owner, 18 Dec 2026: a Status the import will not apply to a cheque already in
+            // the system (cleared, bounced, backwards, locked…) is a warning on its row.
+            if (statusReupload != null) {
+                for (ChequeStatusReupload.Decision d
+                        : statusReupload.decide(workbook, TenantContextHolder.getTenantId()).values()) {
+                    if (d.warns()) warnings.add(ImportErrorDTO.warning(d.sheet(), d.row(), "Status", d.message()));
+                }
+            }
         }
 
         // Optional Parking sheet (changeset 175)
@@ -617,10 +637,13 @@ public class PortfolioImportService {
             }
             // 7 Dec 2026 meeting: one contract per unit at a time — against the leases the
             // unit already has, and against the sheet's own earlier rows.
+            // A row that is a contract already in the system is skipped (the file uploaded
+            // again): nothing of it posts, so none of its cheques is taken by date.
+            boolean alreadyThere = false;
             if (startDate != null && endDate != null && endDate.isAfter(startDate) && !unitNumber.isEmpty()
                     && propertyNames.contains(propertyName)) {
-                clashes.check(rowNum, propertyName, buildingName, unitNumber, renterEmail, startDate, endDate,
-                        errors, warnings);
+                alreadyThere = clashes.check(rowNum, propertyName, buildingName, unitNumber, renterEmail, startDate,
+                        endDate, errors, warnings);
             }
             // Break round 1: the same 50-year cap as the wizard and LeaseService.
             String tooLong = LeaseService.termTooLongMessage(startDate, endDate);
@@ -787,7 +810,7 @@ public class PortfolioImportService {
                             ChequeCover.boolOr(cell(row, hi, "ParkingRemoteVatApplicable"), commercialRow));
                     leaseIndex.put(key, new LeaseRowSummary(method, totalRent, startDate, endDate, monthly,
                             months, rentVat, deposit, "unit " + unitNumber + " / " + renterEmail, rowNum,
-                            terms, depositPaymentMethod.isEmpty(), !"DRAFT".equals(status),
+                            terms, depositPaymentMethod.isEmpty(), !"DRAFT".equals(status) && !alreadyThere,
                             bdAmt.isEmpty() ? null : parseDate(bdDate), decimalOrNull(bdAmt)));
                 }
             }
@@ -822,7 +845,8 @@ public class PortfolioImportService {
             this.open = existing.openLeases(leaseRepository, unitIds);
         }
 
-        void check(int rowNum, String propertyName, String buildingName, String unitNumber, String renterEmail,
+        /** @return true when the row is a contract already in the system (skipped, not refused). */
+        boolean check(int rowNum, String propertyName, String buildingName, String unitNumber, String renterEmail,
                    LocalDate start, LocalDate end, List<ImportErrorDTO> errors, List<ImportErrorDTO> warnings) {
             String place = propertyName.trim().toLowerCase(Locale.ROOT) + "|"
                     + buildingName.trim().toLowerCase(Locale.ROOT) + "|" + UnitRules.normalise(unitNumber);
@@ -834,29 +858,30 @@ public class PortfolioImportService {
                             + PortfolioExisting.dmy(o.end()) + " by Leases row " + o.row() + " of this sheet, and this"
                             + " row's term (" + PortfolioExisting.dmy(start) + " to " + PortfolioExisting.dmy(end)
                             + ") overlaps it: one unit has one contract at a time"));
-                    return;
+                    return false;
                 }
             }
             earlier.add(new SheetLease(rowNum, start, end));
 
             com.datagami.rentaxis.domain.entity.Unit u = existing.unit(propertyName, buildingName, unitNumber);
-            if (u == null) return;
+            if (u == null) return false;
             List<Lease> overlapping = open.getOrDefault(u.getId(), List.of()).stream()
                     .filter(l -> PortfolioExisting.overlapping(List.of(l), start, end) != null).toList();
-            if (overlapping.isEmpty()) return;
+            if (overlapping.isEmpty()) return false;
             Lease same = overlapping.stream()
                     .filter(l -> PortfolioExisting.sameContract(l, renterEmail, start, end)).findFirst().orElse(null);
             if (same != null) {
                 warnings.add(new ImportErrorDTO("Leases", rowNum, "UnitNumber",
                         PortfolioExisting.contractSentence(unitNumber, propertyName, same)
-                                + ". It is this row's contract, so it is not imported again (nor its Cheques rows)"));
-                return;
+                                + PortfolioExisting.SAME_CONTRACT));
+                return true;
             }
             errors.add(new ImportErrorDTO("Leases", rowNum, "UnitNumber",
                     PortfolioExisting.contractSentence(unitNumber, propertyName, overlapping.get(0))
                             + ". This row's term (" + PortfolioExisting.dmy(start) + " to " + PortfolioExisting.dmy(end)
                             + ") overlaps it, so the row is refused: end or terminate that contract first,"
                             + " or correct this row's dates"));
+            return false;
         }
     }
 
@@ -1025,7 +1050,8 @@ public class PortfolioImportService {
                 }
             }
             // Kunal's ruling, 15 Dec 2026: the optional Status column. A row without one
-            // dated before today is taken as cleared when the contract posts.
+            // dated before today is taken as deposited when the contract posts (owner,
+            // 18 Dec 2026; it was cleared before), for bank reconciliation to clear.
             String statusCell = cell(row, hi, "Status");
             ChequeStatus stated = null;
             boolean statusOk = true;
@@ -1085,7 +1111,8 @@ public class PortfolioImportService {
                         : ImportErrorDTO.warning("Cheques", null, "Amount", note));
             }
             // Kunal's ruling, 15 Dec 2026: once per contract that posts, the rows it takes
-            // as cleared — the Cheques rows without a Status and the booking cheque.
+            // by their date (deposited, owner 18 Dec 2026) — the Cheques rows without a
+            // Status and the booking cheque.
             int past = pastByLease.getOrDefault(key, 0);
             if (lease.bookingDate() != null && lease.bookingDate().isBefore(today())) past++;
             if (lease.posts() && past > 0 && lease.leaseRow() > 0) {
@@ -1335,7 +1362,7 @@ public class PortfolioImportService {
             // are left out of the workbook; Approve imports the rest.
             List<ImportErrorDTO> errors = new ArrayList<>(cells.errorsWith(outcome.errors()));
             Set<PartialImport.Ref> leftOut = new LinkedHashSet<>();
-            boolean wholeFile = leaveOut(workbook, errors, leftOut);
+            boolean wholeFile = leaveOut(workbook, errors, leftOut, tenantId);
             if (!wholeFile && !leftOut.isEmpty()) {
                 plan = com.datagami.rentaxis.core.service.importpreview.ImportPlan.partial(plan,
                         planPortfolio(workbook, tenantId),
@@ -1365,8 +1392,18 @@ public class PortfolioImportService {
      *         sheet, a whole-file problem): then nothing is imported, and the workbook is
      *         as it was
      */
-    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut) {
+    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut,
+                             UUID tenantId) {
         PartialImport.Graph graph = PartialImport.graph(workbook);
+        // Review r1 (#559): the contracts already in the system, read before any row is
+        // taken out. A bad Cheques row of one is left out on its own.
+        Set<PartialImport.Ref> existing = new HashSet<>();
+        Sheet contractSheet = PortfolioSheets.contracts(workbook);
+        if (statusReupload != null && contractSheet != null) {
+            for (Integer row : statusReupload.existingContractRows(workbook, tenantId)) {
+                existing.add(new PartialImport.Ref(contractSheet.getSheetName(), row));
+            }
+        }
         List<ImportErrorDTO> pending = List.copyOf(errors);
         for (int round = 0; round < 20; round++) {
             List<PartialImport.Ref> roots = new ArrayList<>();
@@ -1378,7 +1415,7 @@ public class PortfolioImportService {
                 if (leftOut.add(r)) roots.add(r);
             }
             if (roots.isEmpty()) return false;
-            errors.addAll(PartialImport.spread(graph, leftOut, roots));
+            errors.addAll(PartialImport.spread(graph, leftOut, roots, existing));
             PartialImport.remove(workbook, leftOut);
             pending = validateAll(workbook).errors().stream()
                     .filter(e -> e.getRow() == null || !leftOut.contains(new PartialImport.Ref(e.getSheet(), e.getRow())))
@@ -1402,7 +1439,7 @@ public class PortfolioImportService {
             } catch (BusinessRuleViolationException e) {
                 // A file this import will not open at all: a preview whose one row says so.
                 plan = new com.datagami.rentaxis.core.service.importpreview.ImportPlan()
-                        .finish(List.of(ImportErrorDTO.file("General", "File", e.getMessage())), List.of());
+                        .finish(List.of(ImportFailures.refusal(e, "General", "File")), List.of());
             }
             previews.ready(previewId, tenantId, plan,
                     com.datagami.rentaxis.core.service.importpreview.ImportPlan.fingerprint(bytes, plan));
@@ -1568,6 +1605,11 @@ public class PortfolioImportService {
                 contractPersistService.persist(workbook, job, outcome.warnings());
                 persistedMs = (System.nanoTime() - persistStarted) / 1_000_000;
             } else {
+                // Owner, 18 Dec 2026: the status changes to existing cheques, decided before
+                // the persist writes anything, so a contract this run creates is never one.
+                List<ChequeStatusReupload.Decision> moves = statusReupload == null ? List.of()
+                        : statusReupload.decide(workbook, tenantId).values().stream()
+                        .filter(ChequeStatusReupload.Decision::change).toList();
                 PortfolioImportPersistService.PersistResult persisted =
                         persistService.persistWorkbook(workbook, job, outcome.warnings());
                 persistedMs = (System.nanoTime() - persistStarted) / 1_000_000;
@@ -1575,7 +1617,7 @@ public class PortfolioImportService {
                 // transaction of its own, and a new transaction cannot see rows the
                 // persist transaction had not yet committed.
                 long postStarted = System.nanoTime();
-                postRequestedLeases(persisted, job, auth);
+                postRequestedLeases(persisted, moves, job, auth);
                 postedMs = (System.nanoTime() - postStarted) / 1_000_000;
                 if (!notAdded.isEmpty()) {
                     persisted.details().setNotAdded(new ArrayList<>(notAdded));
@@ -1610,7 +1652,7 @@ public class PortfolioImportService {
             try {
                 job.setErrors(objectMapper.writeValueAsString(List.of(
                         e instanceof com.datagami.rentaxis.core.service.cutover.ImportRowRefusedException refused
-                                ? refused.row() : ImportErrorDTO.file("General", "File", e.getMessage()))));
+                                ? refused.row() : ImportFailures.refusal(e, "General", "File"))));
             } catch (Exception jsonEx) {
                 job.setErrors("[{\"sheet\":\"General\",\"row\":null,\"field\":\"File\","
                         + "\"message\":\"This workbook was refused\"}]");
@@ -1655,14 +1697,18 @@ public class PortfolioImportService {
         }
     }
 
-    /** Runs the post phase as the uploader, and gives the thread back clean. */
-    private void postRequestedLeases(PortfolioImportPersistService.PersistResult persisted, ImportJob job,
-                                     Authentication auth) {
-        if (persisted.toPost().isEmpty()) return;
+    /**
+     * Runs the post phase as the uploader, then the status changes to existing cheques
+     * (owner, 18 Dec 2026), and gives the thread back clean.
+     */
+    private void postRequestedLeases(PortfolioImportPersistService.PersistResult persisted,
+                                     List<ChequeStatusReupload.Decision> moves, ImportJob job, Authentication auth) {
+        if (persisted.toPost().isEmpty() && moves.isEmpty()) return;
         Authentication previous = SecurityContextHolder.getContext().getAuthentication();
         try {
             if (auth != null) SecurityContextHolder.getContext().setAuthentication(auth);
-            persistService.postRequested(persisted, job);
+            if (!persisted.toPost().isEmpty()) persistService.postRequested(persisted, job);
+            persistService.applyStatusMoves(persisted, moves, job);
         } finally {
             SecurityContextHolder.getContext().setAuthentication(previous);
         }

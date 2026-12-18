@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/routing";
@@ -30,6 +31,11 @@ import VacancyCard from "@/components/dashboard/home/VacancyCard";
 import NonRenewalCard from "@/components/dashboard/home/NonRenewalCard";
 import DailyActivitiesCard from "@/components/dashboard/home/DailyActivitiesCard";
 import { monthLabel, monthOf, monthOptions, pendingSeries, percentChange, propertyName } from "@/lib/dashboard/portfolio";
+import { parseHomeTab, type HomeTab } from "@/lib/dashboard/brief";
+import HomeTabsBar from "@/components/dashboard/home/tabs/HomeTabsBar";
+import BriefTab from "@/components/dashboard/home/tabs/BriefTab";
+import LeasingTab from "@/components/dashboard/home/tabs/LeasingTab";
+import ChequeReturnsTab from "@/components/dashboard/home/tabs/ChequeReturnsTab";
 
 type DashboardSummary = {
   totalProperties: number;
@@ -274,13 +280,64 @@ function LimitedHome({ name }: { name?: string | null }) {
   );
 }
 
+/**
+ * Home, in three tabs (client meeting, 16 Dec 2026): Brief (the default, buildings first), Leasing & renewals and
+ * Cheque returns. The tab is in the URL (`?tab=leasing`, `?tab=cheques`; Brief has none), so it can be linked and
+ * survives a reload. `useSearchParams` needs a Suspense boundary for `next build`.
+ */
 export default function DashboardPage() {
+  return (
+    <Suspense fallback={<HomeFallback />}>
+      <DashboardHome />
+    </Suspense>
+  );
+}
+
+function HomeFallback() {
+  const tTabs = useTranslations("HomeTabs");
+  return <div className="p-7 text-sm text-[var(--ink-500)]">{tTabs("loading")}</div>;
+}
+
+/** The tab asked for in the URL, kept in step with back/forward; a click pushes the new tab onto the history. */
+function useHomeTab(): [HomeTab, (tab: HomeTab) => void] {
+  const params = useSearchParams();
+  const requested = params?.get("tab") ?? null;
+  const [tab, setTab] = useState<HomeTab>(() => parseHomeTab(requested ?? readTabFromLocation()));
+  // A client-side navigation to another `?tab=` (a link, not this hook's own pushState) moves the tab, during render.
+  const [seen, setSeen] = useState(requested);
+  if (requested !== seen) {
+    setSeen(requested);
+    if (requested != null) setTab(parseHomeTab(requested));
+  }
+  useEffect(() => {
+    const onPop = () => setTab(parseHomeTab(readTabFromLocation()));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const select = useCallback((next: HomeTab) => {
+    setTab(next);
+    if (typeof window === "undefined") return;
+    const q = new URLSearchParams(window.location.search);
+    if (next === "brief") q.delete("tab");
+    else q.set("tab", next);
+    const query = q.toString();
+    window.history.pushState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  }, []);
+  return [tab, select];
+}
+
+function readTabFromLocation(): string | null {
+  return typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+}
+
+function DashboardHome() {
   const t = useTranslations("Dashboard");
   const tCheques = useTranslations("Cheques");
   const locale = useLocale();
   const { data: session, status: sessionStatus } = useSession();
   const tToday = useTranslations("Today");
   const tPortfolio = useTranslations("Portfolio");
+  const tTabs = useTranslations("HomeTabs");
   const role = session?.user?.role as UserRole | undefined;
   // Sandbox role test M4: a role the summary endpoints refuse (TENANT_USER) gets a
   // Home without figures instead of two 403s and "Unable to load dashboard data".
@@ -292,6 +349,8 @@ export default function DashboardPage() {
   // The buildings section reads GET /dashboard/properties, which admits the summary's
   // roles; only the property page behind "View full report" needs canViewProperties.
   const canOpenProperty = hasPermission(role, "canViewProperties");
+  const canOpenCheques = hasPermission(role, "canManageCheques");
+  const [tab, selectTab] = useHomeTab();
   const currentMonth = monthOf(businessTodayIso());
   const [month, setMonth] = useState(currentMonth);
   const [reload, setReload] = useState(0);
@@ -495,8 +554,9 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {refreshing && <Loader2 size={14} className="animate-spin text-[var(--ink-400)]" aria-hidden />}
+          {tab === "brief" && refreshing && <Loader2 size={14} className="animate-spin text-[var(--ink-400)]" aria-hidden />}
           {/* The month moves the month's money (cards, tiles, chart); occupancy and overdue are as of today. */}
+          {tab === "brief" && (
           <label className="relative flex items-center h-8 ps-3 pe-2 gap-1.5 text-[12.5px] font-medium border border-border rounded-[var(--radius)] bg-surface shadow-[var(--shadow-sm)] focus-within:ring-2 focus-within:ring-[var(--gold-500)]/30">
             <Calendar size={14} className="text-[var(--gold-600)]" aria-hidden />
             <span className="sr-only">{t("month")}</span>
@@ -505,6 +565,7 @@ export default function DashboardPage() {
               {monthOptions(currentMonth).map((m) => <option key={m} value={m}>{monthLabel(m, locale)}</option>)}
             </select>
           </label>
+          )}
           {canManageLeases && (
           <Link href="/dashboard/leases?new=1" data-testid="home-new-contract" className="flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-semibold rounded-[var(--radius)] bg-[var(--ink-900)] text-white shadow-[var(--shadow-sm)]">
             <Plus size={13} /> {t("newLease")}
@@ -513,6 +574,24 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <HomeTabsBar active={tab} onSelect={selectTab} />
+
+      {tab === "leasing" && (
+        <div role="tabpanel" id="home-panel-leasing" aria-labelledby="home-tab-leasing" className="flex flex-col gap-4">
+          <LeasingTab canOpenProperty={canOpenProperty} />
+          <NonRenewalCard data={nonRenewals} canOpenReport={canViewLeases} />
+          <DailyActivitiesCard rows={activities} />
+        </div>
+      )}
+
+      {tab === "cheques" && (
+        <div role="tabpanel" id="home-panel-cheques" aria-labelledby="home-tab-cheques" className="flex flex-col gap-4">
+          <ChequeReturnsTab canOpenProperty={canOpenProperty} canOpenCheques={canOpenCheques} />
+        </div>
+      )}
+
+      {tab === "brief" && (
+      <div role="tabpanel" id="home-panel-brief" aria-labelledby="home-tab-brief" className="flex flex-col gap-4">
       {canManageLeases && (
         <GettingStarted
           projects={summary.totalProperties}
@@ -520,6 +599,14 @@ export default function DashboardPage() {
           hasContracts={pipeline ? pipeline.some(s => s.count > 0) : null}
         />
       )}
+
+      {/* Client mock-up, 17 Dec 2026: the buildings first; the month's money and the tiles below. */}
+      <BriefTab canOpenProperty={canOpenProperty} canOpenCheques={canOpenCheques} canOpenActivities />
+
+      <div className="flex items-center gap-3 pt-2" data-testid="home-collections">
+        <h2 className="font-serif text-[20px] font-semibold text-foreground m-0 shrink-0">{tTabs("collectionsTitle")}</h2>
+        <span className="h-px flex-1 bg-border" aria-hidden />
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3" data-testid="home-kpis">
         <StatCard
@@ -612,10 +699,8 @@ export default function DashboardPage() {
         />
       )}
 
-      {/* Client mockup, 15 Dec 2026: under the buildings, vacancy, non-renewals, then the day's contracts. */}
+      {/* Client mockup, 15 Dec 2026: under the buildings, vacancy; non-renewals and the day's contracts are on Leasing & renewals. */}
       <VacancyCard data={vacancy} />
-      <NonRenewalCard data={nonRenewals} canOpenReport={canViewLeases} />
-      <DailyActivitiesCard rows={activities} />
 
       {/* The client's "keep all the performance stuff down below". */}
       <div className="flex items-center gap-3 pt-2" data-testid="home-performance">
@@ -650,6 +735,8 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+      </div>
+      )}
     </div>
   );
 }

@@ -96,6 +96,21 @@ public final class ImportFailures {
         return dto;
     }
 
+    /**
+     * A refusal about the whole file ({@code WorkbookGuard}'s, say) as a file-level row,
+     * keeping its code and args so the screen can say it in the viewer's language.
+     */
+    public static ImportErrorDTO refusal(BusinessRuleViolationException e, String sheet, String field) {
+        ImportErrorDTO dto = ImportErrorDTO.file(sheet, field, e.getMessage());
+        dto.setCode(e.getCode());
+        if (e.getArgs() != null && !e.getArgs().isEmpty()) {
+            Map<String, String> args = new java.util.LinkedHashMap<>();
+            e.getArgs().forEach((k, v) -> args.put(k, String.valueOf(v)));
+            dto.setArgs(args);
+        }
+        return dto;
+    }
+
     /** Eight upper-case hex characters: short enough to read out on a call, unique enough for a day's logs. */
     static String reference() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);

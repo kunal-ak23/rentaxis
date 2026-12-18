@@ -60,6 +60,28 @@ class SourceFileReaderLimitsTest {
 
     // ------------------------------------------------------------------ zip bombs
 
+    /**
+     * PR #561 review M1: a sheet packed to 0.03 passes this reader's own 100:1 pre-scan and
+     * is refused by WorkbookGuard's 0.05 ratio; the refusal keeps the guard's code so the
+     * AI-format screen can say it in Arabic too.
+     */
+    @Test
+    void aWorkbookTheGuardRefusesKeepsTheGuardsCode() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("[Content_Types].xml"));
+            zip.write("<x/>".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("xl/worksheets/sheet1.xml"));
+            zip.write(com.datagami.rentaxis.core.service.WorkbookGuardTest.noteLikeXml(2L * 1024 * 1024));
+            zip.closeEntry();
+        }
+        assertThatThrownBy(() -> SourceFileReader.read(bytes.toByteArray(), "roll.xlsx"))
+                .isInstanceOf(AiFormatException.class)
+                .hasMessage(WorkbookGuard.UNREADABLE)
+                .satisfies(e -> assertThat(((AiFormatException) e).detailCode()).isEqualTo(WorkbookGuard.UNREADABLE_CODE));
+    }
+
     /** One part of ~200 MB of zeros (a few hundred KB packed), plus whatever else makes it look real. */
     private static byte[] zipBomb(String bombPart, String... otherParts) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
