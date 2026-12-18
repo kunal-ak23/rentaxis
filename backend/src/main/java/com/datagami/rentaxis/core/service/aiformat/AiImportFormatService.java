@@ -240,8 +240,8 @@ public class AiImportFormatService {
         FormattedOutput output = CutoverAssembler.assemble(mapped, cutover, cutoff, dateSource);
 
         String intro = "Formatted by AI from \"" + safeName(filename) + "\" for a building acquisition on " + cutoff
-                + ". Check every highlighted cell (orange ones first; each says why in its comment) and the notes"
-                + " below, then upload this workbook under Finance > Import"
+                + ". Check every highlighted cell (orange ones first; the notes below list each one with a link"
+                + " to it and why), then upload this workbook under Finance > Import"
                 + " Batches > Upload cut-over workbook and post it as an acquisition on " + cutoff + ". The import"
                 + " reads only row 2 of this sheet, the cut-off date: the batch will not post as go-live or with"
                 + " an earlier acquisition date.";
