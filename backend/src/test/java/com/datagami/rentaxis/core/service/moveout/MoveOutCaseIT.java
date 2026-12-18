@@ -335,6 +335,102 @@ class MoveOutCaseIT extends AbstractPostgresIT {
 
     // ------------------------------------------------------------------ approval, posting, NOC
 
+    // ------------------------------------------------------------------ one test per guard
+
+    /** An early-termination case on a contract terminated on T, submitted by the requester. */
+    private UUID[] submittedEarlyCase() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        settings.update(new MoveOutSettingsDTO(null, null, null, null, new BigDecimal("250"), null));
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        fixtures.asTenantAdmin();
+        recognition.runTo(LocalDate.of(2026, 8, 31), false);
+        termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Early move-out"), null);
+        recognition.runForEndedLease(leaseId, SETTLED_ON);
+        as(requester, "TENANT_ADMIN");
+        cases.submit(c.id());
+        return new UUID[] { leaseId, c.id() };
+    }
+
+    @Test
+    void anOpenCaseBlocksTheNoc() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        cases.create(leaseId, normal(END.minusDays(50)));
+        assertThat(nocCodes(leaseId)).contains("MOVE_OUT_CASE_OPEN");
+    }
+
+    @Test
+    void theSettlementCannotBeFinalisedWhileACaseWaits() {
+        UUID leaseId = submittedEarlyCase()[0];
+        fixtures.asTenantAdmin();
+        SettlementStatementDTO st = settlement.statement(leaseId);
+        assertThatThrownBy(() -> settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(SETTLED_ON, null, true, st.netRefund()), null))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo(SettlementService.MOVE_OUT_PENDING);
+    }
+
+    @Test
+    void theSubmitterCannotApproveTheirOwnCase() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, normal(END.minusDays(50)));
+        cases.submit(c.id());
+        assertThatThrownBy(() -> cases.approve(c.id()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.approverIsRequester");
+    }
+
+    @Test
+    void theSettlementGridCannotDropACaseLine() {
+        UUID[] ids = submittedEarlyCase();
+        as(accountant, "ACCOUNTANT");
+        cases.approve(ids[1]);
+        fixtures.asTenantAdmin();
+        SaveSettlementDTO dropped = new SaveSettlementDTO();
+        dropped.setDeductions(List.of());
+        assertThatThrownBy(() -> settlement.saveDraft(ids[0], dropped, null))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo(SettlementService.MOVE_OUT_LINE_LOCKED);
+    }
+
+    @Test
+    void theSettlementGridCannotChangeACaseLine() {
+        UUID[] ids = submittedEarlyCase();
+        as(accountant, "ACCOUNTANT");
+        cases.approve(ids[1]);
+        fixtures.asTenantAdmin();
+        SettlementResponseDTO draft = settlement.buildSettlementResponse(ids[0]);
+        SaveSettlementDTO changed = new SaveSettlementDTO();
+        changed.setDeductions(draft.getDeductions().stream().map(d -> {
+            SaveSettlementDTO.DeductionItemDTO item = new SaveSettlementDTO.DeductionItemDTO();
+            item.setId(d.getId());
+            item.setType(LineItemType.DEDUCTION);
+            item.setCategory(DeductionCategory.valueOf(d.getCategory()));
+            item.setAmount(d.getAmount().add(BigDecimal.ONE));
+            return item;
+        }).toList());
+        assertThatThrownBy(() -> settlement.saveDraft(ids[0], changed, null))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo(SettlementService.MOVE_OUT_LINE_LOCKED);
+    }
+
+    @Test
+    void onlyChequesDatedAfterTheMoveOutAreReturned() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.preview(leaseId, new MoveOutCaseRequest(MoveOutKind.EARLY_TERMINATION,
+                LocalDate.of(2026, 9, 1), NoticeChannel.EMAIL, LocalDate.of(2026, 10, 15), MoveOutPenaltyBasis.OPTION_A,
+                null, null, null, null, null));
+        assertThat(c.pdcsReturned()).as("the 1 Oct cheque falls before the move-out; only 1 Nov goes back")
+                .isEqualTo(1);
+    }
+
     @Test
     void thePenaltyPostsOnlyAfterAccountsApproveAndTheSettlementIsFinalised() {
         UUID leaseId = contract();
