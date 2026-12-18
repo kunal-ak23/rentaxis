@@ -509,6 +509,7 @@ class MoveOutCaseIT extends AbstractPostgresIT {
         // Another contract's case has none of them.
         UUID leaseB = fixtures.draftLease(fixtures.createUnit(fixtures.property(), "102"), fixtures.renter(),
                 CONTRACT_DATE, START, END, List.of(line("RENT", "36000")));
+        chequeGeneration.saveRows(leaseB, List.of(row("600001", START, "36000")));
         posting.post(leaseB);
         as(requester, "TENANT_ADMIN");
         MoveOutCaseDTO b = cases.create(leaseB, normal(END.minusDays(70)));
