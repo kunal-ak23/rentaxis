@@ -116,8 +116,8 @@ public class MoveOutController {
 
     @PostMapping("/move-out-cases/{id}/cancel")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'TENANT_ADMIN', 'ACCOUNTANT', 'PROPERTY_MANAGER')")
-    public MoveOutCaseDTO cancel(@PathVariable UUID id) {
-        return cases.cancel(id);
+    public MoveOutCaseDTO cancel(@PathVariable UUID id, @Valid @RequestBody NocDecisionRequest body) {
+        return cases.cancel(id, body == null ? null : body.note());
     }
 
     /** A clearance document; download and delete go through the lease attachment endpoints. */

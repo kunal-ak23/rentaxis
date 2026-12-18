@@ -75,6 +75,12 @@ databaseChangeLog:
               - column: { name: rejected_by_name, type: varchar(255) }
               - column: { name: rejected_at, type: timestamptz }
               - column: { name: rejection_reason, type: text }
+              - column: { name: last_edited_by, type: uuid }
+              - column: { name: last_edited_by_name, type: varchar(255) }
+              - column: { name: cancelled_by, type: uuid }
+              - column: { name: cancelled_by_name, type: varchar(255) }
+              - column: { name: cancelled_at, type: timestamptz }
+              - column: { name: cancel_reason, type: text }
               - column: { name: version, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
               - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
         - createIndex:
@@ -89,6 +95,10 @@ databaseChangeLog:
               WHERE status IN ('DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED');
               ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_kind
               CHECK (kind IN ('NORMAL_VACATING', 'EARLY_TERMINATION'));
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_status
+              CHECK (status IN ('DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED', 'CANCELLED'));
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_notice_channel
+              CHECK (notice_channel IN ('RENEWAL_NOTICE', 'APPLICATION', 'PHONE', 'EMAIL'));
               ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_override
               CHECK ((applied_penalty = standard_penalty OR penalty_override_reason IS NOT NULL)
                  AND (applied_pullout = standard_pullout OR pullout_override_reason IS NOT NULL));
@@ -101,7 +111,25 @@ databaseChangeLog:
             columns:
               - column: { name: move_out_case_id, type: uuid, constraints: { foreignKeyName: fk_lease_attachments_move_out_case, referencedTableName: move_out_cases, referencedColumnNames: id } }
               - column: { name: clearance_kind, type: varchar(30) }
+        - sql:
+            sql: |
+              ALTER TABLE lease_attachments ADD CONSTRAINT ck_lease_attachments_clearance_kind
+              CHECK (clearance_kind IS NULL
+                 OR clearance_kind IN ('DEWA_CLEARANCE', 'GAS_CLEARANCE', 'INSPECTION_REPORT', 'OTHER'));
+        - createIndex:
+            tableName: lease_settlement_deductions
+            indexName: ix_lsd_move_out_case
+            columns:
+              - column: { name: move_out_case_id }
+        - createIndex:
+            tableName: lease_attachments
+            indexName: ix_lease_attachments_move_out_case
+            columns:
+              - column: { name: move_out_case_id }
       rollback:
+        - dropIndex: { tableName: lease_attachments, indexName: ix_lease_attachments_move_out_case }
+        - dropIndex: { tableName: lease_settlement_deductions, indexName: ix_lsd_move_out_case }
+        - sql: { sql: "ALTER TABLE lease_attachments DROP CONSTRAINT IF EXISTS ck_lease_attachments_clearance_kind" }
         - dropColumn: { tableName: lease_attachments, columnName: clearance_kind }
         - dropColumn: { tableName: lease_attachments, columnName: move_out_case_id }
         - dropColumn: { tableName: lease_settlement_deductions, columnName: move_out_case_id }

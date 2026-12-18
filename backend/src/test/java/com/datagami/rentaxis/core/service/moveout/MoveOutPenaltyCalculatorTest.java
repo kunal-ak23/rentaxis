@@ -1,5 +1,6 @@
 package com.datagami.rentaxis.core.service.moveout;
 
+import com.datagami.rentaxis.core.service.recognition.ProrationEngine;
 import com.datagami.rentaxis.domain.entity.enums.MoveOutKind;
 import com.datagami.rentaxis.domain.entity.enums.MoveOutPenaltyBasis;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,23 @@ class MoveOutPenaltyCalculatorTest {
     @Test
     void zeroPenaltyDaysSwitchesTheRuleOff() {
         assertThat(normal(EXPIRY.minusDays(5), 60, 0).basis()).isEqualTo(MoveOutPenaltyBasis.NONE);
+    }
+
+    @Test
+    void aMonthIsTheDayRateTimes365Over12OnAnIrregularTerm() {
+        // 1 Jan to 15 Dec 2026: 349 days at 34,900 is 100.00 a day. Rent ÷ whole months
+        // (11) would say 3,172.73; the per-day rule says 100 × 365 ÷ 12 = 3,041.67.
+        BigDecimal rate = ProrationEngine.dayRate(new BigDecimal("34900"), LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 12, 15));
+        assertThat(rate).isEqualByComparingTo("100");
+        BigDecimal monthly = MoveOutPenaltyCalculator.monthlyFromDayRate(rate);
+        assertThat(monthly).isEqualTo(new BigDecimal("3041.67"));
+        var b = MoveOutPenaltyCalculator.standard(MoveOutKind.EARLY_TERMINATION, LocalDate.of(2026, 9, 1),
+                LocalDate.of(2026, 9, 30), LocalDate.of(2026, 12, 15), rate, monthly, MoveOutPenaltyBasis.OPTION_B,
+                60, 10, 1, 2, BigDecimal.ZERO, 0);
+        assertThat(b.penalty()).isEqualTo(new BigDecimal("6083.34"));
+        // A whole year at 36,000 is 3,000.00 a month, as before.
+        assertThat(MoveOutPenaltyCalculator.monthlyFromDayRate(DAY_RATE)).isEqualTo(new BigDecimal("3000.00"));
     }
 
     @Test

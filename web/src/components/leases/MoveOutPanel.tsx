@@ -75,6 +75,8 @@ export default function MoveOutPanel({ leaseId, endDate, userRole, userId }: {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [rejecting, setRejecting] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
+    const [cancelReason, setCancelReason] = useState("");
     const [rejectReason, setRejectReason] = useState("");
     const [docKind, setDocKind] = useState<ClearanceDocumentKind>("DEWA_CLEARANCE");
 
@@ -301,6 +303,11 @@ export default function MoveOutPanel({ leaseId, endDate, userRole, userId }: {
         </div>
     );
     const changed = (applied: number, standard: number) => Math.abs(applied - standard) >= 0.005;
+    // Maker-checker: whoever recorded, last changed or submitted the figures does not approve them.
+    const submitter = !!userId && c.submittedBy === userId;
+    const involved = !!userId && (c.createdBy === userId || c.lastEditedBy === userId || submitter);
+    // A draft or sent-back case: the requester roles. A submitted one: accounts, not the submitter.
+    const mayCancel = (editable && canRequest) || (c.status === "SUBMITTED" && canDecide && !submitter);
 
     return (
         <div className="space-y-3 text-xs" data-testid="moveout-case">
@@ -430,26 +437,43 @@ export default function MoveOutPanel({ leaseId, endDate, userRole, userId }: {
                             disabled={busy} onClick={() => run(() => moveOutApi.submit(c.id!))}>{t("submit")}</button>
                     </>
                 )}
-                {c.status === "SUBMITTED" && canDecide && c.submittedBy !== userId && (
-                    <>
-                        <button type="button" data-testid="moveout-approve" className={`${button} bg-primary text-white`}
-                            disabled={busy} onClick={() => run(() => moveOutApi.approve(c.id!))}>{t("approve")}</button>
-                        <button type="button" data-testid="moveout-reject" className={`${button} border border-border text-foreground`}
-                            disabled={busy} onClick={() => setRejecting(true)}>{t("reject")}</button>
-                    </>
+                {c.status === "SUBMITTED" && canDecide && !involved && (
+                    <button type="button" data-testid="moveout-approve" className={`${button} bg-primary text-white`}
+                        disabled={busy} onClick={() => run(() => moveOutApi.approve(c.id!))}>{t("approve")}</button>
                 )}
-                {c.status === "SUBMITTED" && canDecide && c.submittedBy === userId && (
+                {c.status === "SUBMITTED" && canDecide && !submitter && (
+                    <button type="button" data-testid="moveout-reject" className={`${button} border border-border text-foreground`}
+                        disabled={busy} onClick={() => setRejecting(true)}>{t("reject")}</button>
+                )}
+                {c.status === "SUBMITTED" && canDecide && involved && (
                     <p className="text-muted" data-testid="moveout-other-approver">{t("otherApprover")}</p>
                 )}
                 {c.status === "APPROVED" && canDecide && (
                     <button type="button" data-testid="moveout-reopen" className={`${button} border border-border text-foreground`}
                         disabled={busy} onClick={() => run(() => moveOutApi.reopen(c.id!))}>{t("reopen")}</button>
                 )}
-                {c.status !== "APPROVED" && canRequest && (
+                {mayCancel && (
                     <button type="button" data-testid="moveout-cancel" className={`${button} border border-border text-error`}
-                        disabled={busy} onClick={() => run(() => moveOutApi.cancel(c.id!))}>{t("cancelCase")}</button>
+                        disabled={busy} onClick={() => setCancelling(true)}>{t("cancelCase")}</button>
                 )}
             </div>
+            {cancelling && (
+                <div className="space-y-2" data-testid="moveout-cancel-form">
+                    <input className={input} value={cancelReason} placeholder={t("cancelReason")}
+                        aria-label={t("cancelReason")} data-testid="moveout-cancel-reason"
+                        onChange={e => setCancelReason(e.target.value)} />
+                    <div className="flex gap-2">
+                        <button type="button" data-testid="moveout-cancel-confirm" className={`${button} bg-primary text-white`}
+                            disabled={busy || !cancelReason.trim()}
+                            onClick={() => run(() => moveOutApi.cancel(c.id!, cancelReason.trim()),
+                                () => { setCancelling(false); setCancelReason(""); })}>
+                            {t("cancelCase")}
+                        </button>
+                        <button type="button" className={`${button} border border-border text-foreground`}
+                            onClick={() => setCancelling(false)}>{t("cancelEdit")}</button>
+                    </div>
+                </div>
+            )}
             {rejecting && (
                 <div className="space-y-2" data-testid="moveout-reject-form">
                     <input className={input} value={rejectReason} placeholder={t("rejectReason")}

@@ -36,6 +36,9 @@ import com.datagami.rentaxis.domain.entity.enums.MoveOutPenaltyBasis;
 import com.datagami.rentaxis.domain.entity.enums.NoticeParty;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
+import com.datagami.rentaxis.domain.repository.LeaseSettlementRepository;
+import com.datagami.rentaxis.domain.entity.LeaseSettlement;
+import com.datagami.rentaxis.domain.entity.enums.SettlementStatus;
 import com.datagami.rentaxis.domain.repository.MoveOutCaseRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -71,8 +74,10 @@ import java.util.UUID;
  *
  * <ol>
  *   <li><b>The notice.</b> The requester records how and when the tenant said they are
- *       leaving, and the day they ask to leave. On a running contract this is also the
- *       contract's notice ({@code LeaseService.giveNotice}: ACTIVE → NOTICE_GIVEN).</li>
+ *       leaving, and the day they ask to leave. On a running contract either kind (normal
+ *       vacating or early termination) is also the contract's notice
+ *       ({@code LeaseService.giveNotice}: ACTIVE → NOTICE_GIVEN, intended move-out = the
+ *       requested date when it falls inside the term).</li>
  *   <li><b>The standard penalty</b> ({@link MoveOutPenaltyCalculator}): short notice on a
  *       normal vacating (fewer than the threshold's days before expiry) costs N days' rent at
  *       the per-day rate; an early termination costs option A or B months' rent plus the
@@ -82,7 +87,7 @@ import java.util.UUID;
  *       than the standard one, lower or higher, is refused without one; the reason is stored
  *       beside the standard figure and shown wherever the case is.</li>
  *   <li><b>Requester, then accounts.</b> The requester submits; someone else in a finance
- *       role approves or sends it back. Approval puts the penalty and the pull-out charge on
+ *       role approves or sends it back: not whoever recorded, last changed or submitted it. Approval puts the penalty and the pull-out charge on
  *       the contract's settlement as deduction lines ({@link SettlementService#placeMoveOutCharges});
  *       nothing is posted until the settlement is finalised, when the {@code STL} posts them
  *       through {@code PostingService} with the rest. While a case is open the settlement
@@ -130,6 +135,9 @@ public class MoveOutCaseService {
     private final LeaseAttachmentService attachments;
     private final ManualPostingDates businessDay;
     private final JdbcTemplate jdbc;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private LeaseSettlementRepository settlements;
 
     @PersistenceContext
     private EntityManager em;
@@ -204,6 +212,7 @@ public class MoveOutCaseService {
         Lease lease = lockedLease(leaseId);
         access.requireManageable(lease);
         requireMovable(lease);
+        requireSettlementOpen(lease);
         List<MoveOutCase> live = cases.findByLeaseAndStatusIn(lease.getId(), tenantId(), LIVE);
         if (!live.isEmpty()) {
             throw new BusinessRuleViolationException("This contract already has a move-out case ("
@@ -218,8 +227,11 @@ public class MoveOutCaseService {
         c.setCreatedBy(user);
         c.setCreatedByName(nameOf(user));
         c.setCreatedAt(Instant.now());
+        c.setLastEditedBy(user);
+        c.setLastEditedByName(c.getCreatedByName());
 
-        // SOP step 1: the notice is the contract's notice too, on a contract still running.
+        // SOP step 1: the notice is the contract's notice too, on a contract still running,
+        // for either kind: an early termination is notice of leaving as much as a non-renewal.
         if (lease.getStatus() == LeaseStatus.ACTIVE) {
             LocalDate moveOut = c.getRequestedMoveOutDate();
             leaseService.giveNotice(lease.getId(), new GiveNoticeRequest(
@@ -230,6 +242,7 @@ public class MoveOutCaseService {
         try {
             c = cases.saveAndFlush(c);
         } catch (DataIntegrityViolationException e) {
+            if (!violates(e, "uq_move_out_cases_live")) throw e;
             throw new BusinessRuleViolationException("Another move-out case was recorded for this contract at the same"
                     + " moment. Refresh to see it.", "moveOut.alreadyOpen", Map.of());
         }
@@ -240,11 +253,13 @@ public class MoveOutCaseService {
     /** The requester changes a case that accounts have not decided on (draft, or sent back). */
     @Transactional
     public MoveOutCaseDTO update(UUID id, MoveOutCaseRequest body) {
-        requireUser();
+        UUID user = requireUser();
         requireRole(REQUEST_ROLES, "change");
         MoveOutCase c = locked(id);
         if (!c.getStatus().isEditable()) throw wrongState(c, "changed");
         apply(c, c.getLease(), body, true);
+        c.setLastEditedBy(user);
+        c.setLastEditedByName(nameOf(user));
         return dto(cases.saveAndFlush(c));
     }
 
@@ -273,11 +288,12 @@ public class MoveOutCaseService {
         requireRole(ACCOUNTS_ROLES, "approve");
         MoveOutCase c = locked(id);
         if (c.getStatus() != MoveOutCaseStatus.SUBMITTED) throw wrongState(c, "approved");
-        if (user.equals(c.getSubmittedBy())) {
-            throw new BusinessRuleViolationException("You submitted this move-out case, so someone else in accounts"
-                    + " must approve it.", "moveOut.approverIsRequester", Map.of());
+        if (user.equals(c.getCreatedBy()) || user.equals(c.getLastEditedBy()) || user.equals(c.getSubmittedBy())) {
+            throw new BusinessRuleViolationException("You recorded, changed or submitted this move-out case, so"
+                    + " someone else in accounts must approve it.", "moveOut.approverIsRequester", Map.of());
         }
         requireReasons(c);
+        requireFiguresCurrent(c);
         MoveOutSettings rules = settings.current();
         if (rules.isRequireClearanceDocuments()) {
             List<ClearanceDocumentKind> missing = missing(c);
@@ -311,6 +327,10 @@ public class MoveOutCaseService {
         }
         MoveOutCase c = locked(id);
         if (c.getStatus() != MoveOutCaseStatus.SUBMITTED) throw wrongState(c, "sent back");
+        if (user.equals(c.getSubmittedBy())) {
+            throw new BusinessRuleViolationException("You submitted this move-out case, so someone else in accounts"
+                    + " must send it back.", "moveOut.deciderIsSubmitter", Map.of());
+        }
         c.setStatus(MoveOutCaseStatus.REJECTED);
         c.setRejectedBy(user);
         c.setRejectedByName(nameOf(user));
@@ -340,14 +360,34 @@ public class MoveOutCaseService {
         return dto(cases.saveAndFlush(c));
     }
 
-    /** The requester withdraws a case accounts have not approved; the contract may have a new one. */
+    /**
+     * Withdraws a case accounts have not approved, with a reason; the contract may have a new
+     * one. A draft or sent-back case: the requester roles. A submitted case is waiting for
+     * accounts, so only accounts may withdraw it, and not the person who submitted it: a
+     * requester cannot lift the NOC block by pulling back what they sent.
+     */
     @Transactional
-    public MoveOutCaseDTO cancel(UUID id) {
-        requireUser();
+    public MoveOutCaseDTO cancel(UUID id, String reason) {
+        UUID user = requireUser();
         requireRole(REQUEST_ROLES, "cancel");
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessRuleViolationException("Say why the case is cancelled.", "moveOut.reasonRequired",
+                    Map.of("field", "cancelReason"));
+        }
         MoveOutCase c = locked(id);
         if (!c.getStatus().isOpen()) throw wrongState(c, "cancelled");
+        if (c.getStatus() == MoveOutCaseStatus.SUBMITTED) {
+            requireRole(ACCOUNTS_ROLES, "withdraw a submitted");
+            if (user.equals(c.getSubmittedBy())) {
+                throw new BusinessRuleViolationException("You submitted this move-out case, so someone else in accounts"
+                        + " must withdraw it.", "moveOut.deciderIsSubmitter", Map.of());
+            }
+        }
         c.setStatus(MoveOutCaseStatus.CANCELLED);
+        c.setCancelledBy(user);
+        c.setCancelledByName(nameOf(user));
+        c.setCancelledAt(Instant.now());
+        c.setCancelReason(reason.trim());
         return dto(cases.saveAndFlush(c));
     }
 
@@ -403,24 +443,16 @@ public class MoveOutCaseService {
         }
 
         MoveOutSettings rules = settings.current();
-        BigDecimal dayRate = null;
-        if (body.kind() == MoveOutKind.NORMAL_VACATING) {
-            HoldoverService.RentBasis basis = holdover.oldRent(lease);
-            dayRate = basis.dayRate();
-            c.setRentBasis(basis.rent());
-            c.setRentBasisFrom(basis.from());
-            c.setRentBasisTo(basis.to());
-        } else {
-            c.setRentBasis(null);
-            c.setRentBasisFrom(null);
-            c.setRentBasisTo(null);
-        }
-        BigDecimal monthly = LeaseService.monthlyRentOf(lease);
-        int pdcs = body.kind() == MoveOutKind.EARLY_TERMINATION ? pdcsReturned(lease, moveOut) : 0;
-        BigDecimal fee = money(rules.getChequePulloutFee());
-        MoveOutPenaltyCalculator.Standard std = MoveOutPenaltyCalculator.standard(body.kind(), notice, moveOut, expiry,
-                dayRate, monthly, body.penaltyOption(), rules.getNoticeThresholdDays(),
-                rules.getShortNoticePenaltyDays(), rules.getOptionAMonths(), rules.getOptionBMonths(), fee, pdcs);
+        Figures f = figures(lease, body.kind(), notice, moveOut, expiry, body.penaltyOption(), rules);
+        HoldoverService.RentBasis basis = f.basis();
+        BigDecimal dayRate = basis.dayRate();
+        c.setRentBasis(basis.rent());
+        c.setRentBasisFrom(basis.from());
+        c.setRentBasisTo(basis.to());
+        BigDecimal monthly = f.monthly();
+        int pdcs = f.pdcs();
+        BigDecimal fee = f.fee();
+        MoveOutPenaltyCalculator.Standard std = f.std();
 
         c.setKind(body.kind());
         c.setNoticeDate(notice);
@@ -488,6 +520,65 @@ public class MoveOutCaseService {
         }
         return (int) register.stream().filter(ch -> ch.getMode() == ChequeMode.PDC && ch.getStatus().isUncleared()
                 && ch.getChequeDate() != null && ch.getChequeDate().isAfter(moveOut)).count();
+    }
+
+    /**
+     * The standard figures again, at approval: the cheques handed back, the rent basis and the
+     * organisation's settings may have moved since the case was saved. Approving an out-of-date
+     * figure is refused; the requester opens the case and saves it again.
+     */
+    private void requireFiguresCurrent(MoveOutCase c) {
+        // The case's own dates and the expiry it was saved against: a termination between save
+        // and approval moves the contract's end date but is not a change of figures.
+        Figures f = figures(c.getLease(), c.getKind(), c.getNoticeDate(), c.getRequestedMoveOutDate(),
+                c.getExpiryDate(), c.getPenaltyBasis() == MoveOutPenaltyBasis.OPTION_B ? MoveOutPenaltyBasis.OPTION_B : null,
+                settings.current());
+        BigDecimal penalty = f.std().penalty();
+        BigDecimal pullout = f.std().pullout();
+        if (money(penalty).compareTo(money(c.getStandardPenalty())) != 0
+                || money(pullout).compareTo(money(c.getStandardPullout())) != 0
+                || f.pdcs() != c.getPdcsReturned()) {
+            throw new BusinessRuleViolationException("The standard figures have changed since this case was saved"
+                    + " (penalty " + fmt(c.getStandardPenalty()) + " now " + fmt(penalty)
+                    + ", pull-out " + fmt(c.getStandardPullout()) + " now " + fmt(pullout)
+                    + ", cheques returned " + c.getPdcsReturned() + " now " + f.pdcs()
+                    + "). Open the case and save it again.", "moveOut.figuresChanged",
+                    Map.of("penalty", fmt(penalty), "pullout", fmt(pullout), "pdcs", f.pdcs()));
+        }
+    }
+
+    /** The standard figures for these answers, from the rent basis, the cheque register and the settings. */
+    private record Figures(HoldoverService.RentBasis basis, BigDecimal monthly, int pdcs, BigDecimal fee,
+                           MoveOutPenaltyCalculator.Standard std) { }
+
+    private Figures figures(Lease lease, MoveOutKind kind, LocalDate notice, LocalDate moveOut, LocalDate expiry,
+                            MoveOutPenaltyBasis option, MoveOutSettings rules) {
+        // One rent basis for both kinds: the RENT line(s) running on the contract's last day,
+        // at rent ÷ their term days (the per-day rule). A month is that day rate × 365 ÷ 12.
+        HoldoverService.RentBasis basis = holdover.oldRent(lease);
+        BigDecimal monthly = MoveOutPenaltyCalculator.monthlyFromDayRate(basis.dayRate());
+        int pdcs = kind == MoveOutKind.EARLY_TERMINATION ? pdcsReturned(lease, moveOut) : 0;
+        BigDecimal fee = money(rules.getChequePulloutFee());
+        MoveOutPenaltyCalculator.Standard std = MoveOutPenaltyCalculator.standard(kind, notice, moveOut, expiry,
+                basis.dayRate(), monthly, option, rules.getNoticeThresholdDays(),
+                rules.getShortNoticePenaltyDays(), rules.getOptionAMonths(), rules.getOptionBMonths(), fee, pdcs);
+        return new Figures(basis, monthly, pdcs, fee, std);
+    }
+
+    /** No new case once the contract's settlement is final: nothing could reach it. */
+    private void requireSettlementOpen(Lease lease) {
+        LeaseSettlement s = settlements == null ? null : settlements.findByLeaseId(lease.getId()).orElse(null);
+        if (s != null && tenantId().equals(s.getTenantId()) && s.getStatus() == SettlementStatus.FINALIZED) {
+            throw new BusinessRuleViolationException("The contract's settlement is already finalised; a move-out case"
+                    + " can no longer change it.", "moveOut.settled", Map.of());
+        }
+    }
+
+    private static boolean violates(Throwable e, String constraint) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t.getMessage() != null && t.getMessage().contains(constraint)) return true;
+        }
+        return false;
     }
 
     /** The settlement lines approval places: the penalty, then the pull-out charge. */
@@ -571,7 +662,9 @@ public class MoveOutCaseService {
                 c.getCreatedBy(), c.getCreatedByName(), c.getCreatedAt(),
                 c.getSubmittedBy(), c.getSubmittedByName(), c.getSubmittedAt(),
                 c.getApprovedBy(), c.getApprovedByName(), c.getApprovedAt(),
-                c.getRejectedBy(), c.getRejectedByName(), c.getRejectedAt(), c.getRejectionReason());
+                c.getRejectedBy(), c.getRejectedByName(), c.getRejectedAt(), c.getRejectionReason(),
+                c.getLastEditedBy(), c.getLastEditedByName(),
+                c.getCancelledBy(), c.getCancelledByName(), c.getCancelledAt(), c.getCancelReason());
     }
 
     // ---------------------------------------------------------------- plumbing

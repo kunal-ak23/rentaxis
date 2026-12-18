@@ -52,6 +52,11 @@ import com.datagami.rentaxis.domain.repository.LeaseRepository;
 import com.datagami.rentaxis.domain.repository.RenterRepository;
 import com.datagami.rentaxis.domain.repository.UnitRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
+import com.datagami.rentaxis.domain.repository.UserPropertyAssignmentRepository;
+import com.datagami.rentaxis.domain.entity.User;
+import com.datagami.rentaxis.domain.entity.UserPropertyAssignment;
+import com.datagami.rentaxis.domain.entity.enums.UserRole;
+import com.datagami.rentaxis.domain.entity.enums.UserStatus;
 import com.datagami.rentaxis.testsupport.AbstractPostgresIT;
 import com.datagami.rentaxis.testsupport.LaterBusinessDayConfig;
 import com.datagami.rentaxis.testsupport.LeaseTestFixtures;
@@ -113,6 +118,8 @@ class MoveOutCaseIT extends AbstractPostgresIT {
     @Autowired JournalLineRepository journalLines;
     @Autowired LandlordOrgRepository orgRepo;
     @Autowired UserRepository userRepo;
+    @Autowired UserPropertyAssignmentRepository assignmentRepo;
+    @Autowired com.datagami.rentaxis.core.service.LeaseAttachmentService attachmentService;
     @Autowired RenterRepository renterRepo;
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
@@ -177,6 +184,23 @@ class MoveOutCaseIT extends AbstractPostgresIT {
     private static void as(UUID user, String role) {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 user.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    /** A property manager assigned to the fixtures' building. */
+    private UUID assignedManager() {
+        User pm = new User();
+        pm.setEmail("pm-" + UUID.randomUUID() + "@example.com");
+        pm.setName("Test Manager");
+        pm.setRole(UserRole.PROPERTY_MANAGER);
+        pm.setStatus(UserStatus.ACTIVE);
+        pm.setPasswordHash("x");
+        pm.setTenantId(fixtures.tenantId());
+        UUID userId = userRepo.save(pm).getId();
+        UserPropertyAssignment a = new UserPropertyAssignment();
+        a.setUserId(userId);
+        a.setPropertyId(fixtures.property().getId());
+        assignmentRepo.save(a);
+        return userId;
     }
 
     private static MoveOutCaseRequest normal(LocalDate notice) {
@@ -280,7 +304,7 @@ class MoveOutCaseIT extends AbstractPostgresIT {
         settings.update(new MoveOutSettingsDTO(null, null, null, null, new BigDecimal("250"), null));
 
         MoveOutCaseDTO a = cases.preview(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
-        assertThat(a.monthlyRent()).as("36,000 ÷ 12").isEqualByComparingTo("3000");
+        assertThat(a.monthlyRent()).as("day rate 98.630137 × 365 ÷ 12").isEqualByComparingTo("3000");
         assertThat(a.penaltyMonths()).isEqualTo(1);
         assertThat(a.standardPenalty()).isEqualByComparingTo("3000");
         assertThat(a.daysNotified()).as("days informed: 1 Sep to 30 Sep").isEqualTo(29);
@@ -432,6 +456,165 @@ class MoveOutCaseIT extends AbstractPostgresIT {
     }
 
     @Test
+    void whoeverDraftedTheFiguresCannotApproveThemEvenIfSomeoneElseSubmitted() {
+        UUID leaseId = contract();
+        as(accountant, "ACCOUNTANT");
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("100"),
+                "Long-standing tenant", null, null));
+        as(requester, "TENANT_ADMIN");
+        cases.submit(c.id());
+        as(accountant, "ACCOUNTANT");
+        assertThatThrownBy(() -> cases.approve(c.id()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.approverIsRequester");
+        // A third person in accounts may.
+        as(UUID.randomUUID(), "ACCOUNTANT");
+        assertThat(cases.approve(c.id()).status()).isEqualTo(MoveOutCaseStatus.APPROVED);
+    }
+
+    @Test
+    void whoeverLastChangedTheFiguresCannotApproveThem() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        as(accountant, "ACCOUNTANT");
+        MoveOutCaseDTO edited = cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("1"),
+                "Waived", null, null));
+        assertThat(edited.lastEditedBy()).isEqualTo(accountant);
+        as(requester, "TENANT_ADMIN");
+        cases.submit(c.id());
+        as(accountant, "ACCOUNTANT");
+        assertThatThrownBy(() -> cases.approve(c.id()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.approverIsRequester");
+    }
+
+    @Test
+    void aSubmittedCaseIsWithdrawnOnlyByAccountsOtherThanTheSubmitterWithAReason() {
+        UUID leaseId = contract();
+        UUID manager = assignedManager();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, normal(END.minusDays(50)));
+        cases.submit(c.id());
+        // The submitter, even as an admin, cannot pull back what they sent.
+        assertThatThrownBy(() -> cases.cancel(c.id(), "changed my mind"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.deciderIsSubmitter");
+        // A requester-only role cannot withdraw a submitted case, even on its own building.
+        as(manager, "PROPERTY_MANAGER");
+        assertThatThrownBy(() -> cases.cancel(c.id(), "tenant stays"))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(nocCodes(leaseId)).contains("MOVE_OUT_CASE_OPEN");
+        // Accounts may.
+        as(accountant, "ACCOUNTANT");
+        MoveOutCaseDTO gone = cases.cancel(c.id(), "Tenant renewed");
+        assertThat(gone.status()).isEqualTo(MoveOutCaseStatus.CANCELLED);
+        assertThat(gone.cancelReason()).isEqualTo("Tenant renewed");
+        assertThat(gone.cancelledBy()).isEqualTo(accountant);
+    }
+
+    @Test
+    void aCancelNeedsAReason() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, normal(END.minusDays(50)));
+        assertThatThrownBy(() -> cases.cancel(c.id(), " "))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.reasonRequired");
+        assertThat(cases.cancel(c.id(), "Recorded on the wrong contract").status())
+                .isEqualTo(MoveOutCaseStatus.CANCELLED);
+    }
+
+    @Test
+    void aClearanceDocumentOfAnApprovedCaseCannotBeDeleted() throws Exception {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, normal(END.minusDays(70)));
+        cases.uploadDocument(c.id(), ClearanceDocumentKind.OTHER, "Draft scan",
+                new MockMultipartFile("file", "draft.pdf", "application/pdf", "%PDF-1.4 a".getBytes()));
+        MoveOutCaseDTO two = cases.uploadDocument(c.id(), ClearanceDocumentKind.DEWA_CLEARANCE, "DEWA letter",
+                new MockMultipartFile("file", "dewa.pdf", "application/pdf", "%PDF-1.4 b".getBytes()));
+        // While the case is open, a wrong upload can go.
+        attachmentService.deleteAttachment(two.documents().get(0).id());
+        cases.submit(c.id());
+        as(accountant, "ACCOUNTANT");
+        MoveOutCaseDTO approved = cases.approve(c.id());
+        UUID kept = approved.documents().get(0).id();
+        assertThatThrownBy(() -> attachmentService.deleteAttachment(kept))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.documentLocked");
+    }
+
+    @Test
+    void noCaseOnAContractWhoseSettlementIsFinal() {
+        UUID leaseId = contract();
+        fixtures.asTenantAdmin();
+        recognition.runTo(LocalDate.of(2026, 8, 31), false);
+        termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Early move-out"), null);
+        recognition.runForEndedLease(leaseId, SETTLED_ON);
+        // A damage charge the deposit does not cover: the tenant still owes, the contract stays open.
+        SaveSettlementDTO damage = new SaveSettlementDTO();
+        SaveSettlementDTO.DeductionItemDTO item = new SaveSettlementDTO.DeductionItemDTO();
+        item.setType(LineItemType.DEDUCTION);
+        item.setCategory(DeductionCategory.PROPERTY_DAMAGE);
+        item.setDescription("property damage");
+        item.setAmount(new BigDecimal("50000"));
+        damage.setDeductions(List.of(item));
+        settlement.saveDraft(leaseId, damage, null);
+        SettlementStatementDTO st = settlement.statement(leaseId);
+        settlement.finalizeSettlement(leaseId, new FinalizeSettlementRequest(SETTLED_ON, null, true, st.netRefund()), null);
+        LeaseStatus status = tx.execute(x -> leaseRepo.findById(leaseId).orElseThrow().getStatus());
+        assertThat(status).isEqualTo(LeaseStatus.TERMINATED);
+
+        as(requester, "TENANT_ADMIN");
+        assertThatThrownBy(() -> cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null)))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.settled");
+    }
+
+    @Test
+    void theSubmitterCannotSendBackTheirOwnCase() {
+        UUID leaseId = contract();
+        as(accountant, "ACCOUNTANT");
+        MoveOutCaseDTO c = cases.create(leaseId, normal(END.minusDays(50)));
+        cases.submit(c.id());
+        assertThatThrownBy(() -> cases.reject(c.id(), "own"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.deciderIsSubmitter");
+    }
+
+    @Test
+    void approvalRefusesFiguresThatChangedSinceTheCaseWasSaved() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        assertThat(c.standardPullout()).isEqualByComparingTo("0");
+        cases.submit(c.id());
+        // The organisation sets a pull-out fee after the case was saved.
+        settings.update(new MoveOutSettingsDTO(null, null, null, null, new BigDecimal("250"), null));
+        as(accountant, "ACCOUNTANT");
+        assertThatThrownBy(() -> cases.approve(c.id()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.figuresChanged");
+        // Sent back, saved again, the fresh figure is approved.
+        cases.reject(c.id(), "Figures changed");
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO again = cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        assertThat(again.standardPullout()).isEqualByComparingTo("500");
+        cases.submit(c.id());
+        as(accountant, "ACCOUNTANT");
+        assertThat(cases.approve(c.id()).status()).isEqualTo(MoveOutCaseStatus.APPROVED);
+    }
+
+    @Test
     void thePenaltyPostsOnlyAfterAccountsApproveAndTheSettlementIsFinalised() {
         UUID leaseId = contract();
         as(requester, "TENANT_ADMIN");
@@ -565,7 +748,7 @@ class MoveOutCaseIT extends AbstractPostgresIT {
         assertThat(settlement.buildSettlementResponse(leaseId).getDeductions()).isEmpty();
 
         as(requester, "TENANT_ADMIN");
-        assertThat(cases.cancel(c.id()).status()).isEqualTo(MoveOutCaseStatus.CANCELLED);
+        assertThat(cases.cancel(c.id(), "Tenant renewed instead").status()).isEqualTo(MoveOutCaseStatus.CANCELLED);
         // A cancelled case leaves the contract free for a new one.
         assertThat(cases.create(leaseId, normal(END.minusDays(70))).status()).isEqualTo(MoveOutCaseStatus.DRAFT);
     }

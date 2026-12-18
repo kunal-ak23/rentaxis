@@ -7572,7 +7572,8 @@
     "sendBack": "Send back",
     "reopen": "Reopen",
     "cancelCase": "Cancel case",
-    "otherApprover": "You submitted this case; someone else in accounts must approve it.",
+    "otherApprover": "You recorded, changed or submitted this case; someone else in accounts must approve it.",
+    "cancelReason": "Why is the case cancelled?",
     "statuses": {
       "DRAFT": "Draft",
       "SUBMITTED": "Awaiting accounts",
@@ -7582,7 +7583,7 @@
     },
     "errors": {
       "reasonRequired": "The figure differs from the standard: give the reason.",
-      "approverIsRequester": "You submitted this case, so someone else in accounts must approve it.",
+      "approverIsRequester": "You recorded, changed or submitted this case, so someone else in accounts must approve it.",
       "alreadyOpen": "This contract already has a move-out case.",
       "documentsMissing": "Upload the DEWA, gas and inspection documents first.",
       "noticeInFuture": "The notice date cannot be in the future.",
@@ -7595,7 +7596,11 @@
       "incomplete": "Enter the type, notice date, channel and requested move-out date.",
       "negative": "A penalty or charge cannot be negative.",
       "moveOutSettled": "The settlement is already finalised.",
-      "moveOutPending": "A move-out case is waiting for accounts approval."
+      "moveOutPending": "A move-out case is waiting for accounts approval.",
+      "deciderIsSubmitter": "You submitted this case, so someone else in accounts must decide on it.",
+      "figuresChanged": "The standard figures have changed since this case was saved. Open it and save it again.",
+      "settled": "The contract’s settlement is already finalised.",
+      "documentLocked": "This document belongs to an approved move-out case and cannot be deleted."
     },
     "settings": {
       "title": "Move-out rules",

@@ -30,6 +30,8 @@ const moveOutCase = (over: Partial<MoveOutCase> = {}): MoveOutCase => ({
     submittedBy: "maker", submittedByName: "Maya", submittedAt: null,
     approvedBy: null, approvedByName: null, approvedAt: null,
     rejectedBy: null, rejectedByName: null, rejectedAt: null, rejectionReason: null,
+    lastEditedBy: "maker", lastEditedByName: "Maya",
+    cancelledBy: null, cancelledByName: null, cancelledAt: null, cancelReason: null,
     ...over,
 });
 
@@ -92,6 +94,41 @@ describe("move-out panel", () => {
         renderIt("PROPERTY_MANAGER", "checker");
         await screen.findByTestId("moveout-case");
         expect(screen.queryByTestId("moveout-approve")).toBeNull();
+    });
+
+    it("whoever drafted or last changed the figures cannot approve, even if someone else submitted", async () => {
+        current = moveOutCase({ createdBy: "drafter", lastEditedBy: "editor", submittedBy: "maker" });
+        renderIt("ACCOUNTANT", "drafter");
+        expect(await screen.findByTestId("moveout-other-approver")).toBeInTheDocument();
+        expect(screen.queryByTestId("moveout-approve")).toBeNull();
+        cleanup();
+        renderIt("ACCOUNTANT", "editor");
+        expect(await screen.findByTestId("moveout-other-approver")).toBeInTheDocument();
+        expect(screen.queryByTestId("moveout-approve")).toBeNull();
+    });
+
+    it("a submitted case is withdrawn only by accounts, with a reason", async () => {
+        renderIt("PROPERTY_MANAGER", "checker");
+        await screen.findByTestId("moveout-case");
+        expect(screen.queryByTestId("moveout-cancel")).toBeNull();
+        cleanup();
+        renderIt("ACCOUNTANT", "maker");
+        await screen.findByTestId("moveout-case");
+        expect(screen.queryByTestId("moveout-cancel")).toBeNull();
+        cleanup();
+        renderIt("ACCOUNTANT", "checker");
+        fireEvent.click(await screen.findByTestId("moveout-cancel"));
+        expect(screen.getByTestId("moveout-cancel-confirm")).toBeDisabled();
+        fireEvent.change(screen.getByTestId("moveout-cancel-reason"), { target: { value: "Tenant renewed" } });
+        fireEvent.click(screen.getByTestId("moveout-cancel-confirm"));
+        await waitFor(() => expect(posts.find(p => p.url === "/api/proxy/v1/move-out-cases/c1/cancel")?.body)
+            .toEqual({ note: "Tenant renewed" }));
+    });
+
+    it("a requester cancels their own draft", async () => {
+        current = moveOutCase({ status: "DRAFT", submittedBy: null });
+        renderIt("PROPERTY_MANAGER", "maker");
+        expect(await screen.findByTestId("moveout-cancel")).toBeInTheDocument();
     });
 
     it("a changed figure needs a reason before it saves", async () => {

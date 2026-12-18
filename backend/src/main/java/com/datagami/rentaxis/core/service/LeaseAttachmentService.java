@@ -164,8 +164,19 @@ public class LeaseAttachmentService {
         if (!leaseAccessPolicy.canManage(attachment.getLease())) {
             throw new NotFoundException("Attachment not found");
         }
+        // Vacating SOP: an approved move-out case keeps the clearance documents it was approved on.
+        if (attachment.getMoveOutCaseId() != null && moveOutCases != null && moveOutCases.findById(attachment.getMoveOutCaseId())
+                .map(c -> c.getStatus() == com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.APPROVED)
+                .orElse(false)) {
+            throw new com.datagami.rentaxis.api.exception.BusinessRuleViolationException("This clearance document"
+                    + " belongs to an approved move-out case and cannot be deleted. Reopen the case first.",
+                    "moveOut.documentLocked", java.util.Map.of());
+        }
         attachmentRepository.delete(attachment);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.MoveOutCaseRepository moveOutCases;
 
     // Reuse the existing download helper pattern
     private byte[] downloadFromAzure(String blobUrl) {

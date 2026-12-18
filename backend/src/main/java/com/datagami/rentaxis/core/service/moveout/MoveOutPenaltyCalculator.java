@@ -19,8 +19,8 @@ import java.time.temporal.ChronoUnit;
  *       HALF_UP like every other per-day charge (the holdover's overstay).</li>
  *   <li><b>Early termination.</b> Days informed = requested move-out − notice date.
  *       Option A or B: that many months' rent (defaults 1 and 2), at the contract's
- *       monthly figure ({@code LeaseService.monthlyRentOf}: contract rent ÷ months in
- *       the term, so a one-year contract's annual rent ÷ 12). Plus the cheque pull-out
+ *       monthly figure ({@link #monthlyFromDayRate}: the day rate × 365 ÷ 12, from the
+ *       same rent line as the normal vacating's day rate). Plus the cheque pull-out
  *       charge: the organisation's fee × the post-dated cheques handed back.</li>
  * </ul>
  */
@@ -58,6 +58,16 @@ public final class MoveOutPenaltyCalculator {
         BigDecimal pullout = nz(pulloutFeeEach).multiply(BigDecimal.valueOf(Math.max(0, pdcsReturned)))
                 .setScale(2, RoundingMode.HALF_UP);
         return new Standard(days, basis, null, months, penalty, pullout);
+    }
+
+    /**
+     * One month's rent for the early-termination options, from the per-day rule: the day
+     * rate (rent ÷ term days) × 365 ÷ 12, rounded HALF_UP to fils. A contract of any length
+     * gets the same month; rent ÷ whole months would overstate a short or irregular term.
+     */
+    public static BigDecimal monthlyFromDayRate(BigDecimal dayRate) {
+        if (dayRate == null) return null;
+        return dayRate.multiply(BigDecimal.valueOf(365)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
     }
 
     private static BigDecimal nz(BigDecimal v) {

@@ -57,6 +57,8 @@ export type MoveOutCase = {
   submittedBy: string | null; submittedByName: string | null; submittedAt: string | null;
   approvedBy: string | null; approvedByName: string | null; approvedAt: string | null;
   rejectedBy: string | null; rejectedByName: string | null; rejectedAt: string | null; rejectionReason: string | null;
+  lastEditedBy: string | null; lastEditedByName: string | null;
+  cancelledBy: string | null; cancelledByName: string | null; cancelledAt: string | null; cancelReason: string | null;
 };
 
 export type MoveOutSettings = {
@@ -83,7 +85,7 @@ export const moveOutApi = {
   approve: (id: string) => apiSend<MoveOutCase>("POST", `/move-out-cases/${id}/approve`),
   reject: (id: string, note: string) => apiSend<MoveOutCase>("POST", `/move-out-cases/${id}/reject`, { note }),
   reopen: (id: string) => apiSend<MoveOutCase>("POST", `/move-out-cases/${id}/reopen`),
-  cancel: (id: string) => apiSend<MoveOutCase>("POST", `/move-out-cases/${id}/cancel`),
+  cancel: (id: string, note: string) => apiSend<MoveOutCase>("POST", `/move-out-cases/${id}/cancel`, { note }),
   /** No Content-Type: the browser writes the multipart boundary. */
   upload: async (id: string, kind: ClearanceDocumentKind, file: File, name?: string) => {
     const fd = new FormData();

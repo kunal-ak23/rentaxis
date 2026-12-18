@@ -166,6 +166,25 @@ public class MoveOutCase extends BaseTenantEntity {
     @Column(name = "rejection_reason", columnDefinition = "text")
     private String rejectionReason;
 
+    /** The last person who set the case's answers (create or update); may not approve it. */
+    @Column(name = "last_edited_by")
+    private UUID lastEditedBy;
+
+    @Column(name = "last_edited_by_name")
+    private String lastEditedByName;
+
+    @Column(name = "cancelled_by")
+    private UUID cancelledBy;
+
+    @Column(name = "cancelled_by_name")
+    private String cancelledByName;
+
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
+    @Column(name = "cancel_reason", columnDefinition = "text")
+    private String cancelReason;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
