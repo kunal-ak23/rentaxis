@@ -43,6 +43,9 @@ class DashboardControllerMonthlyTest {
     /** The controller's second service (portfolio tiles); unused here. */
     @MockitoBean
     private com.datagami.rentaxis.core.service.PortfolioDashboardService portfolioDashboardService;
+    /** Home's tabs (Brief, Leasing & renewals, Cheque returns); unused here. */
+    @MockitoBean
+    private com.datagami.rentaxis.core.service.HomeTabsService homeTabsService;
     @MockitoBean
     private ApiSecurityFilter apiSecurityFilter;
     @MockitoBean
