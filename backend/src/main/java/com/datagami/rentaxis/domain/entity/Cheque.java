@@ -327,6 +327,23 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "status_changed_at")
     private Instant statusChangedAt;
 
+    /**
+     * Changeset 231: where the chase of a returned cheque stands, and who set it when (the full history is in
+     * {@code cheque_follow_ups}). Null until someone sets one; only a cheque that has bounced takes one.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "follow_up_status", length = 30)
+    private com.datagami.rentaxis.domain.entity.enums.ChequeFollowUpStatus followUpStatus;
+
+    @Column(name = "follow_up_at")
+    private Instant followUpAt;
+
+    @Column(name = "follow_up_by")
+    private UUID followUpBy;
+
+    @Column(name = "follow_up_by_name", length = 255)
+    private String followUpByName;
+
     @Column(name = "pdr_journal_id")
     private UUID pdrJournalId;
 

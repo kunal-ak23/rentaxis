@@ -124,7 +124,10 @@ public final class ChequeMapper {
                 c.getWithdrawalReason(),
                 c.getDraweeAccountNo(),
                 c.getRoutingNumber(),
-                c.awaitsMicr());
+                c.awaitsMicr(),
+                c.getFollowUpStatus(),
+                c.getFollowUpAt(),
+                c.getFollowUpByName());
     }
 
     private static <T, R> R nullSafe(T source, Function<T, R> get) {

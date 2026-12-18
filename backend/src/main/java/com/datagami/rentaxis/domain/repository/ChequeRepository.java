@@ -764,6 +764,34 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
         """)
     List<Cheque> findOwedCandidatesAt(@Param("propertyId") UUID propertyId, @Param("at") LocalDate at);
 
+    /**
+     * Home's cheque returns (Dec 2026): every cheque returned on or before {@code at} (its bounce day, or the day an
+     * imported cheque was recorded as returned), whatever became of it since, on a contract past signature, in the
+     * caller's organisation and properties. The fetch joins load what {@link
+     * com.datagami.rentaxis.core.service.cheque.BounceHistory} and {@link
+     * com.datagami.rentaxis.core.service.cheque.BouncedDebt} read (the replacement, the lease's unit and property).
+     * {@code propertyIds} must not be empty (callers pass a sentinel when unrestricted).
+     */
+    @Query("""
+        select c from Cheque c
+          join fetch c.lease l
+          left join fetch l.unit lu left join fetch lu.property
+          left join fetch c.replacedBy
+          left join fetch c.property
+        where (:allTenants = true or c.tenantId = :tenantId)
+          and ((c.bouncedAt is not null and c.bouncedAt <= :at)
+               or (c.bouncedAt is null and c.importedBouncedOn is not null and c.importedBouncedOn <= :at))
+          and c.status <> com.datagami.rentaxis.domain.entity.enums.ChequeStatus.DRAFT
+          and l.status not in (com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT,
+                               com.datagami.rentaxis.domain.entity.enums.LeaseStatus.PENDING_SIGNATURE)
+          and (:unrestricted = true or c.property.id in :propertyIds)
+        """)
+    List<Cheque> findReturnedOnOrBefore(@Param("tenantId") UUID tenantId,
+                                        @Param("allTenants") boolean allTenants,
+                                        @Param("at") LocalDate at,
+                                        @Param("unrestricted") boolean unrestricted,
+                                        @Param("propertyIds") Collection<UUID> propertyIds);
+
     /** PR #399 R1-P1: the successor lease's copies of transferred rows (when the transfer happened). */
     List<Cheque> findByTransferredFromIdIn(Collection<UUID> sourceIds);
 

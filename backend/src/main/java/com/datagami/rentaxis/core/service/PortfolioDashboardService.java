@@ -147,11 +147,20 @@ public class PortfolioDashboardService {
      */
     @Transactional(readOnly = true)
     public DashboardVacancyDTO vacancy() {
+        return vacancyOn(LocalDate.now());
+    }
+
+    /**
+     * {@link #vacancy()} with occupancy as of {@code day} (Home's Brief compares today with the first of the month).
+     * The units are today's: a unit carries no date it was set up, so one added since counts on both days.
+     */
+    @Transactional(readOnly = true)
+    public DashboardVacancyDTO vacancyOn(LocalDate day) {
         DashboardService.Scope scope = DashboardService.Scope.of(leaseAccessPolicy);
         if (scope.blocked()) {
             return new DashboardVacancyDTO(0, 0, 0, 0, 0, 0.0, List.of());
         }
-        Map<UUID, PortfolioPropertyDTO> byId = occupancy(scope, Search.tenantOrSuperAdmin(), LocalDate.now());
+        Map<UUID, PortfolioPropertyDTO> byId = occupancy(scope, Search.tenantOrSuperAdmin(), day);
         int total = 0, occupied = 0, vacant = 0, reserved = 0, maintenance = 0;
         List<DashboardVacancyDTO.Building> buildings = new ArrayList<>();
         for (PortfolioPropertyDTO p : byId.values()) {

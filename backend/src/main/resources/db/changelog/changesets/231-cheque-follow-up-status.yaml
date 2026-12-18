@@ -1,0 +1,47 @@
+# Home dashboard, three tabs (client meeting, 16 Dec 2026): a returned cheque's follow-up
+# status, set by staff on the Returned view: PENDING_FOLLOW_UP, IN_PROGRESS, PROMISE_TO_PAY,
+# LEGAL_NOTICE, LEGAL_CASE or RESOLVED; null until someone sets one. The Brief's "legal cases"
+# are the open returns at LEGAL_NOTICE or LEGAL_CASE, and a building's cheque-return status is
+# the most urgent one among its open returns. The row keeps the current status with who set it
+# and when; cheque_follow_ups keeps every change (append-only), so the history is auditable.
+databaseChangeLog:
+  - changeSet:
+      id: 231-cheque-follow-up-status
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column: { name: follow_up_status, type: varchar(30) }
+              - column: { name: follow_up_at, type: timestamptz }
+              - column: { name: follow_up_by, type: uuid }
+              - column: { name: follow_up_by_name, type: varchar(255) }
+        - sql:
+            sql: >-
+              alter table cheques add constraint ck_cheques_follow_up_status check (follow_up_status is null
+              or follow_up_status in ('PENDING_FOLLOW_UP', 'IN_PROGRESS', 'PROMISE_TO_PAY', 'LEGAL_NOTICE',
+              'LEGAL_CASE', 'RESOLVED'))
+        - createTable:
+            tableName: cheque_follow_ups
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: cheque_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_cheque_follow_ups_cheque, references: cheques(id) } }
+              - column: { name: status, type: varchar(30) }
+              - column: { name: note, type: varchar(500) }
+              - column: { name: set_by, type: uuid }
+              - column: { name: set_by_name, type: varchar(255) }
+              - column: { name: set_at, type: timestamptz, constraints: { nullable: false } }
+        - createIndex:
+            tableName: cheque_follow_ups
+            indexName: idx_cheque_follow_ups_cheque
+            columns:
+              - column: { name: cheque_id }
+              - column: { name: set_at }
+      rollback:
+        - dropTable: { tableName: cheque_follow_ups }
+        - sql: { sql: alter table cheques drop constraint ck_cheques_follow_up_status }
+        - dropColumn: { tableName: cheques, columnName: follow_up_by_name }
+        - dropColumn: { tableName: cheques, columnName: follow_up_by }
+        - dropColumn: { tableName: cheques, columnName: follow_up_at }
+        - dropColumn: { tableName: cheques, columnName: follow_up_status }
