@@ -272,7 +272,7 @@ public class AiImportFormatService {
         try {
             wb = WorkbookGuard.open(xlsx);
         } catch (BusinessRuleViolationException e) {
-            throw AiFormatException.badFile(e.getMessage());
+            throw AiFormatException.badFile(e.getMessage(), e.getCode());
         }
         try (wb) {
             return importService.validateAll(wb);

@@ -34,7 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 18 Dec 2026: a client ran a building's file through "Let AI format it" (95 units, 60
  * renters, 56 contracts, 320 cheques, hundreds of highlighted cells) and uploaded the
  * workbook it gave back. The upload refused it as a zip bomb. Deleting the cell comments
- * the formatter had put on every highlighted cell made it upload.
+ * the formatter had put on every highlighted cell made it upload. The formatter no longer
+ * writes them; the guard's ratio is unchanged (PR #561 review).
  *
  * <p>This is that workbook at that size, written by the real {@link TemplateWorkbookWriter}
  * on the live cut-over template, uploaded through the same door the screen uses
@@ -106,11 +107,13 @@ class FormattedWorkbookUploadIT extends AbstractPostgresIT {
 
     /**
      * The workbook an older "Let AI format it" download is (a comment on every highlighted
-     * cell, as the client uploaded it): it uploads too. Refused before 18 Dec 2026 —
-     * vmlDrawing3.vml (the Cheques sheet's 320 comments) packed to 0.032 against 0.05.
+     * cell, as the client uploaded it). Its comment drawing (vmlDrawing3.vml, the Cheques
+     * sheet's 320 comments) packs to 0.03, under the 0.05 ratio, and the ratio is not relaxed
+     * for comments (PR #561 review): it is refused, but with the coded sentence that tells
+     * the user to remove the comments, which is what made the client's file upload.
      */
     @Test
-    void theOlderDownloadWithACommentOnEveryHighlightedCellUploadsAndPreviews() throws Exception {
+    void theOlderDownloadWithACommentOnEveryHighlightedCellIsRefusedWithAdvice() throws Exception {
         byte[] template = templates.generateCutOverTemplate();
         TemplateSchema schema = TemplateSchema.fromTemplate(template);
         FormattedOutput output = clientSizedOutput(schema);
@@ -119,7 +122,7 @@ class FormattedWorkbookUploadIT extends AbstractPostgresIT {
         System.out.println("AI-format older download: " + formatted.length + " bytes; tightest parts:\n"
                 + tightestParts(formatted));
 
-        assertPreviewsInFull(preview(formatted));
+        assertRefusedWithAdvice(preview(formatted));
     }
 
     /** A zip bomb through the same door: one file-level row, coded, that says what to do. */
@@ -133,7 +136,21 @@ class FormattedWorkbookUploadIT extends AbstractPostgresIT {
             zip.closeEntry();
         }
 
-        ImportPlan.Preview plan = preview(out.toByteArray());
+        assertRefusedWithAdvice(preview(out.toByteArray()));
+    }
+
+    /**
+     * PR #561 review B1, through the upload: a sheet hidden from the JDK-read pre-scan behind
+     * a first entry whose data descriptor has 8-byte sizes is still refused, by POI's ratio.
+     */
+    @Test
+    void aPartHiddenBehindADataDescriptorIsRefusedWithTheCodedSentence() throws Exception {
+        byte[] bytes = com.datagami.rentaxis.core.service.WorkbookGuardTest.desynced("xl/worksheets/sheet1.xml",
+                com.datagami.rentaxis.core.service.WorkbookGuardTest.noteLikeXml(4L * 1024 * 1024));
+        assertRefusedWithAdvice(preview(bytes));
+    }
+
+    private static void assertRefusedWithAdvice(ImportPlan.Preview plan) {
         assertThat(plan.errors()).singleElement().satisfies(e -> {
             assertThat(e.getCode()).isEqualTo(com.datagami.rentaxis.core.service.WorkbookGuard.UNREADABLE_CODE);
             assertThat(e.getMessage()).isEqualTo(com.datagami.rentaxis.core.service.WorkbookGuard.UNREADABLE)

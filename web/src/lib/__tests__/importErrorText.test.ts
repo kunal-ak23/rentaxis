@@ -25,7 +25,7 @@ describe("importErrorText (break-it R3 data3 F4)", () => {
 
     it("says what to do with a workbook the upload could not read safely (18 Dec 2026)", () => {
         // WorkbookGuard.UNREADABLE: the server's English, word for word, is the catalog's.
-        const message = "This workbook could not be read safely. Remove the cell comments (notes), save it again as .xlsx and upload it again.";
+        const message = "This workbook could not be read safely. If it has many cell comments (notes), remove them; then save it again as .xlsx and upload it again.";
         const e = { message, code: "import.workbookUnreadable" };
         expect(importErrorText(tEn, e)).toBe(message);
         expect(importErrorText(tAr, e)).toMatch(/[؀-ۿ]/);

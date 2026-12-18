@@ -31,30 +31,12 @@ import java.util.zip.ZipInputStream;
  * a hundredfold expansion, which turns a 10 MB upload into a gigabyte of heap,
  * and nothing at all caps how many rows a sheet may claim.</p>
  *
- * <p><b>Two ratios, because cell notes are not data.</b> POI's ratio is one number
- * for every part of the archive. Until 18 Dec 2026 it was 0.05 here, and that
- * refused honest workbooks: the comments and VML drawing parts Excel writes for
- * cell notes repeat the same shape markup for every note and pack to about 0.03
- * (a workbook with a few hundred notes on one sheet — the "Let AI format it"
- * download of a 56-contract building — was refused as a zip bomb; deleting the
- * notes made it upload). So the archive is read once here, before POI sees it,
- * every part inflated into nothing and counted:</p>
+ * <p><b>The limits, and why each one is where it is.</b></p>
  * <ul>
- *   <li>{@link #STRICT_INFLATE_RATIO} 0.05 for every part except cell notes — the
- *       sheets, the shared strings, the styles: what a text bomb inflates, held
- *       exactly where it was;</li>
- *   <li>{@link #MIN_INFLATE_RATIO} 0.01 (POI's own default) for the cell-note parts
- *       ({@code xl/comments*.xml}, {@code xl/drawings/vmlDrawing*.vml},
- *       {@code xl/threadedComments/*.xml}), and as POI's process-wide floor;</li>
- *   <li>{@link #MAX_UNPACKED_BYTES} 256 MB for all parts together, so the looser
- *       ratio on note parts cannot add up to the gigabyte above: a 10 MB upload is
- *       bounded about where the single 0.05 ratio bounded it (~200 MB).</li>
- * </ul>
- * <p>A part smaller than {@link #RATIO_GRACE_BYTES} is not judged by ratio, as POI
- * does not judge it: tiny XML packs absurdly well and costs nothing.</p>
- *
- * <p><b>The other limits, and why each one is where it is.</b></p>
- * <ul>
+ *   <li>{@link #MIN_INFLATE_RATIO} 0.05 — five times stricter than POI's default.
+ *       A 10 MB upload can now expand to about 200 MB rather than about 1 GB.
+ *       It is a ratio rather than a size so that an honest, highly repetitive
+ *       workbook is judged on the same scale as a hostile one.</li>
  *   <li>{@link #MAX_ENTRY_BYTES} 64 MB — no single part of the archive (a sheet's
  *       XML, the shared-string table) can be larger than this. A cut-over workbook
  *       of a thousand contracts is a few megabytes.</li>
@@ -68,9 +50,17 @@ import java.util.zip.ZipInputStream;
  *       saying so beats iterating it.</li>
  * </ul>
  *
- * <p>A workbook refused for its size or packing, or one POI cannot open, is one
- * coded refusal ({@link #UNREADABLE_CODE}) with a sentence that says what to do;
- * what POI said, and which part tripped which limit, goes to the log.</p>
+ * <p><b>Cell notes count against the ratio too</b> (18 Dec 2026). The comments and
+ * VML drawing parts Excel writes for cell notes repeat the same markup for every
+ * note and pack to about 0.03, so a workbook with a few hundred notes on one sheet is
+ * refused here. That is deliberate: the ratio is not relaxed for them, since the part
+ * name is the file author's choice and a lower ratio on any part reopens the heap
+ * this class exists to protect. "Let AI format it" no longer writes notes, and the
+ * refusal says what to do: remove the notes, save again, upload again.</p>
+ *
+ * <p>Every refusal of a file POI could not open — a limit above, a truncated or
+ * malformed archive — is one coded sentence ({@link #UNREADABLE_CODE}), translated
+ * by the screen; what POI said goes to the log, never to the user.</p>
  *
  * <p>Macro-enabled and encrypted workbooks are refused outright: neither is
  * something an import needs, and both are ways of handing the server a file it
@@ -78,17 +68,8 @@ import java.util.zip.ZipInputStream;
  */
 public final class WorkbookGuard {
 
-    /**
-     * POI's own default, and the floor for every part: what a cell-note part (comments,
-     * VML drawing) may pack to. See the class comment for why notes get their own ratio.
-     */
-    public static final double MIN_INFLATE_RATIO = 0.01;
-    /** Every other part: a 10 MB upload of sheets may expand to ~200 MB, not ~1 GB. */
-    public static final double STRICT_INFLATE_RATIO = 0.05;
-    /** Below this a part is not judged by ratio (POI's own grace size). */
-    public static final long RATIO_GRACE_BYTES = 100L * 1024;
-    /** All parts together, unpacked. */
-    public static final long MAX_UNPACKED_BYTES = 256L * 1024 * 1024;
+    /** Stricter than POI's 0.01 default: a 10 MB upload may expand to ~200 MB, not ~1 GB. */
+    public static final double MIN_INFLATE_RATIO = 0.05;
 
     public static final long MAX_ENTRY_BYTES = 64L * 1024 * 1024;
     public static final long MAX_TEXT_BYTES = 32L * 1024 * 1024;
@@ -110,12 +91,8 @@ public final class WorkbookGuard {
 
     /** The code a client translates {@link #UNREADABLE} by. */
     public static final String UNREADABLE_CODE = "import.workbookUnreadable";
-    public static final String UNREADABLE = "This workbook could not be read safely. Remove the cell comments (notes),"
-            + " save it again as .xlsx and upload it again.";
-
-    /** The parts Excel writes for cell notes: legacy comments, their VML shapes, threaded comments. */
-    private static final java.util.regex.Pattern NOTE_PART = java.util.regex.Pattern.compile(
-            "xl/(comments\\d*\\.xml|drawings/vmldrawing\\d*\\.vml|threadedcomments/[^/]+\\.xml)");
+    public static final String UNREADABLE = "This workbook could not be read safely. If it has many cell comments"
+            + " (notes), remove them; then save it again as .xlsx and upload it again.";
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WorkbookGuard.class);
 
@@ -168,17 +145,17 @@ public final class WorkbookGuard {
             throw new BusinessRuleViolationException(
                     "Only .xlsx workbooks are supported; this file is not one");
         }
-        scanArchive(bytes);
+        refuseMacrosAndEncryption(bytes);
 
         Workbook workbook;
         try {
             workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes));
         } catch (IOException | RuntimeException e) {
             // POI's own limits land here — an over-inflating entry, an entry past
-            // MAX_ENTRY_BYTES, a truncated archive. One sentence, never a stack trace,
-            // and never POI's "Zip bomb detected": the detail goes to the log.
+            // MAX_ENTRY_BYTES, a truncated archive. One coded sentence, never a stack
+            // trace and never POI's "Zip bomb detected": that goes to the log.
             log.warn("Workbook refused by POI: {}", rootMessage(e));
-            throw unreadable();
+            throw new BusinessRuleViolationException(UNREADABLE, UNREADABLE_CODE, null);
         }
 
         try {
@@ -192,19 +169,13 @@ public final class WorkbookGuard {
 
     /**
      * Neither a macro nor an encrypted package belongs in an import, and both are
-     * ways of handing the parser something it was not asked to understand. And no
-     * part may unpack past {@link #MAX_ENTRY_BYTES}, all of them past
-     * {@link #MAX_UNPACKED_BYTES}, or pack tighter than its ratio (see the class
-     * comment).
+     * ways of handing the parser something it was not asked to understand.
      *
-     * <p>Read from the archive's local headers and inflated into nothing rather than
-     * by opening the workbook, so it is decided before POI allocates anything.</p>
+     * <p>Read from the archive's local headers rather than by opening the workbook,
+     * so it is decided before POI allocates anything.</p>
      */
-    private static void scanArchive(byte[] bytes) {
-        CountingInputStream counted = new CountingInputStream(new ByteArrayInputStream(bytes));
-        try (ZipInputStream zip = new ZipInputStream(counted)) {
-            byte[] buf = new byte[64 * 1024];
-            long total = 0;
+    private static void refuseMacrosAndEncryption(byte[] bytes) {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             ZipEntry entry;
             int entries = 0;
             while ((entry = zip.getNextEntry()) != null) {
@@ -221,63 +192,9 @@ public final class WorkbookGuard {
                     throw new BusinessRuleViolationException(
                             "This workbook is password-protected; remove the protection and upload again");
                 }
-                double minRatio = NOTE_PART.matcher(name).matches() ? MIN_INFLATE_RATIO : STRICT_INFLATE_RATIO;
-                long packedAtStart = counted.count;
-                long unpacked = 0;
-                int n;
-                while ((n = zip.read(buf)) > 0) {
-                    unpacked += n;
-                    total += n;
-                    if (unpacked > MAX_ENTRY_BYTES || total > MAX_UNPACKED_BYTES) {
-                        log.warn("Workbook refused: part {} unpacks past {} bytes ({} in all)",
-                                entry.getName(), unpacked, total);
-                        throw unreadable();
-                    }
-                    long packed = Math.max(1, counted.count - packedAtStart);
-                    if (unpacked > RATIO_GRACE_BYTES && (double) packed / unpacked < minRatio) {
-                        log.warn("Workbook refused: part {} packs to {} (minimum {}), {} of {} bytes",
-                                entry.getName(), String.format("%.4f", (double) packed / unpacked), minRatio,
-                                packed, unpacked);
-                        throw unreadable();
-                    }
-                }
             }
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException e) {
             throw new BusinessRuleViolationException("This file is not a readable .xlsx workbook");
-        }
-    }
-
-    private static BusinessRuleViolationException unreadable() {
-        return new BusinessRuleViolationException(UNREADABLE, UNREADABLE_CODE, null);
-    }
-
-    /** Bytes the zip reader has pulled from the upload so far: the packed side of the ratio. */
-    private static final class CountingInputStream extends java.io.FilterInputStream {
-        long count;
-
-        CountingInputStream(java.io.InputStream in) {
-            super(in);
-        }
-
-        @Override
-        public int read() throws IOException {
-            int b = super.read();
-            if (b >= 0) count++;
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            int n = super.read(b, off, len);
-            if (n > 0) count += n;
-            return n;
-        }
-
-        @Override
-        public long skip(long n) throws IOException {
-            long k = super.skip(n);
-            count += k;
-            return k;
         }
     }
 
