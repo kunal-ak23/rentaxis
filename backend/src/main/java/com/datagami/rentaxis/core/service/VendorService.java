@@ -156,8 +156,12 @@ public class VendorService {
         existing.setIban(updates.getIban());
         existing.setActive(updates.isActive());
         existing.setNotes(updates.getNotes());
-        // Changeset 229: sent by the vendor form every time; null clears it.
-        existing.setDefaultExpenseAccountId(requireDefaultExpenseAccount(updates.getDefaultExpenseAccountId()));
+        // Changeset 229: sent by the vendor form every time; null clears it. Checked only
+        // when it changes (PR #560 review), so a default that has since gone inactive or
+        // become a group does not stop an unrelated edit; the prefill skips such an account.
+        if (!java.util.Objects.equals(existing.getDefaultExpenseAccountId(), updates.getDefaultExpenseAccountId())) {
+            existing.setDefaultExpenseAccountId(requireDefaultExpenseAccount(updates.getDefaultExpenseAccountId()));
+        }
         // The payable leaf is never taken from the update (PR #340 review I1): the
         // vendor keeps the one created with it, renamed/deactivated below. Taking
         // the client's object inserted it as a new, parentless account and moved
@@ -219,7 +223,8 @@ public class VendorService {
      * prefill, rather than a guess. A tenant-wide default (no property) applies as is.
      * A Common line cannot take a leaf bound to one property ({@code VoucherService}
      * refuses it), so a property-bound default gives nothing there. An inactive or
-     * group account gives nothing either. Call inside a transaction.</p>
+     * group account gives nothing either, and so does a property-bound default for
+     * a line with no property yet. Call inside a transaction.</p>
      */
     public Account resolveDefaultExpense(Vendor vendor, UUID propertyId, boolean common) {
         if (vendor == null || vendor.getDefaultExpenseAccountId() == null) return null;
@@ -228,7 +233,10 @@ public class VendorService {
         UUID own = a.getPropertyId();
         if (own == null) return a;
         if (common) return null;
-        if (propertyId == null || own.equals(propertyId)) return a;
+        // PR #560 review: a line with no property yet takes nothing from a leaf bound to
+        // one building, or the batch would book it on that building unasked.
+        if (propertyId == null) return null;
+        if (own.equals(propertyId)) return a;
         if (a.getParent() == null) return null;
         String prefix = categoryPrefix(a);
         List<Account> siblings = accountRepository.findByParent_IdOrderByDisplayOrderAscCodeAsc(a.getParent().getId())

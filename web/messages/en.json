@@ -3555,6 +3555,7 @@
         "invoiceAfterGl": "The invoice date {invoiceDate} is after the GL date {glDate}.",
         "periodLocked": "The books are locked through {locked}; the GL date {date} is inside the locked period.",
         "vatPeriodFiled": "The VAT return covering {date} is filed; VAT cannot be added to it. Use a later GL date.",
+        "inputVatUnmapped": "No ledger account is set up for input VAT on this row's property. Set it on the property's Ledger accounts tab or under Settings › Default accounts.",
         "beforePropertyBooks": "The books of {property} start on {start}; the GL date {date} is before that.",
         "accountRequired": "Choose the expense account.",
         "accountNotFound": "Account not found.",

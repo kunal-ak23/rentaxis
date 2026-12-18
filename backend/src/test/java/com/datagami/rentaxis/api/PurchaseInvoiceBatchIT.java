@@ -416,8 +416,8 @@ class PurchaseInvoiceBatchIT extends AbstractPostgresIT {
                 .isEqualTo(cleaningA.getId().toString());
         assertThat(prefill(cleaner, "?propertyId=" + towerB.getId()).get("accountId").asText())
                 .isEqualTo(cleaningB.getId().toString());
-        // No property yet: the account itself. Common: a one-property leaf cannot be used.
-        assertThat(prefill(cleaner, "").get("accountId").asText()).isEqualTo(cleaningA.getId().toString());
+        // No property yet, or Common: a one-property leaf gives nothing (PR #560 review).
+        assertThat(prefill(cleaner, "").get("accountId").isNull()).isTrue();
         assertThat(prefill(cleaner, "?common=true").get("accountId").isNull()).isTrue();
 
         // A tenant-wide default applies everywhere, Common included.
@@ -437,6 +437,75 @@ class PurchaseInvoiceBatchIT extends AbstractPostgresIT {
         // Cleared.
         assertThat(setDefault(cleaner, null).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(prefill(cleaner, "?propertyId=" + towerA.getId()).get("accountId").isNull()).isTrue();
+    }
+
+    @Test
+    void aRowWithNoPropertyIsNotPrefilledWithABuildingsDefaultAndCannotLandOnThatBuilding() {
+        assertThat(setDefault(cleaner, cleaningB).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(prefill(cleaner, "").get("accountId").isNull()).isTrue();
+
+        // The grid sends what the prefill gave it: no account, so the row is refused and
+        // nothing is booked on Tower B.
+        ResponseEntity<String> res = call(HttpMethod.POST, BATCH, batch(
+                row(cleaner, "CLN-950", "2026-09-02", null, null, "100.00", "5")));
+        assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(422);
+        assertThat(errors(json(res))).contains("0:purchaseBatch.accountRequired")
+                .contains("0:purchaseBatch.propertyRequired");
+        assertThat(vouchersOfTenant()).isZero();
+        assertThat(journalsOfTenant()).isZero();
+
+        // A tenant-wide default still fills a row with no property.
+        assertThat(setDefault(lifts, amc).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(prefill(lifts, "").get("accountId").asText()).isEqualTo(amc.getId().toString());
+    }
+
+    @Test
+    void aVendorWhoseDefaultLaterWentInactiveCanStillBeEdited() {
+        assertThat(setDefault(cleaner, cleaningA).getStatusCode()).isEqualTo(HttpStatus.OK);
+        jdbc.update("update accounts set is_active = false where id = ?", cleaningA.getId());
+
+        // An unrelated edit that sends the same default back is saved.
+        TenantContextHolder.setTenantId(tenantId);
+        Map<String, Object> body = new HashMap<>();
+        body.put("nameEn", "Test Vendor Cleaning Renamed");
+        body.put("trn", cleaner.getTrn());
+        body.put("paymentTermsDays", 45);
+        body.put("active", true);
+        body.put("defaultExpenseAccountId", cleaningA.getId().toString());
+        ResponseEntity<String> res = call(HttpMethod.PUT, "/api/v1/vendors/" + cleaner.getId(), body);
+        assertThat(res.getStatusCode()).as(res.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(json(res).get("nameEn").asText()).isEqualTo("Test Vendor Cleaning Renamed");
+        assertThat(json(res).get("defaultExpenseAccountId").asText()).isEqualTo(cleaningA.getId().toString());
+        // The prefill skips the inactive account.
+        assertThat(prefill(cleaner, "?propertyId=" + towerA.getId()).get("accountId").isNull()).isTrue();
+
+        // Choosing an inactive account anew is still refused.
+        jdbc.update("update accounts set is_active = false where id = ?", cleaningB.getId());
+        ResponseEntity<String> changed = setDefault(cleaner, cleaningB);
+        assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(json(changed).get("code").asText()).isEqualTo("vendor.defaultExpenseAccount");
+    }
+
+    @Test
+    void validateNamesTheRowWhoseInputVatHasNoAccount() {
+        jdbc.update("delete from tenant_default_account_mappings where tenant_id = ? and role = 'INPUT_VAT'",
+                tenantId);
+        Map<String, Object> commonRow = row(lifts, "LFT-70", "2026-09-02", null, amc, "100.00", "5");
+        commonRow.put("commonPropertyIds", List.of(towerA.getId().toString(), towerB.getId().toString()));
+        commonRow.remove("propertyId");
+        JsonNode body = json(call(HttpMethod.POST, BATCH + "/validate", batch(
+                row(cleaner, "CLN-70", "2026-09-02", towerA, cleaningA, "100.00", "0"),   // no VAT: fine
+                row(cleaner, "CLN-71", "2026-09-02", towerA, cleaningA, "100.00", "5"),
+                commonRow)));
+        assertThat(body.get("valid").asBoolean()).isFalse();
+        assertThat(errors(body)).containsExactlyInAnyOrder(
+                "1:purchaseBatch.inputVatUnmapped", "2:purchaseBatch.inputVatUnmapped");
+        assertThat(body.get("errors").get(0).get("message").asText()).contains("input VAT");
+
+        ResponseEntity<String> res = call(HttpMethod.POST, BATCH, batch(
+                row(cleaner, "CLN-71", "2026-09-02", towerA, cleaningA, "100.00", "5")));
+        assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(422);
+        assertThat(vouchersOfTenant()).isZero();
     }
 
     @Test

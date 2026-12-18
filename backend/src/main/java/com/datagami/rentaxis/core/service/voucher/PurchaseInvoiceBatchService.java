@@ -2,7 +2,9 @@ package com.datagami.rentaxis.core.service.voucher;
 
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
+import com.datagami.rentaxis.core.service.ledger.AccountResolver;
 import com.datagami.rentaxis.core.service.ledger.ManualPostingDates;
+import com.datagami.rentaxis.core.service.ledger.UnmappedAccountRoleException;
 import com.datagami.rentaxis.core.service.ledger.TenantFiscalSettingsService;
 import com.datagami.rentaxis.core.service.vat.VatPeriodLock;
 import com.datagami.rentaxis.core.service.voucher.VoucherService.SplitInput;
@@ -12,6 +14,7 @@ import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Account;
 import com.datagami.rentaxis.domain.entity.Vendor;
 import com.datagami.rentaxis.domain.entity.Voucher;
+import com.datagami.rentaxis.domain.entity.enums.AccountRole;
 import com.datagami.rentaxis.domain.entity.enums.VoucherLineSplitMode;
 import com.datagami.rentaxis.domain.entity.enums.VoucherType;
 import com.datagami.rentaxis.domain.repository.AccountRepository;
@@ -73,6 +76,7 @@ public class PurchaseInvoiceBatchService {
     private final TenantFiscalSettingsService fiscal;
     private final ManualPostingDates dates;
     private final VatPeriodLock vatLock;
+    private final AccountResolver accountResolver;
 
     /**
      * One supplier invoice. {@code glDate} null: the invoice date. {@code propertyId}
@@ -258,6 +262,18 @@ public class PurchaseInvoiceBatchService {
                 if (expected.signum() > 0 && gl != null && vatLock.isFiled(tenantId, gl)) {
                     mine.add(err(i, "glDate", "purchaseBatch.vatPeriodFiled", "The VAT return covering "
                             + dmy(gl) + " is filed; VAT cannot be added to it", Map.of("date", dmy(gl))));
+                }
+                // PR #560 review: the input VAT line posts on the invoice's property (none for a
+                // Common invoice), resolved as posting resolves it; unmapped, say so here rather
+                // than pass Validate and fail Post. resolveOrNull: a refusal thrown out of the
+                // resolver would mark this transaction rollback-only.
+                if (expected.signum() > 0) {
+                    UUID vatProperty = r.common() ? null : resolvedProperty(r, account);
+                    if (accountResolver.resolveOrNull(AccountRole.INPUT_VAT, vatProperty) == null) {
+                        mine.add(err(i, "vatRate", "purchaseBatch.inputVatUnmapped",
+                                new UnmappedAccountRoleException(java.util.EnumSet.of(AccountRole.INPUT_VAT),
+                                        vatProperty).getMessage(), Map.of()));
+                    }
                 }
             }
 
