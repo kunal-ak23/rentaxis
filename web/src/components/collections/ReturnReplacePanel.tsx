@@ -9,6 +9,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import ReplaceChequeDialog from "@/components/cheques/ReplaceChequeDialog";
+import FollowUpSelect from "@/components/cheques/FollowUpSelect";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { fmtAmount, type Page } from "@/lib/api/ledger";
 import { ApiError, chequeApi, type Cheque } from "@/lib/api/leasing";
@@ -27,6 +28,7 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
     const tl = useTranslations("Leasing");
     const tLedger = useTranslations("Ledger");
     const tCommon = useTranslations("Common");
+    const tHome = useTranslations("HomeTabs");
     const locale = useLocale();
     const { data: session } = useSession();
     const userRole = session?.user?.role as UserRole | undefined;
@@ -148,6 +150,7 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                     <th className={th}>{tLedger("propertyFilter")}</th>
                                     <th className={`${th} text-end`}>{tl("amount")}</th>
                                     <th className={th}>{t("failureReason")}</th>
+                                    <th className={th}>{tHome("followUp")}</th>
                                     <th className={th}>{tl("actions")}</th>
                                 </tr>
                             </thead>
@@ -169,6 +172,10 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                             )}
                                         </td>
                                         <td className={td}>{c.failureReason ? t(`failureReasons.${c.failureReason}`) : "—"}</td>
+                                        <td className={td}>
+                                            <FollowUpSelect chequeId={c.id} status={c.followUpStatus}
+                                                at={c.followUpAt} byName={c.followUpByName} />
+                                        </td>
                                         <td className={td}>
                                             {/*
                                              * S16-14: `ChequeService.requireOurs` refuses Replace

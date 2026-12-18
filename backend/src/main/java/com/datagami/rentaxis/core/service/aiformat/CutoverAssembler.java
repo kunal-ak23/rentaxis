@@ -574,6 +574,7 @@ public final class CutoverAssembler {
         out.get(unitSpec.name()).addAll(units.values().stream().map(Out::row).toList());
         out.get(renterSpec.name()).addAll(renters.values().stream().map(Out::row).toList());
 
+        List<Note> cellNotes = new ArrayList<>();
         for (TemplateSchema.SheetSpec s : cutover.sheets()) {
             List<Row> rows = out.get(s.name());
             for (int r = 0; r < rows.size(); r++) {
@@ -581,13 +582,13 @@ public final class CutoverAssembler {
                 for (TemplateSchema.ColumnSpec c : s.columns()) {
                     String flag = c.index() < row.flags().length ? row.flags()[c.index()] : null;
                     if (flag != null) {
-                        notes.add(new Note(NoteType.CHECK_CELL, s.name(), r + 2, c.name(),
+                        cellNotes.add(new Note(NoteType.CHECK_CELL, s.name(), r + 2, c.name(),
                                 flag + " (from '" + row.sourceSheet() + "' row " + row.sourceRow() + ")"));
                     }
                 }
             }
         }
-        return new FormattedOutput(out, capped(notes));
+        return new FormattedOutput(out, capped(notes, cellNotes));
     }
 
     // ------------------------------------------------------------------ helpers
@@ -598,12 +599,12 @@ public final class CutoverAssembler {
         return o.spec.column(column).map(c -> o.values[c.index()]).orElse("").trim().toUpperCase(Locale.ROOT);
     }
 
-    private static List<Note> capped(List<Note> notes) {
-        if (notes.size() <= PlanApplier.MAX_NOTES) return notes;
-        List<Note> out = new ArrayList<>(notes.subList(0, PlanApplier.MAX_NOTES));
-        out.add(new Note(NoteType.INFO, null, null, null, (notes.size() - PlanApplier.MAX_NOTES)
-                + " more notes were not listed"));
-        return out;
+    /** The notes to {@link PlanApplier#MAX_NOTES}, the highlighted cells' to {@link PlanApplier#MAX_CELL_NOTES}. */
+    private static List<Note> capped(List<Note> notes, List<Note> cellNotes) {
+        int n = Math.min(notes.size(), PlanApplier.MAX_NOTES);
+        int c = Math.min(cellNotes.size(), PlanApplier.MAX_CELL_NOTES);
+        return PlanApplier.Notes.finish(notes.subList(0, n), notes.size() - n, cellNotes.subList(0, c),
+                cellNotes.size() - c);
     }
 
     private static void ensureProperty(Map<String, Out> properties, TemplateSchema.SheetSpec spec, Cell name, In from) {

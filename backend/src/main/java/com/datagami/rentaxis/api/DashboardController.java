@@ -1,6 +1,10 @@
 package com.datagami.rentaxis.api;
 
 import com.datagami.rentaxis.api.dto.DashboardActivityPageDTO;
+import com.datagami.rentaxis.api.dto.DashboardBriefDTO;
+import com.datagami.rentaxis.api.dto.DashboardChequeReturnsDTO;
+import com.datagami.rentaxis.api.dto.DashboardRenewalActivityDTO;
+import com.datagami.rentaxis.api.dto.DashboardRenewalsDTO;
 import com.datagami.rentaxis.api.dto.DashboardSummaryDTO;
 import com.datagami.rentaxis.api.dto.DashboardVacancyDTO;
 import com.datagami.rentaxis.api.dto.MonthlyCollectionDTO;
@@ -9,6 +13,7 @@ import com.datagami.rentaxis.api.dto.PortfolioPropertyDTO;
 import com.datagami.rentaxis.api.dto.PortfolioUnitsPageDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.core.service.DashboardService;
+import com.datagami.rentaxis.core.service.HomeTabsService;
 import com.datagami.rentaxis.core.service.PortfolioDashboardService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -35,6 +40,7 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
     private final PortfolioDashboardService portfolioDashboardService;
+    private final HomeTabsService homeTabsService;
 
     /**
      * Home's tiles. ACCOUNTANT is admitted (sandbox role test M4): the role already
@@ -116,6 +122,50 @@ public class DashboardController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return portfolioDashboardService.activities(from, to, type, page, size);
+    }
+
+    /**
+     * Home's Brief tab (client meeting, 16 Dec 2026): headline figures against the first of the month and one row
+     * per building (units, renewals pending by month, expired contracts, legal cases, returned cheques, today's
+     * contracts, renewal notices). Same roles and property scope as the summary.
+     */
+    @GetMapping("/brief")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardBriefDTO getBrief() {
+        return homeTabsService.brief();
+    }
+
+    /**
+     * Home's Leasing &amp; renewals tab: contracts ending in the next {@code days} (default 100) by where their renewal
+     * stands, overall, per property manager and per building, with the renewal notices pending. Same roles and
+     * property scope as the summary.
+     */
+    @GetMapping("/renewals")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardRenewalsDTO getRenewals(@RequestParam(required = false) Integer days) {
+        return homeTabsService.renewals(days);
+    }
+
+    /** Who drafted and who posted the renewals of a period (default this month), and who marked contracts not renewing. */
+    @GetMapping("/renewal-activity")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardRenewalActivityDTO getRenewalActivity(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return homeTabsService.renewalActivity(from, to);
+    }
+
+    /**
+     * Home's Cheque returns tab: returned cheques of {@code [from, to]} (default this calendar year): opening,
+     * returned, collected, outstanding with its ageing from the bounce day, per building. Same roles and property
+     * scope as the summary.
+     */
+    @GetMapping("/cheque-returns")
+    @PreAuthorize(HOME_ROLES)
+    public DashboardChequeReturnsDTO getChequeReturns(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return homeTabsService.chequeReturns(from, to);
     }
 
     /** {@code YYYY-MM}, or null (this month) when the caller says nothing. */

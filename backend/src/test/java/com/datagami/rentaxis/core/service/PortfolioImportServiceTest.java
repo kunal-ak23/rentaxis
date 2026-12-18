@@ -964,12 +964,13 @@ class PortfolioImportServiceTest {
     }
 
     /**
-     * Kunal's ruling, 15 Dec 2026: a Cheques row dated before today with no Status is
-     * taken as cleared when the contract posts — said once per contract, with the way
-     * to say otherwise. A Status says what the bank did, and is not counted.
+     * Owner, 18 Dec 2026 (was 15 Dec: taken as cleared): a Cheques row dated before today
+     * with no Status is taken as deposited when the contract posts, for bank
+     * reconciliation to clear — said once per contract, with the way to say otherwise. A
+     * Status says what the bank did, and is not counted.
      */
     @Test
-    void pastDatedRowsAreTakenAsCleared_saidOncePerContract_andAStatusSaysOtherwise() {
+    void pastDatedRowsAreTakenAsDeposited_saidOncePerContract_andAStatusSaysOtherwise() {
         onTheFifteenth();
         Workbook wb = towerA();
         setCell(wb, "Leases", 1, "DepositPaymentMethod", "CASH");
@@ -981,19 +982,20 @@ class PortfolioImportServiceTest {
         var result = service.validateAll(wb);
 
         assertThat(result.errors()).isEmpty();
-        assertThat(result.warnings()).filteredOn(w -> w.getMessage().contains("taken as cleared"))
+        assertThat(result.warnings()).filteredOn(w -> w.getMessage().contains("past-dated"))
                 .singleElement().satisfies(w -> {
                     assertThat(w.getSheet()).isEqualTo("Leases");
                     assertThat(w.getRow()).isEqualTo(2);
-                    assertThat(w.getMessage()).isEqualTo("1 past-dated cheque taken as cleared; add a Status column to"
-                            + " the Cheques sheet (CLEARED, DEPOSITED, BOUNCED or IN_HAND) to mark any that bounced"
-                            + " or are still held");
+                    assertThat(w.getMessage()).isEqualTo("1 past-dated cheque taken as deposited on its date (cash and"
+                            + " transfers as received), not cleared: bank reconciliation clears it against the"
+                            + " statement. Add a Status column to the Cheques sheet (CLEARED, DEPOSITED, BOUNCED or"
+                            + " IN_HAND) to mark any that cleared, bounced or are still held");
                 });
 
-        // A draft contract is not posted, so nothing is taken as cleared.
+        // A draft contract is not posted, so nothing is taken as deposited.
         setCell(wb, "Leases", 1, "Status", "DRAFT");
         assertThat(service.validateAll(wb).warnings()).noneSatisfy(w -> assertThat(w.getMessage())
-                .contains("taken as cleared"));
+                .contains("past-dated"));
     }
 
     /** A Status the import cannot act on is refused on its row, with what it may be. */
@@ -1060,7 +1062,8 @@ class PortfolioImportServiceTest {
             Cell status = cheques.getRow(0).getCell(12);
             assertThat(status.getStringCellValue()).isEqualTo("Status");
             assertThat(status.getCellComment().getString().getString())
-                    .contains("taken as cleared").contains("IN_HAND");
+                    .contains("taken as deposited").contains("bank reconciliation").contains("IN_HAND")
+                    .doesNotContain("taken as cleared");
             assertThat(cheques.getDataValidations()).anySatisfy(v -> assertThat(
                     v.getValidationConstraint().getExplicitListValues())
                     .containsExactly("CLEARED", "DEPOSITED", "BOUNCED", "IN_HAND"));

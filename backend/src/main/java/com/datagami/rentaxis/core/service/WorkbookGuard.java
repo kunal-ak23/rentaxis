@@ -50,6 +50,18 @@ import java.util.zip.ZipInputStream;
  *       saying so beats iterating it.</li>
  * </ul>
  *
+ * <p><b>Cell notes count against the ratio too</b> (18 Dec 2026). The comments and
+ * VML drawing parts Excel writes for cell notes repeat the same markup for every
+ * note and pack to about 0.03, so a workbook with a few hundred notes on one sheet is
+ * refused here. That is deliberate: the ratio is not relaxed for them, since the part
+ * name is the file author's choice and a lower ratio on any part reopens the heap
+ * this class exists to protect. "Let AI format it" no longer writes notes, and the
+ * refusal says what to do: remove the notes, save again, upload again.</p>
+ *
+ * <p>Every refusal of a file POI could not open — a limit above, a truncated or
+ * malformed archive — is one coded sentence ({@link #UNREADABLE_CODE}), translated
+ * by the screen; what POI said goes to the log, never to the user.</p>
+ *
  * <p>Macro-enabled and encrypted workbooks are refused outright: neither is
  * something an import needs, and both are ways of handing the server a file it
  * was not asked to understand.</p>
@@ -76,6 +88,13 @@ public final class WorkbookGuard {
     /** A 600-contract cut-over is a few thousand rows. */
     public static final int MAX_ROWS_PER_SHEET = 50_000;
     public static final int MAX_TOTAL_CELLS = 2_000_000;
+
+    /** The code a client translates {@link #UNREADABLE} by. */
+    public static final String UNREADABLE_CODE = "import.workbookUnreadable";
+    public static final String UNREADABLE = "This workbook could not be read safely. If it has many cell comments"
+            + " (notes), remove them; then save it again as .xlsx and upload it again.";
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WorkbookGuard.class);
 
     /** A .xlsx is a zip; this is the local file header every one of them starts with. */
     private static final byte[] ZIP_MAGIC = { 0x50, 0x4B, 0x03, 0x04 };
@@ -133,9 +152,10 @@ public final class WorkbookGuard {
             workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes));
         } catch (IOException | RuntimeException e) {
             // POI's own limits land here — an over-inflating entry, an entry past
-            // MAX_ENTRY_BYTES, a truncated archive. One sentence, never a stack trace.
-            throw new BusinessRuleViolationException(
-                    "This workbook could not be read: " + rootMessage(e));
+            // MAX_ENTRY_BYTES, a truncated archive. One coded sentence, never a stack
+            // trace and never POI's "Zip bomb detected": that goes to the log.
+            log.warn("Workbook refused by POI: {}", rootMessage(e));
+            throw new BusinessRuleViolationException(UNREADABLE, UNREADABLE_CODE, null);
         }
 
         try {

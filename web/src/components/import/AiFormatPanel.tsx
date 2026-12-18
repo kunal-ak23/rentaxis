@@ -69,7 +69,8 @@ const ERROR_KEYS = {
 } as const;
 
 type PanelError = { message: string; detail: string | null };
-type ServerError = { code: string | null; detail: string | null };
+/** `detailCode`: the detail sentence's own code (e.g. `import.workbookUnreadable`), translated under ImportErrors. */
+type ServerError = { code: string | null; detail: string | null; detailCode: string | null };
 
 /**
  * The response's code and its sentence. The sentence may quote the model (why it could
@@ -81,9 +82,10 @@ async function readError(res: Response): Promise<ServerError> {
         const code = typeof body?.code === "string" ? body.code : null;
         const raw = typeof body?.error === "string" ? body.error.trim() : "";
         const detail = raw ? (raw.length > DETAIL_MAX ? `${raw.slice(0, DETAIL_MAX)}…` : raw) : null;
-        return { code, detail };
+        const detailCode = typeof body?.detailCode === "string" ? body.detailCode : null;
+        return { code, detail, detailCode };
     } catch {
-        return { code: null, detail: null };
+        return { code: null, detail: null, detailCode: null };
     }
 }
 
@@ -132,7 +134,9 @@ export function AiFormatPanel({ target = "portfolio" }: { target?: AiFormatTarge
     };
 
     const failure = async (res: Response): Promise<PanelError> => {
-        const { code, detail } = await readError(res);
+        const { code, detail: raw, detailCode } = await readError(res);
+        // A sentence with its own code (the upload guard's) in the viewer's language; else as sent.
+        const detail = raw && detailCode ? importErrorText(tImportErr, { message: raw, code: detailCode }) : raw;
         const key = code && code in ERROR_KEYS ? ERROR_KEYS[code as keyof typeof ERROR_KEYS] : null;
         if (key) return { message: t(key), detail: key === "notConfigured" ? null : detail };
         if (res.status === 503) return { message: t("notConfigured"), detail: null };

@@ -108,6 +108,22 @@ describe("voucher list", () => {
         expect(pay).toHaveTextContent("750.00");
     });
 
+    it("shows a purchase invoice's supplier invoice date beside its GL date (16 Dec meeting)", async () => {
+        api.list.mockResolvedValue(page([
+            voucher({ id: "v-sup", docDate: "2026-09-20", supplierInvoiceDate: "2026-09-14" }),
+            voucher({ id: "v-nosup", docDate: "2026-09-21", supplierInvoiceDate: null }),
+            ROWS[2],
+        ]));
+        renderList();
+        expect(await screen.findByTestId("voucher-supplier-date-v-sup")).toHaveTextContent("14/09/2026");
+        expect(screen.getByTestId("voucher-row-v-sup")).toHaveTextContent("20/09/2026");
+        // No supplier date of its own: the posting date, as the server reads it.
+        expect(screen.getByTestId("voucher-supplier-date-v-nosup")).toHaveTextContent("21/09/2026");
+        // A payment has no supplier invoice date.
+        expect(screen.getByTestId("voucher-supplier-date-v-pay")).toHaveTextContent("—");
+        expect(screen.getByRole("columnheader", { name: en.Vouchers.supplierInvoiceDate })).toBeInTheDocument();
+    });
+
     it("offers Print (English or Arabic) on a payment voucher's row, and not on an invoice's", async () => {
         renderList();
         const print = await screen.findByTestId("print-voucher-v-pay");

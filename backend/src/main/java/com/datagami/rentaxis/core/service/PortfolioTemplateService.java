@@ -370,7 +370,7 @@ public class PortfolioTemplateService {
                 "UniqueId", "Bank", "Amount", "Method",
                 // Changeset 210: required on every CHEQUE row (the cheque's MICR line).
                 ChequeMicrColumns.ROUTING, ChequeMicrColumns.ACCOUNT,
-                // Kunal's ruling, 15 Dec 2026: optional; blank and dated before today = cleared.
+                // Optional; blank and dated before today = deposited (owner, 18 Dec 2026).
                 "Status"
         };
         createHeaderRow(sheet, headers, headerStyle);
@@ -381,9 +381,12 @@ public class PortfolioTemplateService {
         addDropdown(sheet, 1, 1000, 9, 9, methods);
         // Dropdown: Status (column M / index 12), with its help on the header.
         addDropdown(sheet, 1, 1000, 12, 12, new String[]{"CLEARED", "DEPOSITED", "BOUNCED", "IN_HAND"});
-        addHelp(workbook, sheet, 12, "Optional. Left blank, a row dated before today is taken as cleared on its"
-                + " date when the contract is posted (cash and transfers as received). CLEARED, DEPOSITED or"
-                + " BOUNCED say what the bank did; IN_HAND is a cheque still held.");
+        addHelp(workbook, sheet, 12, "Optional. Left blank, a cheque dated before today is taken as deposited on its"
+                + " date when the contract is posted (cash and transfers as received), not cleared: bank"
+                + " reconciliation clears it against the statement. CLEARED, DEPOSITED or BOUNCED say what the bank"
+                + " did; IN_HAND is a cheque still held. Uploading the file again moves on a cheque not yet cleared"
+                + " (in hand to deposited, cleared or bounced; deposited to cleared or bounced), never back; a"
+                + " cleared or bounced cheque is never changed.");
 
         // Example rows tied to the second Leases example row (sara@email.com, 4 cheques over 12 months).
         // The Amounts are the rent instalments the renter writes, VAT included when

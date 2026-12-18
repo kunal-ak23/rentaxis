@@ -34,6 +34,13 @@ import java.util.TreeSet;
 public final class PlanApplier {
 
     public static final int MAX_NOTES = 5000;
+    /**
+     * The highlighted cells listed, counted apart from {@link #MAX_NOTES}: since 18 Dec 2026
+     * the Notes sheet is the only place a highlighted cell says why (the workbook carries no
+     * cell comments), so every one is listed up to this, which keeps the Notes sheet under
+     * {@code WorkbookGuard.MAX_ROWS_PER_SHEET} so the workbook still uploads.
+     */
+    public static final int MAX_CELL_NOTES = 40_000;
 
     static final String REQUIRED_BLANK = "Required: fill this in";
     static final String CONSTANT_FILLED = "Filled in by the AI, not read from your file";
@@ -44,17 +51,35 @@ public final class PlanApplier {
      */
     static final class Notes {
         private final List<Note> list = new ArrayList<>();
+        private final List<Note> cells = new ArrayList<>();
         private int dropped;
+        private int droppedCells;
 
         void add(Note n) {
             if (list.size() < MAX_NOTES) list.add(n);
             else dropped++;
         }
 
+        /** A highlighted cell's note: capped at {@link #MAX_CELL_NOTES}, apart from the others. */
+        void addCell(Note n) {
+            if (cells.size() < MAX_CELL_NOTES) cells.add(n);
+            else droppedCells++;
+        }
+
         List<Note> finish() {
-            if (dropped == 0) return list;
-            List<Note> out = new ArrayList<>(list);
-            out.add(new Note(NoteType.INFO, null, null, null, dropped + " more notes were not listed"));
+            return finish(list, dropped, cells, droppedCells);
+        }
+
+        /** The notes, then the cell notes, then a line for each that was not listed in full. */
+        static List<Note> finish(List<Note> notes, int dropped, List<Note> cells, int droppedCells) {
+            List<Note> out = new ArrayList<>(notes.size() + cells.size() + 2);
+            out.addAll(notes);
+            out.addAll(cells);
+            if (dropped > 0) out.add(new Note(NoteType.INFO, null, null, null, dropped + " more notes were not listed"));
+            if (droppedCells > 0) {
+                out.add(new Note(NoteType.INFO, null, null, null, droppedCells
+                        + " more highlighted cells were not listed; their highlight is still on the cell"));
+            }
             return out;
         }
     }
@@ -148,7 +173,7 @@ public final class PlanApplier {
                 for (TemplateSchema.ColumnSpec c : sheet.columns()) {
                     String flag = row.flags()[c.index()];
                     if (flag != null) {
-                        notes.add(new Note(NoteType.CHECK_CELL, sheet.name(), i + 2, c.name(),
+                        notes.addCell(new Note(NoteType.CHECK_CELL, sheet.name(), i + 2, c.name(),
                                 flag + " (from '" + row.sourceSheet() + "' row " + row.sourceRow() + ")"));
                     }
                 }

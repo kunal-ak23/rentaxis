@@ -70,6 +70,8 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, p
         [plan.rows, filter],
     );
     const actionCount = (a: PreviewAction) => plan.rows.filter(r => r.action === a).length;
+    // Owner, 18 Dec 2026: the file uploaded again moves on existing cheques' status.
+    const statusChanges = plan.rows.filter(isStatusChange).length;
     const visible = rows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
     const fileLevel = plan.errors.filter(e => e.row == null);
 
@@ -83,6 +85,12 @@ export function ImportPreviewPanel({ plan, fileName, approving = false, error, p
             {(actionCount("REUSE") > 0 || plan.warningCount > 0) && (
                 // 15 Dec 2026: a reused row is not a duplicate and a warning is not an error.
                 <p className="text-xs text-sky-700 dark:text-sky-300" data-testid="import-preview-reuse-hint">{t("reuseHint")}</p>
+            )}
+
+            {statusChanges > 0 && (
+                <p className="text-xs font-semibold text-blue-700 dark:text-blue-300" data-testid="import-preview-status-changes">
+                    {t("statusChanges", { count: statusChanges })}
+                </p>
             )}
 
             {partial && <PartialPanels plan={plan} previewId={previewId ?? null} />}
@@ -342,6 +350,12 @@ function PartialPanels({ plan, previewId }: { plan: PreviewPlan; previewId: stri
     );
 }
 
+/** A cheque of a contract already in the system whose status the file moves on (owner, 18 Dec 2026). */
+function isStatusChange(row: PreviewRow): boolean {
+    return row.kind === "CHEQUE" && row.action === "REUSE"
+        && row.differences.some(d => d.changed && d.field === "Status");
+}
+
 function PreviewTableRow({ row }: { row: PreviewRow }) {
     const t = useTranslations("ImportPreview");
     return (
@@ -363,7 +377,9 @@ function PreviewTableRow({ row }: { row: PreviewRow }) {
                         {row.differences.map(d => (
                             <li key={d.field} className={d.changed ? "text-blue-700 dark:text-blue-300" : "text-amber-700 dark:text-amber-300"}
                                 data-changed={d.changed ? "true" : undefined}>
-                                {d.changed
+                                {d.changed && row.kind === "CHEQUE" && d.field === "Status"
+                                    ? t("differenceStatus", { stored: d.storedValue, sheet: d.sheetValue })
+                                    : d.changed
                                     ? t("differenceFilled", { field: d.field, sheet: d.sheetValue })
                                     : t(row.kind === "PARKING" ? "differenceBay" : "difference",
                                         { field: d.field, sheet: d.sheetValue, stored: d.storedValue })}
