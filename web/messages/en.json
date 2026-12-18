@@ -7717,6 +7717,7 @@
     "noBuildings": "No buildings to show yet.",
     "s1Title": "1. Buildings & unit status",
     "s1Chart": "Total, occupied and vacant units by building",
+    "s1ChartOther": "Other (reserved, blocked)",
     "s2Title": "2. Building-wise vacancy summary",
     "s2Help": "Vacant ÷ total units. Excellent under 6%, Healthy 6–9%, Normal 9–12%, Attention 12% and over.",
     "s3Title": "3. Renewal pending, expired & legal cases",
