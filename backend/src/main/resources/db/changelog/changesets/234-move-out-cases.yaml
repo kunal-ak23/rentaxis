@@ -27,7 +27,7 @@ databaseChangeLog:
               - column: { name: short_notice_penalty_days, type: int, defaultValueNumeric: 10, constraints: { nullable: false } }
               - column: { name: option_a_months, type: int, defaultValueNumeric: 1, constraints: { nullable: false } }
               - column: { name: option_b_months, type: int, defaultValueNumeric: 2, constraints: { nullable: false } }
-              - column: { name: cheque_pullout_fee, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: cheque_pullout_fee, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
               - column: { name: require_clearance_documents, type: boolean, defaultValueBoolean: false, constraints: { nullable: false } }
               - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
               - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
@@ -47,19 +47,19 @@ databaseChangeLog:
               - column: { name: threshold_days, type: int }
               - column: { name: penalty_days, type: int }
               - column: { name: penalty_months, type: int }
-              - column: { name: rent_basis, type: numeric(14,2) }
+              - column: { name: rent_basis, type: "numeric(14,2)" }
               - column: { name: rent_basis_from, type: date }
               - column: { name: rent_basis_to, type: date }
-              - column: { name: day_rate, type: numeric(18,6) }
-              - column: { name: monthly_rent, type: numeric(14,2) }
+              - column: { name: day_rate, type: "numeric(18,6)" }
+              - column: { name: monthly_rent, type: "numeric(14,2)" }
               - column: { name: penalty_basis, type: varchar(20), constraints: { nullable: false } }
-              - column: { name: standard_penalty, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
-              - column: { name: applied_penalty, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: standard_penalty, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: applied_penalty, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
               - column: { name: penalty_override_reason, type: text }
               - column: { name: pdcs_returned, type: int, defaultValueNumeric: 0, constraints: { nullable: false } }
-              - column: { name: pullout_fee_each, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
-              - column: { name: standard_pullout, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
-              - column: { name: applied_pullout, type: numeric(14,2), defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: pullout_fee_each, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: standard_pullout, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: applied_pullout, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
               - column: { name: pullout_override_reason, type: text }
               - column: { name: notes, type: text }
               - column: { name: created_by, type: uuid }
