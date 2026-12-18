@@ -61,6 +61,13 @@ public class LeaseSettlementDeduction extends BaseTenantEntity {
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
+    /**
+     * The approved move-out case that placed this line (changeset 234): its penalty or its
+     * cheque pull-out charge. Such a line is changed on the case, never on the settlement grid.
+     */
+    @Column(name = "move_out_case_id")
+    private UUID moveOutCaseId;
+
     @PrePersist
     @Override
     public void onPrePersist() {

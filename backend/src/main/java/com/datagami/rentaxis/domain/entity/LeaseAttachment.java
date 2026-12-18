@@ -33,4 +33,13 @@ public class LeaseAttachment extends BaseTenantEntity {
 
     @Column(name = "uploaded_at")
     private Instant uploadedAt = Instant.now();
+
+    /** The move-out case this clearance document belongs to (changeset 234); null on every other file. */
+    @Column(name = "move_out_case_id")
+    private java.util.UUID moveOutCaseId;
+
+    /** Which clearance document it is (DEWA, gas, inspection report, other); null when not a clearance document. */
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "clearance_kind", length = 30)
+    private com.datagami.rentaxis.domain.entity.enums.ClearanceDocumentKind clearanceKind;
 }

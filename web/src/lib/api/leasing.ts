@@ -102,6 +102,8 @@ export type DeductionCategory =
   | "KEY_REPLACEMENT"
   /** Plan A7: the charge for pulling a cheque back from the bank; posts to rent-penalty income. */
   | "CHEQUE_PULLBACK"
+  /** Vacating SOP (changeset 234): short notice before expiry; placed by an approved move-out case. */
+  | "NOTICE_PENALTY"
   | "OTHER";
 
 /** AdditionCategory — domain.entity.enums.AdditionCategory, in full. */
@@ -1246,6 +1248,8 @@ export type SettlementLine = {
   description: string | null;
   amount: number;
   autoCalculated: boolean;
+  /** Changeset 234: the approved move-out case that placed this line; it is changed on the case, not here. */
+  moveOutCaseId?: string | null;
   type: SettlementLineType;
   additionCategory: AdditionCategory | null;
   accountId: string | null;

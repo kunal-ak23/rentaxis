@@ -16,6 +16,7 @@ import OrganisationSection from "@/components/settings/OrganisationSection";
 import PayeeCheckSettings from "@/components/settings/PayeeCheckSettings";
 import OfficeHoursSettings from "@/components/settings/OfficeHoursSettings";
 import ContractAddendumSettings from "@/components/settings/ContractAddendumSettings";
+import MoveOutSettings from "@/components/settings/MoveOutSettings";
 import StaffManager from "@/components/staff/StaffManager";
 import UsersManager from "@/components/users/UsersManager";
 
@@ -57,6 +58,8 @@ export default function SettingsPage() {
                         <OfficeHoursSettings />
                         {/* Client meeting 1 Dec 2026: the contract's addendum text (SA/TA, as this section). */}
                         <ContractAddendumSettings />
+                        {/* Vacating SOP: notice period, short-notice and early-termination penalties (SA/TA). */}
+                        <MoveOutSettings />
                     </>
                 )}
                 {active.id === "users" && (

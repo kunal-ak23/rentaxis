@@ -290,6 +290,7 @@ export default function SettlementPage() {
             accountId: d.accountId ?? null,
             accountName: d.accountName ?? null,
             autoCalculated: d.autoCalculated ?? false,
+            moveOutCaseId: d.moveOutCaseId ?? null,
             attachments: d.attachments ?? [],
             vatAmount: d.vatAmount ?? 0,
         }));
@@ -1518,10 +1519,12 @@ function LineTable({
                 <tbody>
                     {rows.map(r => {
                         const index = allRows.findIndex(x => x.key === r.key);
+                        // Changeset 234: a line an approved move-out case placed is changed on the case, not here.
+                        const rowEditable = editable && !r.moveOutCaseId;
                         return (
                             <tr key={r.key} data-testid={`settlement-line-${index}`} className="border-t border-border">
                                 <td className={td}>
-                                    {editable && r.category !== "UNEARNED_FEE_REFUND" ? (
+                                    {rowEditable && r.category !== "UNEARNED_FEE_REFUND" ? (
                                         <select
                                             data-testid={`settlement-category-${index}`}
                                             aria-label={t("category")}
@@ -1538,7 +1541,7 @@ function LineTable({
                                     )}
                                 </td>
                                 <td className={td}>
-                                    {editable ? (
+                                    {rowEditable ? (
                                         <input
                                             type="text"
                                             data-testid={`settlement-description-${index}`}
@@ -1549,11 +1552,15 @@ function LineTable({
                                             className="w-full border border-border rounded-lg bg-surface px-3 py-1.5 text-xs text-foreground placeholder:text-muted/50 focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none"
                                         />
                                     ) : (
-                                        <span className="text-muted">{r.description || "—"}</span>
+                                        <span className="text-muted">{r.description || "—"}
+                                            {r.moveOutCaseId && (
+                                                <span className="block text-[10px]" data-testid={`settlement-moveout-${index}`}>{t("fromMoveOutCase")}</span>
+                                            )}
+                                        </span>
                                     )}
                                 </td>
                                 <td className={`${td} text-end`}>
-                                    {editable ? (
+                                    {rowEditable ? (
                                         <NumberInput
                                             value={r.amount}
                                             money={{ allowZero: true }}
@@ -1575,7 +1582,7 @@ function LineTable({
                                     )}
                                 </td>
                                 <td className={td}>
-                                    {editable ? (
+                                    {rowEditable ? (
                                         <div className="min-w-[180px]">
                                             {/*
                                               INCOME only. A deduction must name an INCOME leaf; an
@@ -1637,7 +1644,7 @@ function LineTable({
                                 </td>
                                 {editable && (
                                     <td className={td}>
-                                        <button
+                                        {rowEditable && <button
                                             type="button"
                                             data-testid={`settlement-remove-${index}`}
                                             onClick={() => onRemove(r.key)}
@@ -1645,7 +1652,7 @@ function LineTable({
                                             className="p-1 text-error hover:text-error/80 cursor-pointer"
                                         >
                                             <Trash2 size={13} />
-                                        </button>
+                                        </button>}
                                     </td>
                                 )}
                             </tr>

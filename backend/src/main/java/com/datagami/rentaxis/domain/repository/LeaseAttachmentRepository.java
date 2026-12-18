@@ -7,4 +7,7 @@ import java.util.UUID;
 
 public interface LeaseAttachmentRepository extends JpaRepository<LeaseAttachment, UUID> {
     List<LeaseAttachment> findByLeaseId(UUID leaseId);
+
+    /** A move-out case's clearance documents (changeset 234). */
+    List<LeaseAttachment> findByMoveOutCaseIdOrderByUploadedAtAsc(UUID moveOutCaseId);
 }

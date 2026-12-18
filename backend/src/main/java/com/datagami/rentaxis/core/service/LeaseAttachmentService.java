@@ -80,6 +80,30 @@ public class LeaseAttachmentService {
         return mapToDTO(attachmentRepository.save(attachment));
     }
 
+    /**
+     * A move-out case's clearance document (changeset 234): stored exactly as any other
+     * contract file — same storage, same access rule — and tagged with the case and the kind
+     * of document. Joins the caller's transaction, which has already checked the case is
+     * this contract's.
+     */
+    @Transactional
+    public LeaseAttachment uploadClearance(UUID leaseId, UUID moveOutCaseId,
+                                           com.datagami.rentaxis.domain.entity.enums.ClearanceDocumentKind kind,
+                                           String docName, MultipartFile file) throws IOException {
+        LeaseAttachmentDTO saved = uploadAttachment(leaseId, docName, file);
+        LeaseAttachment attachment = attachmentRepository.findById(saved.getId())
+                .orElseThrow(() -> new IllegalStateException("Attachment vanished after upload"));
+        attachment.setMoveOutCaseId(moveOutCaseId);
+        attachment.setClearanceKind(kind);
+        return attachmentRepository.save(attachment);
+    }
+
+    /** The clearance documents of one move-out case, oldest first. The caller has checked access. */
+    @Transactional(readOnly = true)
+    public List<LeaseAttachment> clearanceDocuments(UUID moveOutCaseId) {
+        return attachmentRepository.findByMoveOutCaseIdOrderByUploadedAtAsc(moveOutCaseId);
+    }
+
     @Transactional(readOnly = true)
     public List<LeaseAttachmentDTO> getAttachments(UUID leaseId) {
         // The role gate on this endpoint includes RENTER, and nothing below it
@@ -140,8 +164,19 @@ public class LeaseAttachmentService {
         if (!leaseAccessPolicy.canManage(attachment.getLease())) {
             throw new NotFoundException("Attachment not found");
         }
+        // Vacating SOP: an approved move-out case keeps the clearance documents it was approved on.
+        if (attachment.getMoveOutCaseId() != null && moveOutCases != null && moveOutCases.findById(attachment.getMoveOutCaseId())
+                .map(c -> c.getStatus() == com.datagami.rentaxis.domain.entity.enums.MoveOutCaseStatus.APPROVED)
+                .orElse(false)) {
+            throw new com.datagami.rentaxis.api.exception.BusinessRuleViolationException("This clearance document"
+                    + " belongs to an approved move-out case and cannot be deleted. Reopen the case first.",
+                    "moveOut.documentLocked", java.util.Map.of());
+        }
         attachmentRepository.delete(attachment);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.datagami.rentaxis.domain.repository.MoveOutCaseRepository moveOutCases;
 
     // Reuse the existing download helper pattern
     private byte[] downloadFromAzure(String blobUrl) {

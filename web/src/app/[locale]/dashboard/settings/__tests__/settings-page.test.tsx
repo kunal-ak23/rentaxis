@@ -13,6 +13,7 @@ vi.mock("@/components/settings/GatewaySettings", () => ({ default: () => <div da
 vi.mock("@/components/settings/OnlinePaymentSwitch", () => ({ default: () => <div data-testid="probe-online-switch" /> }));
 vi.mock("@/components/settings/OrganisationSection", () => ({ default: () => <div data-testid="probe-organisation" /> }));
 vi.mock("@/components/settings/ContractAddendumSettings", () => ({ default: () => <div data-testid="probe-contract-addendum" /> }));
+vi.mock("@/components/settings/MoveOutSettings", () => ({ default: () => <div data-testid="probe-moveout" /> }));
 vi.mock("@/components/staff/StaffManager", () => ({ default: () => <div data-testid="probe-staff" /> }));
 vi.mock("@/components/users/UsersManager", () => ({ default: () => <div data-testid="probe-users" /> }));
 import SettingsPage from "../page";

@@ -1,0 +1,154 @@
+# Tenant vacating / move-out SOP (client SOP, Dec 2026): the move-out case.
+#
+#   - move_out_settings: one row per organisation that changed the defaults. No row
+#     means the SOP's own figures: 60 days' notice, a 10 days' rent short-notice
+#     penalty, early-termination options of 1 and 2 months' rent, no cheque pull-out
+#     fee, clearance documents warn only.
+#   - move_out_cases: a tenant's notice of leaving (normal vacating) or early
+#     termination request, with the notice date and channel, the days notified, the
+#     standard penalty the system computed and the one applied (a different figure
+#     needs a reason), the cheque pull-out charge, and the requester / accounts
+#     approval trail. One live case per contract (partial unique index).
+#   - lease_settlement_deductions.move_out_case_id: the settlement lines an approved
+#     case placed (the penalty and the pull-out charge); they post with the STL.
+#   - lease_attachments.move_out_case_id / clearance_kind: the case's clearance
+#     documents (DEWA, gas, inspection report, other), kept with the contract's files.
+databaseChangeLog:
+  - changeSet:
+      id: 234-move-out-cases
+      author: claude
+      changes:
+        - createTable:
+            tableName: move_out_settings
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, unique: true, uniqueConstraintName: uq_move_out_settings_tenant, foreignKeyName: fk_move_out_settings_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: notice_threshold_days, type: int, defaultValueNumeric: 60, constraints: { nullable: false } }
+              - column: { name: short_notice_penalty_days, type: int, defaultValueNumeric: 10, constraints: { nullable: false } }
+              - column: { name: option_a_months, type: int, defaultValueNumeric: 1, constraints: { nullable: false } }
+              - column: { name: option_b_months, type: int, defaultValueNumeric: 2, constraints: { nullable: false } }
+              - column: { name: cheque_pullout_fee, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: require_clearance_documents, type: boolean, defaultValueBoolean: false, constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - createTable:
+            tableName: move_out_cases
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_cases_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: lease_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_cases_lease, referencedTableName: leases, referencedColumnNames: id } }
+              - column: { name: kind, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: status, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: notice_date, type: date, constraints: { nullable: false } }
+              - column: { name: notice_channel, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: requested_move_out_date, type: date, constraints: { nullable: false } }
+              - column: { name: expiry_date, type: date, constraints: { nullable: false } }
+              - column: { name: days_notified, type: int, constraints: { nullable: false } }
+              - column: { name: threshold_days, type: int }
+              - column: { name: penalty_days, type: int }
+              - column: { name: penalty_months, type: int }
+              - column: { name: rent_basis, type: "numeric(14,2)" }
+              - column: { name: rent_basis_from, type: date }
+              - column: { name: rent_basis_to, type: date }
+              - column: { name: day_rate, type: "numeric(18,6)" }
+              - column: { name: monthly_rent, type: "numeric(14,2)" }
+              - column: { name: penalty_basis, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: standard_penalty, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: applied_penalty, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: penalty_override_reason, type: text }
+              - column: { name: pdcs_returned, type: int, defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: pullout_fee_each, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: standard_pullout, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: applied_pullout, type: "numeric(14,2)", defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: pullout_override_reason, type: text }
+              - column: { name: notes, type: text }
+              - column: { name: created_by, type: uuid }
+              - column: { name: created_by_name, type: varchar(255) }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: submitted_by, type: uuid }
+              - column: { name: submitted_by_name, type: varchar(255) }
+              - column: { name: submitted_at, type: timestamptz }
+              - column: { name: approved_by, type: uuid }
+              - column: { name: approved_by_name, type: varchar(255) }
+              - column: { name: approved_at, type: timestamptz }
+              - column: { name: rejected_by, type: uuid }
+              - column: { name: rejected_by_name, type: varchar(255) }
+              - column: { name: rejected_at, type: timestamptz }
+              - column: { name: rejection_reason, type: text }
+              - column: { name: last_edited_by, type: uuid }
+              - column: { name: last_edited_by_name, type: varchar(255) }
+              - column: { name: cancelled_by, type: uuid }
+              - column: { name: cancelled_by_name, type: varchar(255) }
+              - column: { name: cancelled_at, type: timestamptz }
+              - column: { name: cancel_reason, type: text }
+              - column: { name: version, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - createIndex:
+            tableName: move_out_cases
+            indexName: ix_move_out_cases_tenant_status
+            columns:
+              - column: { name: tenant_id }
+              - column: { name: status }
+        - sql:
+            sql: |
+              CREATE UNIQUE INDEX uq_move_out_cases_live ON move_out_cases (lease_id)
+              WHERE status IN ('DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED');
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_kind
+              CHECK (kind IN ('NORMAL_VACATING', 'EARLY_TERMINATION'));
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_status
+              CHECK (status IN ('DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED', 'CANCELLED'));
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_notice_channel
+              CHECK (notice_channel IN ('RENEWAL_NOTICE', 'APPLICATION', 'PHONE', 'EMAIL'));
+              ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_override
+              CHECK ((applied_penalty = standard_penalty OR penalty_override_reason IS NOT NULL)
+                 AND (applied_pullout = standard_pullout OR pullout_override_reason IS NOT NULL));
+        # Everyone who ever saved the case's answers (create and every update), so no
+        # one who set a figure approves it or withdraws it once submitted.
+        - createTable:
+            tableName: move_out_case_editors
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: gen_random_uuid(), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_case_editors_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: move_out_case_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_case_editors_case, referencedTableName: move_out_cases, referencedColumnNames: id } }
+              - column: { name: user_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: edited_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - createIndex:
+            tableName: move_out_case_editors
+            indexName: ix_move_out_case_editors_case
+            columns:
+              - column: { name: move_out_case_id }
+              - column: { name: user_id }
+        - addColumn:
+            tableName: lease_settlement_deductions
+            columns:
+              - column: { name: move_out_case_id, type: uuid, constraints: { foreignKeyName: fk_lsd_move_out_case, referencedTableName: move_out_cases, referencedColumnNames: id } }
+        - addColumn:
+            tableName: lease_attachments
+            columns:
+              - column: { name: move_out_case_id, type: uuid, constraints: { foreignKeyName: fk_lease_attachments_move_out_case, referencedTableName: move_out_cases, referencedColumnNames: id } }
+              - column: { name: clearance_kind, type: varchar(30) }
+        - sql:
+            sql: |
+              ALTER TABLE lease_attachments ADD CONSTRAINT ck_lease_attachments_clearance_kind
+              CHECK (clearance_kind IS NULL
+                 OR clearance_kind IN ('DEWA_CLEARANCE', 'GAS_CLEARANCE', 'INSPECTION_REPORT', 'OTHER'));
+        - createIndex:
+            tableName: lease_settlement_deductions
+            indexName: ix_lsd_move_out_case
+            columns:
+              - column: { name: move_out_case_id }
+        - createIndex:
+            tableName: lease_attachments
+            indexName: ix_lease_attachments_move_out_case
+            columns:
+              - column: { name: move_out_case_id }
+      rollback:
+        - dropIndex: { tableName: lease_attachments, indexName: ix_lease_attachments_move_out_case }
+        - dropIndex: { tableName: lease_settlement_deductions, indexName: ix_lsd_move_out_case }
+        - sql: { sql: "ALTER TABLE lease_attachments DROP CONSTRAINT IF EXISTS ck_lease_attachments_clearance_kind" }
+        - dropColumn: { tableName: lease_attachments, columnName: clearance_kind }
+        - dropColumn: { tableName: lease_attachments, columnName: move_out_case_id }
+        - dropColumn: { tableName: lease_settlement_deductions, columnName: move_out_case_id }
+        - dropTable: { tableName: move_out_case_editors }
+        - dropTable: { tableName: move_out_cases }
+        - dropTable: { tableName: move_out_settings }
