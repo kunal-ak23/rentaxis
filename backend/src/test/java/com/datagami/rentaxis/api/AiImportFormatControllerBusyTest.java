@@ -123,6 +123,28 @@ class AiImportFormatControllerBusyTest {
         verify(service, never()).formatUpload(any(), any());
     }
 
+    /** PR #561 review M1: a bad file whose sentence has its own code carries it, for the screen to translate. */
+    @Test
+    void aBadFileCarriesTheCodeOfItsSentence() throws Exception {
+        AiImportFormatService service = mock(AiImportFormatService.class);
+        when(service.isAvailable()).thenReturn(true);
+        when(service.formatUpload(any(), any())).thenThrow(AiFormatException.badFile(
+                com.datagami.rentaxis.core.service.WorkbookGuard.UNREADABLE,
+                com.datagami.rentaxis.core.service.WorkbookGuard.UNREADABLE_CODE));
+        TenantContextHolder.setTenantId(UUID.randomUUID());
+
+        ResponseEntity<?> res = new AiImportFormatController(service)
+                .format(new MockMultipartFile("file", "roll.xlsx", null, new byte[]{1, 2, 3}));
+
+        assertThat(res.getStatusCode().value()).isEqualTo(400);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) res.getBody();
+        assertThat(body)
+                .containsEntry("code", "aiFormat.badFile")
+                .containsEntry("detailCode", "import.workbookUnreadable")
+                .containsEntry("error", com.datagami.rentaxis.core.service.WorkbookGuard.UNREADABLE);
+    }
+
     /** A mock upload of {@code size} bytes whose content is never meant to be read. */
     private static MultipartFile upload(long size) throws Exception {
         MultipartFile file = mock(MultipartFile.class);

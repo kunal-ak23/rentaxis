@@ -5308,6 +5308,7 @@
     "delim_pipe": "خط عمودي (|)",
     "noFittingCandidates": "لا يوجد في الدفاتر ما يمكن استخدامه لهذا البند:",
     "errors": {
+      "import": {"workbookUnreadable": "تعذّرت قراءة هذا المصنف بأمان. إذا كان يحتوي على تعليقات (ملاحظات) كثيرة في الخلايا، فاحذفها؛ ثم احفظه مرة أخرى بصيغة ‎.xlsx‎ وارفعه من جديد."},
       "bankrec": {
         "draweePatternTooLong": "نمط الحساب المسحوب عليه 100 حرف على الأكثر",
         "draweePatternInvalid": "نمط الحساب المسحوب عليه ليس تعبيرًا صالحًا",
@@ -6350,7 +6351,8 @@
     "post_failedRef": "فشل الترحيل — المرجع {reference}",
     "import_roleFromTemplate": "لم يُحدَّد حساب {role} للعقار «{property}»؛ سيُؤخذ من قالب الحسابات إن كان يغطيه.",
     "import_notAddedCheque": "لم يُضف: الشيك الخاص به في السطر {parentRow} من {parentSheet} لم يُضف، والعقد يُستورد مع جميع شيكاته أو لا يُستورد.",
-    "import_notAdded": "لم يُضف: يحتاج إلى السطر {parentRow} من {parentSheet}، وهذا السطر لم يُضف."
+    "import_notAdded": "لم يُضف: يحتاج إلى السطر {parentRow} من {parentSheet}، وهذا السطر لم يُضف.",
+    "import_workbookUnreadable": "تعذّرت قراءة هذا المصنف بأمان. إذا كان يحتوي على تعليقات (ملاحظات) كثيرة في الخلايا، فاحذفها؛ ثم احفظه مرة أخرى بصيغة ‎.xlsx‎ وارفعه من جديد."
   },
   "ContractDocuments": {
     "noc": "شهادة عدم ممانعة",

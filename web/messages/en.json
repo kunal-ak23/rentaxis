@@ -5308,6 +5308,7 @@
     "delim_pipe": "Pipe (|)",
     "noFittingCandidates": "Nothing in the books can be used for this line:",
     "errors": {
+      "import": {"workbookUnreadable": "This workbook could not be read safely. If it has many cell comments (notes), remove them; then save it again as .xlsx and upload it again."},
       "bankrec": {
         "draweePatternTooLong": "The drawee account pattern is at most 100 characters",
         "draweePatternInvalid": "The drawee account pattern is not a valid expression",
@@ -6350,7 +6351,8 @@
     "post_failedRef": "Posting failed — reference {reference}",
     "import_roleFromTemplate": "{role} is not named for ''{property}''; it will be taken from the account template if one covers it.",
     "import_notAddedCheque": "Not added: its cheque on {parentSheet} row {parentRow} is not added, and a contract is imported with all its cheques or not at all.",
-    "import_notAdded": "Not added: it needs {parentSheet} row {parentRow}, which is not added."
+    "import_notAdded": "Not added: it needs {parentSheet} row {parentRow}, which is not added.",
+    "import_workbookUnreadable": "This workbook could not be read safely. If it has many cell comments (notes), remove them; then save it again as .xlsx and upload it again."
   },
   "ContractDocuments": {
     "noc": "No objection certificate",

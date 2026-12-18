@@ -412,8 +412,13 @@ class PlanApplierTest {
         assertThat(merged.get(1).detail()).contains("Row 6").contains("row 3");
     }
 
+    /**
+     * 18 Dec 2026: the highlighted cells are listed apart from the other notes' cap, since
+     * the Notes sheet is the only place they say why (no cell comments any more): 6,000
+     * highlighted cells, all 6,000 listed, nothing "not listed".
+     */
     @Test
-    void notesStopAtTheCapWithOneLineSayingHowManyMore() {
+    void everyHighlightedCellIsListedPastTheOtherNotesCap() {
         List<List<String>> rows = new java.util.ArrayList<>();
         rows.add(List.of("Unit", "Start", "End"));
         for (int i = 1; i <= 3000; i++) rows.add(List.of("U" + i, "not a date", "nor this"));
@@ -426,10 +431,27 @@ class PlanApplierTest {
                         ClientStyleFixture.col("EndDate", "SOURCE", "C", "", "DATE", "DMY", "", 0, "[]", "HIGH"));
         var p = MappingPlanParser.parse(plan, schema, List.of(t));
         FormattedOutput o = PlanApplier.apply(p.plan(), p.repairs(), schema, List.of(t));
-        assertThat(o.notes()).hasSize(PlanApplier.MAX_NOTES + 1);
-        Note last = o.notes().get(PlanApplier.MAX_NOTES);
-        assertThat(last.type()).isEqualTo(NoteType.INFO);
-        assertThat(last.detail()).matches("\\d+ more notes were not listed");
-        assertThat(Integer.parseInt(last.detail().split(" ")[0])).isGreaterThanOrEqualTo(1000);
+        assertThat(o.flaggedCells()).isGreaterThan(PlanApplier.MAX_NOTES);
+        assertThat(o.notes()).filteredOn(n -> n.type() == NoteType.CHECK_CELL).hasSize(o.flaggedCells());
+        assertThat(o.notes()).noneSatisfy(n -> assertThat(n.detail()).contains("not listed"));
+    }
+
+    /** Each list stops at its own cap with one line saying how many more. */
+    @Test
+    void notesAndCellNotesStopAtTheirCapsWithOneLineEach() {
+        PlanApplier.Notes notes = new PlanApplier.Notes();
+        for (int i = 0; i < PlanApplier.MAX_NOTES + 7; i++) {
+            notes.add(new Note(NoteType.SKIPPED_ROW, "S", i + 1, null, "skipped"));
+        }
+        for (int i = 0; i < PlanApplier.MAX_CELL_NOTES + 3; i++) {
+            notes.addCell(new Note(NoteType.CHECK_CELL, "Units", i + 2, "UnitNumber", "check"));
+        }
+        List<Note> out = notes.finish();
+        assertThat(out).hasSize(PlanApplier.MAX_NOTES + PlanApplier.MAX_CELL_NOTES + 2);
+        assertThat(out.get(out.size() - 2).detail()).isEqualTo("7 more notes were not listed");
+        assertThat(out.get(out.size() - 1).detail()).startsWith("3 more highlighted cells were not listed");
+        assertThat(PlanApplier.MAX_NOTES + PlanApplier.MAX_CELL_NOTES + 10)
+                .as("the Notes sheet stays under the upload's row cap, so the workbook still uploads")
+                .isLessThan(com.datagami.rentaxis.core.service.WorkbookGuard.MAX_ROWS_PER_SHEET);
     }
 }

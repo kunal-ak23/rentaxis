@@ -1402,7 +1402,7 @@ public class PortfolioImportService {
             } catch (BusinessRuleViolationException e) {
                 // A file this import will not open at all: a preview whose one row says so.
                 plan = new com.datagami.rentaxis.core.service.importpreview.ImportPlan()
-                        .finish(List.of(ImportErrorDTO.file("General", "File", e.getMessage())), List.of());
+                        .finish(List.of(ImportFailures.refusal(e, "General", "File")), List.of());
             }
             previews.ready(previewId, tenantId, plan,
                     com.datagami.rentaxis.core.service.importpreview.ImportPlan.fingerprint(bytes, plan));
@@ -1610,7 +1610,7 @@ public class PortfolioImportService {
             try {
                 job.setErrors(objectMapper.writeValueAsString(List.of(
                         e instanceof com.datagami.rentaxis.core.service.cutover.ImportRowRefusedException refused
-                                ? refused.row() : ImportErrorDTO.file("General", "File", e.getMessage()))));
+                                ? refused.row() : ImportFailures.refusal(e, "General", "File"))));
             } catch (Exception jsonEx) {
                 job.setErrors("[{\"sheet\":\"General\",\"row\":null,\"field\":\"File\","
                         + "\"message\":\"This workbook was refused\"}]");
