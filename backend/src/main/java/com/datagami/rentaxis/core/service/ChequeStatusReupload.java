@@ -246,7 +246,7 @@ public class ChequeStatusReupload {
             return decision(row, label, Outcome.NOT_FOUND, null, null, row.status(), null, null,
                     "No cheque of this contract matches this row by date and amount, so no status is changed");
         }
-        label = c.getChequeNumber() != null && !c.getChequeNumber().isBlank() ? c.getChequeNumber() : label;
+        label = !numberless(c) ? c.getChequeNumber() : "on row " + row.row();
         Integer first = taken.putIfAbsent(c.getId(), row.row());
         if (first != null) {
             return decision(row, label, Outcome.NOT_FOUND, c.getId(), c.getStatus(), row.status(), null, null,
@@ -323,8 +323,12 @@ public class ChequeStatusReupload {
 
     /**
      * The cheque of the contract this row is, or null when none or several. A row with a
-     * number is matched by its number only (review r1, #559: a replacement's new number
-     * must never move the cheque it replaced); a row without one by date and amount.
+     * number is matched by its number. When no cheque of the contract has that number, the
+     * number may be a placeholder ("CASH", "TT"): cash and transfer payments are stored with
+     * no number, so the row is then matched by date and amount among the cheques that have
+     * no number only. A replaced cheque keeps its number, so a replacement's new number still
+     * never moves the cheque it replaced (review r1, #559). A row without a number is matched
+     * by date and amount.
      */
     static Cheque match(SheetCheque row, List<Cheque> leaseCheques) {
         if (row.number() != null && !row.number().isEmpty()) {
@@ -332,18 +336,29 @@ public class ChequeStatusReupload {
                     .filter(c -> c.getChequeNumber() != null
                             && c.getChequeNumber().trim().equalsIgnoreCase(row.number()))
                     .toList();
+            if (byNumber.isEmpty()) {
+                return byDateAndAmount(row, leaseCheques.stream().filter(ChequeStatusReupload::numberless).toList());
+            }
             if (byNumber.size() > 1 && row.amount() != null) {
                 byNumber = byNumber.stream().filter(c -> c.getAmount() != null
                         && c.getAmount().compareTo(row.amount()) == 0).toList();
             }
             return byNumber.size() == 1 ? byNumber.get(0) : null;
         }
+        return byDateAndAmount(row, leaseCheques);
+    }
+
+    private static Cheque byDateAndAmount(SheetCheque row, List<Cheque> cheques) {
         if (row.date() == null || row.amount() == null) return null;
-        List<Cheque> byDate = leaseCheques.stream()
+        List<Cheque> byDate = cheques.stream()
                 .filter(c -> row.date().equals(c.getChequeDate()) && c.getAmount() != null
                         && c.getAmount().compareTo(row.amount()) == 0)
                 .toList();
         return byDate.size() == 1 ? byDate.get(0) : null;
+    }
+
+    private static boolean numberless(Cheque c) {
+        return c.getChequeNumber() == null || c.getChequeNumber().isBlank();
     }
 
     /** How far along a cheque is; an import only ever moves it to a higher rank. */
