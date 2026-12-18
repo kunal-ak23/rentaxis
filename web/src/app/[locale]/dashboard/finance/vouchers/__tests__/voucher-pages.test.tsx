@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../../../messages/en.json";
 
@@ -30,14 +30,25 @@ vi.mock("@/i18n/routing", () => ({
     ),
 }));
 
+/** How many times a form was mounted (not rendered). */
 const mounted = vi.hoisted(() => ({ count: 0 }));
-vi.mock("@/components/finance/VoucherForm", () => ({
-    __esModule: true,
-    default: ({ type }: { type: string }) => {
-        mounted.count += 1;
-        return <div data-testid="voucher-form-stub">{type}</div>;
-    },
-}));
+vi.mock("@/components/finance/VoucherForm", async () => {
+    const { useEffect, useState } = await import("react");
+    function VoucherFormStub({ type }: { type: string }) {
+        // Stands in for everything the accountant has typed: lost if the form is unmounted.
+        const [typed, setTyped] = useState("");
+        useEffect(() => {
+            mounted.count += 1;
+        }, []);
+        return (
+            <div data-testid="voucher-form-stub">
+                {type}
+                <input data-testid="stub-typed" value={typed} onChange={e => setTyped(e.target.value)} />
+            </div>
+        );
+    }
+    return { __esModule: true, default: VoucherFormStub };
+});
 
 import PurchaseInvoicePage from "../purchase-invoice/page";
 import PaymentVoucherPage from "../payment/page";
@@ -96,4 +107,35 @@ describe("voucher document pages", () => {
         renderPage(PurchaseInvoicePage);
         await waitFor(() => expect(mounted.count).toBe(1));
     });
+
+    /**
+     * Review r1 (PR #558): next-auth's refetch on window focus reports no session
+     * when it fails. The page must keep the form it has — with what was typed in
+     * it — rather than swap it for a spinner and mount a fresh one.
+     */
+    it.each([["purchase invoice", PurchaseInvoicePage], ["payment voucher", PaymentVoucherPage]])(
+        "keeps the %s form mounted, and what was typed, through a session that drops out and comes back",
+        async (_name, Page) => {
+            role = "ACCOUNTANT";
+            const view = renderPage(Page);
+            fireEvent.change(await screen.findByTestId("stub-typed"), { target: { value: "Tower A" } });
+
+            role = null;
+            view.rerender(
+                <NextIntlClientProvider locale="en" messages={en}>
+                    <Page />
+                </NextIntlClientProvider>,
+            );
+            expect(screen.queryByTestId("voucher-page-loading")).not.toBeInTheDocument();
+
+            role = "ACCOUNTANT";
+            view.rerender(
+                <NextIntlClientProvider locale="en" messages={en}>
+                    <Page />
+                </NextIntlClientProvider>,
+            );
+            expect(screen.getByTestId("stub-typed")).toHaveValue("Tower A");
+            expect(mounted.count).toBe(1);
+        },
+    );
 });

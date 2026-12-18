@@ -23,6 +23,19 @@ describe("importErrorText (break-it R3 data3 F4)", () => {
         expect(importErrorText(tEn, { message: "x", code: "post.alreadyRunning" })).toBe("This is already being posted — refresh to see the result");
     });
 
+    it("says what to do with a workbook the upload could not read safely (18 Dec 2026)", () => {
+        // WorkbookGuard.UNREADABLE: the server's English, word for word, is the catalog's.
+        const message = "This workbook could not be read safely. If it has many cell comments (notes), remove them; then save it again as .xlsx and upload it again.";
+        const e = { message, code: "import.workbookUnreadable" };
+        expect(importErrorText(tEn, e)).toBe(message);
+        expect(importErrorText(tAr, e)).toMatch(/[؀-ۿ]/);
+        expect(importErrorText(tAr, e)).toContain(".xlsx");
+        expect(importErrorText(tAr, e)).not.toMatch(/zip/i);
+        // The bank-statement upload shows the same refusal from BankRec.errors.<code>.
+        expect(en.BankRec.errors.import.workbookUnreadable).toBe(message);
+        expect(ar.BankRec.errors.import.workbookUnreadable).toBe(ar.ImportErrors.import_workbookUnreadable);
+    });
+
     it("leaves an uncoded or unknown-coded message as the server wrote it", () => {
         expect(importErrorText(tEn, { message: "Row 3: StartDate is required" })).toBe("Row 3: StartDate is required");
         expect(importErrorText(tEn, { message: "server words", code: "nope.never" })).toBe("server words");

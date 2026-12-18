@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useStableRole } from "@/lib/session/useStableRole";
 import { useTranslations } from "next-intl";
 import { FileMinus2, Loader2, Search } from "lucide-react";
 import CreditNoteDialog from "@/components/finance/CreditNoteDialog";
@@ -10,7 +10,7 @@ import { Link } from "@/i18n/routing";
 import { leaseApi, type LeaseDetail, type TenantCreditNote } from "@/lib/api/leasing";
 import { takesCharges } from "@/lib/leases/leaseActions";
 import { isVatLease } from "@/lib/leases/leaseVat";
-import { hasPermission, type UserRole } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 
 const field =
     "w-full bg-input border border-border rounded-lg ps-9 pe-3 py-2 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none transition-all duration-200";
@@ -28,8 +28,8 @@ type Found = { q: string; results: LeaseDetail[]; skipped: number; failed: boole
 
 export default function TenantCreditNotePage() {
     const t = useTranslations("CreditNote");
-    const { data: session } = useSession();
-    const userRole = session?.user?.role as UserRole | undefined;
+    // Review r1 (PR #558): the last role seen, so a failed session refetch never unmounts the form.
+    const userRole = useStableRole();
 
     const [query, setQuery] = useState("");
     // The last search's answer, keyed by the text it answered: a stale answer is never shown.

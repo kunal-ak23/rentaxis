@@ -34,23 +34,43 @@ public class AiFormatException extends RuntimeException {
     public static final String BUSY_MESSAGE = "AI formatting is busy with other files; try again in a minute";
 
     private final Reason reason;
+    /**
+     * The code the message itself is translated by (e.g. {@code import.workbookUnreadable}
+     * from {@code WorkbookGuard}), or null when the message is English only.
+     */
+    private final String detailCode;
 
     public AiFormatException(Reason reason, String message) {
+        this(reason, message, (String) null);
+    }
+
+    public AiFormatException(Reason reason, String message, String detailCode) {
         super(message);
         this.reason = reason;
+        this.detailCode = detailCode;
     }
 
     public AiFormatException(Reason reason, String message, Throwable cause) {
         super(message, cause);
         this.reason = reason;
+        this.detailCode = null;
     }
 
     public Reason reason() {
         return reason;
     }
 
+    public String detailCode() {
+        return detailCode;
+    }
+
     public static AiFormatException badFile(String message) {
         return new AiFormatException(Reason.BAD_FILE, message);
+    }
+
+    /** A bad file whose sentence has its own code, so the screen can show it in the viewer's language. */
+    public static AiFormatException badFile(String message, String detailCode) {
+        return new AiFormatException(Reason.BAD_FILE, message, detailCode);
     }
 
     public static AiFormatException unmappable(String message) {

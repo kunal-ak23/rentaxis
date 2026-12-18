@@ -33,6 +33,8 @@ export type OpenItem = {
     open: number;
     status: SettlementStatus;
     propertyId: string | null;
+    /** The item has a due date of its own; false when `dueDate` is the supplier or posting date standing in. */
+    dueDateSet?: boolean;
 };
 
 /** `AdvanceDTO`: a posted payment and what no invoice has taken of it yet. */

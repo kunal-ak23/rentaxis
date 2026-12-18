@@ -113,5 +113,10 @@ public record ChequeDTO(UUID id,
                            cut-over import brought this cheque in without its routing and/or account
                            number and one is still blank. It cannot be deposited until both are
                            filled in on its details. False on every other cheque. */
-                        boolean micrMissing) {
+                        boolean micrMissing,
+                        /* Changeset 231: a returned cheque's follow-up status (null until set), who
+                           last set it and when; the history is GET /cheques/{id}/follow-ups. */
+                        com.datagami.rentaxis.domain.entity.enums.ChequeFollowUpStatus followUpStatus,
+                        java.time.Instant followUpAt,
+                        String followUpByName) {
 }

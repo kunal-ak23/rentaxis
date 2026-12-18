@@ -883,8 +883,10 @@ public class LeaseService {
         // side effect of drafting is what produced schedules nobody had agreed to
         // and that an edit then silently replaced.
 
+        // Who drafted it (Home's renewal activity, 16 Dec 2026): the drafted event carries the caller.
         recordEvent(savedLease, null, LeaseStatus.DRAFT,
-                predecessor == null ? "Lease drafted" : "Lease drafted as a renewal of " + predecessor.getId());
+                predecessor == null ? "Lease drafted" : "Lease drafted as a renewal of " + predecessor.getId(),
+                callerId());
 
         events.publishEvent(new EmailEvent(this,
                 EmailEventType.LEASE_CREATED,
@@ -928,7 +930,7 @@ public class LeaseService {
         syncDerivedTotals(saved);
         saved = leaseRepository.save(saved);
         recordEvent(saved, null, LeaseStatus.DRAFT, "Lease drafted as a transfer from " + unitLabel(from)
-                + ", move date " + moveDate);
+                + ", move date " + moveDate, callerId());
         return mapToDTO(saved);
     }
 
@@ -2735,6 +2737,17 @@ public class LeaseService {
     /** Scale PR C: the authors of the "not renewing" marks on a page of rows, by name. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.datagami.rentaxis.domain.repository.UserRepository markUsers;
+
+    /** The authenticated caller's user id, or null (a system job, or a principal that is not a user id). */
+    private static UUID callerId() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof String s)) return null;
+        try {
+            return UUID.fromString(s);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 
     /** The roles that may see the renewal season's staff-only notes on a contract. */
     private static final java.util.Set<String> STAFF_ROLES = java.util.Set.of(

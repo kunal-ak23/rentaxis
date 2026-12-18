@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.domain.entity.Account;
 import com.datagami.rentaxis.domain.entity.Vendor;
+import com.datagami.rentaxis.domain.entity.enums.AccountType;
 import com.datagami.rentaxis.domain.repository.AccountRepository;
 import com.datagami.rentaxis.domain.repository.JournalLineRepository;
 import com.datagami.rentaxis.domain.repository.VendorRepository;
@@ -107,6 +108,7 @@ public class VendorService {
         vendor.setTrn(normaliseTrn(vendor.getTrn()));
         requireNoDuplicate(vendor, null);
         vendor.setPaymentTermsDays(requireTerms(vendor.getPaymentTermsDays()));
+        vendor.setDefaultExpenseAccountId(requireDefaultExpenseAccount(vendor.getDefaultExpenseAccountId()));
         if (vendor.getPayableAccount() == null) {
             // Looked up, not caught: a NotFoundException out of AccountService would mark
             // this transaction rollback-only and fail the create at commit.
@@ -154,6 +156,12 @@ public class VendorService {
         existing.setIban(updates.getIban());
         existing.setActive(updates.isActive());
         existing.setNotes(updates.getNotes());
+        // Changeset 229: sent by the vendor form every time; null clears it. Checked only
+        // when it changes (PR #560 review), so a default that has since gone inactive or
+        // become a group does not stop an unrelated edit; the prefill skips such an account.
+        if (!java.util.Objects.equals(existing.getDefaultExpenseAccountId(), updates.getDefaultExpenseAccountId())) {
+            existing.setDefaultExpenseAccountId(requireDefaultExpenseAccount(updates.getDefaultExpenseAccountId()));
+        }
         // The payable leaf is never taken from the update (PR #340 review I1): the
         // vendor keeps the one created with it, renamed/deactivated below. Taking
         // the client's object inserted it as a new, parentless account and moved
@@ -168,6 +176,99 @@ public class VendorService {
             accountRepository.save(leaf);
         }
         return repository.save(existing);
+    }
+
+    /**
+     * Changeset 229: a vendor's default expense account is an active, postable
+     * EXPENSE leaf of this tenant. Another tenant's id is not found (the tenant
+     * filter), and the composite FK refuses it again in the database.
+     */
+    private UUID requireDefaultExpenseAccount(UUID accountId) {
+        if (accountId == null) return null;
+        Account a = accountRepository.findById(accountId)
+                .orElseThrow(() -> new NotFoundException("Account not found"));
+        if (a.isGroup() || !a.isActive() || a.getAccountType() != AccountType.EXPENSE) {
+            throw new BusinessRuleViolationException("The default expense account must be an active expense account"
+                    + " that takes postings; " + a.getCode() + " " + a.getName() + " is not one",
+                    "vendor.defaultExpenseAccount", java.util.Map.of("account", a.getCode() + " " + a.getName()));
+        }
+        return accountId;
+    }
+
+    /** The account a new invoice line for a vendor starts on, or nothing. */
+    public record DefaultExpense(UUID accountId, String code, String name) {
+        static final DefaultExpense NONE = new DefaultExpense(null, null, null);
+    }
+
+    /**
+     * {@code GET /vendors/{id}/default-expense-account}: what the purchase invoice
+     * form and the batch grid prefill a new line with, for the line's property.
+     * See {@link #resolveDefaultExpense}.
+     */
+    @Transactional(readOnly = true)
+    public DefaultExpense defaultExpenseAccount(UUID vendorId, UUID propertyId, boolean common) {
+        Account a = resolveDefaultExpense(getVendorById(vendorId), propertyId, common);
+        return a == null ? DefaultExpense.NONE : new DefaultExpense(a.getId(), a.getCode(), a.getName());
+    }
+
+    /**
+     * The vendor's default expense account as it applies to one line.
+     *
+     * <p>Building running costs are kept per property: {@code PropertyAccountService}
+     * generates one leaf per category per property under D-01 ("Cleaning - Tower A",
+     * "Cleaning - Tower B"), each tagged with its property and sharing the category's
+     * report line. So a default set to Tower A's leaf means "Cleaning", and a line on
+     * Tower B takes Tower B's Cleaning leaf: same parent, that property, the same
+     * report line, and the same name before the property's name. None found: no
+     * prefill, rather than a guess. A tenant-wide default (no property) applies as is.
+     * A Common line cannot take a leaf bound to one property ({@code VoucherService}
+     * refuses it), so a property-bound default gives nothing there. An inactive or
+     * group account gives nothing either, and so does a property-bound default for
+     * a line with no property yet. Call inside a transaction.</p>
+     */
+    public Account resolveDefaultExpense(Vendor vendor, UUID propertyId, boolean common) {
+        if (vendor == null || vendor.getDefaultExpenseAccountId() == null) return null;
+        Account a = accountRepository.findById(vendor.getDefaultExpenseAccountId()).orElse(null);
+        if (!usableExpenseLeaf(a)) return null;
+        UUID own = a.getPropertyId();
+        if (own == null) return a;
+        if (common) return null;
+        // PR #560 review: a line with no property yet takes nothing from a leaf bound to
+        // one building, or the batch would book it on that building unasked.
+        if (propertyId == null) return null;
+        if (own.equals(propertyId)) return a;
+        if (a.getParent() == null) return null;
+        String prefix = categoryPrefix(a);
+        List<Account> siblings = accountRepository.findByParent_IdOrderByDisplayOrderAscCodeAsc(a.getParent().getId())
+                .stream()
+                .filter(VendorService::usableExpenseLeaf)
+                .filter(s -> propertyId.equals(s.getPropertyId()))
+                .filter(s -> java.util.Objects.equals(a.getReportLine(), s.getReportLine()))
+                .toList();
+        return siblings.stream()
+                .filter(s -> prefix != null && s.getName() != null && s.getName().startsWith(prefix))
+                .findFirst()
+                .orElse(a.getReportLine() != null && siblings.size() == 1 ? siblings.get(0) : null);
+    }
+
+    private static boolean usableExpenseLeaf(Account a) {
+        return a != null && !a.isGroup() && a.isActive() && a.getAccountType() == AccountType.EXPENSE;
+    }
+
+    /**
+     * "Cleaning - " for "Cleaning - Tower A": the leaf's name without its property's
+     * name, else up to the first " - ". Null when neither applies.
+     */
+    static String categoryPrefix(Account a) {
+        String name = a.getName();
+        if (name == null) return null;
+        String propertyName = a.getProperty() == null ? null : a.getProperty().getNameEn();
+        if (propertyName != null && !propertyName.isBlank() && name.endsWith(propertyName)
+                && name.length() > propertyName.length()) {
+            return name.substring(0, name.length() - propertyName.length());
+        }
+        int dash = name.indexOf(" - ");
+        return dash < 0 ? null : name.substring(0, dash + 3);
     }
 
     @Transactional

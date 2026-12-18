@@ -861,8 +861,9 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         // Banked on its own date: this row falls due a quarter after the first,
         // and a post-dated cheque may not be presented before its date.
         chequeService.deposit(second, ChequeActionRequest.on(secondRow.chequeDate()));
+        // Returned on the day it was banked: never before it (the return's floor, #548).
         chequeService.bounce(second,
-                new ChequeActionRequest(BOUNCE_DATE, null, ChequeFailureReason.SIGNATURE_MISMATCH, null));
+                new ChequeActionRequest(secondRow.chequeDate(), null, ChequeFailureReason.SIGNATURE_MISMATCH, null));
 
         List<PenaltyAssessment> raised = assessmentsOf(leaseId);
         assertThat(raised).hasSize(1);
@@ -896,8 +897,9 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
 
         ChequeDTO secondRow = r.cheques().get(1);
         chequeService.deposit(secondRow.id(), ChequeActionRequest.on(secondRow.chequeDate()));
+        // Returned on the day it was banked: never before it (the return's floor, #548).
         chequeService.bounce(secondRow.id(),
-                new ChequeActionRequest(BOUNCE_DATE, null, ChequeFailureReason.STOPPED_PAYMENT, null));
+                new ChequeActionRequest(secondRow.chequeDate(), null, ChequeFailureReason.STOPPED_PAYMENT, null));
 
         assertThat(assessmentRows()).isZero();
         assertThat((Long) tx.execute(s -> chequeRepo.countByLease_IdAndBouncedAtIsNotNull(leaseId))).isEqualTo(2L);

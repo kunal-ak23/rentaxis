@@ -59,6 +59,43 @@ describe("ImportPreviewPanel", () => {
         expect(screen.getByTestId("preview-card-warnings")).toHaveTextContent("1");
     });
 
+    it("counts and lists the status changes a re-upload makes to existing cheques (owner, 18 Dec 2026)", () => {
+        const plan: PreviewPlan = {
+            ...PLAN,
+            summary: { ...PLAN.summary, CHEQUE: { create: 0, reuse: 2, skip: 1, error: 0 } },
+            rows: [
+                ...PLAN.rows,
+                { sheet: "Cheques", row: 2, kind: "CHEQUE", label: "Unit A5 #1", action: "REUSE",
+                  reason: "Cheque TA-1: status IN_HAND → DEPOSITED on 01/06/2026",
+                  differences: [{ field: "Status", sheetValue: "DEPOSITED", storedValue: "IN_HAND", changed: true }],
+                  errors: [], warnings: [], target: "c1" },
+                { sheet: "Cheques", row: 3, kind: "CHEQUE", label: "Unit A5 #2", action: "REUSE",
+                  reason: "Cheque TA-2: status DEPOSITED → CLEARED on 01/09/2026",
+                  differences: [{ field: "Status", sheetValue: "CLEARED", storedValue: "DEPOSITED", changed: true }],
+                  errors: [], warnings: [], target: "c2" },
+                { sheet: "Cheques", row: 4, kind: "CHEQUE", label: "Unit A5 #3", action: "SKIP", reason: null,
+                  differences: [], errors: [], warnings: ["Cheque TA-3 is already CLEARED, not changed (the sheet says BOUNCED)"],
+                  target: "c3" },
+            ],
+        };
+        renderPanel(plan);
+        expect(screen.getByTestId("import-preview-status-changes"))
+            .toHaveTextContent("2 existing cheques' statuses will be updated");
+        expect(screen.getByTestId("preview-CHEQUE-reuse")).toHaveTextContent("2");
+        const changes = screen.getAllByTestId("import-preview-differences").map(e => e.textContent);
+        expect(changes).toContain("Status: IN_HAND → DEPOSITED");
+        expect(changes).toContain("Status: DEPOSITED → CLEARED");
+        expect(screen.getByText("Cheque TA-3 is already CLEARED, not changed (the sheet says BOUNCED)")).toBeInTheDocument();
+        cleanup();
+        renderPanel(plan, "ar");
+        expect(screen.getByTestId("import-preview-status-changes")).toHaveTextContent("ستُحدَّث حالة شيكين موجودين");
+    });
+
+    it("says nothing of status changes when the file changes none", () => {
+        renderPanel(PLAN);
+        expect(screen.queryByTestId("import-preview-status-changes")).toBeNull();
+    });
+
     it("lists a reused unit's differences as not changed", () => {
         renderPanel(PLAN);
         expect(screen.getByTestId("import-preview-differences"))

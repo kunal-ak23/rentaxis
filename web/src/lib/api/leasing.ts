@@ -747,6 +747,10 @@ export type Cheque = {
    * does not send it.
    */
   micrMissing?: boolean;
+  /** Changeset 231: a returned cheque's follow-up status (null until set), and who last set it when. */
+  followUpStatus?: import("./homeTabs").FollowUpStatus | null;
+  followUpAt?: string | null;
+  followUpByName?: string | null;
   /** F14-24/F14-62: RR-yy/n, given when the money landed; null before that or on rows cleared before the series. */
   receiptNumber?: string | null;
   /**

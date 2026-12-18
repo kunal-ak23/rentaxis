@@ -424,8 +424,10 @@ class CutoverFormatTest {
 
     /**
      * PR #541 review item 1: the workbook carries its cut-off date (Notes B2) for the
-     * upload to put on the batch, and every highlighted cell says why in a comment;
-     * CHECK FIRST cells are orange.
+     * upload to put on the batch, and every highlighted cell says why; CHECK FIRST cells
+     * are orange. 18 Dec 2026: the why is a Notes row naming the cell ("Cheques!H5", a
+     * link to it), never a comment on the cell (a few hundred comments made the upload
+     * refuse the workbook as a zip bomb).
      */
     @Test
     void theWorkbookCarriesItsCutOffDateAndEveryHighlightExplainsItself() throws Exception {
@@ -443,6 +445,16 @@ class CutoverFormatTest {
                 if ("Amount".equals(h.getCell(c).getStringCellValue())) amount = c;
                 if ("Narration".equals(h.getCell(c).getStringCellValue())) narration = c;
             }
+            Map<String, String> whyByRef = new HashMap<>();
+            Sheet notes = wb.getSheet("Notes");
+            assertThat(notes.getRow(2).getCell(4).getStringCellValue()).isEqualTo("Cell");
+            for (int r = 3; r <= notes.getLastRowNum(); r++) {
+                Cell ref = notes.getRow(r).getCell(4);
+                if (ref == null) continue;
+                assertThat(ref.getHyperlink()).as("Notes row " + (r + 1) + " links to its cell").isNotNull();
+                assertThat(ref.getHyperlink().getAddress()).isEqualTo(ref.getStringCellValue());
+                whyByRef.put(ref.getStringCellValue(), notes.getRow(r).getCell(5).getStringCellValue());
+            }
             int balancing = 0, orange = 0;
             for (int r = 1; r <= cheques.getLastRowNum(); r++) {
                 Row row = cheques.getRow(r);
@@ -450,8 +462,10 @@ class CutoverFormatTest {
                 balancing++;
                 Cell cell = row.getCell(amount);
                 assertThat(cell.getCellStyle().getFillPattern()).isEqualTo(FillPatternType.SOLID_FOREGROUND);
-                assertThat(cell.getCellComment()).as("row " + (r + 1)).isNotNull();
-                String why = cell.getCellComment().getString().getString();
+                assertThat(cell.getCellComment()).as("row " + (r + 1) + ": no comment on the cell").isNull();
+                String ref = new org.apache.poi.ss.util.CellReference("Cheques", r, amount, false, false).formatAsString();
+                assertThat(whyByRef).as("the Notes sheet lists " + ref).containsKey(ref);
+                String why = whyByRef.get(ref);
                 if (why.startsWith(TemplateWorkbookWriter.CHECK_FIRST)) {
                     orange++;
                     assertThat(cell.getCellStyle().getFillForegroundColor())
