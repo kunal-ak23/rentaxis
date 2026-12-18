@@ -252,8 +252,8 @@ public class HomeTabsService {
 
     /**
      * The contracts ending in the next {@code days} (null: {@link #RENEWAL_DAYS}; 1 to 366) by where their renewal
-     * stands, overall, per property manager and per building, with the pending-notice count (90 to 100 days ahead,
-     * still pending: there is no renewal-notice record yet), ending {@link #NOTICE_FROM_DAYS} to {@link #NOTICE_TO_DAYS}
+     * stands, overall, per property manager and per building, with the pending-notice count: contracts still
+     * pending (there is no renewal-notice record yet) that end {@link #NOTICE_FROM_DAYS} to {@link #NOTICE_TO_DAYS}
      * days ahead.
      */
     @Transactional(readOnly = true)
@@ -334,6 +334,9 @@ public class HomeTabsService {
         LocalDate t = to == null ? today : to;
         if (t.isBefore(f)) {
             throw new BusinessRuleViolationException("The end date is before the start date.");
+        }
+        if (t.isAfter(f.plusYears(1))) {
+            throw new BusinessRuleViolationException("The period may be at most one year.");
         }
         DashboardService.Scope scope = DashboardService.Scope.of(leaseAccessPolicy);
         if (scope.blocked()) {
@@ -664,7 +667,7 @@ public class HomeTabsService {
     }
 
     /** Cheque-return figures, added up cheque by cheque. */
-    private static final class FiguresBuilder {
+    static final class FiguresBuilder {
         int openingCount, returnedCount, outstandingCount;
         BigDecimal opening = BigDecimal.ZERO, returned = BigDecimal.ZERO, outstanding = BigDecimal.ZERO;
         final int[] ageCount = new int[4];
@@ -703,8 +706,17 @@ public class HomeTabsService {
 
         DashboardChequeReturnsDTO.Figures figures() {
             return new DashboardChequeReturnsDTO.Figures(openingCount, opening, returnedCount, returned,
-                    opening.add(returned).subtract(outstanding), outstandingCount, outstanding,
+                    collected(opening, returned, outstanding), outstandingCount, outstanding,
                     new DashboardChequeReturnsDTO.Ageing(bucket(0), bucket(1), bucket(2), bucket(3)), legal, status());
+        }
+
+        /**
+         * Opening + returned - outstanding, never below zero. A contract's receivable can grow from other debts
+         * (a new charge, a fee), which raises what its returned cheques still count for; that is not money
+         * collected back, so it is not shown as a negative collection.
+         */
+        static BigDecimal collected(BigDecimal opening, BigDecimal returned, BigDecimal outstanding) {
+            return opening.add(returned).subtract(outstanding).max(BigDecimal.ZERO);
         }
 
         /** The most urgent follow-up status among the outstanding returns; null when none is outstanding. */

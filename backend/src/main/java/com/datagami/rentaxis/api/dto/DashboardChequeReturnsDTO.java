@@ -24,7 +24,7 @@ public record DashboardChequeReturnsDTO(LocalDate from, LocalDate to, LocalDate 
     /**
      * @param openingCount / openingAmount returned before {@code from} and still outstanding the day before it
      * @param returnedCount / returnedAmount returned in the period (face value)
-     * @param collectedAmount opening + returned - outstanding
+     * @param collectedAmount opening + returned - outstanding, never below zero
      * @param outstandingCount / outstandingAmount still outstanding on {@code asOf}, whenever returned
      * @param ageing the outstanding by days from its bounce day to {@code asOf}
      * @param legalCases outstanding returns at LEGAL_NOTICE or LEGAL_CASE

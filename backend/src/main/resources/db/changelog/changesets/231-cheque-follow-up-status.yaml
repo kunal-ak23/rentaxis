@@ -32,6 +32,11 @@ databaseChangeLog:
               - column: { name: set_by, type: uuid }
               - column: { name: set_by_name, type: varchar(255) }
               - column: { name: set_at, type: timestamptz, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              alter table cheque_follow_ups add constraint ck_cheque_follow_ups_status check (status is null
+              or status in ('PENDING_FOLLOW_UP', 'IN_PROGRESS', 'PROMISE_TO_PAY', 'LEGAL_NOTICE',
+              'LEGAL_CASE', 'RESOLVED'))
         - createIndex:
             tableName: cheque_follow_ups
             indexName: idx_cheque_follow_ups_cheque

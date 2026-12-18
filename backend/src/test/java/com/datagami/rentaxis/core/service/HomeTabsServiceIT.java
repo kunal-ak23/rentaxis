@@ -318,6 +318,11 @@ class HomeTabsServiceIT extends AbstractPostgresIT {
         assertThat(poster.drafted()).isZero();
 
         assertThat(tabs.renewalActivity(today.minusDays(10), today.minusDays(1)).items()).isEmpty();
+        // The admin sees the mark the Tower B manager does not (aPropertyManagerSeesTheirAssignedBuildingsOnly).
+        assertThat(tabs.renewalActivity(today.minusDays(30), today).users())
+                .anySatisfy(u -> assertThat(u.markedNotRenewing()).isEqualTo(1));
+        assertThatThrownBy(() -> tabs.renewalActivity(today.minusYears(1).minusDays(1), today))
+                .isInstanceOf(BusinessRuleViolationException.class);
     }
 
     // ------------------------------------------------------------------ brief
@@ -400,7 +405,10 @@ class HomeTabsServiceIT extends AbstractPostgresIT {
         assertThat(ren.totals()).isEqualTo(new DashboardRenewalsDTO.Counts(1, 0, 0, 0, 1, 0));
         assertThat(ren.buildings()).extracting(DashboardRenewalsDTO.Building::propertyId).containsExactly(towerB.getId());
 
-        assertThat(tabs.renewalActivity(today, today).items()).isEmpty();
+        DashboardRenewalActivityDTO activity = tabs.renewalActivity(today.minusDays(30), today);
+        assertThat(activity.items()).isEmpty();
+        // L2 in Tower A was marked not renewing today; a manager of Tower B does not see who marked it.
+        assertThat(activity.users()).isEmpty();
 
         asPropertyManagerFor(null);
         assertThat(tabs.brief().buildings()).isEmpty();

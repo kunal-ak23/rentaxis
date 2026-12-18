@@ -20,8 +20,13 @@ export const VACANCY_BANDS = [
 ] as const;
 export type VacancyStatus = (typeof VACANCY_BANDS)[number]["status"];
 
+/**
+ * The band of a vacancy rate, read at the one decimal the page shows (pct1), so 11.95% (shown "12.0%") is
+ * Attention, not Normal.
+ */
 export function vacancyStatus(vacancyRate: number): VacancyStatus {
-    return VACANCY_BANDS.find(b => vacancyRate < b.below)!.status;
+    const shown = Math.round(vacancyRate * 10) / 10;
+    return VACANCY_BANDS.find(b => shown < b.below)!.status;
 }
 
 /**
