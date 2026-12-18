@@ -27,7 +27,7 @@ export default function SectionCard({ id, testId, icon: Icon, title, help, actio
             className="scroll-mt-6 bg-surface border border-border rounded-[var(--radius-lg)] shadow-[var(--shadow-sm)] overflow-hidden">
             <div className="flex items-center gap-2 h-9 px-3.5 bg-[var(--ink-900)] text-white">
                 <Icon size={15} className="shrink-0 text-[var(--gold-500)]" aria-hidden />
-                <h2 id={titleId} className="m-0 text-[13.5px] font-semibold tracking-tight truncate">{title}</h2>
+                <h2 id={titleId} className="m-0 text-[13.5px] font-semibold tracking-tight truncate text-white">{title}</h2>
                 {help && (
                     <span className="relative inline-flex group" data-testid={`${testId}-help`}>
                         <button type="button" aria-label={help} title={help}

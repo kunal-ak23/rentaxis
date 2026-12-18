@@ -100,10 +100,10 @@ export default function BriefTab({ canOpenProperty, canOpenCheques, canOpenActiv
             </div>
 
             <div className="grid gap-4 xl:grid-cols-2">
-                {/* 1. Buildings & unit status: the table beside a bar per building. */}
+                {/* 1. Buildings & unit status: the table, then a bar per building (side by side only on very wide screens). */}
                 <SectionCard testId="brief-units" icon={Building2} title={t("s1Title")} bodyClassName="p-0">
                     {noBuildings ? <CardState state="empty" empty={t("noBuildings")} /> : (
-                        <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                        <div className="grid gap-0 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                             <div className="overflow-x-auto">
                                 <table className={tableClass} data-testid="brief-units-table">
                                     <thead><tr>
@@ -124,27 +124,31 @@ export default function BriefTab({ canOpenProperty, canOpenCheques, canOpenActiv
                                     </tbody>
                                 </table>
                             </div>
-                            <figure className="p-3 m-0" aria-label={t("s1Chart")}>
+                            <figure className="p-3 m-0 border-t border-border 2xl:border-t-0" aria-label={t("s1Chart")}>
                                 <div className="flex gap-3 text-[11px] text-[var(--ink-600)] mb-2" aria-hidden>
-                                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[var(--ink-700)]" />{t("colTotalUnits")}</span>
                                     <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[var(--green-600)]" />{t("colOccupied")}</span>
                                     <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[var(--amber-600)]" />{t("colVacant")}</span>
+                                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[var(--sand-200)]" />{t("s1ChartOther")}</span>
                                 </div>
-                                <div className="flex items-end gap-2 h-36 border-b border-border" data-testid="brief-units-chart">
-                                    {rows.map(r => (
-                                        <div key={r.propertyId} className="flex-1 min-w-0 flex flex-col items-center gap-1 h-full justify-end"
-                                            title={`${name(r)}: ${r.totalUnits} / ${r.occupiedUnits} / ${r.vacantUnits}`}>
-                                            <div className="flex items-end gap-0.5 h-full w-full justify-center">
-                                                {[[r.totalUnits, "bg-[var(--ink-700)]"], [r.occupiedUnits, "bg-[var(--green-600)]"], [r.vacantUnits, "bg-[var(--amber-600)]"]].map(([v, c], i) => (
-                                                    <span key={i} className={cn("w-2 rounded-t-sm", c as string)}
-                                                        style={{ height: `${Math.max(2, ((v as number) / maxUnits) * 100)}%` }} />
-                                                ))}
+                                {/* One row per building: occupied and vacant stacked, the bar's full length being its total
+                                    units. Names sit beside the bar so they are never cut to "S…". */}
+                                <div className="grid gap-1.5" data-testid="brief-units-chart">
+                                    {rows.map(r => {
+                                        const pct = (v: number) => `${(v / maxUnits) * 100}%`;
+                                        const other = Math.max(0, r.totalUnits - r.occupiedUnits - r.vacantUnits);
+                                        return (
+                                            <div key={r.propertyId} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.5rem] items-center gap-2 text-[11px]"
+                                                title={`${name(r)}: ${r.totalUnits} / ${r.occupiedUnits} / ${r.vacantUnits}`}>
+                                                <span className="truncate text-[var(--ink-600)]">{name(r)}</span>
+                                                <span className="flex h-3 rounded-sm bg-[var(--sand-100)] overflow-hidden">
+                                                    <span className="h-full bg-[var(--green-600)]" style={{ width: pct(r.occupiedUnits) }} />
+                                                    <span className="h-full bg-[var(--amber-600)]" style={{ width: pct(r.vacantUnits) }} />
+                                                    <span className="h-full bg-[var(--sand-200)]" style={{ width: pct(other) }} />
+                                                </span>
+                                                <span className="text-end tabular-nums text-[var(--ink-700)]">{num(r.totalUnits)}</span>
                                             </div>
-                                        </div>
-                                    ))}
-                                </div>
-                                <div className="flex gap-2 mt-1">
-                                    {rows.map(r => <span key={r.propertyId} className="flex-1 min-w-0 truncate text-center text-[10px] text-[var(--ink-500)]">{name(r)}</span>)}
+                                        );
+                                    })}
                                 </div>
                             </figure>
                         </div>
@@ -307,7 +311,7 @@ export default function BriefTab({ canOpenProperty, canOpenCheques, canOpenActiv
 
                 {/* 6. Renewal notices: due now (and expired contracts), and the pipeline. */}
                 <SectionCard testId="brief-notices" icon={BellRing} title={t("s6Title")} help={t("s6Help", { from: data.noticeFromDays, to: data.noticeToDays })} bodyClassName="p-0">
-                    <div className="grid gap-0 md:grid-cols-2 md:divide-x md:rtl:divide-x-reverse divide-border">
+                    <div className="grid gap-0 divide-y 2xl:divide-y-0 2xl:grid-cols-2 2xl:divide-x 2xl:rtl:divide-x-reverse divide-border">
                         <div>
                             <h3 className="m-0 px-3 py-1.5 text-[12px] font-semibold text-[var(--ink-700)]">{t("s6aTitle", { from: data.noticeToDays, to: data.noticeFromDays })}</h3>
                             {noticeRows.length === 0 ? <CardState state="empty" empty={t("noNoticesDue")} testId="brief-notices-empty" /> : (
