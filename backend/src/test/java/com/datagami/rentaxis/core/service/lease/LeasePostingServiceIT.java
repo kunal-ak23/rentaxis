@@ -786,10 +786,13 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
 
         assertThat(dry.ok()).isFalse();
-        assertThat(dry.errors()).hasSize(3);
+        assertThat(dry.errors()).hasSize(2);
         assertThat(dry.errors().get(0)).isEqualTo("Line 2 (ADMIN_FEE) has no credit account.");
         assertThat(dry.errors().get(1)).contains("admin fee").contains("PDC receivable");
-        assertThat(dry.errors().get(2)).isEqualTo("Cheque grid totals 51,000.00 but the amount to collect is 53,000.00.");
+        // Client ask (16 Dec 2026): the grid's difference is a warning the post asks the
+        // user to confirm, not an error; it is reported on its own.
+        assertThat(dry.chequeMismatch()).isNotNull();
+        assertThat(dry.chequeMismatch().difference()).isEqualByComparingTo("-2000");
         assertThat(dry.contractValue()).isEqualByComparingTo("53000");
         assertThat(dry.contractValueInclVat()).isEqualByComparingTo("53000");
         assertThat(dry.chequeTotal()).isEqualByComparingTo("51000");
@@ -1135,5 +1138,222 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
                 .hasMessageContaining("Cheque #2 has no number");
         assertThat(journalEntryRows()).isZero();
         assertThat(reread(leaseId).getStatus()).isEqualTo(LeaseStatus.DRAFT);
+    }
+
+    // ------------------------------------------------------------------
+    // a cheque grid that differs from the contract, confirmed (client ask, 16 Dec 2026)
+    // ------------------------------------------------------------------
+
+    /** The Sample Residences 2 draft with its admin-fee row dropped: 51,000 of cheques against 53,000. */
+    private UUID draftTwoThousandShort() {
+        UUID leaseId = draft();
+        UUID droppedId = grid(leaseId).get(4).id();
+        tx.executeWithoutResult(s -> chequeRepo.deleteById(droppedId));
+        return leaseId;
+    }
+
+    /** A real user to post as, so the note on the contract can name them. */
+    private com.datagami.rentaxis.domain.entity.User actingAccountant() {
+        com.datagami.rentaxis.domain.entity.User u = new com.datagami.rentaxis.domain.entity.User();
+        u.setEmail("accountant-" + UUID.randomUUID() + "@example.com");
+        u.setName("Test Accountant");
+        u.setRole(com.datagami.rentaxis.domain.entity.enums.UserRole.ACCOUNTANT);
+        u.setStatus(com.datagami.rentaxis.domain.entity.enums.UserStatus.ACTIVE);
+        u.setPasswordHash("x");
+        u.setTenantId(fixtures.tenantId());
+        u = userRepo.save(u);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        u.getId().toString(), null,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ACCOUNTANT"))));
+        return u;
+    }
+
+    @Autowired com.datagami.rentaxis.domain.repository.LeaseInteractionRepository interactions;
+    @Autowired com.datagami.rentaxis.core.service.SettlementService settlements;
+
+    private void assertTrialBalanceBalances() {
+        List<com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO> tb =
+                tx.execute(s -> ledger.trialBalance(LocalDate.of(2099, 1, 1), null));
+        BigDecimal dr = tb.stream().map(com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO::debit)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal cr = tb.stream().map(com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO::credit)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(dr).isPositive();
+        assertThat(dr).as("trial balance").isEqualByComparingTo(cr);
+    }
+
+    /**
+     * Without the user's confirmation the post still refuses, but with a code and the
+     * figures, so the screen can ask "Do you still want to post?" instead of printing
+     * a sentence. Nothing is written.
+     */
+    @Test
+    void aMismatchedGridWithoutConfirmationIsRefusedWithTheCodedFigures() {
+        UUID leaseId = draftTwoThousandShort();
+
+        assertThatThrownBy(() -> posting.post(leaseId))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getMessage()).isEqualTo("Cheque grid totals 51,000.00 but the amount to collect is 53,000.00.");
+                    assertThat(e.getCode()).isEqualTo(LeasePostingService.CHEQUE_MISMATCH_CODE);
+                    assertThat(e.getArgs()).containsEntry("amountToCollect", "53,000.00")
+                            .containsEntry("chequeTotal", "51,000.00")
+                            .containsEntry("difference", "2,000.00")
+                            .containsEntry("direction", "short");
+                });
+
+        assertThat(journalEntryRows()).isZero();
+        Lease lease = reread(leaseId);
+        assertThat(lease.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(lease.getAcceptedChequeDifference()).isNull();
+    }
+
+    /**
+     * Confirmed: the contract posts at its own lines, the difference is kept on the
+     * lease, the books balance, and the 2,000 the cheques do not collect stays owed on
+     * the tenant's receivable. The contract's Activity tab says who accepted what.
+     */
+    @Test
+    void aConfirmedMismatchPostsKeepsTheDifferenceOnTheReceivableAndNotesWhoAcceptedIt() {
+        UUID leaseId = draftTwoThousandShort();
+        com.datagami.rentaxis.domain.entity.User accountant = actingAccountant();
+
+        PostLeaseResponse r = posting.post(leaseId, null, null, true);
+
+        assertThat(r.tcoEntryNumber()).startsWith("TCO-26/");
+        Lease lease = reread(leaseId);
+        assertThat(lease.getStatus()).isEqualTo(LeaseStatus.ACTIVE);
+        assertThat(lease.getAcceptedChequeDifference()).isEqualByComparingTo("-2000");
+        assertTrialBalanceBalances();
+        Account rentReceivable = leaf(AccountRole.RENT_RECEIVABLE);
+        tx.executeWithoutResult(s -> assertThat(ledger.accountLedger(rentReceivable.getId(),
+                new LedgerFilter(null, null, null, null, leaseId, null)).closingBalance())
+                .as("the TCO charged 53,000 and the PDRs collect 51,000").isEqualByComparingTo("2000"));
+        BigDecimal owed = tx.execute(s -> settlements.statement(leaseId).receivableBalance());
+        assertThat(owed).as("a shortfall stays owed").isEqualByComparingTo("2000");
+
+        List<com.datagami.rentaxis.domain.entity.LeaseInteraction> notes = tx.execute(s ->
+                interactions.findActiveByLeaseId(leaseId, org.springframework.data.domain.Pageable.unpaged()).getContent());
+        assertThat(notes).singleElement().satisfies(n -> {
+            assertThat(n.getType()).isEqualTo(com.datagami.rentaxis.domain.entity.enums.InteractionType.NOTE);
+            assertThat(n.getCreatedBy()).isEqualTo(accountant.getId());
+            assertThat(n.getSummary()).contains("Test Accountant").contains("51,000.00").contains("53,000.00")
+                    .contains("2,000.00");
+        });
+    }
+
+    /** The review shows the difference as a warning, not an error, so the Post button stays open. */
+    @Test
+    void theDryRunWarnsOfAMismatchWithoutCountingItAsAnError() {
+        UUID leaseId = draftTwoThousandShort();
+
+        PostLeaseDryRunResponse dry = posting.dryRun(leaseId);
+
+        assertThat(dry.ok()).isTrue();
+        assertThat(dry.errors()).isEmpty();
+        assertThat(dry.chequeMismatch()).isNotNull();
+        assertThat(dry.chequeMismatch().amountToCollect()).isEqualByComparingTo("53000");
+        assertThat(dry.chequeMismatch().chequeTotal()).isEqualByComparingTo("51000");
+        assertThat(dry.chequeMismatch().difference()).isEqualByComparingTo("-2000");
+        assertThat(dry.notices()).anyMatch(n -> n.contains("2,000.00"));
+        assertThat(journalEntryRows()).isZero();
+    }
+
+    /**
+     * #556 review I1 kept: a difference stored on a draft (an acceptance, or the import)
+     * is dropped when staff change what the grid collects, and the next post asks again.
+     */
+    @Test
+    void editingTheGridAfterAnAcceptedDifferenceClearsItAndThePostAsksAgain() {
+        UUID leaseId = draftTwoThousandShort();
+        tx.executeWithoutResult(s -> {
+            Lease l = leaseRepo.findById(leaseId).orElseThrow();
+            l.setAcceptedChequeDifference(new BigDecimal("-2000"));
+            leaseRepo.save(l);
+        });
+        // Staff move 500 onto the first cheque: the grid now collects 51,500.
+        List<ChequeRowInput> edited = new ArrayList<>();
+        for (ChequeDTO c : tx.execute(s -> cheques.list(leaseId))) {
+            BigDecimal amount = c.seqNo() == 1 ? c.amount().add(new BigDecimal("500")) : c.amount();
+            edited.add(new ChequeRowInput(c.id(), c.seqNo(), c.postingDate(), c.chequeNumber(), c.chequeDate(),
+                    c.payeeBank(), c.payerName(), c.debitAccountId(), amount, c.narration(), c.mode(), c.vatAmount(),
+                    c.rowKind(), c.draweeAccountNo(), c.routingNumber()));
+        }
+        tx.executeWithoutResult(s -> cheques.saveRows(leaseId, edited));
+        assertThat(reread(leaseId).getAcceptedChequeDifference()).isNull();
+
+        assertThatThrownBy(() -> posting.post(leaseId))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(LeasePostingService.CHEQUE_MISMATCH_CODE);
+                    assertThat(e.getArgs()).containsEntry("chequeTotal", "51,500.00")
+                            .containsEntry("difference", "1,500.00");
+                });
+        assertThat(journalEntryRows()).isZero();
+
+        posting.post(leaseId, null, null, true);
+        assertThat(reread(leaseId).getAcceptedChequeDifference()).isEqualByComparingTo("-1500");
+        assertTrialBalanceBalances();
+    }
+
+    /**
+     * The confirmation covers the difference only: a grid that is also wrong in another
+     * way is refused for that, and nothing (not even the difference) is kept.
+     */
+    @Test
+    void aConfirmedMismatchWithAnotherProblemIsRefusedAndKeepsNothing() {
+        UUID leaseId = draftTwoThousandShort();
+        unmap(AccountRole.PDC_RECEIVABLE);
+
+        assertThatThrownBy(() -> posting.post(leaseId, null, null, true))
+                .isInstanceOf(UnmappedAccountRoleException.class);
+        assertThat(journalEntryRows()).isZero();
+        Lease lease = reread(leaseId);
+        assertThat(lease.getStatus()).isEqualTo(LeaseStatus.DRAFT);
+        assertThat(lease.getAcceptedChequeDifference()).isNull();
+    }
+
+    /**
+     * PR #564 review S1: only the post of a contract made by hand may be confirmed. An
+     * amendment whose lines no longer match the posted grid keeps its plain refusal: no
+     * lease.chequeMismatch code, so no screen offers "Post anyway" for it.
+     */
+    @Test
+    void anAmendmentThatNoLongerMatchesTheGridIsRefusedWithoutTheConfirmableCode() {
+        UUID leaseId = readyToPost();
+        posting.post(leaseId);
+
+        assertThatThrownBy(() -> posting.amendLines(leaseId, List.of(
+                line("RENT", "51000"),
+                line("ADMIN_FEE", "1000")), "Fee halved"))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getMessage()).contains("Cheque grid totals 53,000.00 but the amount to collect is 52,000.00");
+                    assertThat(e.getCode()).isNull();
+                });
+    }
+
+    /**
+     * PR #564 review S1: the coded refusal is only for a grid whose difference is the
+     * sole problem. With a second problem (a post-dated cheque with no number) the post
+     * gives the plain refusal naming both, so nobody is asked to confirm a difference
+     * when the post would fail anyway.
+     */
+    @Test
+    void aMismatchWithAnotherProblemIsAPlainRefusalNamingBoth() {
+        UUID leaseId = draftTwoThousandShort();
+        tx.executeWithoutResult(s -> {
+            Cheque first = chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId).get(0);
+            first.setChequeNumber(null);
+            chequeRepo.save(first);
+        });
+
+        assertThatThrownBy(() -> posting.post(leaseId))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getCode()).isNull();
+                    assertThat(e.getMessage())
+                            .contains("Cheque grid totals 51,000.00 but the amount to collect is 53,000.00.")
+                            .contains("Cheque #1 has no number");
+                });
+        assertThat(journalEntryRows()).isZero();
+        assertThat(reread(leaseId).getAcceptedChequeDifference()).isNull();
     }
 }

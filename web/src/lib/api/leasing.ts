@@ -1490,6 +1490,11 @@ export type PostLeaseDryRunResponse = {
   carriedCheques?: { seqNo: number; chequeNumber: string | null; chequeDate: string | null; amount: number }[];
   /** What the real post would do that the accountant should know, not an error. */
   notices?: string[];
+  /**
+   * Client ask (16 Dec 2026): the cheques differ from the amount to collect. Not an error:
+   * the post asks the user to confirm it. `difference` = cheques − amount (negative = short).
+   */
+  chequeMismatch?: { amountToCollect: number; chequeTotal: number; difference: number } | null;
 };
 
 /** ChequeActionRequest — the shared shape for deposit/clear/receive/bounce/cancel. */
@@ -1884,10 +1889,16 @@ export const leaseApi = {
   /** Spec §4b: replace a DRAFT's rent-free periods; returns the lease with the concession applied. */
   setRentFreePeriods: (id: string, periods: RentFreePeriod[], version?: number | null) =>
     send<LeaseDetail>("PUT", `/leases/${id}/rent-free-periods`, periods, ifMatch(version)),
-  /** Break-it R2 F2: `version` is the lease version the Post dialog loaded; a stale one is refused (409 lease.changed). */
-  post: (id: string, version?: number | null, incomeFrom?: string | null) =>
+  /**
+   * Break-it R2 F2: `version` is the lease version the Post dialog loaded; a stale one is refused (409 lease.changed).
+   * `acceptChequeMismatch` (client ask, 16 Dec 2026): the user saw the `lease.chequeMismatch` refusal's figures and
+   * chose "Post anyway"; the difference stays on the tenant's account.
+   */
+  post: (id: string, version?: number | null, incomeFrom?: string | null, acceptChequeMismatch?: boolean) =>
     send<PostLeaseResponse>("POST", `/leases/${id}/post`,
-      incomeFrom ? { version: version ?? null, incomeFrom } : version == null ? undefined : { version }),
+      acceptChequeMismatch
+        ? { version: version ?? null, incomeFrom: incomeFrom ?? null, acceptChequeMismatch: true }
+        : incomeFrom ? { version: version ?? null, incomeFrom } : version == null ? undefined : { version }),
   /** Back-dated contracts: the months income may start from and what the catch-up would fold. */
   incomeFrom: (id: string, incomeFrom?: string | null) =>
     get<IncomeFromOptions>(`/leases/${id}/income-from${qs({ incomeFrom: incomeFrom ?? undefined })}`),

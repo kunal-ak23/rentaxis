@@ -305,7 +305,8 @@ class LeaseBatchServiceIT extends AbstractPostgresIT {
         UUID any = jdbc.queryForObject("""
                 select ll.lease_id from lease_lines ll join charge_types ct on ct.id = ll.charge_type_id
                 join leases l on l.id = ll.lease_id
-                where ct.code = 'ADMIN_FEE' and l.renewed_from_lease_id is not null limit 1""", UUID.class);
+                where ct.code = 'ADMIN_FEE' and l.renewed_from_lease_id is not null and l.tenant_id = ?
+                limit 1""", UUID.class, f.tenantId());
         assertThat(jdbc.queryForObject("""
                 select ll.vat_applicable from lease_lines ll join charge_types ct on ct.id = ll.charge_type_id
                 where ll.lease_id = ? and ct.code = 'ADMIN_FEE'""", Boolean.class, any)).isTrue();

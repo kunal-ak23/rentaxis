@@ -303,6 +303,53 @@ class LeaseControllerPostEndpointsIT extends AbstractPostgresIT {
         assertThat(currentStatus()).isEqualTo(LeaseStatus.DRAFT);
     }
 
+    @Autowired com.datagami.rentaxis.domain.repository.ChequeRepository chequeRepo;
+    @Autowired com.datagami.rentaxis.domain.repository.LeaseRepository leaseRepo;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
+
+    /** The grid without its admin-fee row: 51,000 of cheques against 53,000. */
+    private void generateShortGrid() {
+        generateGrid();
+        tx.executeWithoutResult(s -> chequeRepo.deleteById(
+                chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId).get(4).getId()));
+    }
+
+    /**
+     * Client ask (16 Dec 2026): over HTTP, a grid that differs from the contract is a 400
+     * with code lease.chequeMismatch and its figures; a PROPERTY_MANAGER cannot accept it
+     * (the post's own roles), and an ACCOUNTANT's "Post anyway" posts and keeps it.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aMismatchedGridIsRefusedWithItsFiguresAndPostsOnceAnAccountantAcceptsIt() {
+        generateShortGrid();
+
+        ResponseEntity<Map> refused = body(accountant, HttpMethod.POST, postPath(), null);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("code")).isEqualTo("lease.chequeMismatch");
+        assertThat((Map<String, Object>) refused.getBody().get("args"))
+                .containsEntry("amountToCollect", "53,000.00")
+                .containsEntry("chequeTotal", "51,000.00")
+                .containsEntry("difference", "2,000.00")
+                .containsEntry("direction", "short");
+        assertThat(currentStatus()).isEqualTo(LeaseStatus.DRAFT);
+
+        // The dry run warns instead of refusing, so the Post button is open.
+        ResponseEntity<Map> dry = body(accountant, HttpMethod.POST, postPath() + "?dryRun=true", null);
+        assertThat(dry.getBody().get("ok")).isEqualTo(true);
+        assertThat((Map<String, Object>) dry.getBody().get("chequeMismatch")).containsKey("difference");
+
+        assertThat(status(propertyManager, HttpMethod.POST, postPath(), Map.of("acceptChequeMismatch", true)))
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(currentStatus()).isEqualTo(LeaseStatus.DRAFT);
+
+        ResponseEntity<Map> posted = body(accountant, HttpMethod.POST, postPath(), Map.of("acceptChequeMismatch", true));
+        assertThat(posted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(currentStatus()).isEqualTo(LeaseStatus.ACTIVE);
+        tx.executeWithoutResult(s -> assertThat(leaseRepo.findById(leaseId).orElseThrow().getAcceptedChequeDifference())
+                .isEqualByComparingTo("-2000"));
+    }
+
     /** The old activation route is gone: Post is the only way onto the books. */
     @Test
     void theActivateEndpointNoLongerExists() {
