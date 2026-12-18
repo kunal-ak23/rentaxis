@@ -106,9 +106,41 @@ class PortfolioLeasePostTest {
         assertThatThrownBy(() -> poster.postPortfolioLease(lease.getId(), Set.of(),
                 new ContractImportLeasePoster.PortfolioStatuses(Map.of(), Set.of(first.getId(), second.getId()))))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessage("2 past-dated cheques would be deposited or cleared, but this property has no bank account"
+                .hasMessage("2 cheques would be deposited or cleared at import, but this property has no bank account"
                         + " to bank them into. Set up a bank account for it (Bank reconciliation), or mark those rows"
                         + " IN_HAND in the Cheques sheet's Status column, then post the contract.");
+        verifyNoInteractions(posting);
+    }
+
+    /**
+     * Review r1 (#559): a row the sheet says is DEPOSITED needs a bank as much as one it
+     * says is CLEARED. With none, the contract stays a draft and says so; nothing is
+     * deposited into no bank.
+     */
+    @Test
+    void aStatedDepositedRow_onAPropertyWithNoBank_leavesTheContractADraft() {
+        LeaseRepository leases = mock(LeaseRepository.class);
+        ChequeRepository cheques = mock(ChequeRepository.class);
+        LeasePostingService posting = mock(LeasePostingService.class);
+        ChequeService chequeService = mock(ChequeService.class);
+        ContractImportLeasePoster poster = new ContractImportLeasePoster(leases, cheques, posting, chequeService,
+                null, CLOCK, null, null, null, null);
+        Lease lease = new Lease();
+        lease.setId(UUID.randomUUID());
+        lease.setStatus(LeaseStatus.DRAFT);
+        // Dated after today, so only the sheet's word banks it.
+        Cheque deposited = cheque(ChequeMode.PDC, "2027-02-01", "2026-01-01");
+        Cheque held = cheque(ChequeMode.PDC, "2027-05-01", "2026-01-01");
+        when(leases.findByIdScopedToTenant(lease.getId())).thenReturn(Optional.of(lease));
+        when(cheques.findByLease_IdOrderBySeqNoAsc(lease.getId())).thenReturn(List.of(deposited, held));
+        when(chequeService.settlementTarget(deposited.getId())).thenReturn(new SettlementTargetDTO(null, List.of()));
+
+        assertThatThrownBy(() -> poster.postPortfolioLease(lease.getId(), Set.of(),
+                new ContractImportLeasePoster.PortfolioStatuses(Map.of(deposited.getId(), ChequeStatus.DEPOSITED),
+                        Set.of())))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageStartingWith("1 cheque would be deposited or cleared at import, but this property has no"
+                        + " bank account");
         verifyNoInteractions(posting);
     }
 

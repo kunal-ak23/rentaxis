@@ -702,6 +702,55 @@ class PortfolioImportPostingIT extends AbstractPostgresIT {
                 ChequeStatus.DEPOSITED, ChequeStatus.CLEARED, ChequeStatus.CLEARED, ChequeStatus.DEPOSITED));
     }
 
+    /**
+     * Review r1 (#559): a bad Status row of a contract already in the system is left
+     * out on its own. It does not take the contract with it ("a contract is imported
+     * with all its cheques or not at all" is about a new contract), and the contract's
+     * other rows still move their cheques on.
+     */
+    @Test
+    void aBadStatusRowOfAnExistingContract_isLeftOutAlone_andTheOtherRowsStillApply() throws Exception {
+        LocalDate started = today().minusMonths(7).withDayOfMonth(1);
+        Workbook first = alWahaWorkbook(nextMonth());
+        runningLease(first, "B3", started, "CASH", "IN_HAND", "IN_HAND", "IN_HAND", "IN_HAND");
+        ImportJob job = runImport(first);
+        assertThat(job.getStatus()).as(job.getErrors()).isEqualTo("COMPLETED");
+        long leasesBefore = count("leases");
+
+        Workbook again = alWahaWorkbook(nextMonth());
+        int contractRow = runningLease(again, "B3", started, "CASH", "DEPOSITED", "NOT-A-STATUS", "DEPOSITED", "");
+        int lastRow = again.getSheet("Cheques").getLastRowNum() + 1;
+        int badRow = lastRow - 2;
+        UUID previewId = preview(again);
+        com.datagami.rentaxis.core.service.importpreview.ImportPlan.Preview plan = planOf(previewId);
+        assertThat(plan.errors()).as("only the bad row itself").singleElement().satisfies(e -> {
+            assertThat(e.getSheet()).isEqualTo("Cheques");
+            assertThat(e.getRow()).isEqualTo(badRow);
+            assertThat(e.getField()).isEqualTo("Status");
+        });
+        assertThat(plan.errors()).noneSatisfy(e -> assertThat(e.getCode()).isEqualTo(PartialImport.NOT_ADDED_CHEQUE_CODE));
+        assertThat(plan.rows()).filteredOn(r -> r.row() != null && r.row() == contractRow
+                        && r.kind() == com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CONTRACT)
+                .noneSatisfy(r -> assertThat(r.action())
+                        .isEqualTo(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Action.ERROR));
+        assertThat(plan.summary().get(com.datagami.rentaxis.core.service.importpreview.ImportPlan.Kind.CHEQUE).reuse())
+                .isEqualTo(2);
+        assertThat(plan.canApprove()).isTrue();
+
+        ImportJob applied = approve(previewId);
+        assertThat(applied.getStatus()).as(applied.getErrors()).isEqualTo("COMPLETED");
+        PortfolioImportJobDetailsDTO details = new ObjectMapper()
+                .readValue(applied.getErrors(), PortfolioImportJobDetailsDTO.class);
+        assertThat(details.getChequeStatusesChanged()).isEqualTo(2);
+        assertThat(details.getNotAdded()).singleElement().satisfies(e -> assertThat(e.getRow()).isEqualTo(badRow));
+        assertThat(count("leases")).isEqualTo(leasesBefore);
+        tx.executeWithoutResult(s -> {
+            assertThat(pdcsOf("B3")).extracting(Cheque::getStatus).containsExactly(ChequeStatus.DEPOSITED,
+                    ChequeStatus.REGISTERED, ChequeStatus.DEPOSITED, ChequeStatus.REGISTERED);
+            assertTrialBalanceBalances();
+        });
+    }
+
     private List<Cheque> pdcsOf(String unit) {
         return cheques.findByLease_IdOrderBySeqNoAsc(leasesByUnit().get(unit).getId()).stream()
                 .filter(c -> c.getMode() == com.datagami.rentaxis.domain.entity.enums.ChequeMode.PDC).toList();

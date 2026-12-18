@@ -7,6 +7,7 @@ import com.datagami.rentaxis.domain.entity.TenantFiscalSettings;
 import com.datagami.rentaxis.domain.entity.Unit;
 import com.datagami.rentaxis.domain.entity.enums.ChequeMode;
 import com.datagami.rentaxis.domain.entity.enums.ChequeStatus;
+import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
 import com.datagami.rentaxis.domain.repository.BuildingRepository;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
 import com.datagami.rentaxis.domain.repository.LeaseRepository;
@@ -134,7 +135,7 @@ public class ChequeStatusReupload {
         Sheet chequesSheet = wb.getSheet("Cheques");
         if (contracts == null || chequesSheet == null) return out;
 
-        Map<String, Lease> same = sameContracts(wb, contracts, tenantId);
+        Map<String, Lease> same = sameContracts(wb, contracts, tenantId, null);
         if (same.isEmpty()) return out;
 
         Map<UUID, List<Cheque>> byLease = new HashMap<>();
@@ -174,8 +175,27 @@ public class ChequeStatusReupload {
         return out;
     }
 
-    /** The contracts the sheet names that are already in the system, by the Cheques sheet's key. */
-    private Map<String, Lease> sameContracts(Workbook wb, Sheet contracts, UUID tenantId) {
+    /**
+     * The contract sheet's rows (1-based) whose contract is already in the system.
+     * Review r1 (#559): a Cheques row left out of a partial import does not take such a
+     * contract with it; nothing of it is imported again, only its cheques' statuses move.
+     */
+    @Transactional(readOnly = true)
+    public Set<Integer> existingContractRows(Workbook wb, UUID tenantId) {
+        if (tenantId == null) {
+            throw new IllegalStateException("Cheque status re-upload without a tenant; refusing to run unscoped reads");
+        }
+        Sheet contracts = PortfolioSheets.contracts(wb);
+        Set<Integer> rows = new HashSet<>();
+        if (contracts != null) sameContracts(wb, contracts, tenantId, rows);
+        return rows;
+    }
+
+    /**
+     * The contracts the sheet names that are already in the system, by the Cheques
+     * sheet's key; their contract-sheet rows (1-based) are added to {@code rowsOut} when given.
+     */
+    private Map<String, Lease> sameContracts(Workbook wb, Sheet contracts, UUID tenantId, Set<Integer> rowsOut) {
         PortfolioExisting existing = PortfolioExisting.load(tenantId, properties, units,
                 PortfolioSheets.referencedPropertyNames(wb)).withBuildings(buildings);
         SheetCells.HeaderIndex hi = new SheetCells.HeaderIndex(contracts);
@@ -204,6 +224,7 @@ public class ChequeStatusReupload {
                 if (tenantId.equals(l.getTenantId()) && PortfolioExisting.overlapping(List.of(l), start, end) != null
                         && PortfolioExisting.sameContract(l, email, start, end)) {
                     out.put(key(property, unitNumber, email), l);
+                    if (rowsOut != null) rowsOut.add(i + 1);
                     break;
                 }
             }
@@ -218,9 +239,12 @@ public class ChequeStatusReupload {
         Cheque c = match(row, leaseCheques);
         if (c == null) {
             if (row.status() == null) return decision(row, label, Outcome.SAME, null, null, null, null, null, null);
+            if (row.number() != null && !row.number().isEmpty()) {
+                return decision(row, label, Outcome.NOT_FOUND, null, null, row.status(), null, null,
+                        "Cheque " + row.number() + " is not on this contract; not changed");
+            }
             return decision(row, label, Outcome.NOT_FOUND, null, null, row.status(), null, null,
-                    "No cheque of this contract matches this row (by number, or by date and amount), so no status"
-                            + " is changed");
+                    "No cheque of this contract matches this row by date and amount, so no status is changed");
         }
         label = c.getChequeNumber() != null && !c.getChequeNumber().isBlank() ? c.getChequeNumber() : label;
         Integer first = taken.putIfAbsent(c.getId(), row.row());
@@ -232,6 +256,12 @@ public class ChequeStatusReupload {
         ChequeStatus to = row.status();
         if (to == null || to == from) {
             return decision(row, label, Outcome.SAME, c.getId(), from, to, null, null, null);
+        }
+        if (from == ChequeStatus.DRAFT || (lease != null && lease.getStatus() == LeaseStatus.DRAFT)) {
+            // Review r1 (#559): a draft contract's cheques wait for the contract to post.
+            return decision(row, label, Outcome.FINAL, c.getId(), from, to, null, null,
+                    "Cheque " + label + "'s contract is not posted yet, so its cheques cannot change (the sheet says "
+                            + sheetName(to) + "); not changed");
         }
         if (from != ChequeStatus.REGISTERED && from != ChequeStatus.DEPOSITED) {
             // Cleared, bounced, replaced, cancelled, a draft…: never touched by an import.
@@ -291,7 +321,11 @@ public class ChequeStatusReupload {
         return new Decision("Cheques", row.row(), label, outcome, chequeId, from, to, depositOn, settleOn, message);
     }
 
-    /** The cheque of the contract this row is: by number, else by date and amount; null when none or several. */
+    /**
+     * The cheque of the contract this row is, or null when none or several. A row with a
+     * number is matched by its number only (review r1, #559: a replacement's new number
+     * must never move the cheque it replaced); a row without one by date and amount.
+     */
     static Cheque match(SheetCheque row, List<Cheque> leaseCheques) {
         if (row.number() != null && !row.number().isEmpty()) {
             List<Cheque> byNumber = leaseCheques.stream()
@@ -302,8 +336,7 @@ public class ChequeStatusReupload {
                 byNumber = byNumber.stream().filter(c -> c.getAmount() != null
                         && c.getAmount().compareTo(row.amount()) == 0).toList();
             }
-            if (byNumber.size() == 1) return byNumber.get(0);
-            if (byNumber.size() > 1) return null;
+            return byNumber.size() == 1 ? byNumber.get(0) : null;
         }
         if (row.date() == null || row.amount() == null) return null;
         List<Cheque> byDate = leaseCheques.stream()

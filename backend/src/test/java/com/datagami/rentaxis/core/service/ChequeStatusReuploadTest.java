@@ -48,7 +48,7 @@ class ChequeStatusReuploadTest {
     @Test
     void aClearedChequeIsNeverChanged_evenToBounced() {
         for (ChequeStatus held : List.of(ChequeStatus.CLEARED, ChequeStatus.BOUNCED, ChequeStatus.REPLACED,
-                ChequeStatus.CANCELLED, ChequeStatus.RETURNED, ChequeStatus.DRAFT)) {
+                ChequeStatus.CANCELLED, ChequeStatus.RETURNED)) {
             Cheque c = cheque("TA-3", held, ChequeMode.PDC, "2026-06-01");
             ChequeStatus asked = held == ChequeStatus.BOUNCED ? ChequeStatus.CLEARED : ChequeStatus.BOUNCED;
             var d = decide(row("TA-3", "2026-06-01", asked), c, null);
@@ -57,6 +57,41 @@ class ChequeStatusReuploadTest {
             assertThat(d.message()).isEqualTo("Cheque TA-3 is already " + held + ", not changed (the sheet says "
                     + asked + ")");
         }
+    }
+
+    /** Review r1 (#559): a draft contract's cheques wait for the contract, and the row says so. */
+    @Test
+    void aDraftContractsChequesAreNeverChanged_andTheRowSaysTheContractIsNotPosted() {
+        Cheque draft = cheque("TA-8", ChequeStatus.DRAFT, ChequeMode.PDC, "2026-06-01");
+        var d = decide(row("TA-8", "2026-06-01", ChequeStatus.CLEARED), draft, null);
+        assertThat(d.outcome()).isEqualTo(ChequeStatusReupload.Outcome.FINAL);
+        assertThat(d.message()).isEqualTo("Cheque TA-8's contract is not posted yet, so its cheques cannot change"
+                + " (the sheet says CLEARED); not changed");
+
+        Lease unposted = lease();
+        unposted.setStatus(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.DRAFT);
+        Cheque held = cheque("TA-9", ChequeStatus.REGISTERED, ChequeMode.PDC, "2026-06-01");
+        var e = ChequeStatusReupload.decide(row("TA-9", "2026-06-01", ChequeStatus.DEPOSITED), unposted,
+                List.of(held), TODAY, null, new HashMap<>());
+        assertThat(e.outcome()).isEqualTo(ChequeStatusReupload.Outcome.FINAL);
+        assertThat(e.change()).isFalse();
+    }
+
+    /**
+     * Review r1 (#559): a row whose number is on no cheque of the contract (a
+     * replacement's new number) never falls back to the date and amount, so it never
+     * moves the cheque it replaced.
+     */
+    @Test
+    void aNumberOnNoChequeOfTheContract_isNotFound_neverMatchedByDateAndAmount() {
+        Cheque replaced = cheque("TA-1", ChequeStatus.REGISTERED, ChequeMode.PDC, "2026-06-01");
+        var newNumber = row("NEW-REPLACEMENT-777", "2026-06-01", ChequeStatus.DEPOSITED);
+        assertThat(ChequeStatusReupload.match(newNumber, List.of(replaced))).isNull();
+        var d = decide(newNumber, replaced, null);
+        assertThat(d.outcome()).isEqualTo(ChequeStatusReupload.Outcome.NOT_FOUND);
+        assertThat(d.change()).isFalse();
+        assertThat(d.chequeId()).isNull();
+        assertThat(d.message()).isEqualTo("Cheque NEW-REPLACEMENT-777 is not on this contract; not changed");
     }
 
     @Test
@@ -140,6 +175,7 @@ class ChequeStatusReuploadTest {
         l.setStartDate(LocalDate.of(2026, 1, 1));
         l.setEndDate(LocalDate.of(2026, 12, 31));
         l.setContractDate(LocalDate.of(2025, 12, 20));
+        l.setStatus(com.datagami.rentaxis.domain.entity.enums.LeaseStatus.ACTIVE);
         return l;
     }
 }

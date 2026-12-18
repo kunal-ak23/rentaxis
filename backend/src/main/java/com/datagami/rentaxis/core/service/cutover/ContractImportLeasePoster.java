@@ -394,8 +394,10 @@ public class ContractImportLeasePoster {
             if (byDate) {
                 taken++;
             }
+            // Review r1 (#559): a row the sheet says is DEPOSITED needs a bank as much as
+            // one taken by date, and as much as one it says is CLEARED.
             if ((target == ChequeStatus.CLEARED && c.getMode() != ChequeMode.CASH)
-                    || (target == ChequeStatus.DEPOSITED && byDate)) {
+                    || target == ChequeStatus.DEPOSITED) {
                 toBank++;
                 if (firstToBank == null) firstToBank = c.getId();
             }
@@ -486,16 +488,21 @@ public class ContractImportLeasePoster {
     /**
      * A portfolio row's deposit, stamped with the bank leaf its clearing will debit (the
      * settlement target), so bank reconciliation finds it among that bank's deposits.
-     * With no bank leaf the deposit carries none, as a deposit typed by hand may.
+     * Review r1 (#559): an import never deposits into no bank. The post refuses up front
+     * ({@link #NO_BANK}); a re-upload's move is refused here, and becomes a row warning.
      */
     private void depositIntoBank(Cheque c, LocalDate on, ChequeService.Replay replay) {
         var target = chequeService.settlementTarget(c.getId()).target();
-        chequeService.deposit(c.getId(), new ChequeActionRequest(on, null, null, target == null ? null : target.id()),
-                replay);
+        if (target == null) throw new BusinessRuleViolationException(NO_BANK_TO_DEPOSIT);
+        chequeService.deposit(c.getId(), new ChequeActionRequest(on, null, null, target.id()), replay);
     }
 
+    /** Why a re-upload does not deposit a cheque of a property with no bank (a row warning). */
+    public static final String NO_BANK_TO_DEPOSIT = "this property has no bank account to bank it into. Set up a bank"
+            + " account for it (Bank reconciliation), then upload the file again";
+
     /** Why a lease whose past-dated rows would be banked into no bank stays a draft. */
-    public static final String NO_BANK = "%d past-dated cheque%s would be deposited or cleared, but this property has"
+    public static final String NO_BANK = "%d cheque%s would be deposited or cleared at import, but this property has"
             + " no bank account to bank them into. Set up a bank account for it (Bank reconciliation), or mark those"
             + " rows IN_HAND in the Cheques sheet's Status column, then post the contract.";
 

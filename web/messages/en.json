@@ -6265,7 +6265,7 @@
   "ImportPreview": {
     "title": "Preview: what this import will do",
     "intro": "Nothing has been saved yet. Check what will be created, reused or skipped, then approve. Existing properties, units and tenants are reused as they are: where the file differs, the row says so and nothing is changed.",
-    "reuseHint": "\"Uses existing\" rows are already in Miftah: they are used, not created again, and their details are not changed. Warnings are for information and do not stop the import.",
+    "reuseHint": "\"Uses existing\" rows are already in Miftah: they are used, not created again, and their details are not changed, except a cheque whose status the row moves on (shown with the change). Warnings are for information and do not stop the import.",
     "warnings": "Warnings",
     "filterLabel": "Show rows",
     "all": "All ({count})",

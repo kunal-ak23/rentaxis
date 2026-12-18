@@ -1362,7 +1362,7 @@ public class PortfolioImportService {
             // are left out of the workbook; Approve imports the rest.
             List<ImportErrorDTO> errors = new ArrayList<>(cells.errorsWith(outcome.errors()));
             Set<PartialImport.Ref> leftOut = new LinkedHashSet<>();
-            boolean wholeFile = leaveOut(workbook, errors, leftOut);
+            boolean wholeFile = leaveOut(workbook, errors, leftOut, tenantId);
             if (!wholeFile && !leftOut.isEmpty()) {
                 plan = com.datagami.rentaxis.core.service.importpreview.ImportPlan.partial(plan,
                         planPortfolio(workbook, tenantId),
@@ -1392,8 +1392,18 @@ public class PortfolioImportService {
      *         sheet, a whole-file problem): then nothing is imported, and the workbook is
      *         as it was
      */
-    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut) {
+    private boolean leaveOut(Workbook workbook, List<ImportErrorDTO> errors, Set<PartialImport.Ref> leftOut,
+                             UUID tenantId) {
         PartialImport.Graph graph = PartialImport.graph(workbook);
+        // Review r1 (#559): the contracts already in the system, read before any row is
+        // taken out. A bad Cheques row of one is left out on its own.
+        Set<PartialImport.Ref> existing = new HashSet<>();
+        Sheet contractSheet = PortfolioSheets.contracts(workbook);
+        if (statusReupload != null && contractSheet != null) {
+            for (Integer row : statusReupload.existingContractRows(workbook, tenantId)) {
+                existing.add(new PartialImport.Ref(contractSheet.getSheetName(), row));
+            }
+        }
         List<ImportErrorDTO> pending = List.copyOf(errors);
         for (int round = 0; round < 20; round++) {
             List<PartialImport.Ref> roots = new ArrayList<>();
@@ -1405,7 +1415,7 @@ public class PortfolioImportService {
                 if (leftOut.add(r)) roots.add(r);
             }
             if (roots.isEmpty()) return false;
-            errors.addAll(PartialImport.spread(graph, leftOut, roots));
+            errors.addAll(PartialImport.spread(graph, leftOut, roots, existing));
             PartialImport.remove(workbook, leftOut);
             pending = validateAll(workbook).errors().stream()
                     .filter(e -> e.getRow() == null || !leftOut.contains(new PartialImport.Ref(e.getSheet(), e.getRow())))
