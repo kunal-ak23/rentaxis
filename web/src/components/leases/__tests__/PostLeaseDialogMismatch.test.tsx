@@ -36,7 +36,7 @@ const LEASE = { id: "D", version: 3, displayContractNumber: null } as unknown as
  * the figures; "Post anyway" sends the post again with acceptChequeMismatch.
  */
 describe("PostLeaseDialog — cheques that differ from the contract", () => {
-    afterEach(() => { cleanup(); vi.clearAllMocks(); });
+    afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
     function renderDialog(messages: typeof en = en, locale = "en", onPosted = vi.fn()) {
         render(
