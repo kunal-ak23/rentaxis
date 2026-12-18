@@ -99,6 +99,16 @@ public class Vendor extends BaseTenantEntity {
     @Column(columnDefinition = "text")
     private String notes;
 
+    /**
+     * Changeset 229: the expense leaf a new purchase invoice line for this supplier
+     * starts on (single form and batch grid). A default only; every line can be
+     * changed. An id rather than an association so the request body binds it as a
+     * plain value; {@code VendorService} checks it is an active EXPENSE leaf of this
+     * tenant, and the composite FK refuses another tenant's account.
+     */
+    @Column(name = "default_expense_account_id")
+    private UUID defaultExpenseAccountId;
+
     // Serialized in responses, never accepted from a request body (PR #340 review
     // I1). The server creates this leaf when the vendor is created and keeps it
     // for life. Bound from JSON it arrived as a transient Account (Account.id is

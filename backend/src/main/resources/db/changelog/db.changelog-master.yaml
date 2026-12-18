@@ -446,6 +446,8 @@ databaseChangeLog:
   - include:
       file: db/changelog/changesets/228-lease-accepted-cheque-difference.yaml
   - include:
+      file: db/changelog/changesets/229-vendor-default-expense-account.yaml
+  - include:
       file: db/changelog/changesets/231-cheque-follow-up-status.yaml
   - include:
       file: db/changelog/changesets/234-move-out-cases.yaml

@@ -31,6 +31,7 @@ import { useStatementCoverGuard } from "@/lib/statementCoverGuard";
 import { useUnsavedChangesWarning } from "@/hooks/useUnsavedChangesWarning";
 import { StatementCoverNotice } from "@/components/finance/StatementCoverNotice";
 import { codedOf, serverText } from "@/components/finance/bankrec/serverText";
+import { defaultExpenseFor } from "@/lib/api/purchaseInvoiceBatch";
 import { moneyInputError, parseMoneyInput } from "@/lib/money";
 import { MoneyFieldError } from "@/components/ui/NumberInput";
 import { isBeyondManualPostingWindow, maxManualPostingDateIso, businessTodayIso } from "@/lib/businessDate";
@@ -698,6 +699,27 @@ export default function VoucherForm({
         if (!vatBlocked || !editable) return;
         setLines(ls => (ls.some(l => num(l.vatRate) !== 0) ? ls.map(l => ({ ...l, vatRate: "0" })) : ls));
     }, [vatBlocked, editable]);
+
+    // Changeset 229: a purchase invoice line with no account yet starts on the
+    // vendor's default expense account, resolved for the line's property. Only
+    // empty lines, so a chosen account is never replaced; any line can be changed.
+    const emptyLineSig = lines.filter(l => !l.accountId)
+        .map(l => `${l.key}~${l.common ? COMMON : l.propertyId || propertyId}`).join("|");
+    useEffect(() => {
+        if (type !== "PISR" || !editable || !vendorId || !emptyLineSig || isRefund) return;
+        let alive = true;
+        const targets = emptyLineSig.split("|").map(s => {
+            const [key, place] = s.split("~");
+            return { key, propertyId: place && place !== COMMON ? place : null, common: place === COMMON };
+        });
+        defaultExpenseFor(vendorId, targets).then(fills => {
+            if (!alive || !Object.keys(fills).length) return;
+            setLines(ls => ls.map(l => (!l.accountId && fills[l.key] ? { ...l, accountId: fills[l.key] } : l)));
+        });
+        return () => {
+            alive = false;
+        };
+    }, [type, editable, vendorId, emptyLineSig, isRefund]);
 
     // Inline duplicate check: the server refuses the same number from the same vendor.
     useEffect(() => {

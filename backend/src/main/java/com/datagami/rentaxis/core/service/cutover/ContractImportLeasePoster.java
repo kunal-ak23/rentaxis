@@ -473,7 +473,9 @@ public class ContractImportLeasePoster {
                 }
             }
             case BOUNCED -> {
-                if (from == ChequeStatus.REGISTERED) depositIntoBank(c, depositOn, replay);
+                // A cheque that came back needs no bank, as on a first import's BOUNCED row:
+                // the deposit is stamped with the property's bank when it has one.
+                if (from == ChequeStatus.REGISTERED) depositOnTheWayBack(c, depositOn, replay);
                 chequeService.bounce(chequeId, on(settleOn), replay);
             }
             default -> throw backwards(c, from, to);
@@ -495,6 +497,13 @@ public class ContractImportLeasePoster {
         var target = chequeService.settlementTarget(c.getId()).target();
         if (target == null) throw new BusinessRuleViolationException(NO_BANK_TO_DEPOSIT);
         chequeService.deposit(c.getId(), new ChequeActionRequest(on, null, null, target.id()), replay);
+    }
+
+    /** The deposit before a re-upload's return: into the property's bank if it has one, else none. */
+    private void depositOnTheWayBack(Cheque c, LocalDate on, ChequeService.Replay replay) {
+        var target = chequeService.settlementTarget(c.getId()).target();
+        chequeService.deposit(c.getId(), new ChequeActionRequest(on, null, null, target == null ? null : target.id()),
+                replay);
     }
 
     /** Why a re-upload does not deposit a cheque of a property with no bank (a row warning). */
