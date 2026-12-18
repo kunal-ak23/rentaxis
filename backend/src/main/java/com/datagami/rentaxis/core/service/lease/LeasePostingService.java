@@ -1307,7 +1307,7 @@ public class LeasePostingService {
         note.setLease(lease);
         note.setType(com.datagami.rentaxis.domain.entity.enums.InteractionType.NOTE);
         note.setDirection(com.datagami.rentaxis.domain.entity.enums.InteractionDirection.INTERNAL);
-        note.setOccurredAt(Instant.now());
+        note.setOccurredAt(Instant.now(clock));
         note.setCreatedBy(who == null ? null : by);
         boolean short_ = m.difference().signum() < 0;
         note.setSummary("Posted (" + tcoNumber + ") with a cheque difference accepted"

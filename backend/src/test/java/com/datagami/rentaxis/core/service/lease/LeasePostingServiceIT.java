@@ -1311,4 +1311,49 @@ class LeasePostingServiceIT extends AbstractPostgresIT {
         assertThat(lease.getStatus()).isEqualTo(LeaseStatus.DRAFT);
         assertThat(lease.getAcceptedChequeDifference()).isNull();
     }
+
+    /**
+     * PR #564 review S1: only the post of a contract made by hand may be confirmed. An
+     * amendment whose lines no longer match the posted grid keeps its plain refusal: no
+     * lease.chequeMismatch code, so no screen offers "Post anyway" for it.
+     */
+    @Test
+    void anAmendmentThatNoLongerMatchesTheGridIsRefusedWithoutTheConfirmableCode() {
+        UUID leaseId = readyToPost();
+        posting.post(leaseId);
+
+        assertThatThrownBy(() -> posting.amendLines(leaseId, List.of(
+                line("RENT", "51000"),
+                line("ADMIN_FEE", "1000")), "Fee halved"))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getMessage()).contains("Cheque grid totals 53,000.00 but the amount to collect is 52,000.00");
+                    assertThat(e.getCode()).isNull();
+                });
+    }
+
+    /**
+     * PR #564 review S1: the coded refusal is only for a grid whose difference is the
+     * sole problem. With a second problem (a post-dated cheque with no number) the post
+     * gives the plain refusal naming both, so nobody is asked to confirm a difference
+     * when the post would fail anyway.
+     */
+    @Test
+    void aMismatchWithAnotherProblemIsAPlainRefusalNamingBoth() {
+        UUID leaseId = draftTwoThousandShort();
+        tx.executeWithoutResult(s -> {
+            Cheque first = chequeRepo.findByLease_IdOrderBySeqNoAsc(leaseId).get(0);
+            first.setChequeNumber(null);
+            chequeRepo.save(first);
+        });
+
+        assertThatThrownBy(() -> posting.post(leaseId))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, e -> {
+                    assertThat(e.getCode()).isNull();
+                    assertThat(e.getMessage())
+                            .contains("Cheque grid totals 51,000.00 but the amount to collect is 53,000.00.")
+                            .contains("Cheque #1 has no number");
+                });
+        assertThat(journalEntryRows()).isZero();
+        assertThat(reread(leaseId).getAcceptedChequeDifference()).isNull();
+    }
 }
