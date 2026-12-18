@@ -94,6 +94,38 @@ class ChequeStatusReuploadTest {
         assertThat(d.message()).isEqualTo("Cheque NEW-REPLACEMENT-777 is not on this contract; not changed");
     }
 
+    /**
+     * Follow-up to #559: the client's file puts a placeholder ("CASH", "TT") in the
+     * UniqueId of a cash or transfer row, and the import stores that payment with no
+     * number. The row then matches by date and amount, among the payments with no number
+     * only: a numbered cheque of the same date and amount is never taken for it.
+     */
+    @Test
+    void aPlaceholderNumber_matchesTheNumberlessPaymentOfItsDateAndAmount() {
+        Cheque cash = cheque(null, ChequeStatus.REGISTERED, ChequeMode.CASH, "2027-01-15");
+        Cheque numbered = cheque("TA-1", ChequeStatus.REGISTERED, ChequeMode.PDC, "2027-01-15");
+        var received = row("CASH", "2027-01-15", ChequeStatus.CLEARED);
+        assertThat(ChequeStatusReupload.match(received, List.of(numbered, cash))).isSameAs(cash);
+
+        var d = ChequeStatusReupload.decide(received, lease, List.of(numbered, cash), TODAY, null, new HashMap<>());
+        assertThat(d.outcome()).isEqualTo(ChequeStatusReupload.Outcome.CHANGE);
+        assertThat(d.chequeId()).isEqualTo(cash.getId());
+        assertThat(d.settleOn()).isEqualTo(TODAY);
+        assertThat(d.message()).isEqualTo("Cheque on row 5: status IN_HAND → CLEARED on 18/12/2026");
+    }
+
+    @Test
+    void aPlaceholderNumber_withAnotherAmount_isNotFound() {
+        Cheque transfer = cheque(null, ChequeStatus.REGISTERED, ChequeMode.TRANSFER, "2027-01-15");
+        var other = new ChequeStatusReupload.SheetCheque(5, "TT", LocalDate.parse("2027-01-15"),
+                new BigDecimal("14999"), ChequeStatus.CLEARED);
+        assertThat(ChequeStatusReupload.match(other, List.of(transfer))).isNull();
+        var d = decide(other, transfer, null);
+        assertThat(d.outcome()).isEqualTo(ChequeStatusReupload.Outcome.NOT_FOUND);
+        assertThat(d.chequeId()).isNull();
+        assertThat(d.message()).isEqualTo("Cheque TT is not on this contract; not changed");
+    }
+
     @Test
     void aStatusIsNeverMovedBack() {
         Cheque c = cheque("TA-4", ChequeStatus.DEPOSITED, ChequeMode.PDC, "2026-06-01");
