@@ -61,6 +61,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/tenant-ledger`, "canAccessFinance"), r(`${F}/trial-balance`, "canAccessFinance"),
     r(`${F}/vouchers`, "canManageVouchers"), r(`${F}/vouchers/payment`, "canManageVouchers"),
     r(`${F}/vouchers/credit-note`, "canManageVouchers"), r(`${F}/vouchers/purchase-invoice`, "canManageVouchers"),
+    r(`${F}/vouchers/purchase-invoice/batch`, "canManageVouchers"),
     // Debit note: picks a contract and posts the contract journal voucher (PenaltyAssessmentController: finance roles).
     r(`${F}/vouchers/debit-note`, "canManageVouchers"),
     // The accountant's receivables reports (FinanceRegister roles: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT).

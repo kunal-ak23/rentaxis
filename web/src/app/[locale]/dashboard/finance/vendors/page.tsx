@@ -12,6 +12,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ApiError, throwIfNotOk } from "@/lib/api/facilities";
 import { serverText } from "@/components/finance/bankrec/serverText";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
+import AccountPicker from "@/components/finance/AccountPicker";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { isAbortError } from "@/lib/api/abort";
 import type { Page } from "@/lib/api/ledger";
@@ -44,6 +45,8 @@ type Vendor = {
     active: boolean;
     /** Finance-ops spec §2: a PISR's due date defaults to its supplier date plus these days. */
     paymentTermsDays?: number | null;
+    /** Changeset 229: the expense account a new purchase invoice line for this vendor starts on. */
+    defaultExpenseAccountId?: string | null;
 };
 
 const emptyForm = {
@@ -61,6 +64,7 @@ const emptyForm = {
     notes: "",
     active: true,
     paymentTermsDays: "30",
+    defaultExpenseAccountId: "",
 };
 
 export default function VendorsPage() {
@@ -174,6 +178,7 @@ export default function VendorsPage() {
             notes: vendor.notes || "",
             active: vendor.active,
             paymentTermsDays: String(vendor.paymentTermsDays ?? 30),
+            defaultExpenseAccountId: vendor.defaultExpenseAccountId ?? "",
         });
         setFormError(null);
         setShowModal(true);
@@ -199,6 +204,8 @@ export default function VendorsPage() {
                 notes: formData.notes,
                 active: formData.active,
                 paymentTermsDays: formData.paymentTermsDays === "" ? null : Number(formData.paymentTermsDays),
+                // Always sent: the server takes null as "no default".
+                defaultExpenseAccountId: formData.defaultExpenseAccountId || null,
             };
 
             const url = editingVendor
@@ -546,6 +553,32 @@ export default function VendorsPage() {
                                         setFormData({ ...formData, paymentTermsDays: ev.target.value })
                                     }
                                 />
+                            </div>
+                            <div className="col-span-2" data-testid="vendor-default-expense">
+                                <span className="block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5 ms-1">
+                                    {t("defaultExpenseAccount")}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                    <div className="flex-1">
+                                        <AccountPicker
+                                            value={formData.defaultExpenseAccountId || null}
+                                            onChange={id => setFormData({ ...formData, defaultExpenseAccountId: id })}
+                                            accountType="EXPENSE"
+                                            placeholder={t("defaultExpenseAccount")}
+                                        />
+                                    </div>
+                                    {formData.defaultExpenseAccountId && (
+                                        <button
+                                            type="button"
+                                            data-testid="vendor-default-expense-clear"
+                                            onClick={() => setFormData({ ...formData, defaultExpenseAccountId: "" })}
+                                            className="text-[11px] text-muted hover:text-error px-2 py-1 cursor-pointer"
+                                        >
+                                            {t("clearDefaultExpenseAccount")}
+                                        </button>
+                                    )}
+                                </div>
+                                <p className="text-[10px] text-muted mt-1 ms-1">{t("defaultExpenseAccountHint")}</p>
                             </div>
                             <div>
                                 <label htmlFor="vendor-field-email" className="block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5 ms-1">

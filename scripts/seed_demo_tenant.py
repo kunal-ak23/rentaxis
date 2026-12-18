@@ -1303,6 +1303,9 @@ def main():
         if existing is None:
             return api.post("/api/v1/vendors", json=body)
         if is_legacy or not existing.get("trn"):
+            # The PUT replaces every field: keep the vendor's default expense
+            # account (changeset 229), which the server takes as null when absent.
+            body["defaultExpenseAccountId"] = existing.get("defaultExpenseAccountId")
             return api.put(f"/api/v1/vendors/{existing['id']}", json=body)
         return existing
 

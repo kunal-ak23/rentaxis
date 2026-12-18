@@ -719,7 +719,10 @@
     "advance": "Advance",
     "openItems": "Open items and statement",
     "paymentTerms": "Payment terms (days)",
-    "trnHint": "15 digits (UAE). Needed to claim input VAT on this supplier's invoices."
+    "trnHint": "15 digits (UAE). Needed to claim input VAT on this supplier's invoices.",
+    "defaultExpenseAccount": "Default expense account",
+    "defaultExpenseAccountHint": "New purchase invoice lines for this supplier start on this account (the same category on each property). It can be changed on every line.",
+    "clearDefaultExpenseAccount": "Clear"
   },
   "BankAccounts": {
     "title": "Bank Accounts",
@@ -3538,10 +3541,40 @@
         "locked": "The books are locked through {locked}. The opening balances are dated {date} and cannot change while that period is locked.",
         "reasonRequired": "A reason is required."
       },
+      "purchaseBatch": {
+        "empty": "Add at least one invoice to the batch.",
+        "tooMany": "A batch takes at most {max} invoices; this one has {count}. Split it.",
+        "emptyRow": "The row is empty.",
+        "vendorRequired": "Choose the vendor.",
+        "vendorNotFound": "Vendor not found.",
+        "vendorInactive": "{vendor} is inactive.",
+        "invoiceNumberRequired": "Enter the supplier's invoice number.",
+        "invoiceDateRequired": "Enter the invoice date.",
+        "invoiceDateFuture": "The invoice date {date} is after today ({today}).",
+        "glDateFuture": "The GL date {date} is after today ({today}).",
+        "invoiceAfterGl": "The invoice date {invoiceDate} is after the GL date {glDate}.",
+        "periodLocked": "The books are locked through {locked}; the GL date {date} is inside the locked period.",
+        "vatPeriodFiled": "The VAT return covering {date} is filed; VAT cannot be added to it. Use a later GL date.",
+        "inputVatUnmapped": "No ledger account is set up for input VAT on this row's property. Set it on the property's Ledger accounts tab or under Settings › Default accounts.",
+        "beforePropertyBooks": "The books of {property} start on {start}; the GL date {date} is before that.",
+        "accountRequired": "Choose the expense account.",
+        "accountNotFound": "Account not found.",
+        "accountOtherProperty": "{account} belongs to another property.",
+        "netRequired": "Enter a net amount greater than zero.",
+        "netDecimals": "The net amount has more than two decimals.",
+        "netTooLarge": "The net amount is too large.",
+        "vatRate": "VAT rate must be 0 or 5, got {rate}.",
+        "vatMismatch": "VAT {vat} is not {rate}% of {net} ({expected}).",
+        "commonAndProperty": "A Common invoice names its properties in the split, not one property.",
+        "propertyRequired": "Choose the property, or Common to spread the cost.",
+        "propertyNotFound": "Property not found.",
+        "duplicateInBatch": "Invoice {invoice} from {vendor} is already on row {row} of this batch."
+      },
       "vendor": {
         "duplicateTrn": "{vendor} already uses this TRN.",
         "duplicateName": "{vendor} already uses this name.",
-        "hasPostings": "{vendor} has postings. Mark it inactive instead."
+        "hasPostings": "{vendor} has postings. Mark it inactive instead.",
+        "defaultExpenseAccount": "The default expense account must be an active expense account that takes postings; {account} is not one."
       },
       "account": {
         "deactivateWithBalance": "Account {account} still has a balance of {balance}; move the balance (or close the fiscal year) before deactivating it."
@@ -3933,6 +3966,7 @@
     "paymentVoucher": "Payment Voucher",
     "supplierCreditNote": "Supplier credit note",
     "newPurchaseInvoice": "New purchase invoice",
+    "batchInvoices": "Batch invoices",
     "newPaymentVoucher": "New payment voucher",
     "newSupplierCreditNote": "New credit note",
     "purchaseInvoiceDesc": "What a supplier billed you, with VAT per line. Posting raises the vendor's payable.",
@@ -7479,6 +7513,37 @@
       "gateVisitors": "{count, plural, one {# gate visitor record} other {# gate visitor records}}",
       "other": "{count, plural, one {# other record} other {# other records}}"
     }
+  },
+  "PurchaseBatch": {
+    "title": "Batch purchase invoices",
+    "description": "Enter many supplier invoices on one screen and post them together. Each row becomes its own purchase invoice; if any row has a problem, none is posted.",
+    "headerVendor": "Vendor for every row",
+    "headerVendorNone": "Choose to fill every row",
+    "headerVendorHint": "Fills the vendor of every row. Each row can still have its own vendor.",
+    "invoiceNumber": "Supplier invoice no.",
+    "invoiceDate": "Invoice date",
+    "glDate": "GL date",
+    "glDateHint": "Blank: the invoice date",
+    "chooseProperty": "Choose property",
+    "commonProperties": "Properties sharing the cost",
+    "expenseAccount": "Expense account",
+    "net": "Net",
+    "gross": "Gross",
+    "attachment": "Attachment",
+    "duplicateRow": "Duplicate row",
+    "removeRow": "Remove row",
+    "addRow": "Add row",
+    "validate": "Validate",
+    "postAll": "{count, plural, one {Post # invoice} other {Post all # invoices}}",
+    "allOrNothing": "All or nothing: every row posts, or none does.",
+    "problems": "{count, plural, one {# problem to fix} other {# problems to fix}}. Nothing was posted.",
+    "allValid": "{count, plural, one {The invoice is ready to post.} other {All # invoices are ready to post.}}",
+    "rowsCount": "{count} of {max} rows",
+    "rowN": "Row {n}",
+    "postedTitle": "{count, plural, one {# purchase invoice posted} other {# purchase invoices posted}}",
+    "uploadFailed": "The invoices are posted, but the attachment of row(s) {rows} did not upload. Add it on the invoice.",
+    "newBatch": "New batch",
+    "backToList": "Back to vouchers"
   },
   "HomeTabs": {
     "tabsLabel": "Home views",

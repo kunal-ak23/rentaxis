@@ -55,6 +55,19 @@ public class VendorController {
         return ResponseEntity.ok(service.getVendorById(id));
     }
 
+    /**
+     * Changeset 229: the account a new purchase invoice line for this vendor starts
+     * on, for the line's property ({@code propertyId}) or a Common line
+     * ({@code common=true}); every field null when there is none.
+     */
+    @GetMapping("/{id}/default-expense-account")
+    public ResponseEntity<VendorService.DefaultExpense> defaultExpenseAccount(
+            @PathVariable UUID id,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID propertyId,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean common) {
+        return ResponseEntity.ok(service.defaultExpenseAccount(id, propertyId, common));
+    }
+
     @PostMapping
     public ResponseEntity<Vendor> createVendor(@Valid @RequestBody Vendor vendor) {
         return ResponseEntity.ok(service.createVendor(vendor));

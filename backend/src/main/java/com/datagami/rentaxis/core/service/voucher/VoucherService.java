@@ -1336,6 +1336,17 @@ public class VoucherService {
         }
     }
 
+    /**
+     * The checks {@link #createDraft} makes, without writing anything: the batch
+     * purchase invoice screen asks them of every row before it posts any. Not
+     * {@code @Transactional} on purpose: called inside the batch's transaction, a
+     * refusal leaving a transactional proxy would mark that transaction
+     * rollback-only, and the batch catches it to report the row.
+     */
+    public void checkDraft(VoucherInput in) {
+        validate(in, null, null);
+    }
+
     private void validate(VoucherInput in, UUID selfId) {
         validate(in, selfId, null);
     }
