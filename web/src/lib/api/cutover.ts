@@ -343,6 +343,8 @@ export type ContractImportResult = {
     /** Optional "Parking" sheet: bays created / updated in place. Absent on an older server. */
     parkingBaysCreated?: number;
     parkingBaysUpdated?: number;
+    /** v1 import (18 Dec 2026): existing cheques whose status the re-upload moved on. Absent when none. */
+    chequeStatusesChanged?: number;
     importBatchId: string | null;
     contractsCreated: number;
     mappingsCreated: number;

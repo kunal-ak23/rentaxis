@@ -62,12 +62,14 @@ public class WorkbookPlanner {
     private final com.datagami.rentaxis.domain.repository.ParkingSpotBuildingScopeRepository spotScopes;
     private final com.datagami.rentaxis.domain.repository.BookingRequestRepository bookings;
     private final java.time.Clock clock;
+    private final com.datagami.rentaxis.core.service.ChequeStatusReupload statusReupload;
 
     public WorkbookPlanner(PropertyRepository properties, UnitRepository units, BuildingRepository buildings,
                            RenterRepository renters, LeaseRepository leases, ParkingSpotRepository spots,
                            com.datagami.rentaxis.domain.repository.ParkingSpotBuildingScopeRepository spotScopes,
                            com.datagami.rentaxis.domain.repository.BookingRequestRepository bookings,
-                           java.time.Clock clock) {
+                           java.time.Clock clock,
+                           com.datagami.rentaxis.core.service.ChequeStatusReupload statusReupload) {
         this.properties = properties;
         this.units = units;
         this.buildings = buildings;
@@ -77,6 +79,7 @@ public class WorkbookPlanner {
         this.spotScopes = spotScopes;
         this.bookings = bookings;
         this.clock = clock;
+        this.statusReupload = statusReupload;
     }
 
     /** The portfolio (v1) workbook's plan. Sheets it lacks are left out; the validator reports them. */
@@ -191,7 +194,7 @@ public class WorkbookPlanner {
                 skippedLeases.add(leaseKey(property, unitNumber, email));
                 plan.add(contractsSheet.getSheetName(), i + 1, ImportPlan.Kind.CONTRACT, label, ImportPlan.Action.SKIP,
                         PortfolioExisting.contractSentence(unitNumber, property, same)
-                                + ". It is this row's contract, so it is not imported again (nor its Cheques rows)",
+                                + PortfolioExisting.SAME_CONTRACT,
                         List.of(), same.getId());
             } else {
                 plan.add(contractsSheet.getSheetName(), i + 1, ImportPlan.Kind.CONTRACT, label,
@@ -201,6 +204,11 @@ public class WorkbookPlanner {
 
         Sheet cheques = wb.getSheet("Cheques");
         if (cheques != null) {
+            // Owner, 18 Dec 2026: a contract already in the system has its cheques'
+            // Status moved forward where the sheet changes it — listed here as REUSE with
+            // the change, so the preview counts them and Approve applies exactly these.
+            Map<Integer, com.datagami.rentaxis.core.service.ChequeStatusReupload.Decision> moves =
+                    skippedLeases.isEmpty() ? Map.of() : statusReupload.decide(wb, tenantId);
             SheetCells.HeaderIndex ch = new SheetCells.HeaderIndex(cheques);
             for (int i = 1; i <= cheques.getLastRowNum(); i++) {
                 Row row = cheques.getRow(i);
@@ -213,10 +221,25 @@ public class WorkbookPlanner {
                 String key = leaseKey(SheetCells.cell(row, ch, "PropertyName"), SheetCells.cell(row, ch, "UnitNumber"),
                         SheetCells.cell(row, ch, "RenterEmail"));
                 boolean skip = skippedLeases.contains(key);
-                plan.add("Cheques", i + 1, ImportPlan.Kind.CHEQUE, "Unit " + SheetCells.cell(row, ch, "UnitNumber")
-                                + " #" + SheetCells.cell(row, ch, "InstallmentNo"),
-                        skip ? ImportPlan.Action.SKIP : ImportPlan.Action.CREATE,
-                        skip ? "Its contract is already in the system, so its cheque rows are not imported" : null);
+                String label = "Unit " + SheetCells.cell(row, ch, "UnitNumber")
+                        + " #" + SheetCells.cell(row, ch, "InstallmentNo");
+                var move = skip ? moves.get(i + 1) : null;
+                if (move != null && move.change()) {
+                    plan.add("Cheques", i + 1, ImportPlan.Kind.CHEQUE, label, ImportPlan.Action.REUSE, move.message(),
+                            List.of(new ImportPlan.Difference("Status",
+                                    com.datagami.rentaxis.core.service.ChequeStatusReupload.sheetName(move.to()),
+                                    com.datagami.rentaxis.core.service.ChequeStatusReupload.sheetName(move.from()), true)),
+                            move.chequeId(), move.from().name());
+                } else if (skip) {
+                    // The cheque and its status are what Approve depends on: a cheque moved
+                    // meanwhile changes the plan, and Approve refuses as stale.
+                    plan.add("Cheques", i + 1, ImportPlan.Kind.CHEQUE, label, ImportPlan.Action.SKIP,
+                            "Its contract is already in the system, so its cheque rows are not imported", List.of(),
+                            move == null ? null : move.chequeId(),
+                            move == null || move.from() == null ? null : move.from().name());
+                } else {
+                    plan.add("Cheques", i + 1, ImportPlan.Kind.CHEQUE, label, ImportPlan.Action.CREATE, null);
+                }
             }
         }
 

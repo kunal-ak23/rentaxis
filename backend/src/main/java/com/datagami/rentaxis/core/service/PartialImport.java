@@ -32,7 +32,9 @@ import java.util.Set;
  *   <li>a Tenancy Contracts row: its Cheques rows;</li>
  *   <li>a Cheques row: its contract, and so all of that contract's cheques. A contract
  *       is imported with all its cheques or not at all (the posting's own rule: the
- *       cheques add up to the contract).</li>
+ *       cheques add up to the contract). Not a contract already in the system (review
+ *       r1, #559): nothing of it is imported again, so a bad Cheques row of it is left
+ *       out on its own and its other rows' status changes still apply.</li>
  * </ul>
  *
  * <p>The rows that stay are imported by the persist phase exactly as before: the rows
@@ -220,11 +222,20 @@ public final class PartialImport {
      * @return one "Not added: …" row per row it left out, naming the row it needed
      */
     public static List<ImportErrorDTO> spread(Graph g, Set<Ref> dropped, Collection<Ref> roots) {
+        return spread(g, dropped, roots, Set.of());
+    }
+
+    /**
+     * As {@link #spread(Graph, Set, Collection)}; a Cheques row left out does not take
+     * a contract in {@code existing} (one already in the system) with it.
+     */
+    public static List<ImportErrorDTO> spread(Graph g, Set<Ref> dropped, Collection<Ref> roots, Set<Ref> existing) {
         List<ImportErrorDTO> out = new ArrayList<>();
         Deque<Ref> queue = new ArrayDeque<>(roots);
         while (!queue.isEmpty()) {
             Ref r = queue.poll();
             for (Ref contract : g.contractsPaidBy(r)) {
+                if (existing.contains(contract)) continue;
                 if (dropped.add(contract)) {
                     out.add(notAdded(contract, r, NOT_ADDED_CHEQUE_CODE, "Not added: its cheque on " + r.sheet() + " row "
                             + r.row() + " is not added, and a contract is imported with all its cheques or not at all."));

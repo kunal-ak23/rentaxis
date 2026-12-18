@@ -230,6 +230,15 @@ public final class PortfolioExisting {
         return null;
     }
 
+    /**
+     * What a row that is a contract already in the system says (the file uploaded again),
+     * after {@link #contractSentence}. Owner, 18 Dec 2026: its Cheques rows are not
+     * imported again, but a Status that moves a cheque not yet cleared forward is applied
+     * ({@code ChequeStatusReupload}).
+     */
+    public static final String SAME_CONTRACT = ". It is this row's contract, so it is not imported again; of its"
+            + " Cheques rows, only a changed Status is applied, to cheques not yet cleared";
+
     /** Whether the lease is this row's contract again: same renter email, same start, same end. */
     public static boolean sameContract(Lease l, String renterEmail, LocalDate start, LocalDate end) {
         String held = l.getRenter() == null ? null : l.getRenter().getEmail();
