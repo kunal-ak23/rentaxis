@@ -41,5 +41,5 @@ public record MoveOutCaseDTO(
         UUID submittedBy, String submittedByName, Instant submittedAt,
         UUID approvedBy, String approvedByName, Instant approvedAt,
         UUID rejectedBy, String rejectedByName, Instant rejectedAt, String rejectionReason,
-        UUID lastEditedBy, String lastEditedByName,
+        UUID lastEditedBy, String lastEditedByName, List<UUID> editorIds,
         UUID cancelledBy, String cancelledByName, Instant cancelledAt, String cancelReason) { }

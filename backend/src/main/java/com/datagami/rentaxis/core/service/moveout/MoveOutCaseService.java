@@ -246,6 +246,7 @@ public class MoveOutCaseService {
             throw new BusinessRuleViolationException("Another move-out case was recorded for this contract at the same"
                     + " moment. Refresh to see it.", "moveOut.alreadyOpen", Map.of());
         }
+        recordEditor(c, user);
         log.info("Move-out case {} ({}) recorded on lease {} by {}", c.getId(), c.getKind(), leaseId, user);
         return dto(c);
     }
@@ -260,7 +261,9 @@ public class MoveOutCaseService {
         apply(c, c.getLease(), body, true);
         c.setLastEditedBy(user);
         c.setLastEditedByName(nameOf(user));
-        return dto(cases.saveAndFlush(c));
+        c = cases.saveAndFlush(c);
+        recordEditor(c, user);
+        return dto(c);
     }
 
     /** The requester's "finalise and submit": the case goes to accounts. */
@@ -288,7 +291,7 @@ public class MoveOutCaseService {
         requireRole(ACCOUNTS_ROLES, "approve");
         MoveOutCase c = locked(id);
         if (c.getStatus() != MoveOutCaseStatus.SUBMITTED) throw wrongState(c, "approved");
-        if (user.equals(c.getCreatedBy()) || user.equals(c.getLastEditedBy()) || user.equals(c.getSubmittedBy())) {
+        if (involved(c, user)) {
             throw new BusinessRuleViolationException("You recorded, changed or submitted this move-out case, so"
                     + " someone else in accounts must approve it.", "moveOut.approverIsRequester", Map.of());
         }
@@ -378,9 +381,9 @@ public class MoveOutCaseService {
         if (!c.getStatus().isOpen()) throw wrongState(c, "cancelled");
         if (c.getStatus() == MoveOutCaseStatus.SUBMITTED) {
             requireRole(ACCOUNTS_ROLES, "withdraw a submitted");
-            if (user.equals(c.getSubmittedBy())) {
-                throw new BusinessRuleViolationException("You submitted this move-out case, so someone else in accounts"
-                        + " must withdraw it.", "moveOut.deciderIsSubmitter", Map.of());
+            if (involved(c, user)) {
+                throw new BusinessRuleViolationException("You recorded, changed or submitted this move-out case, so"
+                        + " someone else in accounts must withdraw it.", "moveOut.deciderIsSubmitter", Map.of());
             }
         }
         c.setStatus(MoveOutCaseStatus.CANCELLED);
@@ -553,9 +556,27 @@ public class MoveOutCaseService {
 
     private Figures figures(Lease lease, MoveOutKind kind, LocalDate notice, LocalDate moveOut, LocalDate expiry,
                             MoveOutPenaltyBasis option, MoveOutSettings rules) {
-        // One rent basis for both kinds: the RENT line(s) running on the contract's last day,
-        // at rent ÷ their term days (the per-day rule). A month is that day rate × 365 ÷ 12.
-        HoldoverService.RentBasis basis = holdover.oldRent(lease);
+        // The per-day rule (rent ÷ the days of its line's window), on the rent line running on
+        // the day that matters: a normal vacating's short notice is days of the rent running at
+        // the contract's end; an early termination's months are the rent running on the requested
+        // move-out date (on an escalating contract, not the final period's rate).
+        // A month is that day rate × 365 ÷ 12.
+        HoldoverService.RentBasis basis;
+        if (kind == MoveOutKind.EARLY_TERMINATION) {
+            basis = holdover.rentOn(lease, moveOut);
+            if (basis == null) {
+                throw new BusinessRuleViolationException("No rent line covers the requested move-out date ("
+                        + DMY.format(moveOut) + "), so there is no monthly rent to work the early-termination"
+                        + " penalty from.", "moveOut.noRentOnDate", Map.of("date", DMY.format(moveOut)));
+            }
+        } else {
+            basis = holdover.rentOn(lease, lease.getEndDate());
+            if (basis == null) {
+                throw new BusinessRuleViolationException("No rent line covers the contract's last day ("
+                        + DMY.format(lease.getEndDate()) + "), so there is no day rate to work the short-notice"
+                        + " penalty from.", "moveOut.noRentOnDate", Map.of("date", DMY.format(lease.getEndDate())));
+            }
+        }
         BigDecimal monthly = MoveOutPenaltyCalculator.monthlyFromDayRate(basis.dayRate());
         int pdcs = kind == MoveOutKind.EARLY_TERMINATION ? pdcsReturned(lease, moveOut) : 0;
         BigDecimal fee = money(rules.getChequePulloutFee());
@@ -563,6 +584,28 @@ public class MoveOutCaseService {
                 basis.dayRate(), monthly, option, rules.getNoticeThresholdDays(),
                 rules.getShortNoticePenaltyDays(), rules.getOptionAMonths(), rules.getOptionBMonths(), fee, pdcs);
         return new Figures(basis, monthly, pdcs, fee, std);
+    }
+
+    /**
+     * Maker-checker: whoever recorded the case, ever saved its answers, or submitted it. Every
+     * save is kept in {@code move_out_case_editors}, so an earlier editor stays out even after
+     * someone else re-saves the same figures.
+     */
+    private boolean involved(MoveOutCase c, UUID user) {
+        return user.equals(c.getCreatedBy()) || user.equals(c.getLastEditedBy()) || user.equals(c.getSubmittedBy())
+                || editorsOf(c).contains(user);
+    }
+
+    private void recordEditor(MoveOutCase c, UUID user) {
+        jdbc.update("insert into move_out_case_editors (tenant_id, move_out_case_id, user_id) values (?, ?, ?)",
+                c.getTenantId(), c.getId(), user);
+    }
+
+    /** Everyone who saved the case, oldest first, each once. */
+    List<UUID> editorsOf(MoveOutCase c) {
+        if (c.getId() == null) return List.of();
+        return jdbc.queryForList("select user_id from move_out_case_editors where tenant_id = ? and move_out_case_id = ?"
+                + " group by user_id order by min(edited_at)", UUID.class, tenantId(), c.getId());
     }
 
     /** No new case once the contract's settlement is final: nothing could reach it. */
@@ -663,7 +706,7 @@ public class MoveOutCaseService {
                 c.getSubmittedBy(), c.getSubmittedByName(), c.getSubmittedAt(),
                 c.getApprovedBy(), c.getApprovedByName(), c.getApprovedAt(),
                 c.getRejectedBy(), c.getRejectedByName(), c.getRejectedAt(), c.getRejectionReason(),
-                c.getLastEditedBy(), c.getLastEditedByName(),
+                c.getLastEditedBy(), c.getLastEditedByName(), editorsOf(c),
                 c.getCancelledBy(), c.getCancelledByName(), c.getCancelledAt(), c.getCancelReason());
     }
 

@@ -57,7 +57,7 @@ export type MoveOutCase = {
   submittedBy: string | null; submittedByName: string | null; submittedAt: string | null;
   approvedBy: string | null; approvedByName: string | null; approvedAt: string | null;
   rejectedBy: string | null; rejectedByName: string | null; rejectedAt: string | null; rejectionReason: string | null;
-  lastEditedBy: string | null; lastEditedByName: string | null;
+  lastEditedBy: string | null; lastEditedByName: string | null; editorIds: string[];
   cancelledBy: string | null; cancelledByName: string | null; cancelledAt: string | null; cancelReason: string | null;
 };
 

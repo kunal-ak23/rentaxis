@@ -30,7 +30,7 @@ const moveOutCase = (over: Partial<MoveOutCase> = {}): MoveOutCase => ({
     submittedBy: "maker", submittedByName: "Maya", submittedAt: null,
     approvedBy: null, approvedByName: null, approvedAt: null,
     rejectedBy: null, rejectedByName: null, rejectedAt: null, rejectionReason: null,
-    lastEditedBy: "maker", lastEditedByName: "Maya",
+    lastEditedBy: "maker", lastEditedByName: "Maya", editorIds: ["maker"],
     cancelledBy: null, cancelledByName: null, cancelledAt: null, cancelReason: null,
     ...over,
 });
@@ -105,6 +105,14 @@ describe("move-out panel", () => {
         renderIt("ACCOUNTANT", "editor");
         expect(await screen.findByTestId("moveout-other-approver")).toBeInTheDocument();
         expect(screen.queryByTestId("moveout-approve")).toBeNull();
+    });
+
+    it("an earlier editor cannot approve or withdraw after someone else re-saved", async () => {
+        current = moveOutCase({ createdBy: "maker", lastEditedBy: "pm", submittedBy: "pm", editorIds: ["maker", "early-editor", "pm"] });
+        renderIt("ACCOUNTANT", "early-editor");
+        expect(await screen.findByTestId("moveout-other-approver")).toBeInTheDocument();
+        expect(screen.queryByTestId("moveout-approve")).toBeNull();
+        expect(screen.queryByTestId("moveout-cancel")).toBeNull();
     });
 
     it("a submitted case is withdrawn only by accounts, with a reason", async () => {

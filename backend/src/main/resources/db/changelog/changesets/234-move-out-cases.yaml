@@ -102,6 +102,22 @@ databaseChangeLog:
               ALTER TABLE move_out_cases ADD CONSTRAINT ck_move_out_cases_override
               CHECK ((applied_penalty = standard_penalty OR penalty_override_reason IS NOT NULL)
                  AND (applied_pullout = standard_pullout OR pullout_override_reason IS NOT NULL));
+        # Everyone who ever saved the case's answers (create and every update), so no
+        # one who set a figure approves it or withdraws it once submitted.
+        - createTable:
+            tableName: move_out_case_editors
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: gen_random_uuid(), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: tenant_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_case_editors_tenant, referencedTableName: landlord_org, referencedColumnNames: id } }
+              - column: { name: move_out_case_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_move_out_case_editors_case, referencedTableName: move_out_cases, referencedColumnNames: id } }
+              - column: { name: user_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: edited_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - createIndex:
+            tableName: move_out_case_editors
+            indexName: ix_move_out_case_editors_case
+            columns:
+              - column: { name: move_out_case_id }
+              - column: { name: user_id }
         - addColumn:
             tableName: lease_settlement_deductions
             columns:
@@ -133,5 +149,6 @@ databaseChangeLog:
         - dropColumn: { tableName: lease_attachments, columnName: clearance_kind }
         - dropColumn: { tableName: lease_attachments, columnName: move_out_case_id }
         - dropColumn: { tableName: lease_settlement_deductions, columnName: move_out_case_id }
+        - dropTable: { tableName: move_out_case_editors }
         - dropTable: { tableName: move_out_cases }
         - dropTable: { tableName: move_out_settings }

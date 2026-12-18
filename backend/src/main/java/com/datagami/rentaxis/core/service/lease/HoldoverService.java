@@ -208,27 +208,39 @@ public class HoldoverService {
      * with the rent and window those lines cover, for the charge's basis column.
      */
     public RentBasis oldRent(Lease lease) {
+        LocalDate last = lease.getEndDate();
+        RentBasis basis = rentOn(lease, last);
+        if (basis == null) {
+            throw new BusinessRuleViolationException("This lease has no rent running on its last day ("
+                    + last.format(DMY) + "), so there is no day rate to charge the held-over days at.");
+        }
+        return basis;
+    }
+
+    /**
+     * The rent's day rate on {@code day}: each RENT line whose window covers it, net ÷ the days
+     * of its own window. On an escalating contract this is the rate of the period {@code day}
+     * falls in. Null when no RENT line covers the day; the caller says what that means.
+     */
+    public RentBasis rentOn(Lease lease, LocalDate day) {
         BigDecimal rate = BigDecimal.ZERO;
         BigDecimal rent = BigDecimal.ZERO;
         LocalDate basisFrom = null;
         LocalDate basisTo = null;
-        LocalDate last = lease.getEndDate();
+        if (day == null) return null;
         for (LeaseLine line : lines.findByLease_IdOrderBySeqNoAsc(lease.getId())) {
             boolean isRent = line.getChargeType() != null && line.getChargeType().getBehaviour() == ChargeBehaviour.RENT;
             BigDecimal net = line.getNetAmount() == null ? BigDecimal.ZERO : line.getNetAmount();
             if (!isRent || net.signum() <= 0) continue;
             LocalDate from = line.getPeriodStart() != null ? line.getPeriodStart() : lease.getStartDate();
             LocalDate to = line.getPeriodEnd() != null ? line.getPeriodEnd() : LeaseService.originalTermEnd(lease);
-            if (from == null || to == null || to.isBefore(from) || last.isBefore(from) || last.isAfter(to)) continue;
+            if (from == null || to == null || to.isBefore(from) || day.isBefore(from) || day.isAfter(to)) continue;
             rate = rate.add(ProrationEngine.dayRate(net, from, to));
             rent = rent.add(net);
             basisFrom = basisFrom == null || from.isBefore(basisFrom) ? from : basisFrom;
             basisTo = basisTo == null || to.isAfter(basisTo) ? to : basisTo;
         }
-        if (rate.signum() == 0) {
-            throw new BusinessRuleViolationException("This lease has no rent running on its last day ("
-                    + last.format(DMY) + "), so there is no day rate to charge the held-over days at.");
-        }
+        if (rate.signum() == 0) return null;
         return new RentBasis(rent.setScale(2, RoundingMode.HALF_UP), basisFrom, basisTo, rate);
     }
 

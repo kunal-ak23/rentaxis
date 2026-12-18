@@ -303,11 +303,12 @@ export default function MoveOutPanel({ leaseId, endDate, userRole, userId }: {
         </div>
     );
     const changed = (applied: number, standard: number) => Math.abs(applied - standard) >= 0.005;
-    // Maker-checker: whoever recorded, last changed or submitted the figures does not approve them.
+    // Maker-checker: whoever recorded, ever changed or submitted the figures does not approve them.
     const submitter = !!userId && c.submittedBy === userId;
-    const involved = !!userId && (c.createdBy === userId || c.lastEditedBy === userId || submitter);
-    // A draft or sent-back case: the requester roles. A submitted one: accounts, not the submitter.
-    const mayCancel = (editable && canRequest) || (c.status === "SUBMITTED" && canDecide && !submitter);
+    const involved = !!userId && (c.createdBy === userId || c.lastEditedBy === userId || submitter
+        || (c.editorIds ?? []).includes(userId));
+    // A draft or sent-back case: the requester roles. A submitted one: accounts not involved in it.
+    const mayCancel = (editable && canRequest) || (c.status === "SUBMITTED" && canDecide && !involved);
 
     return (
         <div className="space-y-3 text-xs" data-testid="moveout-case">

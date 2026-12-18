@@ -6,6 +6,7 @@ import com.datagami.rentaxis.api.dto.cheque.ChequeActionRequest;
 import com.datagami.rentaxis.api.dto.lease.ChequeRowInput;
 import com.datagami.rentaxis.api.dto.lease.TerminateLeaseRequest;
 import com.datagami.rentaxis.api.dto.ledger.TrialBalanceRowDTO;
+import com.datagami.rentaxis.api.dto.lease.LeaseLineInput;
 import com.datagami.rentaxis.api.dto.moveout.MoveOutCaseDTO;
 import com.datagami.rentaxis.api.dto.moveout.MoveOutCaseRequest;
 import com.datagami.rentaxis.api.dto.moveout.MoveOutSettingsDTO;
@@ -489,6 +490,87 @@ class MoveOutCaseIT extends AbstractPostgresIT {
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .extracting(e -> ((BusinessRuleViolationException) e).getCode())
                 .isEqualTo("moveOut.approverIsRequester");
+    }
+
+    @Test
+    void anEarlierEditorCannotApproveAfterSomeoneElseReSavedTheSameFigures() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        as(accountant, "ACCOUNTANT");
+        cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("1"), "Waived", null, null));
+        UUID manager = assignedManager();
+        as(manager, "PROPERTY_MANAGER");
+        MoveOutCaseDTO resaved = cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("1"),
+                "Waived", null, null));
+        assertThat(resaved.lastEditedBy()).isEqualTo(manager);
+        assertThat(resaved.editorIds()).containsExactlyInAnyOrder(requester, accountant, manager);
+        cases.submit(c.id());
+        as(accountant, "ACCOUNTANT");
+        assertThatThrownBy(() -> cases.approve(c.id()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.approverIsRequester");
+        as(UUID.randomUUID(), "ACCOUNTANT");
+        assertThat(cases.approve(c.id()).status()).isEqualTo(MoveOutCaseStatus.APPROVED);
+    }
+
+    @Test
+    void anEarlierEditorCannotWithdrawASubmittedCase() {
+        UUID leaseId = contract();
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO c = cases.create(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        as(accountant, "ACCOUNTANT");
+        cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("1"), "Waived", null, null));
+        UUID manager = assignedManager();
+        as(manager, "PROPERTY_MANAGER");
+        cases.update(c.id(), early(MoveOutPenaltyBasis.OPTION_A, new BigDecimal("1"), "Waived", null, null));
+        cases.submit(c.id());
+        // Neither the earlier editor nor the creator, though both hold an accounts role.
+        as(accountant, "ACCOUNTANT");
+        assertThatThrownBy(() -> cases.cancel(c.id(), "Tenant stays"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.deciderIsSubmitter");
+        as(requester, "TENANT_ADMIN");
+        assertThatThrownBy(() -> cases.cancel(c.id(), "Tenant stays"))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .extracting(e -> ((BusinessRuleViolationException) e).getCode())
+                .isEqualTo("moveOut.deciderIsSubmitter");
+        as(UUID.randomUUID(), "ACCOUNTANT");
+        assertThat(cases.cancel(c.id(), "Tenant stays").status()).isEqualTo(MoveOutCaseStatus.CANCELLED);
+    }
+
+    @Test
+    void anEarlyTerminationOnAnEscalatingContractUsesTheRentRunningAtMoveOut() {
+        // Two years: 36,000 in 2026, 40,150 in 2027 (110.00 a day). Leaving on 30 Sep 2026
+        // costs months of the 2026 rent, not of the final period's.
+        fixtures.asTenantAdmin();
+        LocalDate end2 = LocalDate.of(2027, 12, 31);
+        UUID leaseId = fixtures.draftLease(CONTRACT_DATE, START, end2, List.of(
+                new LeaseLineInput(null, "RENT", new BigDecimal("36000"), BigDecimal.ZERO, null, null, null,
+                        START, END),
+                new LeaseLineInput(null, "RENT", new BigDecimal("40150"), BigDecimal.ZERO, null, null, null,
+                        LocalDate.of(2027, 1, 1), end2),
+                line("SECURITY_DEPOSIT", "3000")));
+        chequeGeneration.saveRows(leaseId, List.of(
+                row("700001", START, "3000"),
+                row("700002", START, "36000"),
+                row("700003", LocalDate.of(2027, 1, 1), "40150")));
+        posting.post(leaseId);
+
+        as(requester, "TENANT_ADMIN");
+        MoveOutCaseDTO early = cases.preview(leaseId, early(MoveOutPenaltyBasis.OPTION_A, null, null, null, null));
+        assertThat(early.dayRate()).as("36,000 ÷ 365").isEqualByComparingTo("98.630137");
+        assertThat(early.rentBasisFrom()).isEqualTo(START);
+        assertThat(early.rentBasisTo()).isEqualTo(END);
+        assertThat(early.monthlyRent()).isEqualByComparingTo("3000");
+        assertThat(early.standardPenalty()).isEqualByComparingTo("3000");
+
+        // A normal vacating's short notice stays on the rent running at the contract's end.
+        MoveOutCaseDTO normal = cases.preview(leaseId, new MoveOutCaseRequest(MoveOutKind.NORMAL_VACATING,
+                LocalDate.of(2026, 9, 1), NoticeChannel.EMAIL, end2, null, null, null, null, null, null));
+        assertThat(normal.dayRate()).as("40,150 ÷ 365").isEqualByComparingTo("110");
     }
 
     @Test

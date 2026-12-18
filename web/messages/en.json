@@ -7634,7 +7634,8 @@
       "deciderIsSubmitter": "You submitted this case, so someone else in accounts must decide on it.",
       "figuresChanged": "The standard figures have changed since this case was saved. Open it and save it again.",
       "settled": "The contract’s settlement is already finalised.",
-      "documentLocked": "This document belongs to an approved move-out case and cannot be deleted."
+      "documentLocked": "This document belongs to an approved move-out case and cannot be deleted.",
+      "noRentOnDate": "No rent line covers that date, so the penalty cannot be worked out. Check the contract’s rent lines."
     },
     "settings": {
       "title": "Move-out rules",
