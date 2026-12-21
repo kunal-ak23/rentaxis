@@ -62,7 +62,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/vouchers`, "canManageVouchers"), r(`${F}/vouchers/payment`, "canManageVouchers"),
     r(`${F}/vouchers/credit-note`, "canManageVouchers"), r(`${F}/vouchers/purchase-invoice`, "canManageVouchers"),
     r(`${F}/vouchers/purchase-invoice/batch`, "canManageVouchers"),
-    // Debit note: picks a contract and posts the contract journal voucher (PenaltyAssessmentController: finance roles).
+    // Debit note: picks a contract and posts its DRN (PenaltyAssessmentController: finance roles).
     r(`${F}/vouchers/debit-note`, "canManageVouchers"),
     // The accountant's receivables reports (FinanceRegister roles: SUPER_ADMIN, TENANT_ADMIN, ACCOUNTANT).
     r(`${F}/receivables/tenant-outstanding`, "canAccessFinance"), r(`${F}/receivables/ageing`, "canAccessFinance"),
@@ -77,7 +77,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     r(`${F}/reports/rent-roll`, "canViewLeases"),
     // Non-renewal: NonRenewalReportController admits the Rent Roll's lease readers; a property manager is narrowed to their buildings.
     r(`${F}/reports/non-renewal`, "canViewLeases"),
-    // Tenant credit note: picks a contract and posts an SCN (TenantCreditNoteController: the voucher roles).
+    // Tenant credit note: picks a contract and posts a CRN (TenantCreditNoteController: the voucher roles).
     r(`${F}/vouchers/tenant-credit-note`, "canManageVouchers"),
     r(`${F}/import-batches`, "canManageImportBatches"),
     r(`${F}/opening-balances`, "canManageOpeningBalances"), r(`${F}/reconciliation`, "canManageOpeningBalances"),

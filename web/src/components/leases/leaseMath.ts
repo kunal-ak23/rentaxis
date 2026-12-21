@@ -319,6 +319,38 @@ export function totalsOf(rows: LineRow[], chargeTypes: ChargeType[]): LineTotals
     return { gross, discount, net, vat, inclVat, deposit, contractInclVat: round2(inclVat - deposit) };
 }
 
+export type ContractBasis = {
+    /** RENT lines, net. */
+    rent: number;
+    /** Charges earned day by day with the rent (parking, cooling). */
+    spread: number;
+    /** Charges a termination neither pro-rates nor reverses: one-off fees (admin fee) and pass-through ones. */
+    inFull: LeaseLine[];
+    /** Every charge that is not rent: `spread` plus the `inFull` lines. */
+    fees: number;
+};
+
+/**
+ * A contract's lines split the way the ledger treats them: what is earned per day
+ * and what was charged in full when the contract was posted. Deposits are neither.
+ * `current` reads the amounts after credit addenda instead of the signed ones.
+ */
+export function contractBasis(lines: LeaseLine[], current = false): ContractBasis {
+    const out: ContractBasis = { rent: 0, spread: 0, inFull: [], fees: 0 };
+    for (const l of lines) {
+        const amount = current ? l.currentAmount ?? l.netAmount : l.netAmount;
+        if (l.behaviour === "DEPOSIT" || !(amount > 0)) continue;
+        if (l.behaviour === "RENT") {
+            out.rent = round2(out.rent + amount);
+            continue;
+        }
+        out.fees = round2(out.fees + amount);
+        if ((l.postedRecognition ?? l.recognition) === "RENT_LIKE") out.spread = round2(out.spread + amount);
+        else out.inFull.push(l);
+    }
+    return out;
+}
+
 /**
  * Whether a set of lines may be submitted at all.
  *

@@ -1469,7 +1469,8 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         assertThat(reread(jv.id()).getIncomeAccountId()).isEqualTo(parking.getId());
 
         JournalEntry entry = entry(jv.journalId());
-        assertThat(entry.getDocType()).isEqualTo(JournalDocType.JV);
+        assertThat(entry.getDocType()).isEqualTo(JournalDocType.DRN);
+        assertThat(entry.getEntryNumber()).as("its own series, not the manual journals'").startsWith("DRN-").endsWith("/1");
         assertThat(entry.getEntryDate()).isEqualTo(APPROVE_DATE);
         assertThat(entry.getSourceType()).isEqualTo(JournalSourceType.PENALTY);
         assertThat(entry.getSourceId()).isEqualTo(jv.id());
@@ -1509,7 +1510,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         assertThatThrownBy(() -> service.raiseJournalVoucher(leaseId,
                 voucher(leaf(AccountRole.PARKING_INCOME), "300", "  "), null))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("Say what the journal voucher is for");
+                .hasMessageContaining("Say what the debit note is for");
 
         assertThat(journalEntryRows()).isEqualTo(before);
         assertThat(assessmentsOf(leaseId)).isEmpty();
@@ -1544,7 +1545,7 @@ class PenaltyAssessmentServiceIT extends AbstractPostgresIT {
         PostLeaseResponse r = posted();
         assertThatThrownBy(() -> proposal(r.lease().getId(), null, PenaltyReason.JOURNAL_VOUCHER, "300"))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("Raise a journal voucher from the contract");
+                .hasMessageContaining("Raise a debit note from the contract");
     }
 
     @Test

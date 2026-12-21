@@ -10,10 +10,10 @@ import { businessTodayIso } from "@/lib/businessDate";
 import { ApiError, penaltyApi, type PenaltyAssessment } from "@/lib/api/leasing";
 
 /**
- * "Add journal voucher": a one-off charge on a contract — extra parking, a
+ * "Raise debit note": a one-off charge on a contract — extra parking, a
  * replacement key — credited to an income account finance picks.
  *
- * `POST /penalties/lease/{id}/journal-voucher` posts it at once as a JV (Dr the
+ * `POST /penalties/lease/{id}/journal-voucher` posts it at once as a DRN (Dr the
  * lease's receivable / Cr the account) and adds a CASH collection row, so the
  * renter pays it and gets a receipt like any other charge. It lists with the
  * contract's charges and is reversed from there.

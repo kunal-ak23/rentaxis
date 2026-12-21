@@ -80,6 +80,21 @@ class JournalReverseSourceGuardIT extends AbstractPostgresIT {
                         PostingRequest.cr(capital.getId(), new BigDecimal("1000.00")))));
     }
 
+    /** 20 Dec 2026: a debit note is its own document, so the refusal names it, not a "penalty". */
+    @Test
+    void aDebitNoteIsReversedFromItsContractNotHere() {
+        JournalEntry e = posting.post(new PostingRequest(
+                JournalDocType.DRN, LocalDate.of(2026, 10, 5), "fixture",
+                PostingRequest.Dimensions.none(), JournalSourceType.PENALTY, UUID.randomUUID(), null,
+                List.of(PostingRequest.dr(bank.getId(), new BigDecimal("1000.00")),
+                        PostingRequest.cr(capital.getId(), new BigDecimal("1000.00")))));
+
+        assertThatThrownBy(() -> journals.reverse(e.getId(), new ReverseRequest(LocalDate.of(2026, 10, 6), "x")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("debit note");
+        assertThat(statusOf(e.getId())).isEqualTo(JournalStatus.POSTED);
+    }
+
     private JournalStatus statusOf(UUID entryId) {
         return tx.execute(s -> entries.findById(entryId).orElseThrow().getStatus());
     }

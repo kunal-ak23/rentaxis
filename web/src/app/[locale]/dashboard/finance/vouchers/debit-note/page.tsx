@@ -8,6 +8,7 @@ import { FilePlus2, Loader2, Search } from "lucide-react";
 import JournalVoucherDialog from "@/components/penalties/JournalVoucherDialog";
 import { AccessDeniedState } from "@/components/ui/PageStates";
 import { leaseApi, type LeaseDetail } from "@/lib/api/leasing";
+import { ledgerApi } from "@/lib/api/ledger";
 import { takesCharges } from "@/lib/leases/leaseActions";
 import { isVatLease } from "@/lib/leases/leaseVat";
 import { hasPermission } from "@/lib/rbac";
@@ -19,8 +20,8 @@ const td = "px-4 py-3 text-xs text-foreground";
 
 /**
  * Accounting › Accounts Receivable › Debit note: charge a tenant's contract a
- * one-off amount. Find the contract, then the contract's own "Add journal
- * voucher" dialog posts it (`POST /penalties/lease/{id}/journal-voucher`: Dr the
+ * one-off amount. Find the contract, then the contract's own "Raise debit
+ * note" dialog posts it (`POST /penalties/lease/{id}/journal-voucher`: Dr the
  * contract's receivable, Cr the account picked), exactly as from the contract
  * page. Nothing is posted here that the contract page could not post.
  *
@@ -44,7 +45,7 @@ export default function DebitNotePage() {
     const [lease, setLease] = useState<LeaseDetail | null>(null);
     const [opening, setOpening] = useState<string | null>(null);
     const [openFailed, setOpenFailed] = useState(false);
-    const [posted, setPosted] = useState<{ leaseId: string; label: string } | null>(null);
+    const [posted, setPosted] = useState<{ leaseId: string; label: string; number?: string } | null>(null);
 
     const q = query.trim();
     useEffect(() => {
@@ -105,7 +106,7 @@ export default function DebitNotePage() {
 
             {posted && (
                 <p role="status" data-testid="debit-note-posted" className="mb-4 rounded-xl border border-success/30 bg-success/10 px-4 py-2 text-xs font-medium text-success">
-                    {t("posted", { contract: posted.label })}{" "}
+                    {posted.number ? t("postedNumber", { number: posted.number, contract: posted.label }) : t("posted", { contract: posted.label })}{" "}
                     <Link href={`/dashboard/leases/${posted.leaseId}`} className="underline">{t("openContract")}</Link>
                 </p>
             )}
@@ -177,9 +178,17 @@ export default function DebitNotePage() {
                     propertyId={lease.propertyId}
                     vatLease={isVatLease(lease)}
                     onClose={() => setLease(null)}
-                    onPosted={() => {
-                        setPosted({ leaseId: lease.id, label: label(lease) });
+                    onPosted={charge => {
+                        const done = { leaseId: lease.id, label: label(lease) };
+                        setPosted(done);
                         setLease(null);
+                        // The debit note is posted either way; its number only names it.
+                        if (charge.journalId) {
+                            ledgerApi.journals.get(charge.journalId).then(
+                                j => setPosted(p => (p === done ? { ...done, number: j.entryNumber } : p)),
+                                () => { /* the message stands without the number */ },
+                            );
+                        }
                     }}
                 />
             )}

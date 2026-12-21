@@ -136,6 +136,25 @@ describe("Termination page", () => {
         expect(screen.getByTestId("terminate-bounced-c1")).toBeInTheDocument();
     });
 
+    it("names the rent the split is taken of, and the admin fee it leaves out", async () => {
+        const line = (over: Partial<LeaseDetail["lines"][number]>) => ({
+            id: "l1", seqNo: 1, chargeTypeId: "ct", chargeTypeCode: "RENT", chargeTypeName: "Rent", behaviour: "RENT" as const,
+            creditAccountId: null, creditAccountCode: null, creditAccountName: null, grossAmount: 60000, discountAmount: 0,
+            netAmount: 60000, narration: null, vatApplicable: false, periodStart: null, periodEnd: null, ...over,
+        });
+        api.get.mockResolvedValue({ ...LEASE, lines: [
+            line({}),
+            line({ id: "l2", chargeTypeCode: "SECURITY_DEPOSIT", chargeTypeName: "Deposit", behaviour: "DEPOSIT", netAmount: 5000 }),
+            line({ id: "l3", chargeTypeCode: "ADMIN_FEE", chargeTypeName: "Admin fee", behaviour: "FEE", netAmount: 1500, postedRecognition: "ONE_OFF" }),
+        ] });
+        api.preview.mockResolvedValue({ ...PREVIEW, earnedRentThroughDate: 53095.89, unearnedRent: 6904.11 });
+        renderPage();
+        expect(await screen.findByTestId("terminate-basis-rent")).toHaveTextContent("60,000.00");
+        expect(screen.getByTestId("terminate-basis-total")).toHaveTextContent("60,000.00");
+        expect(screen.queryByTestId("terminate-basis-spread")).toBeNull();
+        expect(screen.getByTestId("terminate-basis-excluded")).toHaveTextContent("Admin fee 1,500.00");
+    });
+
     it("recomputes the receivable client-side as a row is flipped from Return to Keep", async () => {
         renderPage();
         await waitFor(() => expect(screen.getByTestId("terminate-receivable-after")).toHaveTextContent("5,000.00"));

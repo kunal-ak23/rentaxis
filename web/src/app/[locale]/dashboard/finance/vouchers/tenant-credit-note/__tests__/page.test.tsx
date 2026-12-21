@@ -11,7 +11,7 @@ vi.mock("@/i18n/routing", () => ({ Link: ({ href, children }: { href: string; ch
 vi.mock("@/components/finance/CreditNoteDialog", () => ({
     default: ({ leaseId, vatLease, onPosted }: { leaseId: string; vatLease: boolean; onPosted: (cn: unknown) => void }) => (
         <button type="button" data-testid="dialog" data-lease={leaseId} data-vat={String(vatLease)}
-                onClick={() => onPosted({ journalId: "j1", entryNumber: "SCN-26/4" })}>dialog</button>
+                onClick={() => onPosted({ journalId: "j1", entryNumber: "CRN-26/4" })}>dialog</button>
     ),
 }));
 vi.mock("@/lib/api/leasing", async orig => {
@@ -48,7 +48,7 @@ describe("Tenant credit note page", () => {
         // VAT on a rent line makes it a VAT contract, as LeaseVat.isVatLease.
         expect(dialog.getAttribute("data-vat")).toBe("true");
         fireEvent.click(dialog);
-        expect((await screen.findByTestId("credit-note-posted")).textContent).toContain("SCN-26/4");
+        expect((await screen.findByTestId("credit-note-posted")).textContent).toContain("CRN-26/4");
     });
 
     it("says when the search fails rather than showing no contracts", async () => {

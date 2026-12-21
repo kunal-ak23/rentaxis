@@ -58,7 +58,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * A tenant credit note ({@code SCN}) against a real database: the lines it posts with
+ * A tenant credit note ({@code CRN}) against a real database: the lines it posts with
  * and without VAT, the tax credit note, the tenant ledger, the standard reverse (which
  * re-declares the VAT), and the refusals — an income account of another property, a
  * contract or account of another organisation, VAT on a contract without it.
@@ -89,6 +89,7 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.datagami.rentaxis.domain.repository.LeaseRepository leaseRepo;
     @Autowired com.datagami.rentaxis.core.service.vat.VatTaxPointService vatTaxPoints;
+    @Autowired com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService charges;
 
     private LeaseTestFixtures fixtures;
 
@@ -200,8 +201,8 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
         assertThat(cn.total()).isEqualByComparingTo("750");
         assertThat(cn.taxCreditNoteId()).isNull();
         JournalEntry e = entry(cn.journalId());
-        assertThat(e.getDocType()).isEqualTo(JournalDocType.SCN);
-        assertThat(e.getEntryNumber()).isEqualTo(cn.entryNumber()).contains("SCN");
+        assertThat(e.getDocType()).isEqualTo(JournalDocType.CRN);
+        assertThat(e.getEntryNumber()).isEqualTo(cn.entryNumber()).startsWith("CRN-");
         assertThat(e.getSourceType()).isEqualTo(JournalSourceType.MANUAL);
         assertThat(e.getEntryDate()).isEqualTo(CREDIT_DATE);
         assertThat(e.getLeaseId()).isEqualTo(leaseId);
@@ -290,6 +291,16 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
         // A reversed credit note no longer counts.
         journals.reverse(big.journalId(), new ReverseRequest(REVERSE_DATE, "Wrong amount"));
         assertThat(service.post(leaseId, request(income, "51000", null, "Goodwill")).total()).isEqualByComparingTo("51000");
+    }
+
+    /** A debit note is a charge like any other: it can be credited, in its own series (20 Dec 2026). */
+    @Test
+    void aDebitNoteRaisesWhatCanBeCredited() {
+        UUID leaseId = plainLease();
+        charges.raiseJournalVoucher(leaseId, new com.datagami.rentaxis.api.dto.penalty.LeaseJournalVoucherRequest(
+                CREDIT_DATE, leaf(AccountRole.PARKING_INCOME).getId(), new BigDecimal("700"), null, "Extra parking"), null);
+        BigDecimal ceiling = tx.execute(s -> service.creditable(leaseRepo.findById(leaseId).orElseThrow(), fixtures.property().getId()));
+        assertThat(ceiling).isEqualByComparingTo("51700.00");
     }
 
     @Test
@@ -447,7 +458,7 @@ class TenantCreditNoteServiceIT extends AbstractPostgresIT {
 
         assertThat(entry(cn.journalId()).getStatus()).isEqualTo(JournalStatus.REVERSED);
         JournalEntry m = entry(mirror.id());
-        assertThat(m.getDocType()).isEqualTo(JournalDocType.SCN);
+        assertThat(m.getDocType()).isEqualTo(JournalDocType.CRN);
         assertThat(m.getReversalOfId()).isEqualTo(cn.journalId());
         assertThat(balance(receivable, leaseId)).isEqualByComparingTo(before);
         assertThat(balance(outputVat, leaseId)).isEqualByComparingTo(vatBefore);

@@ -12,7 +12,7 @@ import { fmtAmount, ledgerApi } from "@/lib/api/ledger";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import ChequeReturnTable from "@/components/leases/ChequeReturnTable";
-import { clampIso, fmtIsoDate, isoDayAfter, maxIso, todayIso } from "@/components/leases/leaseMath";
+import { clampIso, contractBasis, fmtIsoDate, isoDayAfter, maxIso, todayIso, round2 } from "@/components/leases/leaseMath";
 import {
     defaultDecisions,
     receivableAfterForSplit,
@@ -226,6 +226,11 @@ export default function TerminateLeasePage() {
         }
     };
 
+    const basis = contractBasis(lease?.lines ?? [], true);
+    const basisTotal = preview ? round2(preview.earnedRentThroughDate + preview.unearnedRent) : 0;
+    // The lines are named only when they are the figures the server split.
+    const basisAddsUp = Math.abs(round2(basis.rent + basis.spread) - basisTotal) < 0.005;
+
     if (userRole && !canPreview) {
         return (
             <div className="max-w-3xl">
@@ -360,6 +365,42 @@ export default function TerminateLeasePage() {
                                     testId="terminate-receivable-after"
                                     tone={receivableAfter > 0 ? "warning" : "default"}
                                 />
+                            </div>
+
+                            {/*
+                              20 Dec 2026: what the earned / unearned split is taken
+                              of. The admin fee is on the contract's total but is
+                              never part of it, so the page names both.
+                            */}
+                            <div className="bg-surface border border-border rounded-xl p-4 space-y-2" data-testid="terminate-basis">
+                                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">{t("basisTitle")}</h3>
+                                <dl className="text-xs space-y-1 max-w-md">
+                                    {basisAddsUp && (
+                                        <>
+                                            <div className="flex justify-between gap-4">
+                                                <dt>{t("basisRent")}</dt>
+                                                <dd className="tabular-nums" data-testid="terminate-basis-rent">{fmtAmount(basis.rent)}</dd>
+                                            </div>
+                                            {basis.spread > 0 && (
+                                                <div className="flex justify-between gap-4">
+                                                    <dt>{t("basisSpread")}</dt>
+                                                    <dd className="tabular-nums" data-testid="terminate-basis-spread">{fmtAmount(basis.spread)}</dd>
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                    <div className="flex justify-between gap-4 font-semibold">
+                                        <dt>{t("basisTotal")}</dt>
+                                        <dd className="tabular-nums" data-testid="terminate-basis-total">{fmtAmount(basisTotal)}</dd>
+                                    </div>
+                                </dl>
+                                {basis.inFull.length > 0 && (
+                                    <p className="text-[11px] text-muted" data-testid="terminate-basis-excluded">
+                                        {t("basisExcluded", { fees: basis.inFull.map(l =>
+                                            `${(locale === "ar" && l.chargeTypeNameAr) || l.chargeTypeName} ${fmtAmount(l.currentAmount ?? l.netAmount)}`)
+                                            .join(locale === "ar" ? "، " : ", ") })}
+                                    </p>
+                                )}
                             </div>
 
                             {/*
