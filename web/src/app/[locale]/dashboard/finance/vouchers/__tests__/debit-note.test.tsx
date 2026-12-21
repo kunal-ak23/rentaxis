@@ -6,10 +6,11 @@ vi.mock("next/link", () => ({
     default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
 vi.mock("@/lib/api/leasing", () => ({ leaseApi: { paged: vi.fn(), get: vi.fn() } }));
+vi.mock("@/lib/api/ledger", () => ({ ledgerApi: { journals: { get: vi.fn(async () => ({ entryNumber: "DRN-26/7" })) } } }));
 vi.mock("@/components/penalties/JournalVoucherDialog", () => ({
-    default: (p: { leaseId: string; propertyId: string | null; vatLease: boolean; onPosted: () => void }) => (
+    default: (p: { leaseId: string; propertyId: string | null; vatLease: boolean; onPosted: (p: { journalId: string }) => void }) => (
         <div data-testid="jv-dialog" data-lease={p.leaseId} data-property={p.propertyId ?? ""} data-vat={String(p.vatLease)}>
-            <button type="button" onClick={p.onPosted}>post</button>
+            <button type="button" onClick={() => p.onPosted({ journalId: "j1" })}>post</button>
         </div>
     ),
 }));
@@ -46,6 +47,7 @@ describe("Debit note page", () => {
         fireEvent.click(screen.getByText("post"));
         expect(screen.queryByTestId("jv-dialog")).toBeNull();
         expect(screen.getByTestId("debit-note-posted")).toHaveTextContent("C-a");
+        await waitFor(() => expect(screen.getByTestId("debit-note-posted")).toHaveTextContent("DRN-26/7"));
     });
 
     it("refuses a role that cannot post vouchers", () => {

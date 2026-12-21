@@ -205,7 +205,7 @@ public class TenantCreditNoteService {
                     PostingRequest.dr(AccountRole.OUTPUT_VAT, vat).withNarration(vatNarration),
                     LeaseChequeRegistrar.crReceivable(lease, vat).withNarration(vatNarration)));
         }
-        JournalEntry entry = posting.post(PostingRequest.ofPairs(JournalDocType.SCN, on, narration,
+        JournalEntry entry = posting.post(PostingRequest.ofPairs(JournalDocType.CRN, on, narration,
                 LeaseChequeRegistrar.dimensions(lease, null), JournalSourceType.MANUAL, null, null, pairs));
         // The VAT handed back goes on a tax credit note, as a charge's credit does.
         if (vat.signum() > 0) {
@@ -225,7 +225,7 @@ public class TenantCreditNoteService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void afterReversal(JournalEntry original, JournalEntry mirror) {
-        if (original.getDocType() != JournalDocType.SCN || original.getLeaseId() == null) return;
+        if (!original.getDocType().isTenantCreditNote() || original.getLeaseId() == null) return;
         VatTaxPoint credited = points.findByLeaseIdAndStatusOrderByTaxPointDateAsc(original.getLeaseId(),
                         VatTaxPointStatus.POSTED).stream()
                 .filter(p -> p.getKind() == VatTaxPointKind.CHARGE && original.getId().equals(p.getJournalId()))
@@ -244,7 +244,7 @@ public class TenantCreditNoteService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireReversible(JournalEntry original) {
-        if (original.getDocType() != JournalDocType.SCN || original.getLeaseId() == null) return;
+        if (!original.getDocType().isTenantCreditNote() || original.getLeaseId() == null) return;
         Lease lease = lockLease(original.getLeaseId());
         if (lease.getStatus() == LeaseStatus.TERMINATED || lease.getStatus() == LeaseStatus.CLOSED || settled(lease.getId())) {
             throw new BusinessRuleViolationException("This credit note's contract is " + lease.getStatus()
@@ -287,7 +287,7 @@ public class TenantCreditNoteService {
     /**
      * What the contract charged on its receivable, less credit notes still standing: the
      * net of its receivable lines on contract postings (TCO), reductions (TCC), charges
-     * (PEN) and journal vouchers (JV), plus the (negative) SCN lines; reversed entries and
+     * (PEN), debit notes (DRN) and journal vouchers (JV), plus the (negative) credit note lines (CRN, SCN); reversed entries and
      * reversal mirrors left out.
      *
      * <p>The deposit is not creditable: the TCO debits the receivable for it too, but the
@@ -311,7 +311,7 @@ public class TenantCreditNoteService {
                 from journal_lines l join journal_entries e on e.id = l.journal_entry_id and e.tenant_id = :t
                 where l.tenant_id = :t and l.lease_id = :lease and l.account_id = :receivable
                   and e.status = 'POSTED' and e.reversal_of_id is null
-                  and e.doc_type in ('TCO', 'TCC', 'PEN', 'JV', 'SCN')
+                  and e.doc_type in ('TCO', 'TCC', 'PEN', 'JV', 'DRN', 'SCN', 'CRN')
                   and (l.contra_account_id is null or l.contra_account_id not in (:depositLeaves))
                   and not exists (select 1 from lease_lines ll join charge_types ct on ct.id = ll.charge_type_id
                                   where ll.tenant_id = :t and ll.lease_id = :lease and ct.behaviour = 'DEPOSIT'

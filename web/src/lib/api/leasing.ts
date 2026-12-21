@@ -2237,7 +2237,7 @@ export type TenantCreditNote = {
 };
 
 export const creditNoteApi = {
-  /** Posts the SCN journal (Dr income [+ Output VAT] / Cr the receivable) and its tax credit note. Finance only. */
+  /** Posts the CRN journal (Dr income [+ Output VAT] / Cr the receivable) and its tax credit note. Finance only. */
   post: (leaseId: string, body: TenantCreditNoteInput) =>
     announcingChange(send<TenantCreditNote>("POST", `/finance/credit-notes/lease/${leaseId}`, body)),
 };
@@ -2245,7 +2245,7 @@ export const creditNoteApi = {
 export const penaltyApi = {
   list: (q: PenaltyListQuery) => get<Page<PenaltyAssessment>>(`/penalties${qs(q)}`),
   propose: (body: ProposePenaltyInput) => announcingChange(send<PenaltyAssessment>("POST", "/penalties", body)),
-  /** A contract-level journal voucher: posted (JV) and given a collection row in one step. Finance only. */
+  /** A contract-level debit note: posted (DRN) and given a collection row in one step. Finance only. */
   journalVoucher: (leaseId: string, body: LeaseJournalVoucherInput) =>
     announcingChange(send<PenaltyAssessment>("POST", `/penalties/lease/${leaseId}/journal-voucher`, body)),
   /**

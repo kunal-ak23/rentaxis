@@ -105,7 +105,16 @@ export type JournalDocType =
   | "BPC"
   | "BNK"
   /** Spec 2026-09-24 §3: year-end close, income and expense into Retained Earnings. */
-  | "YEC";
+  | "YEC"
+  | "TCC"
+  | "BDW"
+  | "BDR"
+  | "PCN"
+  /** Tenant credit note, the first series; new ones are CRN. */
+  | "SCN"
+  /** Tenant debit note and tenant credit note, each numbered on its own (20 Dec 2026). */
+  | "DRN"
+  | "CRN";
 
 export type AccountType = "ASSET" | "LIABILITY" | "INCOME" | "EXPENSE" | "EQUITY";
 

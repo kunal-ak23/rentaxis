@@ -69,7 +69,7 @@ import HoldoverVacateDialog from "@/components/leases/HoldoverVacateDialog";
 import RecognitionScheduleTab from "@/components/leases/RecognitionScheduleTab";
 import VatScheduleTab from "@/components/leases/VatScheduleTab";
 import { businessTodayIso } from "@/lib/businessDate";
-import { defaultInstallmentsFor, fmtIsoDate, round2, toRows, totalsOf } from "@/components/leases/leaseMath";
+import { contractBasis, defaultInstallmentsFor, fmtIsoDate, round2, toRows, totalsOf } from "@/components/leases/leaseMath";
 import {
     ApiError, chargeTypeApi, leaseApi, settlementApi, terminationApi,
     type ChargeType, type Cheque, type ChequeWrite, type GiveNoticeInput, type LeaseAddendum, type LeaseDetail, type LeaseStatus, type SettlementResponse,
@@ -627,6 +627,8 @@ export default function LeaseDetailPage() {
     const readOnly = lease.status === "RENEWED";
     const lineRows = toRows(lease.lines);
     const totals = totalsOf(lineRows, chargeTypes);
+    const basis = contractBasis(lease.lines ?? []);
+    const contractValue = lease.contractValue ?? round2(totals.net - totals.deposit);
 
     const facts = { status: lease.status, posted, hasContract: !!lease.hasContract, transferredOut: !!lease.transferredToLeaseId };
     const notStarted = !!lease.startDate && lease.startDate > businessTodayIso();
@@ -879,7 +881,10 @@ export default function LeaseDetailPage() {
                         <Ribbon label={t("terminationDate")} testId="lease-ribbon-terminated-on" value={fmtIsoDate(lease.terminatedOn, locale)} />
                     )}
                     {/* QA-16: the contract value leaves the refundable deposit out (it is held, not earned). */}
-                    <Ribbon label={t("contractValue")} value={fmtAmount(lease.contractValue ?? round2(totals.net - totals.deposit))} />
+                    {/* 20 Dec 2026: rent and charges named apart, so the total is not read as the rent. */}
+                    <Ribbon label={t("contractValue")} testId="lease-ribbon-contract-value" value={fmtAmount(contractValue)}
+                        hint={basis.fees > 0 && Math.abs(round2(basis.rent + basis.fees) - contractValue) < 0.005
+                            ? t("contractValueSplit", { rent: fmtAmount(basis.rent), fees: fmtAmount(basis.fees) }) : undefined} />
                     <Ribbon label={t("contractValueInclVat")} value={fmtAmount(totals.contractInclVat)} />
                     {/* QA-35: only live post-dated cheques — not cash/transfer rows, replaced or cancelled ones. */}
                     <Ribbon label={t("paymentTerms")} testId="lease-ribbon-cheque-count" value={String(cheques.length
@@ -1654,11 +1659,12 @@ export default function LeaseDetailPage() {
     );
 }
 
-function Ribbon({ label, value, testId }: { label: string; value: string; testId?: string }) {
+function Ribbon({ label, value, hint, testId }: { label: string; value: string; hint?: string; testId?: string }) {
     return (
         <div data-testid={testId}>
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-500)]">{label}</p>
             <p className="text-sm font-semibold text-foreground tabular-nums">{value}</p>
+            {hint && <p className="text-[10px] text-muted tabular-nums">{hint}</p>}
         </div>
     );
 }

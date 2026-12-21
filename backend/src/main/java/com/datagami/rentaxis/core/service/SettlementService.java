@@ -457,7 +457,7 @@ public class SettlementService {
      *
      * <p>Review #550: each figure is taken from the ledger on its own — the contract's
      * {@code TCO}s (rent, VAT, other charges), the termination's {@code TCR} (advance,
-     * fees and VAT taken back), penalties ({@code PEN}) — and whatever else moved the
+     * fees and VAT taken back), penalties and debit notes ({@code PEN}, {@code DRN}) — and whatever else moved the
      * tenant's account (a credit note, a write-off, a receipt off the register) is the
      * {@code adjustments} line, not folded into the charges.</p>
      */
@@ -497,9 +497,9 @@ public class SettlementService {
         Map<UUID, BigDecimal> onReceivable = new java.util.LinkedHashMap<>();
         for (var row : rows) {
             BigDecimal net = nz(row.debit()).subtract(nz(row.credit()));
-            if (JournalDocType.PEN.name().equals(String.valueOf(row.docType()))) {
-                charges = charges.add(net);
-            } else if (JournalDocType.TCO.name().equals(String.valueOf(row.docType()))
+            if (JournalDocType.TCO.name().equals(String.valueOf(row.docType()))
+                    || JournalDocType.PEN.name().equals(String.valueOf(row.docType()))
+                    || JournalDocType.DRN.name().equals(String.valueOf(row.docType()))
                     || row.entryId().equals(lease.getTerminationJournalId())) {
                 onReceivable.merge(row.entryId(), net, BigDecimal::add);
             }
@@ -519,7 +519,8 @@ public class SettlementService {
                 vatReversed = vatReversed.add(vat.negate()).add(vendor.negate());
                 feesReversed = feesReversed.add(toReceivable.negate().add(rent).add(vat).add(vendor));
             } else {
-                // A TCO (or its reversal, sides swapped): rent, VAT, and everything else it billed.
+                // A TCO, a penalty or a debit note (or its reversal, sides swapped): rent, VAT, and
+                // everything else it billed. A charge's own VAT is VAT charged, not part of the charge.
                 contractRent = contractRent.add(rent);
                 vatCharged = vatCharged.add(vat);
                 charges = charges.add(toReceivable.subtract(rent).subtract(vat));

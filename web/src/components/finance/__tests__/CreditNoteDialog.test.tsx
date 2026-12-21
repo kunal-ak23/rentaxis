@@ -57,7 +57,7 @@ describe("CreditNoteDialog", () => {
     });
 
     it("posts with VAT on a VAT contract and hands back the credit note", async () => {
-        const cn = { journalId: "j1", entryNumber: "SCN-26/1" };
+        const cn = { journalId: "j1", entryNumber: "CRN-26/1" };
         post.mockResolvedValue(cn);
         const onPosted = renderDialog(true);
         fireEvent.click(screen.getByTestId("pick-account"));
@@ -70,7 +70,7 @@ describe("CreditNoteDialog", () => {
     });
 
     it("never offers VAT on a contract without it", async () => {
-        post.mockResolvedValue({ journalId: "j1", entryNumber: "SCN-26/2" });
+        post.mockResolvedValue({ journalId: "j1", entryNumber: "CRN-26/2" });
         renderDialog(false);
         const vat = screen.getByTestId("credit-note-vat") as HTMLSelectElement;
         expect(vat).toBeDisabled();

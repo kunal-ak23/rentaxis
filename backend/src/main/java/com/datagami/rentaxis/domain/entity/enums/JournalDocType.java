@@ -23,5 +23,12 @@ public enum JournalDocType {
     TCC,  // tenancy contract credit: a mid-term reduction's credit addendum (F14-32)
     BDW,  // bad-debt write-off: Dr bad debts / Cr rent receivable (F14-38)
     BDR,  // bad debt recovered: Dr bank / Cr bad debts recovered (F14-38)
-    SCN   // sales (tenant) credit note: Dr income (+ Output VAT) / Cr the contract's receivable
+    SCN,  // sales (tenant) credit note, the first series: kept for any entry already numbered SCN-yy/n; new ones are CRN
+    DRN,  // tenant debit note: Dr the contract's receivable / Cr income (+ Output VAT). Its own series, not JV's (client, 20 Dec 2026)
+    CRN;  // tenant credit note: Dr income (+ Output VAT) / Cr the contract's receivable
+
+    /** A tenant credit note, whichever series numbered it. */
+    public boolean isTenantCreditNote() {
+        return this == CRN || this == SCN;
+    }
 }

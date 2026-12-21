@@ -14,7 +14,7 @@ import { fmtAmount } from "@/lib/api/ledger";
  * "Credit note": credit a tenant on a contract — a goodwill rent reduction, or a
  * charge raised in error taken back. The mirror of the journal voucher dialog.
  *
- * `POST /finance/credit-notes/lease/{id}` posts an SCN journal at once: Dr the
+ * `POST /finance/credit-notes/lease/{id}` posts a CRN journal at once: Dr the
  * income account picked (the contract property's own or a shared one), Dr Output
  * VAT when the credit carries VAT (with a tax credit note), Cr the contract's
  * receivable. It lowers the tenant's balance in the ledger; registered cheques keep

@@ -42,13 +42,13 @@ public enum PenaltyReason {
     USE_AND_OCCUPATION(AccountRole.RENTAL_INCOME, "Use and occupation", true),
 
     /**
-     * A one-off charge staff raise on a contract as a journal voucher (extra
-     * parking, a replacement key): posted as a {@code JV} to the income account
+     * A one-off charge staff raise on a contract as a debit note (extra
+     * parking, a replacement key): posted as a {@code DRN} to the income account
      * they pick ({@code PenaltyAssessment.incomeAccountId}); the role here is
      * only the fallback. Raised through the lease's journal-voucher endpoint,
      * never proposed.
      */
-    JOURNAL_VOUCHER(AccountRole.OTHER_INCOME, "Journal voucher", false);
+    JOURNAL_VOUCHER(AccountRole.OTHER_INCOME, "Debit note", false);
 
     private final AccountRole incomeRole;
     private final String label;
@@ -71,12 +71,23 @@ public enum PenaltyReason {
 
     /**
      * Booking journal vouchers (spec 2026-11-19 §3): a charge for something the renter
-     * asked for (a contract journal voucher, a booking fee), not a fine. It posts as a
-     * {@code JV}, its narration and collection row read as its own description, and
+     * asked for (a contract debit note, a booking fee), not a fine. Its narration and collection row read as its own description, and
      * the renter is not told they "incurred a penalty".
      */
     public boolean requestedByRenter() {
         return this == JOURNAL_VOUCHER || this == BOOKING_FEE;
+    }
+
+    /**
+     * The journal series a charge posts in: a debit note in its own ({@code DRN}), a
+     * booking fee as a {@code JV} (spec 2026-11-19 §3), a fine as a {@code PEN}.
+     */
+    public JournalDocType docType() {
+        return switch (this) {
+            case JOURNAL_VOUCHER -> JournalDocType.DRN;
+            case BOOKING_FEE -> JournalDocType.JV;
+            default -> JournalDocType.PEN;
+        };
     }
 
     public AccountRole incomeRole() {

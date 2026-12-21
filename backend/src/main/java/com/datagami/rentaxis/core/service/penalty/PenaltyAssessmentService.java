@@ -172,7 +172,7 @@ public class PenaltyAssessmentService {
         if (r == null || r.leaseId() == null) throw new BusinessRuleViolationException("A penalty needs a lease");
         if (r.reason() == PenaltyReason.JOURNAL_VOUCHER) {
             // It needs the account it credits, which only the lease's JV endpoint takes.
-            throw new BusinessRuleViolationException("Raise a journal voucher from the contract, not as a penalty");
+            throw new BusinessRuleViolationException("Raise a debit note from the contract, not as a penalty");
         }
         Lease lease = leaseRepository.findById(r.leaseId())
                 .orElseThrow(() -> new NotFoundException("Lease not found"));
@@ -220,7 +220,7 @@ public class PenaltyAssessmentService {
         leaseAccessPolicy.requireManageable(lease);
         requireChargeable(lease);
         String narration = r.narration() == null ? "" : r.narration().trim();
-        if (narration.isEmpty()) throw new BusinessRuleViolationException("Say what the journal voucher is for");
+        if (narration.isEmpty()) throw new BusinessRuleViolationException("Say what the debit note is for");
         Account account = accounts.findById(r.accountId())
                 .orElseThrow(() -> new NotFoundException("Account not found"));
         com.datagami.rentaxis.core.service.ledger.IncomeLeafRule.require(account,
@@ -486,7 +486,7 @@ public class PenaltyAssessmentService {
                             .withNarration(vatNarration)));
         }
         JournalEntry pen = postingService.post(PostingRequest.ofPairs(
-                a.getReason().requestedByRenter() ? JournalDocType.JV : JournalDocType.PEN,
+                a.getReason().docType(),
                 on,
                 narration,
                 LeaseChequeRegistrar.dimensions(lease, chequeId),
@@ -746,7 +746,7 @@ public class PenaltyAssessmentService {
         }
         UUID chequeId = a.getCheque() != null ? a.getCheque().getId() : null;
         JournalEntry entry = postingService.post(PostingRequest.ofPairs(
-                a.getReason().requestedByRenter() ? JournalDocType.JV : JournalDocType.PEN,
+                a.getReason().docType(),
                 on,
                 narration,
                 LeaseChequeRegistrar.dimensions(lease, chequeId),
@@ -805,6 +805,20 @@ public class PenaltyAssessmentService {
         if (collection != null && collection.getStatus() == ChequeStatus.CLEARED && !creditWhenCollected) {
             throw new BusinessRuleViolationException(
                     "Penalty was already collected; issue a refund/credit instead", "penalty.collected", java.util.Map.of());
+        }
+
+        // 20 Dec 2026: a finalised settlement counted every charge whose row was handed back
+        // (its amount is on the receivable the settlement cleared); crediting it now would
+        // reopen a settled account. A row still held was reported, never netted, so the
+        // charge behind it can still be taken back. Only finance's own Reverse: a booking's
+        // cancellation follows the booking's rules.
+        if (checkAccess && !creditWhenCollected && settlements != null
+                && (collection == null || collection.getStatus() != ChequeStatus.REGISTERED)
+                && settlements.findByLeaseId(a.getLease().getId())
+                        .filter(s -> s.getStatus() == com.datagami.rentaxis.domain.entity.enums.SettlementStatus.FINALIZED)
+                        .isPresent()) {
+            throw new BusinessRuleViolationException("This contract's settlement is finalised and already counted this"
+                    + " charge; it can no longer be reversed.", "penalty.settled", java.util.Map.of());
         }
 
         // F14-28: every decision on a charged amount carries a reason, as a waiver does.
@@ -982,6 +996,13 @@ public class PenaltyAssessmentService {
     private com.datagami.rentaxis.domain.repository.LeaseLineRepository leaseLines;
 
     private com.datagami.rentaxis.domain.repository.AccountRepository accounts;
+
+    private com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSettlements(com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements) {
+        this.settlements = settlements;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setAccounts(com.datagami.rentaxis.domain.repository.AccountRepository accounts) {

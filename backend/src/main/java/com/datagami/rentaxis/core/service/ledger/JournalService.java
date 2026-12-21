@@ -184,14 +184,14 @@ public class JournalService {
         bankLock.assertOpenForEntry(id, date);
         // A tenant credit note is reversible only while its contract is still open:
         // checked (under the lease's row lock) before anything is written.
-        if (entry.getDocType() == JournalDocType.SCN && creditNotes != null) {
+        if (entry.getDocType().isTenantCreditNote() && creditNotes != null) {
             creditNotes.requireReversible(entry);
         }
         // PostingService owns the rest of the immutability rule: an entry that is
         // already REVERSED, and a reversal entry itself, are refused there.
         JournalEntry mirror = posting.reverse(id, date, req.reason());
         // A tenant credit note handed VAT back on a tax credit note; its reversal declares it again.
-        if (entry.getDocType() == JournalDocType.SCN && creditNotes != null) {
+        if (entry.getDocType().isTenantCreditNote() && creditNotes != null) {
             creditNotes.afterReversal(entry, mirror);
         }
         return toDto(mirror, true);
@@ -207,6 +207,9 @@ public class JournalService {
 
     private static void requireManual(JournalEntry e) {
         if (e.getSourceType() == JournalSourceType.MANUAL) return;
+        if (e.getDocType() == JournalDocType.DRN) {
+            throw new BusinessRuleViolationException("This journal belongs to a debit note; reverse it from the charges on its contract");
+        }
         throw new BusinessRuleViolationException(whereToCorrect(e.getSourceType()));
     }
 
