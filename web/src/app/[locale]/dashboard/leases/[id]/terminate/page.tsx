@@ -226,8 +226,8 @@ export default function TerminateLeasePage() {
         }
     };
 
-    const basis = contractBasis(lease?.lines ?? [], true);
     const basisTotal = preview ? round2(preview.earnedRentThroughDate + preview.unearnedRent) : 0;
+    const basis = contractBasis(lease?.lines ?? [], true, basisTotal);
     // The lines are named only when they are the figures the server split.
     const basisAddsUp = Math.abs(round2(basis.rent + basis.spread) - basisTotal) < 0.005;
 

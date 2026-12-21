@@ -322,9 +322,9 @@ export function totalsOf(rows: LineRow[], chargeTypes: ChargeType[]): LineTotals
 export type ContractBasis = {
     /** RENT lines, net. */
     rent: number;
-    /** Charges earned day by day with the rent (parking, cooling). */
+    /** Charges earned day by day with the rent (parking, cooling, utilities passed through). */
     spread: number;
-    /** Charges a termination neither pro-rates nor reverses: one-off fees (admin fee) and pass-through ones. */
+    /** Charges a termination neither pro-rates nor reverses: one-off fees (admin fee). */
     inFull: LeaseLine[];
     /** Every charge that is not rent: `spread` plus the `inFull` lines. */
     fees: number;
@@ -334,9 +334,16 @@ export type ContractBasis = {
  * A contract's lines split the way the ledger treats them: what is earned per day
  * and what was charged in full when the contract was posted. Deposits are neither.
  * `current` reads the amounts after credit addenda instead of the signed ones.
+ *
+ * A PASS_THROUGH charge is spread with the rent (`LeasePostingService.earnedOverTerm`),
+ * except on a contract brought over at cut-over, which took it in full. The lease does not
+ * say which it is, so `spreadTotal`, the figure the server split, decides: in full only
+ * when the rest of the lines already make that total without it.
  */
-export function contractBasis(lines: LeaseLine[], current = false): ContractBasis {
+export function contractBasis(lines: LeaseLine[], current = false, spreadTotal?: number): ContractBasis {
     const out: ContractBasis = { rent: 0, spread: 0, inFull: [], fees: 0 };
+    const passed: LeaseLine[] = [];
+    let passedAmount = 0;
     for (const l of lines) {
         const amount = current ? l.currentAmount ?? l.netAmount : l.netAmount;
         if (l.behaviour === "DEPOSIT" || !(amount > 0)) continue;
@@ -345,9 +352,15 @@ export function contractBasis(lines: LeaseLine[], current = false): ContractBasi
             continue;
         }
         out.fees = round2(out.fees + amount);
-        if ((l.postedRecognition ?? l.recognition) === "RENT_LIKE") out.spread = round2(out.spread + amount);
-        else out.inFull.push(l);
+        const recognition = l.postedRecognition ?? l.recognition;
+        if (recognition === "RENT_LIKE") out.spread = round2(out.spread + amount);
+        else if (recognition === "PASS_THROUGH") {
+            passed.push(l);
+            passedAmount = round2(passedAmount + amount);
+        } else out.inFull.push(l);
     }
+    if (spreadTotal != null && Math.abs(round2(out.rent + out.spread) - spreadTotal) < 0.005) out.inFull.push(...passed);
+    else out.spread = round2(out.spread + passedAmount);
     return out;
 }
 

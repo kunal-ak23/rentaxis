@@ -807,6 +807,20 @@ public class PenaltyAssessmentService {
                     "Penalty was already collected; issue a refund/credit instead", "penalty.collected", java.util.Map.of());
         }
 
+        // 20 Dec 2026: a finalised settlement counted every charge whose row was handed back
+        // (its amount is on the receivable the settlement cleared); crediting it now would
+        // reopen a settled account. A row still held was reported, never netted, so the
+        // charge behind it can still be taken back. Only finance's own Reverse: a booking's
+        // cancellation follows the booking's rules.
+        if (checkAccess && !creditWhenCollected && settlements != null
+                && (collection == null || collection.getStatus() != ChequeStatus.REGISTERED)
+                && settlements.findByLeaseId(a.getLease().getId())
+                        .filter(s -> s.getStatus() == com.datagami.rentaxis.domain.entity.enums.SettlementStatus.FINALIZED)
+                        .isPresent()) {
+            throw new BusinessRuleViolationException("This contract's settlement is finalised and already counted this"
+                    + " charge; it can no longer be reversed.", "penalty.settled", java.util.Map.of());
+        }
+
         // F14-28: every decision on a charged amount carries a reason, as a waiver does.
         if (note == null || note.isBlank()) {
             throw new BusinessRuleViolationException("A reversal needs a reason");
@@ -982,6 +996,13 @@ public class PenaltyAssessmentService {
     private com.datagami.rentaxis.domain.repository.LeaseLineRepository leaseLines;
 
     private com.datagami.rentaxis.domain.repository.AccountRepository accounts;
+
+    private com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSettlements(com.datagami.rentaxis.domain.repository.LeaseSettlementRepository settlements) {
+        this.settlements = settlements;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setAccounts(com.datagami.rentaxis.domain.repository.AccountRepository accounts) {

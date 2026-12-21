@@ -3538,6 +3538,7 @@
       "penalty": {
         "changed": "This charge changed since you opened it. Review it again; nothing was charged.",
         "collectionClosed": "This charge's collection row is closed; it cannot be reversed.",
+        "settled": "This contract's settlement is finalised and already counted this charge; it can no longer be reversed.",
         "partlyCredited": "Part of this charge was already credited back; it cannot be reversed.",
         "collected": "This charge was already collected; issue a refund or credit instead.",
         "writtenOff": "This charge was written off as a bad debt; reverse the write-off first.",
@@ -3787,7 +3788,7 @@
     "basisRent": "Contract rent",
     "basisSpread": "Charges spread over the term",
     "basisTotal": "Earned + unearned",
-    "basisExcluded": "Not included, charged in full when the contract was posted: {fees}. Ending the contract does not split or reverse this.",
+    "basisExcluded": "Not included, charged in full when the contract was posted: {fees}. The termination does not split or reverse it; any refund is given on the Settlement screen.",
     "unearnedRent": "Unearned rent and charges to reverse",
     "unearnedVat": "Unearned VAT to credit",
     "unearnedVatHint": "Credited back by the same TCR as a credit note. Already netted off the receivable below.",

@@ -101,6 +101,7 @@ class TerminationSettlementFiguresIT extends AbstractPostgresIT {
     @Autowired UnitRepository unitRepo;
     @Autowired TransactionTemplate tx;
     @Autowired com.datagami.rentaxis.core.service.creditnote.TenantCreditNoteService creditNotes;
+    @Autowired com.datagami.rentaxis.core.service.penalty.PenaltyAssessmentService penalties;
 
     private LeaseTestFixtures fixtures;
 
@@ -333,6 +334,81 @@ class TerminationSettlementFiguresIT extends AbstractPostgresIT {
         assertAddsUp(f);
     }
 
+    private com.datagami.rentaxis.api.dto.penalty.PenaltyAssessmentDTO debitNote(UUID leaseId, String amount) {
+        return penalties.raiseJournalVoucher(leaseId,
+                new com.datagami.rentaxis.api.dto.penalty.LeaseJournalVoucherRequest(LocalDate.of(2026, 12, 20),
+                        leaf(AccountRole.PARKING_INCOME), new BigDecimal(amount), null, "Extra parking"), null);
+    }
+
+    /**
+     * 20 Dec 2026: a debit note is a charge on the tenant, so the settlement counts it with
+     * the charges, not with the adjustments, and it leaves the rent's earned / unearned
+     * split alone. Reversed after the termination, it comes off the tenant's account again.
+     */
+    @Test
+    void aDebitNoteIsAChargeAndReversingItAfterTheTerminationTakesItBack() {
+        UUID leaseId = oneYearContract();
+        var note = debitNote(leaseId, "800");
+        recognition.runTo(T, false);
+        TerminationPreviewDTO preview = termination.preview(leaseId, T);
+        assertThat(preview.earnedRentThroughDate()).isEqualByComparingTo("5095.89");
+        assertThat(preview.unearnedRent()).isEqualByComparingTo("54904.11");
+        termination.terminate(leaseId, new TerminateLeaseRequest(T, null, null, "Tenant left"), null);
+
+        SettlementStatementDTO.TerminationFigures f = settlement.statement(leaseId).terminationFigures();
+        assertThat(f.charges()).as("deposit, admin fee and the debit note").isEqualByComparingTo("5300.00");
+        assertThat(f.adjustments()).isEqualByComparingTo("0.00");
+        assertAddsUp(f);
+
+        penalties.reverse(note.id(), LocalDate.of(2027, 1, 2), "Raised in error");
+        SettlementStatementDTO.TerminationFigures after = settlement.statement(leaseId).terminationFigures();
+        assertThat(after.charges()).isEqualByComparingTo("4500.00");
+        assertThat(after.tenantAccount()).isEqualByComparingTo("-9904.11");
+        assertThat(after.stillHeld()).isEqualByComparingTo("0.00");
+        assertAddsUp(after);
+    }
+
+    /** Terminate and finalise with one 800 debit note, its own row handed back or kept. */
+    private UUID settledWithNote(UUID leaseId, UUID noteRow, boolean handBack) {
+        recognition.runTo(T, false);
+        List<UUID> back = register(leaseId).stream().filter(c -> c.getStatus().isUncleared())
+                .map(Cheque::getId).filter(id -> handBack || !id.equals(noteRow)).toList();
+        termination.terminate(leaseId,
+                new TerminateLeaseRequest(T, back, handBack ? List.of() : List.of(noteRow), "Tenant left"), null);
+        settlement.saveDraft(leaseId, new SaveSettlementDTO(), null);
+        settlement.finalizeSettlement(leaseId,
+                new FinalizeSettlementRequest(LocalDate.of(2027, 1, 5), leaf(AccountRole.BANK), true), null);
+        return leaseId;
+    }
+
+    /** A finalised settlement counted the debit note: taking it back would reopen the tenant's account. */
+    @Test
+    void aDebitNoteTheSettlementCountedCannotBeReversed() {
+        UUID leaseId = oneYearContract();
+        var note = debitNote(leaseId, "800");
+        settledWithNote(leaseId, note.collectionChequeId(), true);
+        BigDecimal before = balanceOf(AccountRole.RENT_RECEIVABLE, leaseId);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> penalties.reverse(note.id(), LocalDate.of(2027, 1, 6), "Raised in error"))
+                .isInstanceOf(com.datagami.rentaxis.api.exception.BusinessRuleViolationException.class)
+                .hasMessageContaining("settlement is finalised");
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo(before);
+    }
+
+    /** Its row still held was reported and never netted, so the note behind it can still be taken back. */
+    @Test
+    void aDebitNoteStillHeldAfterTheSettlementReversesCleanly() {
+        UUID leaseId = oneYearContract();
+        var note = debitNote(leaseId, "800");
+        settledWithNote(leaseId, note.collectionChequeId(), false);
+        BigDecimal before = balanceOf(AccountRole.RENT_RECEIVABLE, leaseId);
+
+        penalties.reverse(note.id(), LocalDate.of(2027, 1, 6), "Raised in error");
+        assertThat(balanceOf(AccountRole.RENT_RECEIVABLE, leaseId)).isEqualByComparingTo(before);
+        assertThat(balanceOf(AccountRole.PDC_RECEIVABLE, leaseId)).isEqualByComparingTo("0.00");
+    }
+
     /**
      * Review #550: on a VAT lease the termination hands back the advance and the VAT on
      * it; they are two figures, and "Rent Received in Advance" is the rent alone.
@@ -370,6 +446,29 @@ class TerminationSettlementFiguresIT extends AbstractPostgresIT {
         assertThat(f.adjustments()).isEqualByComparingTo("0.00");
         assertThat(f.tenantAccount()).as("15,750 paid − (5,095.89 + 254.79 VAT) earned").isEqualByComparingTo("-10399.32");
         assertAddsUp(f);
+    }
+
+    /** A debit note's own VAT is VAT charged; the charges stay net of it, as the page labels them. */
+    @Test
+    void aDebitNotesVatIsNotPartOfTheCharges() {
+        UUID leaseId = fixtures.draftLease(LocalDate.of(2026, 11, 25), START, END,
+                List.of(LeaseTestFixtures.vatLine("RENT", "60000")));
+        chequeGeneration.saveRows(leaseId, List.of(vatRow("320001", START, "63000", "3000")));
+        posting.post(leaseId);
+        terminatedOnThe31stWithNote(leaseId);
+
+        SettlementStatementDTO.TerminationFigures f = settlement.statement(leaseId).terminationFigures();
+        assertThat(f.charges()).as("the note, net").isEqualByComparingTo("800.00");
+        assertThat(f.vatCharged()).as("3,000 on the rent, 40 on the note").isEqualByComparingTo("3040.00");
+        assertThat(f.adjustments()).isEqualByComparingTo("0.00");
+        assertAddsUp(f);
+    }
+
+    private void terminatedOnThe31stWithNote(UUID leaseId) {
+        penalties.raiseJournalVoucher(leaseId,
+                new com.datagami.rentaxis.api.dto.penalty.LeaseJournalVoucherRequest(LocalDate.of(2026, 12, 20),
+                        leaf(AccountRole.PARKING_INCOME), new BigDecimal("800"), true, "Extra parking"), null);
+        terminatedOnThe31st(leaseId);
     }
 
     /**
