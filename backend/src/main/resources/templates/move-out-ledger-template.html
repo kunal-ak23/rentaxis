@@ -4,41 +4,45 @@
     <title>Tenant move-out ledger {{CONTRACT_NUMBER}}</title>
 <meta charset="UTF-8"/>
 <style>
-    @page { size: A4; margin: 30px 40px; }
-    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 10px; color: #1a1a2e; line-height: 1.5; margin: 0; padding: 0; }
-    .ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; direction: rtl; text-align: right; }
-    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 12px; margin-bottom: 16px; }
-    .org-name { font-size: 18px; font-weight: 700; color: #0F1B2D; margin-bottom: 3px; }
-    .org-details { font-size: 9px; color: #666; line-height: 1.6; }
+    @page { size: A4; margin: 26px 36px; }
+    body { font-family: 'Noto Sans', 'Noto Sans Arabic', Arial, sans-serif; font-size: 9.5px; color: #1a1a2e; line-height: 1.4; margin: 0; padding: 0; }
+    .header-table { width: 100%; border-bottom: 2px solid #0F766E; padding-bottom: 10px; margin-bottom: 10px; }
+    .org-name { font-size: 17px; font-weight: 700; color: #0F1B2D; margin-bottom: 3px; }
+    .org-details { font-size: 8.5px; color: #666; line-height: 1.6; }
     .receipt-title { font-size: 14px; font-weight: 700; color: #0F766E; text-align: right; }
     .receipt-title-ar { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 13px; font-weight: 700; color: #0F766E; text-align: right; }
-    .meta { font-size: 10px; color: #444; text-align: right; }
-    .section-title { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; margin: 14px 0 6px 0; border-bottom: 1px solid #E2E0DC; padding-bottom: 3px; }
-    .info-table { width: 100%; border-collapse: collapse; }
-    .info-table td { padding: 3px 0; vertical-align: top; }
-    .label { font-size: 9px; font-weight: 600; color: #777; width: 170px; }
-    .value { font-size: 10px; color: #1a1a2e; }
-    .lines { width: 100%; border-collapse: collapse; margin-top: 6px; }
-    .lines th { background: #F5F4F0; font-size: 8.5px; text-align: left; padding: 5px; border: 1px solid #E2E0DC; vertical-align: bottom; }
-    .lines td { font-size: 9.5px; padding: 5px; border: 1px solid #E2E0DC; vertical-align: top; }
-    .lines tr.total td { font-weight: 700; font-size: 10.5px; background: #F5F4F0; }
-    .num { text-align: right; white-space: nowrap; }
-    .th-ar { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-weight: 600; color: #777; }
-    .words { margin-top: 8px; font-size: 10px; }
-    .note { margin-top: 6px; font-size: 8.5px; color: #666; }
-    .signatures { width: 100%; margin-top: 40px; border-collapse: collapse; }
-    .signatures td { width: 50%; vertical-align: bottom; padding: 0 20px 0 0; }
-    .signatures td:last-child { padding: 0 0 0 20px; }
-    .sign-line { border-top: 1px solid #1a1a2e; padding-top: 4px; font-size: 9px; color: #444; }
-    .footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #E2E0DC; font-size: 8px; color: #999; text-align: center; line-height: 1.8; }
-    .status { font-size: 9.5px; font-weight: 700; text-align: right; margin-top: 4px; }
+    .meta { font-size: 9.5px; color: #444; text-align: right; }
+    .meta-table { margin-left: auto; margin-top: 3px; font-size: 9.5px; color: #444; border-collapse: collapse; }
+    .meta-table td { padding: 1px 0 1px 10px; }
+    .status { font-size: 9px; font-weight: 700; text-align: right; margin-top: 3px; }
     .status.draft { color: #B45309; }
     .status.final { color: #0F766E; }
-    .ar-sub { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-size: 8.5px; color: #777; }
-    .lines tr.minus td.num { color: #0F766E; }
-    .deposit { width: 60%; border-collapse: collapse; margin-top: 6px; }
-    .deposit td { font-size: 10px; padding: 5px; border: 1px solid #E2E0DC; }
-    .deposit tr.total td { font-weight: 700; background: #F5F4F0; }
+    .estimate { margin: 0 0 8px 0; padding: 4px 6px; border: 1px solid #F59E0B; background: #FFFBEB; color: #92400E; font-size: 8.5px; }
+    .section-title { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0F766E; margin: 10px 0 4px 0; }
+    .parties { width: 100%; border-collapse: collapse; }
+    .parties td { border: 1px solid #E2E0DC; padding: 4px 6px; vertical-align: top; }
+    .parties td.label { width: 18%; font-size: 8.5px; font-weight: 600; color: #555; background: #F5F4F0; }
+    .parties td.value { width: 32%; font-size: 9.5px; }
+    .sheet { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .sheet th { background: #0F766E; color: #fff; font-size: 8.5px; text-align: left; padding: 4px 6px; border: 1px solid #0F766E; }
+    .sheet th.num { text-align: right; width: 24%; }
+    .sheet td { font-size: 9.5px; padding: 3px 6px; border: 1px solid #E2E0DC; }
+    .sheet tr.heading td { background: #F5F4F0; font-weight: 700; color: #0F766E; font-size: 9px; }
+    .sheet tr.minus td.num { color: #0F766E; }
+    .sheet tr.sub td { font-weight: 700; }
+    .sheet tr.total td { font-weight: 700; font-size: 10px; background: #FEF3C7; }
+    .sheet tr.net td { font-weight: 700; font-size: 10px; background: #F5F4F0; }
+    .lines { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    .lines th { background: #F5F4F0; font-size: 8.5px; text-align: left; padding: 4px 6px; border: 1px solid #E2E0DC; }
+    .lines td { font-size: 9px; padding: 3px 6px; border: 1px solid #E2E0DC; }
+    .lines tr.total td { font-weight: 700; background: #F5F4F0; }
+    .num { text-align: right; white-space: nowrap; }
+    .th-ar { display: block; font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif; font-weight: 600; }
+    .remark { margin-top: 8px; font-size: 9px; }
+    .signatures { width: 100%; margin-top: 34px; border-collapse: collapse; }
+    .signatures td { width: 25%; vertical-align: bottom; padding: 0 8px; }
+    .sign-box { border-top: 1px solid #1a1a2e; padding-top: 4px; font-size: 8.5px; color: #444; height: 30px; }
+    .footer { margin-top: 18px; padding-top: 8px; border-top: 1px solid #E2E0DC; font-size: 7.5px; color: #999; text-align: center; line-height: 1.7; }
 </style>
 </head>
 <body>
@@ -55,47 +59,49 @@
         <td style="vertical-align: top;">
             <div class="receipt-title">TENANT MOVE-OUT LEDGER</div>
             <div class="receipt-title-ar">كشف حساب إخلاء المستأجر</div>
-            <div class="meta">As of: {{AS_OF}}</div>
+            <table class="meta-table" cellpadding="0" cellspacing="0">
+                <tr><td>Ref. / المرجع</td><td class="num"><b>{{CONTRACT_NUMBER}}</b></td></tr>
+                <tr><td>Date / التاريخ</td><td class="num"><b>{{AS_OF}}</b></td></tr>
+            </table>
             <div class="status {{STATUS_CLASS}}">{{STATUS}}</div>
         </td>
     </tr>
 </table>
 
-<div class="section-title">Tenant and contract / المستأجر والعقد</div>
-<table class="info-table">
-    {{CONTRACT_ROWS}}
+{{ESTIMATE}}
+
+<table class="parties">
+    {{PARTY_ROWS}}
 </table>
 
-<div class="section-title">Notice and move-out / الإشعار والإخلاء</div>
-<table class="info-table">
-    {{NOTICE_ROWS}}
+<table class="sheet">
+    <tr>
+        <th>Description<span class="th-ar">البيان</span></th>
+        <th class="num">Amount (AED)<span class="th-ar">المبلغ (درهم)</span></th>
+    </tr>
+    {{SHEET_ROWS}}
 </table>
 
-<div class="section-title">Penalty and charges / الغرامة والرسوم</div>
+<div class="section-title">Payment cleared / المدفوعات المحصلة</div>
 <table class="lines">
     <tr>
-        <th>Item<span class="th-ar">البند</span></th>
-        <th>Basis<span class="th-ar">الأساس</span></th>
-        <th class="num">Standard (AED)<span class="th-ar">القياسي</span></th>
-        <th class="num">Applied (AED)<span class="th-ar">المطبق</span></th>
+        <th>Chq date<span class="th-ar">تاريخ الشيك</span></th>
+        <th class="num">Amount (AED)<span class="th-ar">المبلغ</span></th>
+        <th>Chq No.<span class="th-ar">رقم الشيك</span></th>
+        <th>Bank<span class="th-ar">البنك</span></th>
+        <th>Clearing date<span class="th-ar">تاريخ التحصيل</span></th>
     </tr>
-    {{CHARGE_ROWS}}
-</table>
-{{REASONS}}
-
-<div class="section-title">Ledger position / وضع الحساب</div>
-<table class="deposit">
-    {{POSITION_ROWS}}
+    {{CLEARED_ROWS}}
 </table>
 
-{{HELD}}
-
-{{CLEARED}}
+{{REMARK}}
 
 <table class="signatures" cellpadding="0" cellspacing="0">
     <tr>
-        <td><div class="sign-line">Requested by / مقدم الطلب: {{REQUESTED_BY}}</div></td>
-        <td><div class="sign-line">Approved by accounts / اعتماد الحسابات: {{APPROVED_BY}}</div></td>
+        <td><div class="sign-box">Prepared by / أعده<br/>{{PREPARED_BY}}</div></td>
+        <td><div class="sign-box">Checked by / دققه</div></td>
+        <td><div class="sign-box">Verified by / تحقق منه</div></td>
+        <td><div class="sign-box">Approved by / اعتمده<br/>{{APPROVED_BY}}</div></td>
     </tr>
 </table>
 
