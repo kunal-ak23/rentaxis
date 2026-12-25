@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,14 +33,16 @@ import java.util.stream.Collectors;
  * over the same {@code OPEN_DUE_CTE} that builds the queue, so a row is settled exactly when the Open view leaves it
  * out. This class only <em>describes</em> a settled row from documents already on the register and the ledger:</p>
  * <ul>
- *   <li>REPLACED: the instruments that replaced it ({@code replaces_id}); by cheque when any is a cheque, by receipt
- *       when every one is cash or a transfer. Dated on the first replacement's posting date, as {@link BounceHistory}
- *       dates it.</li>
+ *   <li>REPLACED: the instruments that replaced it ({@code replaces_id}). A replacement that bounced in turn settles
+ *       nothing and dates nothing ({@link How#REPLACEMENT_BOUNCED} when every one did). Of the rest: by cheque when any
+ *       is a cheque; by receipt when every one is cash or a transfer that landed; else pending
+ *       ({@link How#REPLACED_PENDING}). Dated on the first such replacement's posting date.</li>
  *   <li>CANCELLED: the write-off that took it, on its date; TRANSFERRED: the successor copy's date; RETURNED: the day
  *       the paper went back; CLEARED (an imported return later paid): its own receipt.</li>
- *   <li>Still BOUNCED with nothing carried: the receipts on the contract since the bounce day (cash and transfer rows
- *       with a receipt number, and RCP receipts); else the contract's finalised settlement; else the ledger
- *       ({@link How#LEDGER}).</li>
+ *   <li>Still BOUNCED with nothing carried: the RCP receipts posted against this cheque (a journal line naming it, or
+ *       the entry's source being the cheque or its CBR), neither reversed nor a reversal; else the contract's
+ *       finalised settlement; else the ledger ({@link How#LEDGER}). A receipt for anything else on the contract (a
+ *       later instalment, the settlement's own balance) is never named: it did not pay this return.</li>
  * </ul>
  *
  * <p>Every read is keyed by the leases and cheques of rows the caller already loaded under its tenant scope, and the
@@ -88,12 +89,19 @@ public class ReturnOutcomes {
         return switch (c.getStatus()) {
             case REPLACED -> {
                 List<Replacement> reps = f.replacements.getOrDefault(c.getId(), List.of());
-                boolean allReceipts = !reps.isEmpty() && reps.stream()
-                        .allMatch(r -> r.mode() != ChequeMode.PDC && r.receiptNumber() != null);
-                LocalDate on = reps.stream().map(Replacement::date).filter(Objects::nonNull)
+                // A replacement that came back in turn paid nothing: it neither names the settlement nor dates it.
+                List<Replacement> good = reps.stream().filter(r -> !r.bounced()).toList();
+                if (!reps.isEmpty() && good.isEmpty()) {
+                    yield done(How.REPLACEMENT_BOUNCED, null, reps, List.of());
+                }
+                LocalDate on = good.stream().map(Replacement::date).filter(Objects::nonNull)
                         .min(Comparator.naturalOrder()).orElse(null);
-                List<String> receipts = reps.stream().map(Replacement::receiptNumber).filter(Objects::nonNull).toList();
-                yield done(allReceipts ? How.RECEIPT : How.REPLACED, on, reps, receipts);
+                List<String> receipts = good.stream().map(Replacement::receiptNumber).filter(Objects::nonNull).toList();
+                boolean anyCheque = good.stream().anyMatch(r -> r.mode() == ChequeMode.PDC);
+                boolean allLanded = !good.isEmpty() && good.stream()
+                        .allMatch(r -> r.status() == ChequeStatus.CLEARED && r.receiptNumber() != null);
+                How how = good.isEmpty() || anyCheque ? How.REPLACED : allLanded ? How.RECEIPT : How.REPLACED_PENDING;
+                yield done(how, on, reps, receipts);
             }
             case CANCELLED -> done(How.WRITTEN_OFF, f.left.writtenOffOn().get(c.getId()), List.of(), List.of());
             case TRANSFERRED -> done(How.TRANSFERRED, f.left.transferredOn().get(c.getId()), List.of(), List.of());
@@ -101,10 +109,9 @@ public class ReturnOutcomes {
             case CLEARED -> done(How.RECEIPT, c.getClearedAt(), List.of(),
                     c.getReceiptNumber() == null ? List.of() : List.of(c.getReceiptNumber()));
             default -> {
-                LocalDate bounced = bounceDay(c);
-                List<Receipt> receipts = c.getLease() == null ? List.of()
-                        : f.receipts.getOrDefault(c.getLease().getId(), List.of()).stream()
-                        .filter(r -> bounced == null || !r.date().isBefore(bounced)).toList();
+                // Only receipts posted against this very cheque: a receipt for anything else on the contract never
+                // explains this return, and never overrides the settlement that did.
+                List<Receipt> receipts = f.receipts.getOrDefault(c.getId(), List.of());
                 if (!receipts.isEmpty()) {
                     yield done(How.RECEIPT, receipts.get(receipts.size() - 1).date(), List.of(),
                             receipts.stream().map(Receipt::number).toList());
@@ -131,6 +138,7 @@ public class ReturnOutcomes {
     private record Receipt(String number, LocalDate date) {
     }
 
+    /** {@code receipts} by the cheque they were posted against. */
     private record Facts(Map<UUID, List<Replacement>> replacements, Map<UUID, List<Receipt>> receipts,
                          Map<UUID, LocalDate> settlements, BounceHistory.LeftBounced left) {
         static final Facts NONE = new Facts(Map.of(), Map.of(), Map.of(), BounceHistory.LeftBounced.NONE);
@@ -147,37 +155,54 @@ public class ReturnOutcomes {
         }
         Set<UUID> settledIds = settled.stream().map(Cheque::getId).collect(Collectors.toSet());
         Map<UUID, List<Replacement>> replacements = new HashMap<>();
-        Map<UUID, List<Receipt>> receipts = new HashMap<>();
-        Set<UUID> replacementIds = new HashSet<>();
-        List<Cheque> register = cheques.findRegisterRowsForLeases(leaseIds);
-        for (Cheque r : register) {
+        for (Cheque r : cheques.findRegisterRowsForLeases(leaseIds)) {
             if (r.getReplaces() != null && settledIds.contains(r.getReplaces().getId())) {
+                boolean bounced = r.getStatus() == ChequeStatus.BOUNCED || r.getBouncedAt() != null
+                        || r.getImportedBouncedOn() != null;
                 replacements.computeIfAbsent(r.getReplaces().getId(), k -> new ArrayList<>())
                         .add(new Replacement(r.getId(), r.getChequeNumber(), r.getMode(), r.getStatus(),
-                                r.getPostingDate(), r.getReceiptNumber()));
-                replacementIds.add(r.getId());
+                                r.getPostingDate(), r.getReceiptNumber(), bounced));
             }
         }
-        for (Cheque r : register) {
-            // A receipt on the contract: cash or a transfer that landed and was numbered. A cleared cheque only moves
-            // money off the PDC receivable, never the debt a bounce put back, so it is not one.
-            // A replacement belongs to the return it replaced, not to every other return on the contract.
-            if (r.getLease() != null && r.getReplaces() == null && r.getStatus() == ChequeStatus.CLEARED
-                    && r.getMode() != ChequeMode.PDC && r.getReceiptNumber() != null && r.getClearedAt() != null) {
-                receipts.computeIfAbsent(r.getLease().getId(), k -> new ArrayList<>())
-                        .add(new Receipt(r.getReceiptNumber(), r.getClearedAt()));
-            }
+        replacements.values().forEach(l -> l.sort(Comparator.comparing(Replacement::date,
+                Comparator.nullsLast(Comparator.naturalOrder()))));
+        // RCP receipts posted against one of the still-BOUNCED rows: a line naming the cheque, or the entry's source
+        // being the cheque or its CBR. Both legs of a reversed receipt are left out: the original (REVERSED, or
+        // pointing at its reversal) and the mirror (reversal_of_id), which keeps doc type RCP and status POSTED.
+        Map<UUID, UUID> byCbr = new HashMap<>();
+        List<UUID> bouncedIds = new ArrayList<>();
+        for (Cheque c : settled) {
+            if (c.getStatus() != ChequeStatus.BOUNCED) continue;
+            bouncedIds.add(c.getId());
+            if (c.getCbrJournalId() != null) byCbr.put(c.getCbrJournalId(), c.getId());
         }
-        MapSqlParameterSource p = new MapSqlParameterSource("tenants", tenantIds).addValue("leases", leaseIds);
-        jdbc.query("""
-                select e.lease_id, e.entry_number, e.entry_date from journal_entries e
-                where e.tenant_id in (:tenants) and e.lease_id in (:leases)
-                  and e.doc_type = 'RCP' and e.status = 'POSTED'
-                """, p, rs -> {
-            receipts.computeIfAbsent(UUID.fromString(rs.getString("lease_id")), k -> new ArrayList<>())
-                    .add(new Receipt(rs.getString("entry_number"), rs.getDate("entry_date").toLocalDate()));
-        });
+        Map<UUID, List<Receipt>> receipts = new HashMap<>();
+        if (!bouncedIds.isEmpty()) {
+            MapSqlParameterSource rp = new MapSqlParameterSource("tenants", tenantIds)
+                    .addValue("cheques", bouncedIds)
+                    .addValue("cbrs", byCbr.isEmpty() ? List.of(new UUID(0L, 0L)) : byCbr.keySet());
+            jdbc.query("""
+                    select distinct coalesce(jl.cheque_id, case when e.source_id in (:cheques) then e.source_id end)
+                               as cheque_id,
+                           e.source_id, e.entry_number, e.entry_date
+                    from journal_entries e
+                         left join journal_lines jl on jl.journal_entry_id = e.id and jl.tenant_id = e.tenant_id
+                                                   and jl.cheque_id in (:cheques)
+                    where e.tenant_id in (:tenants)
+                      and e.doc_type = 'RCP' and e.status = 'POSTED'
+                      and e.reversal_of_id is null and e.reversed_by_id is null
+                      and (jl.id is not null or e.source_id in (:cheques) or e.source_id in (:cbrs))
+                    """, rp, rs -> {
+                String id = rs.getString("cheque_id");
+                UUID chequeId = id != null ? UUID.fromString(id) : byCbr.get(UUID.fromString(rs.getString("source_id")));
+                if (chequeId == null) return;
+                List<Receipt> list = receipts.computeIfAbsent(chequeId, k -> new ArrayList<>());
+                Receipt r = new Receipt(rs.getString("entry_number"), rs.getDate("entry_date").toLocalDate());
+                if (!list.contains(r)) list.add(r);
+            });
+        }
         receipts.values().forEach(l -> l.sort(Comparator.comparing(Receipt::date).thenComparing(Receipt::number)));
+        MapSqlParameterSource p = new MapSqlParameterSource("tenants", tenantIds).addValue("leases", leaseIds);
         Map<UUID, LocalDate> settlements = new HashMap<>();
         jdbc.query("""
                 select s.lease_id, s.settlement_date from lease_settlements s

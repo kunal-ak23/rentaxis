@@ -3325,7 +3325,7 @@
     "returnStatus": "Status",
     "returnState": {"OPEN": "Open", "SETTLED": "Settled"},
     "outstanding": "Outstanding",
-    "settledHow": {"REPLACED": "Replaced by cheque {numbers}{hasDate, select, yes { on {date}} other {}}", "RECEIPT": "Paid by receipt {numbers}{hasDate, select, yes { on {date}} other {}}", "SETTLEMENT": "Closed in the settlement{hasDate, select, yes { on {date}} other {}}", "WRITTEN_OFF": "Written off{hasDate, select, yes { on {date}} other {}}", "TRANSFERRED": "Moved with the tenant's unit transfer{hasDate, select, yes { on {date}} other {}}", "RETURNED": "Handed back to the tenant{hasDate, select, yes { on {date}} other {}}", "LEDGER": "Closed in the ledger"},
+    "settledHow": {"REPLACED": "Replaced by cheque {numbers}{hasDate, select, yes { on {date}} other {}}", "REPLACED_PENDING": "Replaced by {methods}, pending", "REPLACEMENT_BOUNCED": "Replaced; the replacement bounced", "RECEIPT": "Paid by receipt {numbers}{hasDate, select, yes { on {date}} other {}}", "SETTLEMENT": "Closed in the settlement{hasDate, select, yes { on {date}} other {}}", "WRITTEN_OFF": "Written off{hasDate, select, yes { on {date}} other {}}", "TRANSFERRED": "Moved with the tenant's unit transfer{hasDate, select, yes { on {date}} other {}}", "RETURNED": "Handed back to the tenant{hasDate, select, yes { on {date}} other {}}", "LEDGER": "Closed in the ledger"},
     "receivedBack": "Received back from bank",
     "receivedBackSetBy": "Set by {name} on {date}",
     "receivedBackSaveFailed": "Could not save the date.",

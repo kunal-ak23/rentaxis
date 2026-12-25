@@ -769,6 +769,38 @@ class ChequeOnEndedLeaseIT extends AbstractPostgresIT {
                 .as("rejected: the cheque is replaced").isNotEmpty();
     }
 
+    /**
+     * Returned / replace history (review r1 P3): a bounce the settlement absorbed reads "closed in the settlement",
+     * even though a receipt landed on the contract after the bounce (the settlement's own balance, paid by
+     * transfer). That receipt was not posted against this cheque, so it is never named and never overrides the
+     * settlement.
+     */
+    @Test
+    void aBounceTheSettlementAbsorbedReadsSettlementNotALaterUnrelatedReceipt() {
+        UUID leaseId = terminatedWithAKeptCheque();
+        UUID kept = chequeOn(leaseId, RENT_2).getId();
+        cheques.deposit(kept, ChequeActionRequest.on(BANKED_ON));
+        cheques.bounce(kept, ChequeActionRequest.on(BANKED_ON));
+        SettlementResponseDTO settled = finalizeSettlement(leaseId, null);
+        LocalDate paidOn = BANKED_ON.plusDays(5);
+        settlement.recordPayment(leaseId, new com.datagami.rentaxis.api.dto.settlement.SettlementPaymentRequest(
+                ChequeMode.TRANSFER, settled.getBalanceDue(), paidOn, leaf(AccountRole.BANK).getId(), null, null, null,
+                null, null));
+        assertThat(register(leaseId)).as("a transfer landed on the contract after the bounce")
+                .anyMatch(c -> c.getMode() == ChequeMode.TRANSFER && c.getStatus() == ChequeStatus.CLEARED
+                        && c.getReceiptNumber() != null && !c.getClearedAt().isBefore(BANKED_ON));
+        LocalDate later = BANKED_ON.plusDays(30);
+
+        var row = tx.execute(s -> chequeQueries.returned(null, later, ChequeQueryService.ReturnedView.SETTLED,
+                        org.springframework.data.domain.PageRequest.of(0, 100))
+                .getContent().stream().filter(c -> c.id().equals(kept)).findFirst().orElseThrow());
+        assertThat(row.returnOutcome().settled()).isTrue();
+        assertThat(row.returnOutcome().how())
+                .isEqualTo(com.datagami.rentaxis.api.dto.cheque.ReturnOutcomeDTO.How.SETTLEMENT);
+        assertThat(row.returnOutcome().settledOn()).isEqualTo(SETTLED_ON);
+        assertThat(row.returnOutcome().receiptNumbers()).isEmpty();
+    }
+
     /** Tutorial 40: an open returned cheque is due, on the queue and in the Bounced tile. */
     @Test
     void aBounceTheLedgerStillCarriesIsDueQueuedAndCounted() {

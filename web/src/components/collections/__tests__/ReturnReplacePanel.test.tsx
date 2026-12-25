@@ -126,6 +126,42 @@ describe("ReturnReplacePanel", () => {
             expect(screen.getByTestId("cheque-row-action-replace-o1")).toBeEnabled();
         });
 
+        it("says a cash replacement is pending and a replacement that bounced settled nothing (review r1)", async () => {
+            const pending = cheque({
+                id: "p1", seqNo: 9, status: "REPLACED", amount: 3000,
+                returnOutcome: {
+                    settled: true, how: "REPLACED_PENDING", settledOn: "2026-05-03", outstanding: 0, receiptNumbers: [],
+                    replacements: [{ id: "r2", chequeNumber: null, mode: "CASH", status: "REGISTERED", date: "2026-05-03", receiptNumber: null, bounced: false }],
+                },
+            });
+            const bouncedAgain = cheque({
+                id: "p2", seqNo: 10, status: "REPLACED", amount: 3000,
+                returnOutcome: {
+                    settled: true, how: "REPLACEMENT_BOUNCED", settledOn: null, outstanding: 0, receiptNumbers: [],
+                    replacements: [{ id: "r3", chequeNumber: "000888", mode: "PDC", status: "BOUNCED", date: "2026-08-03", receiptNumber: null, bounced: true }],
+                },
+            });
+            returned.mockResolvedValue(page([pending, bouncedAgain]));
+            render(<ReturnReplacePanel />);
+            expect(await screen.findByTestId("cheque-row-settled-how-p1")).toHaveTextContent("Replaced by Cash, pending");
+            expect(screen.getByTestId("cheque-row-settled-how-p1")).not.toHaveTextContent("cheque —");
+            expect(screen.getByTestId("cheque-row-settled-how-p2")).toHaveTextContent("Replaced; the replacement bounced");
+            expect(screen.getByTestId("cheque-row-settled-how-p2")).not.toHaveTextContent("000888");
+        });
+
+        it("shows a saved received-back date read-only on a written-off or transferred row (review r1)", async () => {
+            const settled = { settled: true, outstanding: 0, settledOn: null, replacements: [], receiptNumbers: [] };
+            returned.mockResolvedValue(page([
+                cheque({ id: "w1", seqNo: 11, status: "CANCELLED", receivedBackOn: "2026-03-04", returnOutcome: { ...settled, how: "WRITTEN_OFF" } }),
+                cheque({ id: "t1", seqNo: 12, status: "TRANSFERRED", returnOutcome: { ...settled, how: "TRANSFERRED" } }),
+            ]));
+            render(<ReturnReplacePanel />);
+            expect(await screen.findByTestId("cheque-received-back-readonly-w1")).toHaveTextContent("04/03/2026");
+            expect(screen.getByTestId("cheque-received-back-readonly-t1")).toHaveTextContent("—");
+            expect(screen.queryByTestId("cheque-received-back-w1")).not.toBeInTheDocument();
+            expect(screen.queryByTestId("cheque-received-back-t1")).not.toBeInTheDocument();
+        });
+
         it("puts the received-back date on open and settled rows alike", async () => {
             returned.mockResolvedValue(page([{ ...settledByCheque, receivedBackOn: "2026-02-03" }, open]));
             render(<ReturnReplacePanel />);

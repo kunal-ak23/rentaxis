@@ -16,7 +16,8 @@ import java.util.UUID;
  * this screen can name.
  *
  * @param replacements the instruments that replaced it (first replacement first), on a REPLACED row
- * @param receiptNumbers the receipts (RR-yy/n, RCP-yy/n) taken on the contract since the bounce, when a receipt paid it
+ * @param receiptNumbers the receipts tied to this return that paid it: a cash or transfer replacement's RR-yy/n, or an
+ *        RCP receipt posted against this cheque (never a reversed one, never a receipt for something else)
  */
 public record ReturnOutcomeDTO(boolean settled,
                                How how,
@@ -26,9 +27,13 @@ public record ReturnOutcomeDTO(boolean settled,
                                List<String> receiptNumbers) {
 
     public enum How {
-        /** Replaced by new paper (at least one replacement is a cheque). */
+        /** Replaced by new paper (at least one replacement is a cheque that has not bounced). */
         REPLACED,
-        /** Paid by cash or transfer: a replacement that is not a cheque, or receipts on the contract since the bounce. */
+        /** Replaced by cash or a transfer that has not landed yet: settled in the register, money pending. */
+        REPLACED_PENDING,
+        /** Replaced, but the replacement bounced in turn: that bounce is its own open (or settled) row. */
+        REPLACEMENT_BOUNCED,
+        /** Paid by cash or transfer tied to this return: replacements that landed, or RCP receipts against it. */
         RECEIPT,
         /** The contract's final settlement absorbed the debt. */
         SETTLEMENT,
@@ -42,7 +47,8 @@ public record ReturnOutcomeDTO(boolean settled,
         LEDGER
     }
 
+    /** One replacing instrument; {@code bounced} when it came back from the bank in turn. */
     public record Replacement(UUID id, String chequeNumber, ChequeMode mode, ChequeStatus status, LocalDate date,
-                              String receiptNumber) {
+                              String receiptNumber, boolean bounced) {
     }
 }

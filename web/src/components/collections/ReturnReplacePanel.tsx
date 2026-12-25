@@ -34,11 +34,15 @@ export function settledText(
     locale: string,
 ): string | null {
     if (!outcome?.settled || !outcome.how) return null;
+    // A replacement that bounced in turn paid nothing, so it is not named as what settled the return.
+    const live = outcome.replacements.filter(r => !r.bounced);
     const numbers = outcome.how === "REPLACED"
-        ? outcome.replacements.map(r => r.chequeNumber || r.receiptNumber || "—").join(", ")
+        ? live.map(r => r.chequeNumber || r.receiptNumber || "—").join(", ") || "—"
         : outcome.receiptNumbers.join(", ") || "—";
+    const methods = [...new Set(live.map(r => r.mode))].map(m => t(`mode.${m}`)).join(", ");
     return t(`settledHow.${outcome.how}`, {
         numbers,
+        methods,
         hasDate: outcome.settledOn ? "yes" : "no",
         date: outcome.settledOn ? fmtIsoDate(outcome.settledOn, locale) : "",
     });
@@ -233,8 +237,11 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                             )}
                                         </td>
                                         <td className={td}>
+                                            {/* The server takes the date only on a returned instrument (BOUNCED, or
+                                                REPLACED after it bounced); any other row shows a saved one read-only. */}
                                             <ReceivedBackDate chequeId={c.id} value={c.receivedBackOn}
-                                                bouncedOn={c.bouncedAt} at={c.receivedBackAt} byName={c.receivedBackByName} />
+                                                bouncedOn={c.bouncedAt} at={c.receivedBackAt} byName={c.receivedBackByName}
+                                                editable={c.status === "BOUNCED" || c.status === "REPLACED"} />
                                         </td>
                                         <td className={td}>
                                             <FollowUpSelect chequeId={c.id} status={c.followUpStatus}

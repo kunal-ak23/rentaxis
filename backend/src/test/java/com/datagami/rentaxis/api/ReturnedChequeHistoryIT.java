@@ -87,6 +87,7 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
     @Autowired UserPropertyAssignmentRepository assignmentRepo;
     @Autowired TransactionTemplate tx;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.datagami.rentaxis.core.service.ledger.PostingService postingService;
 
     private static final LocalDate CONTRACT_DATE = LocalDate.of(2026, 1, 5);
     private static final LocalDate START = LocalDate.of(2026, 2, 1);
@@ -102,6 +103,12 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
     private UUID paidByReceipt;
     private LocalDate paidByReceiptBounced;
     private UUID neverReturned;
+    private String tiedReceipt;
+    private Property towerC;
+    private UUID reversedReceipt;
+    private UUID pendingCash;
+    private UUID replacementBounced;
+    private UUID landedTransfer;
 
     @BeforeEach
     void setUp() {
@@ -134,11 +141,52 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
         Renter r2 = fx.createRenter("Test Tenant Two");
         UUID lease2 = fx.postedLease(u2, r2, CONTRACT_DATE, START, END, List.of(line("RENT", "12000")), 4, null)
                 .lease().getId();
-        ChequeDTO first2 = grid(lease2).get(0);
+        List<ChequeDTO> rows2 = grid(lease2);
+        ChequeDTO first2 = rows2.get(0);
         paidByReceipt = bounce(first2);
         paidByReceiptBounced = first2.chequeDate();
-        chequeService.cashReceipt(lease2, new ChequeRowInput(null, null, null, null, paidByReceiptBounced.plusDays(3),
-                null, null, null, new BigDecimal("3000"), "Returned cheque paid in cash", ChequeMode.CASH));
+        // Review r1 P3: a receipt for something else on the contract (a transfer for a later instalment, taken after
+        // the bounce) never explains this return; only the RCP posted against the cheque does.
+        chequeService.cashReceipt(lease2, new ChequeRowInput(null, null, null, null, paidByReceiptBounced.plusDays(1),
+                null, null, null, new BigDecimal("500"), "Advance on a later instalment", ChequeMode.TRANSFER));
+        tiedReceipt = receipt(towerA, u2, lease2, r2, paidByReceipt, paidByReceiptBounced.plusDays(3), "3000");
+
+        // Tower C: the replacement and reversal cases, kept out of Tower A's exact lists.
+        towerC = fx.createProperty("TWC");
+        Unit u3 = fx.createUnit(towerC, "301");
+        Renter r3 = fx.createRenter("Test Tenant Three");
+        UUID lease3 = fx.postedLease(u3, r3, CONTRACT_DATE, START, END, List.of(line("RENT", "12000")), 4, null)
+                .lease().getId();
+        List<ChequeDTO> rows3 = grid(lease3);
+        // Review r1 P2: a receipt posted against the cheque and then reversed names nothing, nor does its mirror;
+        // the debt is then closed by a receipt not posted against it, so the row reads "closed in the ledger".
+        reversedReceipt = bounce(rows3.get(0));
+        LocalDate b3 = rows3.get(0).chequeDate();
+        String rcp = receipt(towerC, u3, lease3, r3, reversedReceipt, b3.plusDays(2), "3000");
+        UUID rcpId = jdbc.queryForObject("select id from journal_entries where entry_number = ? and tenant_id = ?",
+                UUID.class, rcp, fx.tenantId());
+        postingService.reverse(rcpId, b3.plusDays(3), "posted in error");
+        receipt(towerC, u3, lease3, r3, null, b3.plusDays(4), "3000");
+
+        // Review r1 P3: a cash replacement not received yet; a cheque replacement that bounced in turn; a transfer
+        // replacement that landed.
+        pendingCash = bounce(rows3.get(1));
+        replace(pendingCash, replacement(rows3.get(1).chequeDate().plusDays(2), null, ChequeMode.CASH, "3000"));
+        replacementBounced = bounce(rows3.get(2));
+        LocalDate b5 = rows3.get(2).chequeDate();
+        String secondNumber = LeaseTestFixtures.nextChequeNumber();
+        replace(replacementBounced, replacement(b5.plusDays(2), secondNumber, ChequeMode.PDC, "3000"));
+        Cheque second = tx.execute(s -> chequeRepo.findByLease_IdOrderBySeqNoAsc(lease3).stream()
+                .filter(c -> secondNumber.equals(c.getChequeNumber())).findFirst().orElseThrow());
+        chequeService.deposit(second.getId(), ChequeActionRequest.on(b5.plusDays(12)));
+        chequeService.bounce(second.getId(), new ChequeActionRequest(b5.plusDays(13), null, ChequeFailureReason.BOUNCE, null));
+        landedTransfer = bounce(rows3.get(3));
+        LocalDate b6 = rows3.get(3).chequeDate();
+        replace(landedTransfer, replacement(b6.plusDays(1), null, ChequeMode.TRANSFER, "3000"));
+        UUID transferRow = tx.execute(s -> chequeRepo.findByLease_IdOrderBySeqNoAsc(lease3).stream()
+                .filter(c -> c.getReplaces() != null && c.getReplaces().getId().equals(landedTransfer))
+                .findFirst().orElseThrow().getId());
+        chequeService.receive(transferRow, ChequeActionRequest.on(b6.plusDays(2)));
     }
 
     @AfterEach
@@ -151,7 +199,7 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
 
     @Test
     void openIsTheWorkingQueueAsBefore() {
-        List<Map<String, Object>> open = content(get(accountant, "/api/v1/cheques/returned?status=OPEN"));
+        List<Map<String, Object>> open = content(get(accountant, "/api/v1/cheques/returned?status=OPEN&propertyId=" + fx.property().getId()));
         assertThat(ids(open)).containsExactly(stillOwed.toString());
         Map<String, Object> outcome = outcome(open.get(0));
         assertThat(outcome.get("settled")).isEqualTo(false);
@@ -159,12 +207,13 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
         assertThat(new BigDecimal(String.valueOf(outcome.get("outstanding")))).isEqualByComparingTo("12750");
 
         // No status is the queue it always was.
-        assertThat(ids(content(get(accountant, "/api/v1/cheques/returned")))).containsExactly(stillOwed.toString());
+        assertThat(ids(content(get(accountant, "/api/v1/cheques/returned?propertyId=" + fx.property().getId()))))
+                .containsExactly(stillOwed.toString());
     }
 
     @Test
     void settledKeepsAReplacedAndAPaidReturnWithHowAndWhen() {
-        List<Map<String, Object>> settled = content(get(accountant, "/api/v1/cheques/returned?status=SETTLED"));
+        List<Map<String, Object>> settled = content(get(accountant, "/api/v1/cheques/returned?status=SETTLED&propertyId=" + fx.property().getId()));
         assertThat(ids(settled)).containsExactlyInAnyOrder(replaced.toString(), paidByReceipt.toString());
 
         Map<String, Object> byReplacement = outcome(row(settled, replaced));
@@ -179,21 +228,50 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
         assertThat(row(settled, paidByReceipt).get("status")).isEqualTo("BOUNCED");
         assertThat(byReceipt.get("how")).isEqualTo("RECEIPT");
         assertThat(byReceipt.get("settledOn")).isEqualTo(paidByReceiptBounced.plusDays(3).toString());
-        List<?> receipts = (List<?>) byReceipt.get("receiptNumbers");
-        assertThat(receipts).hasSize(1);
-        assertThat(String.valueOf(receipts.get(0))).startsWith("RR-");
+        // Only the RCP posted against this cheque: not the unrelated transfer taken after the bounce.
+        assertThat((List<Object>) byReceipt.get("receiptNumbers")).containsExactly(tiedReceipt);
+    }
+
+    @Test
+    void aReversedReceiptAndItsMirrorAreNeverNamed() {
+        Map<String, Object> o = outcome(row(content(get(accountant,
+                "/api/v1/cheques/returned?status=SETTLED&propertyId=" + towerC.getId())), reversedReceipt));
+        assertThat(o.get("settled")).isEqualTo(true);
+        assertThat(o.get("how")).isEqualTo("LEDGER");
+        assertThat((List<?>) o.get("receiptNumbers")).isEmpty();
+        assertThat(o.get("settledOn")).isNull();
+    }
+
+    @Test
+    void aReplacementThatIsPendingOrBouncedOrLandedSaysSo() {
+        List<Map<String, Object>> c = content(get(accountant,
+                "/api/v1/cheques/returned?status=ALL&propertyId=" + towerC.getId()));
+        Map<String, Object> pending = outcome(row(c, pendingCash));
+        assertThat(pending.get("how")).isEqualTo("REPLACED_PENDING");
+        assertThat(list(pending.get("replacements"))).extracting(r -> r.get("mode")).containsExactly("CASH");
+
+        Map<String, Object> bounced = outcome(row(c, replacementBounced));
+        assertThat(bounced.get("settled")).as("the split stays the queue's").isEqualTo(true);
+        assertThat(bounced.get("how")).isEqualTo("REPLACEMENT_BOUNCED");
+        assertThat(bounced.get("settledOn")).as("not dated from the replacement that bounced").isNull();
+        assertThat(list(bounced.get("replacements"))).extracting(r -> r.get("bounced")).containsExactly(true);
+
+        Map<String, Object> landed = outcome(row(c, landedTransfer));
+        assertThat(landed.get("how")).isEqualTo("RECEIPT");
+        assertThat((List<?>) landed.get("receiptNumbers")).singleElement().asString().startsWith("RR-");
     }
 
     @Test
     void allShowsOneTenantsSettledReturnBesideTheirOpenOne() {
-        List<Map<String, Object>> all = content(get(accountant, "/api/v1/cheques/returned?status=ALL"));
+        List<Map<String, Object>> all = content(get(accountant,
+                "/api/v1/cheques/returned?status=ALL&propertyId=" + fx.property().getId()));
         assertThat(ids(all)).containsExactlyInAnyOrder(replaced.toString(), stillOwed.toString(),
                 paidByReceipt.toString());
         List<Map<String, Object>> testTenant = all.stream()
                 .filter(r -> "Test Renter".equals(r.get("renterName"))).toList();
         assertThat(testTenant).extracting(r -> outcome(r).get("settled")).containsExactlyInAnyOrder(true, false);
-        assertThat(((Number) get(accountant, "/api/v1/cheques/returned?status=ALL&size=1").getBody()
-                .get("totalElements")).intValue()).isEqualTo(3);
+        assertThat(((Number) get(accountant, "/api/v1/cheques/returned?status=ALL&size=1&propertyId="
+                + fx.property().getId()).getBody().get("totalElements")).intValue()).isEqualTo(3);
         // A cheque that never came back is on none of the views.
         assertThat(ids(all)).doesNotContain(neverReturned.toString());
     }
@@ -315,6 +393,28 @@ class ReturnedChequeHistoryIT extends AbstractPostgresIT {
                 }
             }
         }
+    }
+
+    private static ReplaceChequeRequest replacement(LocalDate on, String number, ChequeMode mode, String amount) {
+        ChequeRowInput row = new ChequeRowInput(null, null, on, number, on, mode == ChequeMode.PDC ? "Emirates NBD" : null,
+                null, null, new BigDecimal(amount), "Rent (replacement)", mode);
+        return new ReplaceChequeRequest(List.of(mode == ChequeMode.PDC
+                ? row.withMicr(LeaseTestFixtures.ROUTING, LeaseTestFixtures.ACCOUNT) : row), on, "replaced");
+    }
+
+    /** An RCP receipt on the contract (Dr bank / Cr rent receivable), against {@code chequeId} when given; its number. */
+    private String receipt(Property p, Unit u, UUID leaseId, Renter r, UUID chequeId, LocalDate on, String amount) {
+        var entry = postingService.post(new com.datagami.rentaxis.core.service.ledger.PostingRequest(
+                com.datagami.rentaxis.domain.entity.enums.JournalDocType.RCP, on, "Receipt",
+                new com.datagami.rentaxis.core.service.ledger.PostingRequest.Dimensions(p.getId(), u.getId(), leaseId,
+                        r.getId(), chequeId),
+                com.datagami.rentaxis.domain.entity.enums.JournalSourceType.MANUAL, null, null,
+                List.of(com.datagami.rentaxis.core.service.ledger.PostingRequest.dr(
+                                com.datagami.rentaxis.domain.entity.enums.AccountRole.BANK, new BigDecimal(amount)),
+                        com.datagami.rentaxis.core.service.ledger.PostingRequest.cr(
+                                com.datagami.rentaxis.domain.entity.enums.AccountRole.RENT_RECEIVABLE,
+                                new BigDecimal(amount)))));
+        return entry.getEntryNumber();
     }
 
     private Cheque reread(UUID id) {

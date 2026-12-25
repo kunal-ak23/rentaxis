@@ -12,7 +12,7 @@ import { todayIso } from "@/components/leases/leaseMath";
  * screen. Each change is saved at once; the server keeps who set it and when, and refuses a day after today or before
  * the bounce day (the picker offers neither). Clearing the field clears the date.
  */
-export default function ReceivedBackDate({ chequeId, value, bouncedOn, at, byName, disabled }: {
+export default function ReceivedBackDate({ chequeId, value, bouncedOn, at, byName, disabled, editable = true }: {
     chequeId: string;
     value: string | null | undefined;
     /** The bounce day: the earliest day the paper can have come back. */
@@ -20,6 +20,8 @@ export default function ReceivedBackDate({ chequeId, value, bouncedOn, at, byNam
     at?: string | null;
     byName?: string | null;
     disabled?: boolean;
+    /** False for a status the server refuses the date on (only BOUNCED and REPLACED take one): read-only. */
+    editable?: boolean;
 }) {
     const t = useTranslations("Cheques");
     const tCommon = useTranslations("Common");
@@ -44,6 +46,14 @@ export default function ReceivedBackDate({ chequeId, value, bouncedOn, at, byNam
             setBusy(false);
         }
     };
+
+    if (!editable) {
+        return (
+            <span className="text-[11px] tabular-nums text-muted" data-testid={`cheque-received-back-readonly-${chequeId}`}>
+                {value ? formatDate(value) : "—"}
+            </span>
+        );
+    }
 
     return (
         <div className="flex flex-col gap-0.5 min-w-[8.5rem]">

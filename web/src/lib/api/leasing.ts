@@ -2157,14 +2157,16 @@ export const settlementApi = {
 export type ReturnedView = "OPEN" | "SETTLED" | "ALL";
 
 /** How a returned cheque was closed (server `ReturnOutcomeDTO.How`). */
-export type ReturnSettledHow = "REPLACED" | "RECEIPT" | "SETTLEMENT" | "WRITTEN_OFF" | "TRANSFERRED" | "RETURNED" | "LEDGER";
+export type ReturnSettledHow =
+  | "REPLACED" | "REPLACED_PENDING" | "REPLACEMENT_BOUNCED" | "RECEIPT" | "SETTLEMENT" | "WRITTEN_OFF" | "TRANSFERRED"
+  | "RETURNED" | "LEDGER";
 
 export interface ReturnOutcome {
   settled: boolean;
   how: ReturnSettledHow | null;
   settledOn: string | null;
   outstanding: number | null;
-  replacements: { id: string; chequeNumber: string | null; mode: ChequeMode; status: ChequeStatus; date: string | null; receiptNumber: string | null }[];
+  replacements: { id: string; chequeNumber: string | null; mode: ChequeMode; status: ChequeStatus; date: string | null; receiptNumber: string | null; bounced?: boolean }[];
   receiptNumbers: string[];
 }
 

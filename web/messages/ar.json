@@ -3325,7 +3325,7 @@
     "returnStatus": "الحالة",
     "returnState": {"OPEN": "مفتوح", "SETTLED": "مسدد"},
     "outstanding": "المتبقي",
-    "settledHow": {"REPLACED": "استُبدل بالشيك {numbers}{hasDate, select, yes { بتاريخ {date}} other {}}", "RECEIPT": "سُدد بالإيصال {numbers}{hasDate, select, yes { بتاريخ {date}} other {}}", "SETTLEMENT": "أُغلق ضمن التسوية{hasDate, select, yes { بتاريخ {date}} other {}}", "WRITTEN_OFF": "شُطب كدين معدوم{hasDate, select, yes { بتاريخ {date}} other {}}", "TRANSFERRED": "نُقل مع انتقال المستأجر إلى وحدة أخرى{hasDate, select, yes { بتاريخ {date}} other {}}", "RETURNED": "أُعيد إلى المستأجر{hasDate, select, yes { بتاريخ {date}} other {}}", "LEDGER": "أُغلق في دفتر الحسابات"},
+    "settledHow": {"REPLACED": "استُبدل بالشيك {numbers}{hasDate, select, yes { بتاريخ {date}} other {}}", "REPLACED_PENDING": "استُبدل بـ{methods}، قيد الانتظار", "REPLACEMENT_BOUNCED": "استُبدل؛ وارتد البديل", "RECEIPT": "سُدد بالإيصال {numbers}{hasDate, select, yes { بتاريخ {date}} other {}}", "SETTLEMENT": "أُغلق ضمن التسوية{hasDate, select, yes { بتاريخ {date}} other {}}", "WRITTEN_OFF": "شُطب كدين معدوم{hasDate, select, yes { بتاريخ {date}} other {}}", "TRANSFERRED": "نُقل مع انتقال المستأجر إلى وحدة أخرى{hasDate, select, yes { بتاريخ {date}} other {}}", "RETURNED": "أُعيد إلى المستأجر{hasDate, select, yes { بتاريخ {date}} other {}}", "LEDGER": "أُغلق في دفتر الحسابات"},
     "receivedBack": "تاريخ الاستلام من البنك",
     "receivedBackSetBy": "بواسطة {name} في {date}",
     "receivedBackSaveFailed": "تعذّر حفظ التاريخ.",
