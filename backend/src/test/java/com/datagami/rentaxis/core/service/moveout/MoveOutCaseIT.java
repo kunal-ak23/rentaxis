@@ -934,5 +934,10 @@ class MoveOutCaseIT extends AbstractPostgresIT {
             text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
         }
         assertThat(text).contains("Long-standing tenant").contains("2,500.00").contains("3,000.00");
+        // The client's sheet (23 Dec 2026): 98.630137 × 273 days to 30 Sep; the 3,000 deposit cheque
+        // is the deposit, so 27,000 of the 30,000 cleared goes to the rent; the penalty on top.
+        assertThat(text).contains("26,926.03").contains("30,000.00").contains("-27,000.00")
+                .contains("-73.97").contains("2,426.03").contains("2 — AED 9,000.00")
+                .contains("Early termination").contains("Estimate:");
     }
 }
