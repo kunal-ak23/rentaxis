@@ -27,14 +27,18 @@ class BusinessLogo extends StatelessWidget {
         color: const Color(0xFFF4F1FC),
         borderRadius: BorderRadius.circular(size * 0.28),
       ),
+      // Logos come in every shape (wide wordmarks, tall emblems), so the whole
+      // logo is fitted inside the box, clear of the rounded corners, as the ad
+      // card does. Cropping to fill turned "Happy Box Coffee" into "PPY E".
       child: (src == null || src.isEmpty)
           ? fallback
-          : Image.network(
-              src,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => fallback,
+          : Padding(
+              padding: EdgeInsets.all(size * 0.12),
+              child: Image.network(
+                src,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => fallback,
+              ),
             ),
     );
   }
