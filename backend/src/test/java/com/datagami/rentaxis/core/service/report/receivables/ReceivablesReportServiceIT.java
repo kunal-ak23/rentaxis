@@ -325,6 +325,35 @@ class ReceivablesReportServiceIT extends AbstractPostgresIT {
                 .extracting(r -> r.get("tenant")).containsExactly("Tenant B");
     }
 
+    /**
+     * Client, 23 Dec 2026: the report says whether each return is still open, what it still owes, and the day the
+     * paper came back from the bank (changeset 235). Tenant A's 000302 is owed in full; Tenant B's was replaced, so it
+     * is settled and owes nothing. Open or settled is the Returned / replace queue's own figure.
+     */
+    @Test
+    void chequeBounceReportShowsStatusOutstandingAndTheDayThePaperCameBack() {
+        UUID b1 = jdbc.queryForObject("select id from cheques where lease_id = ? and status = 'REPLACED'", UUID.class,
+                lease2);
+        jdbc.update("update cheques set received_back_on = ? where id = ?", D("2026-10-06"), b1);
+
+        ReportGridDTO g = json(service.chequeBounces(new BounceFilter(D("2026-10-01"), D("2026-12-31"), null, "en"), "it"));
+        List<Map<String, String>> rows = rows(g);
+        assertThat(rows.get(0)).containsEntry("chqNo", "000302").containsEntry("bounceStatus", "Open")
+                .containsEntry("outstanding", "3120.00");
+        assertThat(rows.get(0).get("receivedBack")).isNull();
+        assertThat(rows.get(1)).containsEntry("bounceStatus", "Settled").containsEntry("outstanding", "0.00")
+                .containsEntry("receivedBack", "2026-10-06");
+        assertThat(total(g)).containsEntry("outstanding", "3120.00");
+        assertThat(g.columns()).extracting(c -> c.key()).contains("bounceStatus", "outstanding", "receivedBack");
+
+        ReportGridDTO ar = json(service.chequeBounces(new BounceFilter(D("2026-10-01"), D("2026-12-31"), null, "ar"), "it"));
+        assertThat(rows(ar).get(0)).containsEntry("bounceStatus", "مفتوح");
+        assertThat(rows(ar).get(1)).containsEntry("bounceStatus", "مسدد");
+        String csv = new String(service.chequeBounces(new BounceFilter(D("2026-10-01"), D("2026-12-31"), null, "en"), "it")
+                .file(ExportFormat.CSV, labels, 50_000, List.of()), StandardCharsets.UTF_8);
+        assertThat(csv).contains("Status", "Outstanding", "Received back from bank", "Settled", "Open");
+    }
+
     // ------------------------------------------------------------------ files and pages
 
     @Test

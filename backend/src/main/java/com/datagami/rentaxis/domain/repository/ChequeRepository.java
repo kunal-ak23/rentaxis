@@ -979,4 +979,64 @@ public interface ChequeRepository extends JpaRepository<Cheque, UUID> {
                           @Param("propertyIds") Collection<UUID> propertyIds,
                           @Param("onlyBounced") boolean onlyBounced,
                           Pageable pageable);
+
+    /**
+     * The Returned / replace screen's history (client, 23 Dec 2026): every returned cheque (a bounce day, an imported
+     * return, or BOUNCED) on a posted contract, a page at a time, in {@link #openDueIds}'s order. With
+     * {@code settledOnly} only the ones {@link #openDueIds} ({@code onlyBounced = true}) leaves out: the debt the
+     * ledger no longer carries (a replacement, receipt, settlement or write-off closed it), so Open and Settled
+     * split the returned cheques exactly and Settled can never show a row the queue still offers. The
+     * Open view itself stays {@link #openDueIds}. Same tenant and property scope.
+     */
+    @Query(value = OPEN_DUE_CTE + """
+        select c.id from cheques c
+             join leases l on l.id = c.lease_id
+             left join open_due o on o.id = c.id and o.status = 'BOUNCED' and o.open_amount > 0
+        where (:allTenants = true or c.tenant_id = :tenantId)
+          and (c.bounced_at is not null or c.imported_bounced_on is not null or c.status = 'BOUNCED')
+          and c.status <> 'DRAFT'
+          and l.status not in ('DRAFT', 'PENDING_SIGNATURE')
+          and (cast(:propertyId as uuid) is null or c.property_id = :propertyId)
+          and (:unrestricted = true or c.property_id in (:propertyIds))
+          and (:settledOnly = false or o.id is null)
+        order by c.cheque_date, c.seq_no, c.id
+        """,
+        countQuery = OPEN_DUE_CTE + """
+        select count(*) from cheques c
+             join leases l on l.id = c.lease_id
+             left join open_due o on o.id = c.id and o.status = 'BOUNCED' and o.open_amount > 0
+        where (:allTenants = true or c.tenant_id = :tenantId)
+          and (c.bounced_at is not null or c.imported_bounced_on is not null or c.status = 'BOUNCED')
+          and c.status <> 'DRAFT'
+          and l.status not in ('DRAFT', 'PENDING_SIGNATURE')
+          and (cast(:propertyId as uuid) is null or c.property_id = :propertyId)
+          and (:unrestricted = true or c.property_id in (:propertyIds))
+          and (:settledOnly = false or o.id is null)
+        """, nativeQuery = true)
+    Page<UUID> returnedIds(@Param("tenantId") UUID tenantId,
+                           @Param("allTenants") boolean allTenants,
+                           @Param("today") LocalDate today,
+                           @Param("propertyId") UUID propertyId,
+                           @Param("unrestricted") boolean unrestricted,
+                           @Param("propertyIds") Collection<UUID> propertyIds,
+                           @Param("settledOnly") boolean settledOnly,
+                           Pageable pageable);
+
+    /**
+     * What {@link #OPEN_DUE_CTE} still carries on each of {@code ids} that is BOUNCED: {@code [UUID chequeId,
+     * BigDecimal openAmount]}, the figure the Returned / replace queue and the Bounced tile read. A row absent from
+     * the answer carries nothing (it is not BOUNCED any more, or its debt was closed). The ids come from rows the
+     * caller already read under its own scope; the CTE is unrestricted by property for that reason, never by tenant.
+     */
+    @Query(value = OPEN_DUE_CTE + """
+        select o.id, o.open_amount from open_due o
+        where o.status = 'BOUNCED' and o.id in (:ids)
+        """, nativeQuery = true)
+    List<Object[]> bouncedOpenAmountsOf(@Param("tenantId") UUID tenantId,
+                                        @Param("allTenants") boolean allTenants,
+                                        @Param("today") LocalDate today,
+                                        @Param("propertyId") UUID propertyId,
+                                        @Param("unrestricted") boolean unrestricted,
+                                        @Param("propertyIds") Collection<UUID> propertyIds,
+                                        @Param("ids") Collection<UUID> ids);
 }

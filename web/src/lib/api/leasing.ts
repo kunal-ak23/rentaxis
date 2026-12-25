@@ -753,6 +753,12 @@ export type Cheque = {
   followUpStatus?: import("./homeTabs").FollowUpStatus | null;
   followUpAt?: string | null;
   followUpByName?: string | null;
+  /** Changeset 235: the day the returned cheque physically came back from the bank (null until set), who set it when. */
+  receivedBackOn?: string | null;
+  receivedBackAt?: string | null;
+  receivedBackByName?: string | null;
+  /** Client, 23 Dec 2026: on the Returned / replace list only, whether the return is open or settled and how. */
+  returnOutcome?: ReturnOutcome | null;
   /** F14-24/F14-62: RR-yy/n, given when the money landed; null before that or on rows cleared before the series. */
   receiptNumber?: string | null;
   /**
@@ -2147,11 +2153,39 @@ export const settlementApi = {
   statementPdfUrl: (id: string) => `${BASE}/leases/${id}/settlement/statement.pdf`,
 };
 
+/** Which returned cheques the Returned / replace screen lists: the working queue (default), the settled ones, or both. */
+export type ReturnedView = "OPEN" | "SETTLED" | "ALL";
+
+/** How a returned cheque was closed (server `ReturnOutcomeDTO.How`). */
+export type ReturnSettledHow =
+  | "REPLACED" | "REPLACED_PENDING" | "REPLACEMENT_BOUNCED" | "RECEIPT" | "SETTLEMENT" | "WRITTEN_OFF" | "TRANSFERRED"
+  | "RETURNED" | "LEDGER";
+
+export interface ReturnOutcome {
+  settled: boolean;
+  how: ReturnSettledHow | null;
+  settledOn: string | null;
+  outstanding: number | null;
+  replacements: { id: string; chequeNumber: string | null; mode: ChequeMode; status: ChequeStatus; date: string | null; receiptNumber: string | null; bounced?: boolean }[];
+  receiptNumbers: string[];
+}
+
+export interface ChequeReceivedBack {
+  chequeId: string;
+  receivedBackOn: string | null;
+  setAt: string | null;
+  setByName: string | null;
+}
+
 export const chequeApi = {
   list: (q: ChequeListQuery) => get<Page<Cheque>>(`/cheques${qs(q)}`),
   due: (q: ChequeDueQuery) => get<Page<Cheque>>(`/cheques/due${qs(q)}`),
   /** The Returned / replace queue: returned cheques whose debt the ledger still carries (tutorial 40). */
-  returned: (q: { propertyId?: string; page?: number; size?: number }) => get<Page<Cheque>>(`/cheques/returned${qs(q)}`),
+  returned: (q: { propertyId?: string; status?: ReturnedView; page?: number; size?: number }) =>
+    get<Page<Cheque>>(`/cheques/returned${qs(q)}`),
+  /** Changeset 235: the day a returned cheque came back from the bank; null clears it. */
+  setReceivedBack: (id: string, date: string | null) =>
+    send<ChequeReceivedBack>("PUT", `/cheques/${encodeURIComponent(id)}/received-back`, { date }),
   toDeposit: (q: ChequeDueQuery) => get<Page<Cheque>>(`/cheques/to-deposit${qs(q)}`),
   postDated: (q: PostDatedQuery) => get<Cheque[]>(`/cheques/post-dated${qs(q)}`),
   /** The post-dated book a page at a time, in maturity order (scale follow-up; `postDated` is unbounded). */
