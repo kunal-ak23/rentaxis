@@ -7,6 +7,11 @@ import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.LandlordOrg;
 import com.datagami.rentaxis.domain.entity.Lease;
 import com.datagami.rentaxis.domain.entity.LeaseLine;
+import com.datagami.rentaxis.domain.entity.LeaseSettlementDeduction;
+import com.datagami.rentaxis.domain.entity.enums.AdditionCategory;
+import com.datagami.rentaxis.domain.entity.enums.DeductionCategory;
+import com.datagami.rentaxis.domain.entity.enums.LeaseStatus;
+import com.datagami.rentaxis.domain.entity.enums.LineItemType;
 import com.datagami.rentaxis.domain.entity.Property;
 import com.datagami.rentaxis.domain.entity.Unit;
 import com.datagami.rentaxis.domain.entity.enums.ChargeBehaviour;
@@ -56,7 +61,7 @@ class MoveOutLedgerPdfServiceTest {
     private static final LocalDate END = LocalDate.of(2026, 12, 31);
 
     private final MoveOutLedgerPdfService service = new MoveOutLedgerPdfService(null, null, null, null, null, null,
-            null, null, null, null, null, Clock.fixed(LocalDate.of(2026, 12, 24).atStartOfDay().toInstant(ZoneOffset.UTC),
+            null, null, null, null, null, null, null, null, null, Clock.fixed(LocalDate.of(2026, 12, 24).atStartOfDay().toInstant(ZoneOffset.UTC),
             ZoneOffset.UTC));
 
     // ------------------------------------------------------------------ normal vacating
@@ -74,7 +79,7 @@ class MoveOutLedgerPdfServiceTest {
         MoveOutCaseDTO c = dto(MoveOutKind.NORMAL_VACATING, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 9, 1),
                 LocalDate.of(2026, 11, 15), "46000", null, null, "0", 0, "0", "0", 1, "11500", null);
 
-        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, lines, register,
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, lines, register,
                 new BigDecimal("5000"), BigDecimal.ZERO, new BigDecimal("750"));
 
         assertThat(s.occupiedFrom()).isEqualTo(START);
@@ -135,7 +140,7 @@ class MoveOutLedgerPdfServiceTest {
                 LocalDate.of(2026, 6, 30), "36000", "3000.00", 1, "3000", 2, "100", "200", 2, "15000",
                 "Penalty waived in part for a long-standing tenant");
 
-        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, lines, register,
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, lines, register,
                 new BigDecimal("3000"), new BigDecimal("500"), BigDecimal.ZERO);
 
         assertThat(s.daysOccupied()).isEqualTo(181);
@@ -204,7 +209,7 @@ class MoveOutLedgerPdfServiceTest {
         MoveOutCaseDTO c = dto(MoveOutKind.NORMAL_VACATING, MoveOutCaseStatus.DRAFT, LocalDate.of(2026, 9, 1),
                 LocalDate.of(2026, 11, 15), "46000", null, null, "0", 0, "0", "0", 1, "11500", null);
 
-        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, lines, register,
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, lines, register,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
 
         assertThat(s.occupiedFrom()).isEqualTo(LocalDate.of(2026, 4, 1));
@@ -243,7 +248,7 @@ class MoveOutLedgerPdfServiceTest {
         MoveOutCaseDTO c = dto(MoveOutKind.EARLY_TERMINATION, MoveOutCaseStatus.DRAFT, LocalDate.of(2027, 1, 1),
                 LocalDate.of(2027, 1, 31), "94000", "4000.00", 1, "4000", 0, "0", "0", 0, "0", null);
 
-        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, List.of(y1, y2), List.of(),
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, List.of(y1, y2), List.of(),
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
 
         // 46,000 for 2026, then 48,000 ÷ 365 × 31 = 4,076.71.
@@ -254,16 +259,234 @@ class MoveOutLedgerPdfServiceTest {
                 .contains("each period's rent per day");
     }
 
+    // ------------------------------------------------------------------ review r1
+
+    @Test
+    void deductionsCarryTheSettlementsVatAndAdditionsCountOnTheDepositSide() {
+        Lease lease = lease("46000", null);
+        LeaseLine rent = line(ChargeBehaviour.RENT, "46000");
+        rent.setVatApplicable(true);
+        List<LeaseLine> lines = List.of(rent, line(ChargeBehaviour.DEPOSIT, "5000"));
+        LeaseSettlementDeduction casePenalty = deduction(DeductionCategory.NOTICE_PENALTY, "500");
+        casePenalty.setMoveOutCaseId(UUID.randomUUID());
+        MoveOutLedgerPdfService.Draft draft = new MoveOutLedgerPdfService.Draft(true, List.of(
+                deduction(DeductionCategory.CLEANING, "1000"), addition("2650"), casePenalty), true, false, null);
+        MoveOutCaseDTO c = dto(MoveOutKind.NORMAL_VACATING, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 9, 1),
+                END, "46000", null, null, "500", 0, "0", "0", 0, "0", null);
+
+        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, new MoveOutLedgerPdfService.Inputs(
+                lines, null, List.of(), new BigDecimal("5000"), BigDecimal.ZERO, BigDecimal.ZERO, draft));
+
+        // As SettlementService.buildStatement: 5 % on a cleaning recharge of a VAT lease; the
+        // case's own penalty line is on the sheet from the case, not again as a deduction.
+        assertThat(s.deductions()).isEqualByComparingTo("1000");
+        assertThat(s.deductionsVat()).isEqualByComparingTo("50");
+        assertThat(s.credits()).isEqualByComparingTo("2650");
+        assertThat(s.occupiedVat()).as("VAT on the rent of a VAT lease").isEqualByComparingTo("2300");
+        assertThat(s.depositBalance()).isEqualByComparingTo("6600");
+        assertReconciles(s);
+        assertThat(service.html(c, lease, s, org(), ""))
+                .contains("with VAT 50.00").contains("-1,050.00")
+                .contains("Add: refunds / credits").contains("2,650.00")
+                .contains("6,600.00");
+    }
+
+    @Test
+    void aCreditAddendumCutsTheRentFromItsEffectiveDate() {
+        Lease lease = lease("120000", null);
+        LeaseLine rent = line(ChargeBehaviour.RENT, "120000");
+        // Cut to 100,000 (over the whole window) from day 183; out on day 300.
+        List<MoveOutLedgerPdfService.RentTerm> terms = List.of(
+                new MoveOutLedgerPdfService.RentTerm(rent, null, new BigDecimal("120000")),
+                new MoveOutLedgerPdfService.RentTerm(rent, START.plusDays(182), new BigDecimal("100000")));
+        MoveOutCaseDTO c = dto(MoveOutKind.EARLY_TERMINATION, MoveOutCaseStatus.DRAFT, LocalDate.of(2026, 10, 1),
+                START.plusDays(299), "120000", "8333.33", 1, "8333.33", 0, "0", "0", 0, "0", null);
+
+        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, new MoveOutLedgerPdfService.Inputs(
+                List.of(rent), terms, List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null));
+
+        // 120,000 ÷ 365 × 182 + 100,000 ÷ 365 × 118, not 120,000 ÷ 365 × 300 = 98,630.14.
+        assertThat(s.daysOccupied()).isEqualTo(300);
+        assertThat(s.occupiedRent()).isEqualByComparingTo("92164.38");
+        assertThat(s.dayRate()).as("two rates: none printed").isNull();
+        assertReconciles(s);
+    }
+
+    @Test
+    void creditNotesComeOffTheTotalPayable() {
+        Lease lease = lease("46000", null);
+        MoveOutCaseDTO c = dto(MoveOutKind.NORMAL_VACATING, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 9, 1),
+                LocalDate.of(2026, 11, 15), "46000", null, null, "0", 0, "0", "0", 0, "0", null);
+
+        MoveOutLedgerPdfService.Sheet s = MoveOutLedgerPdfService.sheet(c, lease, new MoveOutLedgerPdfService.Inputs(
+                List.of(line(ChargeBehaviour.RENT, "46000")), null, List.of(), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("1200"), null));
+
+        assertThat(s.creditNotes()).isEqualByComparingTo("1200");
+        assertThat(s.totalPayable()).isEqualByComparingTo("39002.74");
+        assertReconciles(s);
+        assertThat(service.html(c, lease, s, org(), "")).contains("Less: credit notes").contains("-1,200.00");
+    }
+
+    @Test
+    void aRowWithNoKindIsTheDepositOnlyWhenWeCanTell() {
+        List<LeaseLine> lines = List.of(line(ChargeBehaviour.RENT, "46000"), line(ChargeBehaviour.DEPOSIT, "5000"));
+        Cheque sd1 = narrated(cheque(1, "400001", START, "2500", null, ChequeStatus.CLEARED), "Security deposit");
+        Cheque sd2 = narrated(cheque(2, "400002", START, "2500", null, ChequeStatus.CLEARED), "Security deposit");
+        Cheque three = narrated(cheque(3, "400003", START, "5000", null, ChequeStatus.CLEARED), "Cheque 3");
+        var shares = MoveOutLedgerPdfService.notRentShares(List.of(sd1, sd2, three), lines);
+        assertThat(shares.get(sd1)).isEqualByComparingTo("2500");
+        assertThat(shares.get(sd2)).isEqualByComparingTo("2500");
+        assertThat(shares).as("'Cheque 3' is rent, though it is the deposit's amount").doesNotContainKey(three);
+
+        // No explicit deposit row: the one row of the deposit's amount, unless it reads as an instalment.
+        Cheque bare = cheque(1, "400011", START, "5000", null, ChequeStatus.CLEARED);
+        assertThat(MoveOutLedgerPdfService.notRentShares(List.of(bare,
+                cheque(2, "400012", START, "11500", null, ChequeStatus.CLEARED)), lines).get(bare))
+                .isEqualByComparingTo("5000");
+        Cheque chq1 = narrated(cheque(1, "400021", START, "5000", null, ChequeStatus.CLEARED), "Cheque 1");
+        assertThat(MoveOutLedgerPdfService.notRentShares(List.of(chq1), lines)).doesNotContainKey(chq1);
+        // One explicit deposit row short of the deposit: a bare row of the deposit's amount is not
+        // taken for the rest of it.
+        Cheque half = narrated(cheque(1, "400041", START, "2500", null, ChequeStatus.CLEARED), "Security deposit");
+        Cheque blank = cheque(2, "400042", START, "5000", null, ChequeStatus.CLEARED);
+        var partial = MoveOutLedgerPdfService.notRentShares(List.of(half, blank), lines);
+        assertThat(partial.get(half)).isEqualByComparingTo("2500");
+        assertThat(partial).doesNotContainKey(blank);
+        // Two rows of the deposit's amount: we cannot tell, so both stay rent.
+        Cheque a = cheque(1, "400031", START, "5000", null, ChequeStatus.CLEARED);
+        Cheque b = cheque(2, "400032", START, "5000", null, ChequeStatus.CLEARED);
+        assertThat(MoveOutLedgerPdfService.notRentShares(List.of(a, b), lines)).isEmpty();
+    }
+
+    @Test
+    void aPenaltysOwnCollectionRowIsNotAPdcHeldNorAClearedRentPayment() {
+        Lease lease = lease("46000", null);
+        Cheque penaltyPdc = cheque(9, "900001", LocalDate.of(2026, 11, 1), "500", ChequeRowKind.FEE,
+                ChequeStatus.REGISTERED);
+        penaltyPdc.setPenaltyAssessmentId(UUID.randomUUID());
+        Cheque penaltyPaid = cheque(10, "900002", LocalDate.of(2026, 10, 1), "300", ChequeRowKind.FEE,
+                ChequeStatus.CLEARED);
+        penaltyPaid.setPenaltyAssessmentId(UUID.randomUUID());
+        List<Cheque> register = List.of(penaltyPdc, penaltyPaid,
+                cheque(1, "100002", START, "11500", ChequeRowKind.RENT, ChequeStatus.CLEARED),
+                cheque(2, "100005", LocalDate.of(2026, 10, 1), "11500", ChequeRowKind.RENT, ChequeStatus.REGISTERED));
+        MoveOutCaseDTO c = dto(MoveOutKind.NORMAL_VACATING, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 9, 1),
+                LocalDate.of(2026, 11, 15), "46000", null, null, "0", 0, "0", "0", 2, "12000", null);
+
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, List.of(line(ChargeBehaviour.RENT, "46000")), register,
+                BigDecimal.ZERO, new BigDecimal("500"), BigDecimal.ZERO);
+
+        assertThat(s.pdcsHeldCount()).isEqualTo(1);
+        assertThat(s.pdcsHeldAmount()).isEqualByComparingTo("11500");
+        assertThat(s.clearedRows()).hasSize(1);
+        assertThat(s.otherCharges()).isEqualByComparingTo("500");
+        assertReconciles(s);
+    }
+
+    @Test
+    void aTerminatedContractUsesItsTerminationDate() {
+        Lease lease = lease("36000", null);
+        lease.setTerminatedOn(LocalDate.of(2026, 6, 15));
+        lease.setStatus(LeaseStatus.TERMINATED);
+        MoveOutCaseDTO c = dto(MoveOutKind.EARLY_TERMINATION, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 6, 1),
+                LocalDate.of(2026, 6, 30), "36000", "3000.00", 1, "3000", 0, "0", "0", 0, "0", null);
+
+        MoveOutLedgerPdfService.Sheet s = sheet(c, lease, List.of(line(ChargeBehaviour.RENT, "36000")), List.of(),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(s.moveOut()).isEqualTo(LocalDate.of(2026, 6, 15));
+        assertThat(s.terminated()).isTrue();
+        assertThat(s.daysOccupied()).isEqualTo(166);
+        assertThat(service.html(c, lease, s, org(), ""))
+                .contains("Move-out date (termination date)").contains("15/06/2026");
+        MoveOutLedgerPdfService.Sheet requested = sheet(c, lease("36000", null), List.of(line(ChargeBehaviour.RENT, "36000")),
+                List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        assertThat(requested.moveOut()).isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(service.html(c, lease("36000", null), requested, org(), "")).contains("Move-out date (requested)");
+    }
+
+    @Test
+    void theDraftsApplyDepositAndForfeitChoicesAreFollowed() {
+        Lease lease = lease("36000", null);
+        lease.setTerminatedOn(LocalDate.of(2026, 6, 30));
+        lease.setStatus(LeaseStatus.TERMINATED);
+        List<LeaseLine> lines = List.of(line(ChargeBehaviour.RENT, "36000"), line(ChargeBehaviour.DEPOSIT, "3000"));
+        List<Cheque> register = List.of(cheque(1, "200001", START, "12000", ChequeRowKind.MIXED, ChequeStatus.CLEARED),
+                cheque(2, "200002", LocalDate.of(2026, 4, 1), "9000", ChequeRowKind.RENT, ChequeStatus.CLEARED));
+        MoveOutCaseDTO c = dto(MoveOutKind.EARLY_TERMINATION, MoveOutCaseStatus.APPROVED, LocalDate.of(2026, 6, 1),
+                LocalDate.of(2026, 6, 30), "36000", "3000.00", 1, "1000", 0, "0", "0", 0, "0", null);
+        List<LeaseSettlementDeduction> damage = List.of(deduction(DeductionCategory.PROPERTY_DAMAGE, "400"));
+
+        // Not applied: the deposit is refunded whole; the deductions add to what is collected.
+        MoveOutLedgerPdfService.Sheet apart = MoveOutLedgerPdfService.sheet(c, lease, new MoveOutLedgerPdfService.Inputs(
+                lines, null, register, new BigDecimal("3000"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new MoveOutLedgerPdfService.Draft(true, damage, false, false, null)));
+        // total = 17,852.05 − 18,000 + 1,000 = 852.05; with the damage 1,252.05.
+        assertThat(apart.totalPayable()).isEqualByComparingTo("852.05");
+        assertThat(apart.depositApplied()).isFalse();
+        assertThat(apart.depositBalance()).isEqualByComparingTo("3000");
+        assertThat(apart.net()).isEqualByComparingTo("1252.05");
+        assertReconciles(apart);
+        assertThat(service.html(c, lease, apart, org(), "")).contains("deposit not applied")
+                .contains("refunded separately").contains("1,252.05");
+
+        // Applied and forfeited in full: what the balance leaves of the deposit (3,000 − 1,252.05).
+        MoveOutLedgerPdfService.Sheet kept = MoveOutLedgerPdfService.sheet(c, lease, new MoveOutLedgerPdfService.Inputs(
+                lines, null, register, new BigDecimal("3000"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new MoveOutLedgerPdfService.Draft(true, damage, true, true, null)));
+        assertThat(kept.forfeited()).isEqualByComparingTo("1747.95");
+        assertThat(kept.depositBalance()).isEqualByComparingTo("852.05");
+        assertThat(kept.net()).isEqualByComparingTo("0");
+        assertReconciles(kept);
+        assertThat(service.html(c, lease, kept, org(), "")).contains("Less: deposit forfeited").contains("-1,747.95")
+                .contains("deposit applied");
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** No credit notes; the deductions (if any) as one non-VAT line on a draft that applies the deposit. */
+    private static MoveOutLedgerPdfService.Sheet sheet(MoveOutCaseDTO c, Lease lease, List<LeaseLine> lines,
+                                                       List<Cheque> register, BigDecimal held, BigDecimal other,
+                                                       BigDecimal deductions) {
+        MoveOutLedgerPdfService.Draft draft = deductions.signum() == 0 ? MoveOutLedgerPdfService.Draft.NONE
+                : new MoveOutLedgerPdfService.Draft(true, List.of(deduction(DeductionCategory.OTHER, deductions.toPlainString())),
+                true, false, null);
+        return MoveOutLedgerPdfService.sheet(c, lease,
+                new MoveOutLedgerPdfService.Inputs(lines, null, register, held, other, BigDecimal.ZERO, draft));
+    }
+
+    private static LeaseSettlementDeduction deduction(DeductionCategory category, String amount) {
+        LeaseSettlementDeduction d = new LeaseSettlementDeduction();
+        d.setType(LineItemType.DEDUCTION);
+        d.setCategory(category);
+        d.setAmount(new BigDecimal(amount));
+        return d;
+    }
+
+    private static LeaseSettlementDeduction addition(String amount) {
+        LeaseSettlementDeduction d = new LeaseSettlementDeduction();
+        d.setType(LineItemType.ADDITION);
+        d.setAdditionCategory(AdditionCategory.UNEARNED_FEE_REFUND);
+        d.setAmount(new BigDecimal(amount));
+        return d;
+    }
 
     private static void assertReconciles(MoveOutLedgerPdfService.Sheet s) {
         assertThat(s.clearedTotal().subtract(s.clearedNotRent())).isEqualByComparingTo(s.cleared());
         assertThat(s.occupiedRent().add(s.occupiedVat()).subtract(s.cleared()).subtract(s.previousOwner()))
                 .isEqualByComparingTo(s.balance());
-        assertThat(s.balance().add(s.penalty()).add(s.pullout()).add(s.otherCharges()))
+        assertThat(s.balance().add(s.penalty()).add(s.pullout()).add(s.otherCharges()).subtract(s.creditNotes()))
                 .isEqualByComparingTo(s.totalPayable());
-        assertThat(s.depositHeld().subtract(s.deductions())).isEqualByComparingTo(s.depositBalance());
-        assertThat(s.totalPayable().subtract(s.depositBalance())).isEqualByComparingTo(s.net());
+        BigDecimal deductions = s.deductions().add(s.deductionsVat());
+        if (s.depositApplied()) {
+            assertThat(s.depositHeld().subtract(deductions).add(s.credits()).subtract(s.forfeited()))
+                    .isEqualByComparingTo(s.depositBalance());
+            assertThat(s.totalPayable().subtract(s.depositBalance())).isEqualByComparingTo(s.net());
+        } else {
+            assertThat(s.depositBalance()).isEqualByComparingTo(s.depositHeld());
+            assertThat(s.totalPayable().add(deductions).subtract(s.credits())).isEqualByComparingTo(s.net());
+        }
     }
 
     private static LandlordOrg org() {
@@ -311,6 +534,11 @@ class MoveOutLedgerPdfServiceTest {
         c.setMode(ChequeMode.PDC);
         c.setPayeeBank("Test Bank");
         if (status == ChequeStatus.CLEARED) c.setClearedAt(date.plusDays(2));
+        return c;
+    }
+
+    private static Cheque narrated(Cheque c, String narration) {
+        c.setNarration(narration);
         return c;
     }
 
