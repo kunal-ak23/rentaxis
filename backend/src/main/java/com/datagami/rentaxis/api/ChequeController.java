@@ -144,8 +144,11 @@ public class ChequeController {
     @PreAuthorize(STAFF)
     public Page<ChequeDTO> returned(@RequestParam(required = false) UUID propertyId,
                                     @RequestParam(required = false) LocalDate asOf,
+                                    @RequestParam(required = false) ChequeQueryService.ReturnedView status,
                                     Pageable pageable) {
-        return queryService.openBounced(propertyId, asOf, pageable);
+        // Client, 23 Dec 2026: status=SETTLED or ALL keeps a closed return listed with how it was settled; no
+        // status is the working queue it always was.
+        return queryService.returned(propertyId, asOf, status, pageable);
     }
 
     @GetMapping("/to-deposit")
@@ -275,6 +278,18 @@ public class ChequeController {
     public com.datagami.rentaxis.api.dto.cheque.ChequeFollowUpDTO setFollowUp(@PathVariable UUID id,
             @jakarta.validation.Valid @RequestBody com.datagami.rentaxis.api.dto.cheque.SetChequeFollowUpRequest request) {
         return followUps.set(id, request);
+    }
+
+    /**
+     * Changeset 235: the day a returned cheque physically came back from the bank (a null date clears it). Not in
+     * the future, not before the bounce day; only on a BOUNCED or REPLACED cheque that bounced. The same roles as the
+     * follow-up status; a property manager only in their own buildings.
+     */
+    @PutMapping("/{id}/received-back")
+    @PreAuthorize(STAFF)
+    public com.datagami.rentaxis.api.dto.cheque.ChequeReceivedBackDTO setReceivedBack(@PathVariable UUID id,
+            @RequestBody(required = false) com.datagami.rentaxis.api.dto.cheque.SetChequeReceivedBackRequest request) {
+        return followUps.setReceivedBack(id, request);
     }
 
     /** Changeset 231: every change of the cheque's follow-up status, latest first: what, why, who and when. */

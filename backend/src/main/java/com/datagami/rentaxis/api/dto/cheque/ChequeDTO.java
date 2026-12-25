@@ -118,5 +118,13 @@ public record ChequeDTO(UUID id,
                            last set it and when; the history is GET /cheques/{id}/follow-ups. */
                         com.datagami.rentaxis.domain.entity.enums.ChequeFollowUpStatus followUpStatus,
                         java.time.Instant followUpAt,
-                        String followUpByName) {
+                        String followUpByName,
+                        /* Changeset 235: the day the returned cheque physically came back from the bank
+                           (null until set), who last set it and when. */
+                        LocalDate receivedBackOn,
+                        java.time.Instant receivedBackAt,
+                        String receivedBackByName,
+                        /* Client, 23 Dec 2026: on the Returned / replace screen only, whether the return is
+                           still open or settled and how; null on every other response. */
+                        ReturnOutcomeDTO returnOutcome) {
 }

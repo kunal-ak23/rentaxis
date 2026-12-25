@@ -1,0 +1,21 @@
+# Returned / replace keeps its history (client voice note, 23 Dec 2026): the day the landlord physically received a
+# returned cheque back from the bank, set by staff on the Returned view. Only a returned instrument (BOUNCED, or
+# REPLACED after it bounced) takes one; never in the future and never before its bounce day. The row keeps the date
+# with who set it and when, as changeset 231 does for the follow-up status. Null until someone sets it.
+databaseChangeLog:
+  - changeSet:
+      id: 235-cheque-received-back-from-bank
+      author: claude
+      changes:
+        - addColumn:
+            tableName: cheques
+            columns:
+              - column: { name: received_back_on, type: date }
+              - column: { name: received_back_at, type: timestamptz }
+              - column: { name: received_back_by, type: uuid }
+              - column: { name: received_back_by_name, type: varchar(255) }
+      rollback:
+        - dropColumn: { tableName: cheques, columnName: received_back_by_name }
+        - dropColumn: { tableName: cheques, columnName: received_back_by }
+        - dropColumn: { tableName: cheques, columnName: received_back_at }
+        - dropColumn: { tableName: cheques, columnName: received_back_on }

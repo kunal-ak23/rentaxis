@@ -10,9 +10,10 @@ import { LoadErrorBanner } from "@/components/ui/LoadErrorBanner";
 import { useNameLookup } from "@/components/finance/useNameLookup";
 import ReplaceChequeDialog from "@/components/cheques/ReplaceChequeDialog";
 import FollowUpSelect from "@/components/cheques/FollowUpSelect";
+import ReceivedBackDate from "@/components/cheques/ReceivedBackDate";
 import { fmtIsoDate } from "@/components/leases/leaseMath";
 import { fmtAmount, type Page } from "@/lib/api/ledger";
-import { ApiError, chequeApi, type Cheque } from "@/lib/api/leasing";
+import { ApiError, chequeApi, type Cheque, type ReturnOutcome, type ReturnedView } from "@/lib/api/leasing";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 
 const field =
@@ -20,6 +21,28 @@ const field =
 const label = "block text-[10px] font-semibold text-muted uppercase tracking-wider mb-1.5";
 const th = "text-start px-4 py-3 text-[11px] font-semibold text-muted uppercase tracking-wider whitespace-nowrap";
 const td = "px-4 py-3 text-xs text-foreground";
+
+const VIEWS: ReturnedView[] = ["OPEN", "SETTLED", "ALL"];
+
+/**
+ * How a settled return was closed, in the reader's words: "Replaced by cheque 000123 on 05/02/2026", "Paid by receipt
+ * RR-26/14", "Closed in the settlement", "Written off". Null on an open row.
+ */
+export function settledText(
+    t: (key: string, values?: Record<string, string | number>) => string,
+    outcome: ReturnOutcome | null | undefined,
+    locale: string,
+): string | null {
+    if (!outcome?.settled || !outcome.how) return null;
+    const numbers = outcome.how === "REPLACED"
+        ? outcome.replacements.map(r => r.chequeNumber || r.receiptNumber || "—").join(", ")
+        : outcome.receiptNumbers.join(", ") || "—";
+    return t(`settledHow.${outcome.how}`, {
+        numbers,
+        hasDate: outcome.settledOn ? "yes" : "no",
+        date: outcome.settledOn ? fmtIsoDate(outcome.settledOn, locale) : "",
+    });
+}
 
 export default function ReturnReplacePanel(props: { embedded?: boolean; propertyId?: string }) {
     const embedded = props.embedded ?? false;
@@ -46,6 +69,8 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [target, setTarget] = useState<Cheque | null>(null);
+    // Client, 23 Dec 2026: a settled return stays listed; the working queue (Open) is still the default.
+    const [view, setView] = useState<ReturnedView>("OPEN");
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -53,14 +78,15 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
         try {
             // Tutorial 40: only the returned cheques still owed — one a settlement, replacement
             // or write-off closed in the ledger is not offered for a replacement again.
-            setPage(await chequeApi.returned({ propertyId: propertyId || undefined, page: pageIndex, size }));
+            // Settled and All keep the closed ones too, each saying how it was settled.
+            setPage(await chequeApi.returned({ propertyId: propertyId || undefined, status: view, page: pageIndex, size }));
         } catch (err) {
             setPage(null);
             setLoadError(err instanceof ApiError ? err.message : tCommon("loadFailed"));
         } finally {
             setLoading(false);
         }
-    }, [propertyId, pageIndex, size, tCommon]);
+    }, [propertyId, view, pageIndex, size, tCommon]);
 
     useEffect(() => {
         if (!allowed) {
@@ -105,8 +131,24 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
 
             {loadError && <LoadErrorBanner message={loadError} onRetry={load} />}
 
+            <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6 flex flex-wrap items-end gap-4">
+                <div>
+                    <label className={label} htmlFor="rr-view">{t("returnedViewLabel")}</label>
+                    <select
+                        id="rr-view"
+                        data-testid="return-replace-status-filter"
+                        className={`${field} min-w-[8rem]`}
+                        value={view}
+                        onChange={ev => {
+                            setView(ev.target.value as ReturnedView);
+                            setPageIndex(0);
+                        }}
+                    >
+                        {VIEWS.map(v => <option key={v} value={v}>{t(`returnedView.${v}`)}</option>)}
+                    </select>
+                </div>
             {props.propertyId === undefined && (
-                <div className="bg-surface border border-border rounded-xl shadow-sm p-4 mb-6">
+                <div>
                     <label className={label} htmlFor="rr-property">{tLedger("propertyFilter")}</label>
                     <select
                         id="rr-property"
@@ -125,6 +167,7 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                     </select>
                 </div>
             )}
+            </div>
 
             {loading ? (
                 <div className="space-y-3 animate-pulse">
@@ -150,12 +193,21 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                     <th className={th}>{tLedger("propertyFilter")}</th>
                                     <th className={`${th} text-end`}>{tl("amount")}</th>
                                     <th className={th}>{t("failureReason")}</th>
+                                    <th className={th}>{t("returnStatus")}</th>
+                                    <th className={th}>{t("receivedBack")}</th>
                                     <th className={th}>{tHome("followUp")}</th>
                                     <th className={th}>{tl("actions")}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
-                                {rows.map(c => (
+                                {rows.map(c => {
+                                    const outcome = c.returnOutcome;
+                                    const settled = outcome?.settled === true;
+                                    // What is still owed: the outcome's figure on this list (0 once settled), else the
+                                    // ledger's open amount, else the face value.
+                                    const owed = outcome ? (outcome.outstanding ?? 0) : (c.openAmount ?? c.amount);
+                                    const how = settledText(t, outcome, locale);
+                                    return (
                                     <tr key={c.id} data-testid={`cheque-row-${c.id}`} className="hover:bg-input/60 transition-colors">
                                         <td className={`${td} font-semibold`}>{c.chequeNumber || `#${c.seqNo}`}</td>
                                         <td className={`${td} tabular-nums`}>{fmtIsoDate(c.chequeDate ?? c.postingDate, locale)}</td>
@@ -164,14 +216,26 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                         <td className={`${td} text-muted`}>{c.propertyName || "—"}</td>
                                         {/* PR #397 R1-P3-2: what is still owed (the Bounced tile's figure); the face value under it when less is owed. */}
                                         <td className={`${td} text-end tabular-nums font-semibold`} data-testid={`cheque-row-owed-${c.id}`}>
-                                            <bdi dir="ltr">{fmtAmount(c.openAmount ?? c.amount)}</bdi>
-                                            {c.openAmount != null && c.amount != null && c.openAmount !== c.amount && (
+                                            <bdi dir="ltr">{fmtAmount(owed)}</bdi>
+                                            {owed != null && c.amount != null && owed !== c.amount && (
                                                 <div className="text-[10px] font-normal text-muted" data-testid={`cheque-row-face-${c.id}`}>
                                                     {t("owedOfFace", { face: fmtAmount(c.amount) })}
                                                 </div>
                                             )}
                                         </td>
                                         <td className={td}>{c.failureReason ? t(`failureReasons.${c.failureReason}`) : "—"}</td>
+                                        <td className={td} data-testid={`cheque-row-return-status-${c.id}`}>
+                                            <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${settled ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
+                                                {t(`returnState.${settled ? "SETTLED" : "OPEN"}`)}
+                                            </span>
+                                            {how && (
+                                                <div className="text-[10px] text-muted mt-1" data-testid={`cheque-row-settled-how-${c.id}`}>{how}</div>
+                                            )}
+                                        </td>
+                                        <td className={td}>
+                                            <ReceivedBackDate chequeId={c.id} value={c.receivedBackOn}
+                                                bouncedOn={c.bouncedAt} at={c.receivedBackAt} byName={c.receivedBackByName} />
+                                        </td>
                                         <td className={td}>
                                             <FollowUpSelect chequeId={c.id} status={c.followUpStatus}
                                                 at={c.followUpAt} byName={c.followUpByName} />
@@ -185,7 +249,10 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                              * (`markSettledBeforeAcquisition` sets CLEARED), but the
                                              * button must not be offered on one regardless.
                                              */}
-                                            {c.settledBeforeAcquisition ? (
+                                            {settled ? (
+                                                // A settled return is history: nothing left to replace.
+                                                <span className="text-[10px] text-muted" data-testid={`cheque-row-no-action-${c.id}`}>—</span>
+                                            ) : c.settledBeforeAcquisition ? (
                                                 <span className="text-[10px] text-muted" data-testid={`cheque-settled-before-acquisition-${c.id}`}>
                                                     {t("settledBeforeAcquisition")}
                                                 </span>
@@ -218,7 +285,8 @@ export default function ReturnReplacePanel(props: { embedded?: boolean; property
                                             )}
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>

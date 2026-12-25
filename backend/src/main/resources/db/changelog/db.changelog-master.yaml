@@ -451,3 +451,5 @@ databaseChangeLog:
       file: db/changelog/changesets/231-cheque-follow-up-status.yaml
   - include:
       file: db/changelog/changesets/234-move-out-cases.yaml
+  - include:
+      file: db/changelog/changesets/235-cheque-received-back-from-bank.yaml

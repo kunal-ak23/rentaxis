@@ -1,6 +1,8 @@
 package com.datagami.rentaxis.core.service.cheque;
 
 import com.datagami.rentaxis.api.dto.cheque.ChequeFollowUpDTO;
+import com.datagami.rentaxis.api.dto.cheque.ChequeReceivedBackDTO;
+import com.datagami.rentaxis.api.dto.cheque.SetChequeReceivedBackRequest;
 import com.datagami.rentaxis.api.dto.cheque.SetChequeFollowUpRequest;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
@@ -8,6 +10,7 @@ import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
 import com.datagami.rentaxis.core.tenant.TenantContextHolder;
 import com.datagami.rentaxis.domain.entity.Cheque;
 import com.datagami.rentaxis.domain.entity.ChequeFollowUp;
+import com.datagami.rentaxis.domain.entity.enums.ChequeStatus;
 import com.datagami.rentaxis.domain.repository.ChequeFollowUpRepository;
 import com.datagami.rentaxis.domain.repository.ChequeRepository;
 import com.datagami.rentaxis.domain.repository.UserRepository;
@@ -15,8 +18,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -37,6 +43,7 @@ public class ChequeFollowUpService {
     private final ChequeFollowUpRepository followUps;
     private final UserRepository users;
     private final LeaseAccessPolicy leaseAccessPolicy;
+    private final Clock clock;
 
     @Transactional
     public ChequeFollowUpDTO set(UUID chequeId, SetChequeFollowUpRequest request) {
@@ -63,6 +70,45 @@ public class ChequeFollowUpService {
         row.setSetByName(byName);
         row.setSetAt(now);
         return dto(followUps.save(row));
+    }
+
+    /**
+     * Changeset 235: the day the returned cheque physically came back from the bank, or null to clear it; who set it
+     * and when are kept on the row. Only a returned instrument takes one: BOUNCED, or REPLACED after it bounced (a
+     * cheque swapped before it was banked never came back from a bank). Never after today (Asia/Dubai) and never
+     * before the bounce day.
+     */
+    @Transactional
+    public ChequeReceivedBackDTO setReceivedBack(UUID chequeId, SetChequeReceivedBackRequest request) {
+        Cheque cheque = cheques.findByIdForUpdate(chequeId).orElseThrow(() -> new NotFoundException("Cheque not found"));
+        requireReachable(cheque);
+        LocalDate bounced = cheque.getBouncedAt() != null ? cheque.getBouncedAt() : cheque.getImportedBouncedOn();
+        boolean returned = cheque.getStatus() == ChequeStatus.BOUNCED || cheque.getStatus() == ChequeStatus.REPLACED;
+        if (!returned || bounced == null) {
+            throw new BusinessRuleViolationException("Only a returned cheque is received back from the bank.",
+                    "cheque.receivedBackNotReturned", Map.of());
+        }
+        LocalDate date = request == null ? null : request.date();
+        if (date != null) {
+            LocalDate today = LocalDate.now(clock);
+            if (date.isAfter(today)) {
+                throw new BusinessRuleViolationException("The cheque cannot have come back on " + date
+                        + ", after today.", "cheque.receivedBackInFuture", Map.of("date", date.toString()));
+            }
+            if (date.isBefore(bounced)) {
+                throw new BusinessRuleViolationException("The cheque bounced on " + bounced
+                        + "; it cannot have come back from the bank on " + date + ", before that.",
+                        "cheque.receivedBackBeforeBounce", Map.of("date", date.toString(), "bounced", bounced.toString()));
+            }
+        }
+        UUID by = callerIdOrNull();
+        cheque.setReceivedBackOn(date);
+        cheque.setReceivedBackAt(Instant.now(clock));
+        cheque.setReceivedBackBy(by);
+        cheque.setReceivedBackByName(by == null ? null : users.findDisplayNameById(by).orElse(null));
+        cheques.save(cheque);
+        return new ChequeReceivedBackDTO(cheque.getId(), cheque.getReceivedBackOn(), cheque.getReceivedBackAt(),
+                cheque.getReceivedBackByName());
     }
 
     /** The cheque's follow-up history, latest first. */

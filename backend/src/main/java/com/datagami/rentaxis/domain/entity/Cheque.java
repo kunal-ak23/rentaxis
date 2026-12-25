@@ -344,6 +344,22 @@ public class Cheque extends BaseTenantEntity {
     @Column(name = "follow_up_by_name", length = 255)
     private String followUpByName;
 
+    /**
+     * Changeset 235: the day the landlord physically received this returned cheque back from the bank, and who set it
+     * when. Null until someone sets it; only a returned instrument (BOUNCED, or REPLACED after it bounced) takes one.
+     */
+    @Column(name = "received_back_on")
+    private LocalDate receivedBackOn;
+
+    @Column(name = "received_back_at")
+    private Instant receivedBackAt;
+
+    @Column(name = "received_back_by")
+    private UUID receivedBackBy;
+
+    @Column(name = "received_back_by_name", length = 255)
+    private String receivedBackByName;
+
     @Column(name = "pdr_journal_id")
     private UUID pdrJournalId;
 

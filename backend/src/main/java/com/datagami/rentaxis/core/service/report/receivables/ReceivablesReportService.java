@@ -3,6 +3,7 @@ package com.datagami.rentaxis.core.service.report.receivables;
 import com.datagami.rentaxis.api.dto.payables.AdvanceDTO;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.PropertyScope;
+import com.datagami.rentaxis.core.service.cheque.ChequeQueryService;
 import com.datagami.rentaxis.core.service.payables.PayablesService;
 import com.datagami.rentaxis.core.service.report.grid.Band;
 import com.datagami.rentaxis.core.service.report.grid.ReportColumn;
@@ -84,9 +85,12 @@ public class ReceivablesReportService {
     private final PropertyScope propertyScope;
     private final ReportLabels labels;
     private final Clock clock;
+    private final com.datagami.rentaxis.domain.repository.ChequeRepository cheques;
 
     public ReceivablesReportService(ReceivablesQueries queries, TenantLedgerQueries names, PayablesService payables,
-                                    PropertyScope propertyScope, ReportLabels labels, Clock clock) {
+                                    PropertyScope propertyScope, ReportLabels labels, Clock clock,
+                                    com.datagami.rentaxis.domain.repository.ChequeRepository cheques) {
+        this.cheques = cheques;
         this.queries = queries;
         this.names = names;
         this.payables = payables;
@@ -205,7 +209,12 @@ public class ReceivablesReportService {
             ReportColumn.date("returnedOn", "col.returnedOn", 12, DAY),
             ReportColumn.text("reason", "col.reason", 24),
             ReportColumn.text("replaced", "col.replaced", 10),
-            ReportColumn.idText("replacement", "col.replacement", 26));
+            ReportColumn.idText("replacement", "col.replacement", 26),
+            // Client, 23 Dec 2026: whether the return is still open, what it still owes, and the day the paper
+            // physically came back from the bank (changeset 235).
+            ReportColumn.text("bounceStatus", "col.status", 10),
+            ReportColumn.money("outstanding", "col.outstanding", 14),
+            ReportColumn.date("receivedBack", "col.receivedBack", 12, DAY));
 
     static final List<ReportColumn> ADVANCE_COLUMNS = List.of(
             ReportColumn.idText("voucherNo", "col.voucherNo", 16),
@@ -546,7 +555,14 @@ public class ReceivablesReportService {
             filters.add(new ReportFilter("filter.property", pick(ar, p.name(), p.nameAr())));
         }
         List<ReportSheet.Row> rows = new ArrayList<>();
-        for (Bounce b : queries.bounces(t, f.from(), f.to(), selection, ar)) {
+        List<Bounce> bounces = queries.bounces(t, f.from(), f.to(), selection, ar);
+        // Open or settled by the Returned / replace queue's own figure (OPEN_DUE_CTE), so the report and the screen
+        // never disagree on a return; what it still carries is the Outstanding column.
+        Map<UUID, BigDecimal> open = bounces.isEmpty() ? Map.of()
+                : com.datagami.rentaxis.core.service.cheque.ReturnOutcomes.openAmounts(cheques.bouncedOpenAmountsOf(t,
+                        false, LocalDate.now(clock), null, true, ChequeQueryService.nonEmpty(List.of()),
+                        bounces.stream().map(Bounce::chequeId).toList()));
+        for (Bounce b : bounces) {
             Map<String, Object> cells = new LinkedHashMap<>();
             cells.put("tenant", b.renterId() == null ? l.get("tenantLedger.noTenant")
                     : Objects.toString(pick(ar, b.renterName(), b.renterNameAr()), ""));
@@ -560,6 +576,10 @@ public class ReceivablesReportService {
             boolean replaced = b.replacementId() != null || "REPLACED".equals(b.status());
             cells.put("replaced", l.get(replaced ? "report.yes" : "report.no"));
             cells.put("replacement", b.replacementId() == null ? null : replacement(b));
+            BigDecimal owed = "BOUNCED".equals(b.status()) ? nz(open.get(b.chequeId())) : BigDecimal.ZERO;
+            cells.put("bounceStatus", l.get(owed.signum() > 0 ? "bounceStatus.OPEN" : "bounceStatus.SETTLED"));
+            cells.put("outstanding", owed);
+            cells.put("receivedBack", b.receivedBackOn());
             Map<String, UUID> refs = new LinkedHashMap<>();
             refs.put("chequeId", b.chequeId());
             if (b.leaseId() != null) {
@@ -569,7 +589,8 @@ public class ReceivablesReportService {
         }
         ReportMeta meta = new ReportMeta(CHEQUE_BOUNCES, "chequeBounces.title", names.orgName(t).orElse(null), filters,
                 f.from(), f.to(), null, ZonedDateTime.now(clock).withZoneSameInstant(DUBAI), generatedBy, f.lang());
-        return ReportSheet.flat(CHEQUE_BOUNCES, meta, BOUNCE_COLUMNS, Set.of("bank", "chequeDate", "reason", "replacement"),
+        return ReportSheet.flat(CHEQUE_BOUNCES, meta, BOUNCE_COLUMNS,
+                Set.of("bank", "chequeDate", "reason", "replacement", "receivedBack"),
                 rows);
     }
 

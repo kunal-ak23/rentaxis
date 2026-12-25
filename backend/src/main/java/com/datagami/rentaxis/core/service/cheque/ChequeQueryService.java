@@ -4,6 +4,7 @@ import com.datagami.rentaxis.api.dto.cheque.AgingReportDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeDTO;
 import com.datagami.rentaxis.api.dto.cheque.ChequeSummaryDTO;
 import com.datagami.rentaxis.api.dto.cheque.LeaseChequeStatsDTO;
+import com.datagami.rentaxis.api.dto.cheque.ReturnOutcomeDTO;
 import com.datagami.rentaxis.api.exception.BusinessRuleViolationException;
 import com.datagami.rentaxis.api.exception.NotFoundException;
 import com.datagami.rentaxis.core.security.LeaseAccessPolicy;
@@ -75,14 +76,17 @@ public class ChequeQueryService {
     private final LeaseAccessPolicy leaseAccessPolicy;
     private final BouncedDebt bouncedDebt;
     private final com.datagami.rentaxis.domain.repository.BadDebtWriteOffRepository writeOffs;
+    private final ReturnOutcomes returnOutcomes;
 
     public ChequeQueryService(ChequeRepository chequeRepository, LeaseAccessPolicy leaseAccessPolicy,
                               BouncedDebt bouncedDebt,
-                              com.datagami.rentaxis.domain.repository.BadDebtWriteOffRepository writeOffs) {
+                              com.datagami.rentaxis.domain.repository.BadDebtWriteOffRepository writeOffs,
+                              ReturnOutcomes returnOutcomes) {
         this.chequeRepository = chequeRepository;
         this.leaseAccessPolicy = leaseAccessPolicy;
         this.bouncedDebt = bouncedDebt;
         this.writeOffs = writeOffs;
+        this.returnOutcomes = returnOutcomes;
     }
 
     // ------------------------------------------------------------------
@@ -134,6 +138,66 @@ public class ChequeQueryService {
      */
     public Page<ChequeDTO> openBounced(UUID propertyId, LocalDate today, Pageable pageable) {
         return openDue(propertyId, on(today), pageable, true);
+    }
+
+    /** Which returned cheques the Returned / replace screen lists (client, 23 Dec 2026). */
+    public enum ReturnedView {
+        /** The working queue, as {@link #openBounced}: the debt the ledger still carries. The default. */
+        OPEN,
+        /** The returns the queue no longer carries: replaced, paid, settled or written off. */
+        SETTLED,
+        /** Both, so a renter's settled return and their open one show side by side. */
+        ALL
+    }
+
+    /**
+     * The Returned / replace screen (client, 23 Dec 2026): a returned cheque stays listed with its history after it is
+     * settled. {@link ReturnedView#OPEN} is exactly {@link #openBounced}; SETTLED is every other returned cheque on a
+     * posted contract; ALL is both. Each row carries {@link ReturnOutcomeDTO}: open or settled by the queue's own
+     * figure, the outstanding amount, and how and when a settled one was closed. Paged, oldest instalment first, and
+     * scoped by tenant and property exactly as the queue.
+     */
+    public Page<ChequeDTO> returned(UUID propertyId, LocalDate today, ReturnedView view, Pageable pageable) {
+        ReturnedView v = view == null ? ReturnedView.OPEN : view;
+        LocalDate on = on(today);
+        Scope scope = scope(propertyId);
+        Pageable page = pageable.isPaged()
+                ? org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
+                : Pageable.unpaged();
+        if (scope.blocked()) {
+            return Page.empty(page);
+        }
+        var ts = tenantScope();
+        Collection<UUID> visible = nonEmpty(scope.propertyIds());
+        Page<UUID> ids = v == ReturnedView.OPEN
+                ? chequeRepository.openDueIds(ts.tenantId(), ts.allTenants(), on, propertyId, scope.unrestricted(),
+                        visible, true, page)
+                : chequeRepository.returnedIds(ts.tenantId(), ts.allTenants(), on, propertyId, scope.unrestricted(),
+                        visible, v == ReturnedView.SETTLED, page);
+        List<Cheque> rows = load(ids.getContent());
+        if (rows.isEmpty()) {
+            return new PageImpl<>(List.of(), page, ids.getTotalElements());
+        }
+        Map<UUID, BigDecimal> open = ReturnOutcomes.openAmounts(chequeRepository.bouncedOpenAmountsOf(ts.tenantId(),
+                ts.allTenants(), on, propertyId, scope.unrestricted(), visible,
+                rows.stream().map(Cheque::getId).toList()));
+        Map<UUID, ReturnOutcomeDTO> outcomes = returnOutcomes.of(rows, open);
+        java.util.Map<UUID, BigDecimal> ledgerOpen = bouncedOpenAmounts(rows);
+        java.util.Set<UUID> pending = pendingWriteOffItems(rows);
+        java.util.Set<UUID> writtenOff = writtenOffItems(rows);
+        LocalDate now = LocalDate.now();
+        List<ChequeDTO> dtos = rows.stream()
+                .map(c -> ChequeMapper.toDto(c, now, graceOf(c.getLease()), ledgerOpen.get(c.getId()),
+                        pending.contains(c.getId()), writtenOff.contains(c.getId()), outcomes.get(c.getId())))
+                .toList();
+        return new PageImpl<>(dtos, page, ids.getTotalElements());
+    }
+
+    /** The rows of {@code ids}, in that order. */
+    private List<Cheque> load(List<UUID> ids) {
+        Map<UUID, Cheque> byId = new java.util.HashMap<>();
+        chequeRepository.findAllById(ids).forEach(c -> byId.put(c.getId(), c));
+        return ids.stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
     }
 
     private Page<ChequeDTO> openDue(UUID propertyId, LocalDate on, Pageable pageable, boolean onlyBounced) {

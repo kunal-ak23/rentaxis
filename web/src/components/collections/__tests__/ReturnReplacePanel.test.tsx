@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next-intl", async () => (await import("@/test/intlMock")).englishIntl());
@@ -51,7 +51,7 @@ describe("ReturnReplacePanel", () => {
         returned.mockResolvedValue(page([cheque({ id: "c1", seqNo: 1 })]));
         render(<ReturnReplacePanel propertyId="p9" />);
         await screen.findByTestId("cheque-row-c1");
-        expect(returned).toHaveBeenCalledWith({ propertyId: "p9", page: 0, size: 25 });
+        expect(returned).toHaveBeenCalledWith({ propertyId: "p9", status: "OPEN", page: 0, size: 25 });
     });
 
     it("withholds Replace for a cheque settled before the acquisition", async () => {
@@ -78,5 +78,60 @@ describe("ReturnReplacePanel", () => {
         expect(await screen.findByTestId("cheque-row-owed-c4")).toHaveTextContent("7,510.27");
         expect(screen.getByTestId("cheque-row-face-c4")).toHaveTextContent("of 12,750.00");
         expect(screen.queryByTestId("cheque-row-face-c5")).not.toBeInTheDocument();
+    });
+
+    describe("history: Open / Settled / All (client, 23 Dec 2026)", () => {
+        const settledByCheque = cheque({
+            id: "s1", seqNo: 6, status: "REPLACED", amount: 12750, bouncedAt: "2026-02-01",
+            returnOutcome: {
+                settled: true, how: "REPLACED", settledOn: "2026-02-05", outstanding: 0, receiptNumbers: [],
+                replacements: [{ id: "r1", chequeNumber: "000777", mode: "PDC", status: "REGISTERED", date: "2026-02-05", receiptNumber: null }],
+            },
+        });
+        const settledByReceipt = cheque({
+            id: "s2", seqNo: 7, status: "BOUNCED", amount: 3000, openAmount: 0,
+            returnOutcome: { settled: true, how: "RECEIPT", settledOn: null, outstanding: 0, replacements: [], receiptNumbers: ["RR-26/3", "RR-26/4"] },
+        });
+        const open = cheque({
+            id: "o1", seqNo: 8, amount: 12750, openAmount: 12750,
+            returnOutcome: { settled: false, how: null, settledOn: null, outstanding: 12750, replacements: [], receiptNumbers: [] },
+        });
+
+        it("asks for the view chosen, from the first page", async () => {
+            returned.mockResolvedValue(page([open]));
+            render(<ReturnReplacePanel />);
+            await screen.findByTestId("cheque-row-o1");
+            expect(returned).toHaveBeenLastCalledWith({ propertyId: undefined, status: "OPEN", page: 0, size: 25 });
+            fireEvent.change(screen.getByTestId("return-replace-status-filter"), { target: { value: "SETTLED" } });
+            await waitFor(() => expect(returned).toHaveBeenLastCalledWith({ propertyId: undefined, status: "SETTLED", page: 0, size: 25 }));
+            fireEvent.change(screen.getByTestId("return-replace-status-filter"), { target: { value: "ALL" } });
+            await waitFor(() => expect(returned).toHaveBeenLastCalledWith({ propertyId: undefined, status: "ALL", page: 0, size: 25 }));
+        });
+
+        it("shows how a settled return was closed, owes nothing and offers no replace", async () => {
+            returned.mockResolvedValue(page([settledByCheque, settledByReceipt, open]));
+            render(<ReturnReplacePanel />);
+            expect(await screen.findByTestId("cheque-row-settled-how-s1")).toHaveTextContent("Replaced by cheque 000777 on 05/02/2026");
+            expect(screen.getByTestId("cheque-row-return-status-s1")).toHaveTextContent("Settled");
+            expect(screen.getByTestId("cheque-row-owed-s1")).toHaveTextContent("0.00");
+            expect(screen.getByTestId("cheque-row-face-s1")).toHaveTextContent("of 12,750.00");
+            expect(screen.queryByTestId("cheque-row-action-replace-s1")).not.toBeInTheDocument();
+
+            expect(screen.getByTestId("cheque-row-settled-how-s2")).toHaveTextContent("Paid by receipt RR-26/3, RR-26/4");
+            expect(screen.getByTestId("cheque-row-settled-how-s2")).not.toHaveTextContent(" on ");
+            expect(screen.queryByTestId("cheque-row-action-replace-s2")).not.toBeInTheDocument();
+
+            expect(screen.getByTestId("cheque-row-return-status-o1")).toHaveTextContent("Open");
+            expect(screen.queryByTestId("cheque-row-settled-how-o1")).not.toBeInTheDocument();
+            expect(screen.getByTestId("cheque-row-action-replace-o1")).toBeEnabled();
+        });
+
+        it("puts the received-back date on open and settled rows alike", async () => {
+            returned.mockResolvedValue(page([{ ...settledByCheque, receivedBackOn: "2026-02-03" }, open]));
+            render(<ReturnReplacePanel />);
+            expect(await screen.findByTestId("cheque-received-back-s1")).toHaveValue("2026-02-03");
+            expect(screen.getByTestId("cheque-received-back-s1")).toHaveAttribute("min", "2026-02-01");
+            expect(screen.getByTestId("cheque-received-back-o1")).toHaveValue("");
+        });
     });
 });

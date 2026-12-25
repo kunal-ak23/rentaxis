@@ -315,7 +315,8 @@ public class ReceivablesQueries {
     public record Bounce(UUID chequeId, UUID leaseId, UUID renterId, String renterName, String renterNameAr,
                          String unitNumber, String propertyCode, String chequeNumber, String bank, BigDecimal amount,
                          LocalDate chequeDate, LocalDate returnedOn, String reason, String status, UUID replacementId,
-                         String replacementNumber, LocalDate replacementDate, BigDecimal replacementAmount) {}
+                         String replacementNumber, LocalDate replacementDate, BigDecimal replacementAmount,
+                         LocalDate receivedBackOn) {}
 
     public List<Bounce> bounces(UUID tenantId, LocalDate from, LocalDate to, PropertyScope.Selection selection,
                                 boolean arabic) {
@@ -333,7 +334,7 @@ public class ReceivablesQueries {
                        u.unit_number, p.code as property_code, c.cheque_number, c.payee_bank, c.amount, c.cheque_date,
                        coalesce(c.bounced_at, c.imported_bounced_on) as returned_on, c.failure_reason, c.status,
                        rep.id as rep_id, rep.cheque_number as rep_number, rep.cheque_date as rep_date,
-                       rep.amount as rep_amount
+                       rep.amount as rep_amount, c.received_back_on
                 from cheques c
                 left join renters r on r.id = c.renter_id and r.tenant_id = :t
                 left join units u on u.id = c.unit_id and u.tenant_id = :t
@@ -351,7 +352,7 @@ public class ReceivablesQueries {
                 rs.getString("property_code"), rs.getString("cheque_number"), rs.getString("payee_bank"),
                 rs.getBigDecimal("amount"), date(rs, "cheque_date"), date(rs, "returned_on"),
                 rs.getString("failure_reason"), rs.getString("status"), uuid(rs, "rep_id"), rs.getString("rep_number"),
-                date(rs, "rep_date"), rs.getBigDecimal("rep_amount")));
+                date(rs, "rep_date"), rs.getBigDecimal("rep_amount"), date(rs, "received_back_on")));
     }
 
     /** The organisation's vendors' names, for the Advance Paid report's bands. */

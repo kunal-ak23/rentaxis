@@ -55,6 +55,13 @@ public final class ChequeMapper {
     /** {@code writtenOff}: a CANCELLED row an approved write-off took (PR #399 R1 P3-3). */
     public static ChequeDTO toDto(Cheque c, LocalDate today, int graceDays, java.math.BigDecimal openAmount,
                                   boolean writeOffPending, boolean writtenOff) {
+        return toDto(c, today, graceDays, openAmount, writeOffPending, writtenOff, null);
+    }
+
+    /** {@link #toDto(Cheque, LocalDate, int, java.math.BigDecimal, boolean, boolean)} with the Returned screen's outcome. */
+    public static ChequeDTO toDto(Cheque c, LocalDate today, int graceDays, java.math.BigDecimal openAmount,
+                                  boolean writeOffPending, boolean writtenOff,
+                                  com.datagami.rentaxis.api.dto.cheque.ReturnOutcomeDTO returnOutcome) {
         boolean ledgerSettled = openAmount != null && openAmount.signum() <= 0;
         // daysOverdue is a property of the date alone, so on its own it happily
         // reports 365 for a cheque that cleared a year ago. The wire shape is read
@@ -127,7 +134,11 @@ public final class ChequeMapper {
                 c.awaitsMicr(),
                 c.getFollowUpStatus(),
                 c.getFollowUpAt(),
-                c.getFollowUpByName());
+                c.getFollowUpByName(),
+                c.getReceivedBackOn(),
+                c.getReceivedBackAt(),
+                c.getReceivedBackByName(),
+                returnOutcome);
     }
 
     private static <T, R> R nullSafe(T source, Function<T, R> get) {
